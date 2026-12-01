@@ -6,12 +6,14 @@ import { InteractionState } from './InteractionState.js'
 import { EditorViewModel } from './EditorViewModel.js'
 import { createVersionedDataSchema } from '../shared/versionedDataSchema.js'
 
-function setup() {
+function setup({ revision } = {}) {
   const schema = createVersionedDataSchema({ currentVersion: 1, createDefault: () => ({ text: '' }), normalize: data => ({ text: data.text }) })
   const definition = { type: 'paragraph', schema }
+  const block = { id: 'a', type: 'paragraph', dataVersion: 1, data: { text: 'A' } }
+  if (revision !== undefined) block.revision = revision
   const runtime = new DocumentRuntime({
     registry: { defaultBlockType: 'paragraph', hasBlock: type => type === 'paragraph', getBlockDefinition: type => type === 'paragraph' ? definition : undefined },
-    data: { version: '2.0.0', blocks: [{ id: 'a', type: 'paragraph', dataVersion: 1, data: { text: 'A' } }] },
+    data: { version: '2.0.0', blocks: [block] },
   })
   const controls = []
   const view = {
@@ -33,30 +35,36 @@ function setup() {
   return { runtime, api, handle, controls, view }
 }
 
-test('nested public update restoring the original record preserves Redo and document lifetime', () => {
-  const { runtime, api, handle } = setup()
-  try {
-    api.update('a', () => ({ data: { text: 'Real change' } }))
-    assert.equal(handle.undo(), true)
-    const revision = runtime.revision
-    const generation = runtime.generation
+for (const producerRevision of [undefined, 'upstream-v7']) {
+  test(`nested public update restoring the original content preserves Redo (${producerRevision ?? 'no producer revision'})`, () => {
+    const { runtime, api, handle } = setup({ revision: producerRevision })
+    try {
+      assert.equal(api.get('a').revision, producerRevision)
+      api.update('a', () => ({ data: { text: 'Real change' } }))
+      assert.equal(api.get('a').revision, undefined)
+      assert.equal(handle.undo(), true)
+      const revision = runtime.revision
+      const generation = runtime.generation
 
-    api.update('a', original => {
-      api.update('a', () => ({ data: { text: 'Temporary' } }))
-      return { data: original.data }
-    })
+      api.update('a', original => {
+        api.update('a', () => ({ data: { text: 'Temporary' } }))
+        return { data: original.data }
+      })
 
-    assert.equal(api.get('a').data.text, 'A')
-    assert.equal(runtime.revision, revision)
-    assert.equal(runtime.generation, generation)
-    assert.equal(handle.canUndo, false)
-    assert.equal(handle.canRedo, true)
-    assert.equal(handle.redo(), true)
-    assert.equal(api.get('a').data.text, 'Real change')
-  } finally {
-    handle.destroy()
-  }
-})
+      assert.equal(api.get('a').data.text, 'A')
+      assert.equal(api.get('a').revision, producerRevision)
+      assert.equal(runtime.revision, revision)
+      assert.equal(runtime.generation, generation)
+      assert.equal(handle.canUndo, false)
+      assert.equal(handle.canRedo, true)
+      assert.equal(handle.redo(), true)
+      assert.equal(api.get('a').data.text, 'Real change')
+      assert.equal(api.get('a').revision, undefined)
+    } finally {
+      handle.destroy()
+    }
+  })
+}
 
 test('public insert captures supported fields once under preparation before dispatch', () => {
   const { runtime, api } = setup()

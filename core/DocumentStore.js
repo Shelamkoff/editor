@@ -155,7 +155,15 @@ export class DocumentDraft {
       else if (change.kind === 'block.insert' || change.kind === 'block.remove') touched.add(change.block.id)
     }
     for (const id of touched) {
-      if (!equalJsonValue(blocks.get(id), this.#blocks.get(id))) return true
+      let before = blocks.get(id)
+      const after = this.#blocks.get(id)
+      // Authored records drop the producer token when their content changes.
+      // If the whole action restores that content, keep the accepted token.
+      if (before && after && Object.hasOwn(before, 'revision') && !Object.hasOwn(after, 'revision')) {
+        const { revision: _producerRevision, ...content } = before
+        before = content
+      }
+      if (!equalJsonValue(before, after)) return true
     }
     return false
   }
