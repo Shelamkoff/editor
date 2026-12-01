@@ -84,6 +84,47 @@ test('renderer retains immutable configured content styles across output routes 
   } finally { renderer.destroy(); holder.remove(); frame.remove() }
 })
 
+for (const operation of ['renderBlock', 'render']) {
+  test(`${operation} keeps the creating output styled when an independently rendered block is retired`, () => {
+    const holder = document.createElement('main')
+    const frame = document.createElement('iframe')
+    document.body.append(holder, frame)
+    const foreign = frame.contentDocument
+    const foreignHolder = foreign.createElement('main')
+    foreign.body.append(foreignHolder)
+    const renderer = new EditorRenderer({ blockTypes: ['paragraph'], injectStyles: false,
+      contentStyles: ['.provisional-tone{color:rgb(37,149,91)}'],
+    })
+    const block = id => ({ id, type: 'paragraph', dataVersion: 2, data: { text: `<span class="provisional-tone">${id}</span>` } })
+    const data = record => ({ version: '2.0.0', blocks: [record] })
+    const color = root => root.ownerDocument.defaultView.getComputedStyle(root.querySelector('span')).color
+    const expectedColor = 'rgb(37, 149, 91)'
+    const before = [...document.adoptedStyleSheets]
+    try {
+      renderer.renderTo(data(block('foreign')), foreignHolder)
+      const previous = renderer.renderBlock(block('previous'))
+      holder.append(previous)
+      equal(color(previous), expectedColor)
+      equal(color(foreignHolder), expectedColor)
+      const definition = createParagraphRenderer('editor', {})
+      renderer.registerRenderer({ ...definition, render(record, parseInline, context) {
+        renderer.destroy(previous)
+        return definition.render(record, parseInline, context)
+      } })
+      const next = block('next')
+      const output = operation === 'renderBlock' ? renderer.renderBlock(next) : renderer.render(data(next))
+      holder.append(output)
+      equal(previous.textContent, '', 'the earlier result was retired during rendering')
+      equal(output.textContent, 'next')
+      equal(color(foreignHolder), expectedColor, 'the independent document still has its owned styles')
+      equal(color(output), expectedColor, 'the creating output retains its content stylesheet')
+      renderer.destroy(output)
+      equal([...document.adoptedStyleSheets], before, 'the last result releases the stylesheet in this document')
+      equal(color(foreignHolder), expectedColor)
+    } finally { renderer.destroy(); holder.remove(); frame.remove() }
+  })
+}
+
 test('bundled styles apply to a custom renderer prefix through default and explicit registration', () => {
   const stylesheet = document.createElement('style')
   stylesheet.textContent = paragraphStyles

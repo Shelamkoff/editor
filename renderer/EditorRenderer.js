@@ -166,6 +166,8 @@ export class EditorRenderer {
   /** Automatic stylesheet owners are isolated per owning document. */
   /** @type {Map<Document, { owner: { destroy(): void }, key: string }>} */
   #styleOwners = new Map()
+  /** @type {Map<Document, boolean>} Whether a staged document owes a style refresh. */
+  #stagedStyleDocuments = new Map()
   /** @type {Readonly<{id:string}> | null} */
   #contentStyleScope = null
 
@@ -253,15 +255,11 @@ export class EditorRenderer {
     this.#assertBlockVersion(block, source)
     const owned = this.#snapshotBlockPayload(block)
     const ownerDocument = globalThis.document
-    this.#ensureStyles(ownerDocument)
-    try {
+    return this.#withStagedStyles(ownerDocument, () => {
       const entry = this.#createRenderedBlock(owned, ownerDocument, source, true)
       this.#detachedBlocks.set(entry.element, entry)
       return entry.element
-    } catch (error) {
-      this.#releaseAutomaticStylesIfIdle()
-      throw error
-    }
+    })
   }
 
   /** Version admission never inspects block.data or inline payloads.
@@ -503,33 +501,30 @@ export class EditorRenderer {
     const created = []
     /** @type {HTMLElement | null} */
     let wrapper = null
-    try {
-      // Style acquisition and wrapper creation are one provisional lease.
-      // Even an early DOM allocation failure leaves no detached result to
-      // own the stylesheet references acquired immediately beforehand.
-      this.#ensureStyles(ownerDocument)
-      wrapper = ownerDocument.createElement('div')
-      liveRenderedElements.set(wrapper, this)
-      const theme = this.#config.theme
-      wrapper.className = this.#contentClassName(theme)
-      if (blocks.length) {
-        for (const block of blocks) {
-          const entry = this.#createRenderedBlock(block, ownerDocument, undefined, !hasProducerRevision(block.revision))
-          created.push(entry)
-          assertDetachedWrapper(wrapper, ownerDocument)
-          wrapper.appendChild(entry.element)
+    return this.#withStagedStyles(ownerDocument, () => {
+      try {
+        wrapper = ownerDocument.createElement('div')
+        liveRenderedElements.set(wrapper, this)
+        const theme = this.#config.theme
+        wrapper.className = this.#contentClassName(theme)
+        if (blocks.length) {
+          for (const block of blocks) {
+            const entry = this.#createRenderedBlock(block, ownerDocument, undefined, !hasProducerRevision(block.revision))
+            created.push(entry)
+            assertDetachedWrapper(wrapper, ownerDocument)
+            wrapper.appendChild(entry.element)
+          }
         }
+        assertDetachedWrapper(wrapper, ownerDocument)
+        for (const entry of created) assertRenderedElementOwnership(entry, ownerDocument, wrapper)
+        this.#detachedDocuments.set(wrapper, created)
+        return wrapper
+      } catch (error) {
+        for (const entry of created) this.#disposeRenderedElement(entry)
+        if (wrapper && liveRenderedElements.get(wrapper) === this) liveRenderedElements.delete(wrapper)
+        throw error
       }
-      assertDetachedWrapper(wrapper, ownerDocument)
-      for (const entry of created) assertRenderedElementOwnership(entry, ownerDocument, wrapper)
-      this.#detachedDocuments.set(wrapper, created)
-      return wrapper
-    } catch (error) {
-      for (const entry of created) this.#disposeRenderedElement(entry)
-      if (wrapper && liveRenderedElements.get(wrapper) === this) liveRenderedElements.delete(wrapper)
-      this.#releaseAutomaticStylesIfIdle()
-      throw error
-    }
+    })
   }
 
   /**
@@ -900,6 +895,34 @@ export class EditorRenderer {
     return parser
   }
 
+  /** Keep stylesheet ownership while the output is still provisional. A
+   * synchronous renderer can retire the last previously published result.
+   * @template T
+   * @param {Document} ownerDocument
+   * @param {() => T} project
+   * @returns {T}
+   */
+  #withStagedStyles(ownerDocument, project) {
+    const outermost = !this.#stagedStyleDocuments.has(ownerDocument)
+    if (outermost) this.#stagedStyleDocuments.set(ownerDocument, false)
+    try {
+      this.#ensureStyles(ownerDocument)
+      return project()
+    } catch (error) {
+      this.#stagedStyleDocuments.set(ownerDocument, true)
+      throw error
+    } finally {
+      if (outermost) {
+        const refresh = this.#stagedStyleDocuments.get(ownerDocument)
+        this.#stagedStyleDocuments.delete(ownerDocument)
+        if (refresh) {
+          try { this.#releaseAutomaticStylesIfIdle() }
+          catch (error) { warnRendererFailure('Failed to refresh styles after render:', error) }
+        }
+      }
+    }
+  }
+
   /** @param {Document} ownerDocument */
   #ensureStyles(ownerDocument) {
     if (!this.#config.injectStyles && !this.#contentStyleScope) return
@@ -938,6 +961,10 @@ export class EditorRenderer {
   /** Release automatic styles after the last rendered result in each document, or unconditionally. */
   #releaseAutomaticStylesIfIdle(force = false) {
     for (const [ownerDocument, entry] of this.#styleOwners) {
+      if (this.#stagedStyleDocuments.has(ownerDocument)) {
+        this.#stagedStyleDocuments.set(ownerDocument, true)
+        continue
+      }
       if (!force && this.#hasLiveResultInDocument(ownerDocument)) {
         // A retired renderer may have changed the collected style set.
         this.#ensureStyles(ownerDocument)
