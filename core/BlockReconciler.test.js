@@ -1154,11 +1154,12 @@ test('a failing recovery DOM commit releases each newly-created candidate before
   const prepared = reconciler.prepare({ store, draft, changes: draft.changes })
   assert.throws(() => prepared.apply(), /update failed/)
 
-  const replace = container.replaceChildren.bind(container)
+  const place = container.insertBefore.bind(container)
   let fault = true
-  container.replaceChildren = (...children) => {
-    replace(...children)
+  container.insertBefore = (...args) => {
+    const result = place(...args)
     if (fault) throw new Error('restore failed after DOM mutation')
+    return result
   }
   assert.throws(() => prepared.recover(), /restore failed after DOM mutation/)
   assert.equal(counters.create, 2, 'first recovery candidate was allocated')
@@ -1182,9 +1183,9 @@ test('two successive recovery DOM faults leave no orphaned block instances', () 
   const prepared = reconciler.prepare({ store, draft, changes: draft.changes })
   assert.throws(() => prepared.apply(), /update failed/)
 
-  const replace = container.replaceChildren.bind(container)
-  container.replaceChildren = (...children) => {
-    replace(...children)
+  const place = container.insertBefore.bind(container)
+  container.insertBefore = (...args) => {
+    place(...args)
     throw new Error('recovery DOM fault')
   }
   assert.throws(() => prepared.recover(), /recovery DOM fault/)

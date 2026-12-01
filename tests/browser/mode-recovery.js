@@ -1,5 +1,6 @@
 import { createEditor } from '../../core/index.js'
 import { createParagraphPlugin } from '../../plugins/paragraph/index.js'
+import { createColorSwatchPlugin } from '../../inline-plugins/color.js'
 import { test, assert, equal, run, make, para, editorHolder } from './regressions/harness.js'
 
 function thrown(operation) {
@@ -277,5 +278,105 @@ for (const kind of ['inline', 'block']) {
     equal(h.editor.save().blocks, before); equal(h.editor.canUndo, false); equal(events, [])
   })
 }
+
+function remountFixture() {
+  const failure = new Error('plugin refused the projected change')
+  const flags = { failMode: false, failUpdate: false }
+  const instances = []
+  const schema = {
+    currentVersion: 1,
+    createDefault: () => ({ text: '' }),
+    decode: input => ({ dataVersion: 1, data: { text: input.data.text } }),
+    encode: data => ({ dataVersion: 1, data: { text: data.text } }),
+    mapRichText: (data, map) => ({ text: map(data.text, 'text') }),
+  }
+  const block = {
+    type: 'remount', icon: '', label: { key: 'name', fallback: 'Remount' }, schema,
+    setup() { return {
+      create(initial, context) {
+        const element = context.ownerDocument.createElement('section')
+        const control = context.ownerDocument.createElement('button')
+        control.type = 'button'
+        control.textContent = 'Plugin control'
+        element.append(control)
+        const first = initial.text.startsWith('First')
+        let data = initial
+        let field, mode
+        const instance = {
+          element, control, context,
+          get field() { return field },
+          editableFields: () => [{ key: 'text', element: field, mode: 'rich-text' }],
+          read: () => data,
+          update(next) {
+            data = next
+            field.textContent = data.text
+            if (first && flags.failUpdate) throw failure
+          },
+          setReadOnly(readOnly) {
+            if (first || !field) {
+              if (!field || mode !== readOnly) {
+                const next = context.ownerDocument.createElement(readOnly ? 'div' : 'p')
+                next.textContent = data.text
+                if (field) field.replaceWith(next)
+                else element.append(next)
+                field = next
+              }
+            }
+            field.contentEditable = String(!readOnly)
+            mode = readOnly
+            if (!first && readOnly && flags.failMode) throw failure
+          },
+          destroy() {},
+        }
+        instances.push(instance)
+        return instance
+      },
+      destroy() {},
+    } },
+  }
+  const color = createColorSwatchPlugin()
+  const editor = make([
+    { id: 'a', type: 'remount', dataVersion: 1, data: { text: 'First {{tone}}' },
+      inline: { tone: { type: 'color', dataVersion: color.schema.currentVersion, data: { value: '#abc123' } } } },
+    { id: 'b', type: 'remount', dataVersion: 1, data: { text: 'Second' } },
+  ], { plugins: [block], inlinePlugins: [color], defaultBlock: 'remount' })
+  return { editor, failure, flags, instances }
+}
+
+test('a failed mode change immediately hydrates the field remounted by rollback', () => {
+  const { editor, failure, flags, instances: [first, second] } = remountFixture()
+  // Detached editors still publish their final presentation synchronously.
+  editorHolder(editor).remove()
+  const widget = () => first.field.querySelector('.oe-ip--color')
+  assert(widget()?.textContent === '#abc123', 'Initial Color widget did not hydrate')
+  const before = editor.save().blocks
+  const previousField = first.field
+  flags.failMode = true
+
+  assert(thrown(() => editor.setReadOnly(true)) === failure)
+
+  equal(editor.readOnly, false)
+  equal(editor.save().blocks, before)
+  equal(editor.canUndo, false)
+  assert(first.field !== previousField && first.field.contentEditable === 'true')
+  assert(widget()?.textContent === '#abc123', 'Rollback left the editable field with a raw token')
+  assert(!first.context.signal.aborted && !second.context.signal.aborted)
+})
+
+test('a failed compound update leaves an untouched control focused', () => {
+  const { editor, failure, flags, instances: [, second] } = remountFixture()
+  second.control.focus()
+  assert(document.activeElement === second.control)
+  flags.failUpdate = true
+
+  assert(thrown(() => editor.blocks.update('b', () => {
+    editor.blocks.update('a', () => ({ data: { text: 'First update' } }))
+    return { data: { text: 'Unapplied second update' } }
+  })) === failure)
+
+  assert(second.control.isConnected && !second.context.signal.aborted)
+  assert(document.activeElement === second.control, 'Rollback blurred an untouched control')
+  equal(editor.canUndo, false)
+})
 
 await run()

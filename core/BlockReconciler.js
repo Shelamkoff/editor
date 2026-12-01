@@ -30,21 +30,26 @@ function isIndependentEditableBoundary(target) {
   return contentEditable === 'true' || contentEditable === 'false'
 }
 
-/** Restore only the host's original children after an aborted mount.
+/** Restore child order while keeping children in their existing positions when possible.
  * @param {HTMLElement} parent
  * @param {Node[]} expectedChildren
+ * @param {() => void} [assertOwner]
  */
-function restoreChildOrder(parent, expectedChildren) {
+function restoreChildOrder(parent, expectedChildren, assertOwner) {
   const expected=new Set(expectedChildren)
   for(const node of Array.from(parent.childNodes??parent.children??[])){
     if(!expected.has(node)){
       /** @type {ChildNode} */ (node).remove()
+      assertOwner?.()
     }
   }
   let cursor=parent.firstChild
   for(const node of expectedChildren){
     if(node===cursor)cursor=cursor.nextSibling
-    else parent.insertBefore(node,cursor)
+    else {
+      parent.insertBefore(node,cursor)
+      assertOwner?.()
+    }
   }
 }
 
@@ -669,6 +674,9 @@ export class BlockReconciler {
             return
           }
 
+          const currentRecoveryEntries=this.#entries
+          const assertRecoveryOwner=()=>this.#assertPublicationOwner(
+            currentRecoveryEntries,'Block recovery owner changed during publication')
           for (const item of replacements) this.#recoverPreparedInline(item.after)
           for (const item of insertions) this.#recoverPreparedInline(item.entry)
 
@@ -693,13 +701,14 @@ export class BlockReconciler {
           const nextEntries = new Map(previousEntries)
           for (const [id, entry] of restored) nextEntries.set(id, entry)
 
-          const currentRecoveryEntries=this.#entries
           try {
-            this.#container.replaceChildren(...store.ids().map(id => {
+            const children = store.ids().map(id => {
               const entry = nextEntries.get(id)
               if (!entry) throw new Error(`Recovery is missing block entry: ${id}`)
               return entry.element
-            }))
+            })
+            assertRecoveryOwner()
+            restoreChildOrder(this.#container, children, assertRecoveryOwner)
             this.#entries = nextEntries
 
             for (const entry of restored.values()) this.#applyPreparedInline(entry)
@@ -938,8 +947,13 @@ export class BlockReconciler {
         }
       }
       for (let index = changed.length - 1; index >= 0; index--) {
-        if(changed[index].destroyed)continue
-        try { changed[index].instance.setReadOnly(this.#readOnly) }
+        const entry = changed[index]
+        if(entry.destroyed)continue
+        try {
+          const snapshots = this.#captureFieldModes(entry)
+          entry.instance.setReadOnly(this.#readOnly)
+          this.#applyOwnedFieldModes(entry,snapshots)
+        }
         catch (failure) {
           needsRestore = true
           failures.push(failure)
@@ -947,6 +961,17 @@ export class BlockReconciler {
       }
       for(const snapshot of modeSnapshots)snapshot.owner.ancestors=snapshot.ancestors
       for(const entry of changed)this.#disableFailedFields(entry,disabledModes.get(entry)??[])
+      if (!needsRestore) {
+        // A mode hook may replace its editable field on reversal. Reconcile
+        // the restored hosts now, including when a detached editor cannot be
+        // repaired by its connected-field observer later.
+        try {
+          for (const entry of changed) this.#refreshFields(entry.record.id, entry, true)
+        } catch (failure) {
+          needsRestore = true
+          failures.push(failure)
+        }
+      }
       if (needsRestore && this.#store) {
         try { this.#restore(this.#store, new Map()) }
         catch (failure) {
