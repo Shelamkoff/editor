@@ -4,6 +4,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { waitForChromePage } from './chromium-debugging.mjs'
 import { editorRoot as defaultRoot, vitePath, findChrome } from './environment.mjs'
 import { formatBrowserFailure } from './failure-report.mjs'
 
@@ -36,22 +37,6 @@ function start(executable, args, env = process.env) {
       if (child.exitCode !== null || child.signalCode !== null) throw new Error(`Process exited: ${child.exitCode ?? child.signalCode}\n${output}`)
     },
   }
-}
-
-async function waitForJson(url, process, select) {
-  const deadline = Date.now() + 20_000
-  while (Date.now() < deadline) {
-    process.assertRunning()
-    try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(1000) })
-      if (response.ok) {
-        const result = select(await response.json())
-        if (result) return result
-      }
-    } catch {}
-    await pause(100)
-  }
-  throw new Error(`Timed out waiting for ${url}\n${process.output()}`)
 }
 
 class CdpClient {
@@ -186,7 +171,7 @@ labels.push('image-expanded-layout.html')
 const pages = process.env.EDITOR_BROWSER_PAGE ? labels.filter(label => label === process.env.EDITOR_BROWSER_PAGE) : labels
 if (!pages.length) throw new Error(`Unknown browser page: ${process.env.EDITOR_BROWSER_PAGE}`)
 const chromePath = findChrome()
-const port = await freePort(), debugPort = await freePort()
+const port = await freePort()
 const profile = await mkdtemp(join(tmpdir(), 'rector-page-tests-'))
 let vite, chrome, client
 try {
@@ -202,8 +187,9 @@ try {
   }
   // Real time and a visible page target allow rAF and ResizeObserver delivery.
   // No bundle injection, CSS aggregation or virtual-time shortcut is involved.
-  chrome = start(chromePath, ['--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage', '--window-size=1400,1000', `--remote-debugging-port=${debugPort}`, `--user-data-dir=${profile}`, `http://127.0.0.1:${port}/tests/browser/${pages[0]}`])
-  const target = await waitForJson(`http://127.0.0.1:${debugPort}/json/list`, chrome, targets => targets.find(target => target.type === 'page' && target.webSocketDebuggerUrl))
+  chrome = start(chromePath, ['--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage', '--window-size=1400,1000', '--remote-debugging-port=0', `--user-data-dir=${profile}`, `http://127.0.0.1:${port}/tests/browser/${pages[0]}`])
+  const { target } = await waitForChromePage(profile, chrome.child,
+    targets => targets.find(target => target.type === 'page' && target.webSocketDebuggerUrl), chrome.output)
   client = await CdpClient.connect(target.webSocketDebuggerUrl)
   if (process.env.EDITOR_RESULTS_DIR) console.log('Browser environment: ' + JSON.stringify({ executable: chromePath, ...await client.send('Browser.getVersion') }))
   await client.send('Page.enable')

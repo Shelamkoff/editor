@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { waitForChromePage } from './chromium-debugging.mjs'
 import { editorRoot, vitePath, findChrome } from './environment.mjs'
 const chromePath = findChrome()
 const args = process.argv.slice(2)
@@ -38,21 +39,6 @@ async function waitForHttp(url, process, timeoutMs = 20_000) {
     await delay(100)
   }
   throw new Error(`Timed out waiting for ${url}`)
-}
-
-async function findPageTarget(debugPort, pageUrl, chrome) {
-  const deadline = Date.now() + 20_000
-  while (Date.now() < deadline) {
-    if (chrome.exitCode !== null) throw new Error(`Chrome exited with code ${chrome.exitCode}`)
-    try {
-      const response = await fetch(`http://127.0.0.1:${debugPort}/json/list`)
-      const targets = response.ok ? await response.json() : []
-      const target = targets.find(item => item.type === 'page' && item.url === pageUrl)
-      if (target?.webSocketDebuggerUrl) return target
-    } catch {}
-    await delay(100)
-  }
-  throw new Error(`Timed out waiting for Chrome target ${pageUrl}`)
 }
 
 class CdpClient {
@@ -319,7 +305,6 @@ async function runNativePage(client, pageUrl, page) {
 }
 
 const vitePort = await freePort()
-const debugPort = await freePort()
 const pageUrl = `http://127.0.0.1:${vitePort}/tests/browser/physical-history.html`
 const userDataDir = await mkdtemp(join(tmpdir(), 'ophire-editor-physical-history-'))
 const downloadDirectory = join(userDataDir, 'downloads')
@@ -349,14 +334,15 @@ try {
     '--no-sandbox',
     '--disable-dev-shm-usage',
     '--window-size=1400,1000',
-    `--remote-debugging-port=${debugPort}`,
+    '--remote-debugging-port=0',
     `--user-data-dir=${userDataDir}`,
     pageUrl,
   ], { stdio: 'ignore', windowsHide: true })
 
-  const target = await findPageTarget(debugPort, pageUrl, chrome)
+  const { origin, target } = await waitForChromePage(userDataDir, chrome,
+    targets => targets.find(item => item.type === 'page' && item.url === pageUrl))
   client = await CdpClient.connect(target.webSocketDebuggerUrl)
-  const browserVersion = await (await fetch(`http://127.0.0.1:${debugPort}/json/version`)).json()
+  const browserVersion = await (await fetch(`${origin}/json/version`)).json()
   browserClient = await CdpClient.connect(browserVersion.webSocketDebuggerUrl)
   browserClient.on('Browser.downloadWillBegin', event => downloadNames.set(event.guid, event.suggestedFilename))
   browserClient.on('Browser.downloadProgress', event => {

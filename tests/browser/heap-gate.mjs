@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve, relative, isAbsolute, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { waitForChromePage } from './chromium-debugging.mjs'
 import { editorRoot, vitePath, findChrome } from './environment.mjs'
 const chromePath = findChrome()
 
@@ -30,25 +31,6 @@ async function waitForHttp(url, process, timeoutMs = 20_000) {
     await new Promise(resolveDelay => setTimeout(resolveDelay, 100))
   }
   throw new Error(`Timed out waiting for ${url}`)
-}
-
-async function findPageTarget(debugPort, expectedUrl, chrome) {
-  const listUrl = `http://127.0.0.1:${debugPort}/json/list`
-  const deadline = Date.now() + 20_000
-  while (Date.now() < deadline) {
-    if (chrome.exitCode !== null) throw new Error(`Chrome exited with code ${chrome.exitCode}`)
-    try {
-      const response = await fetch(listUrl)
-      if (response.ok) {
-        const targets = await response.json()
-        const target = targets.find(item => item.type === 'page' && item.url === expectedUrl)
-          ?? targets.find(item => item.type === 'page' && item.url.includes('/tests/browser/lifecycle.html'))
-        if (target?.webSocketDebuggerUrl) return target
-      }
-    } catch {}
-    await new Promise(resolveDelay => setTimeout(resolveDelay, 100))
-  }
-  throw new Error(`Timed out waiting for Chrome target ${expectedUrl}`)
 }
 
 class CdpClient {
@@ -250,7 +232,6 @@ async function proveHistoryEviction(client) {
 }
 
 const vitePort = await freePort()
-const debugPort = await freePort()
 const pageUrl = `http://127.0.0.1:${vitePort}/tests/browser/lifecycle.html`
 const userDataDir = await mkdtemp(join(tmpdir(), 'ophire-editor-heap-'))
 const verifiedTempRoot = resolve(tmpdir())
@@ -280,12 +261,14 @@ try {
     '--disable-gpu',
     '--no-sandbox',
     '--disable-dev-shm-usage',
-    `--remote-debugging-port=${debugPort}`,
+    '--remote-debugging-port=0',
     `--user-data-dir=${userDataDir}`,
     pageUrl,
   ], { stdio: 'ignore', windowsHide: true })
 
-  const target = await findPageTarget(debugPort, pageUrl, chrome)
+  const { target } = await waitForChromePage(userDataDir, chrome, targets =>
+    targets.find(item => item.type === 'page' && item.url === pageUrl)
+      ?? targets.find(item => item.type === 'page' && item.url.includes('/tests/browser/lifecycle.html')))
   client = await CdpClient.connect(target.webSocketDebuggerUrl)
   await client.send('Runtime.enable')
   await client.send('HeapProfiler.enable')
