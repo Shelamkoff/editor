@@ -117,29 +117,7 @@ jobs:
             gate structural-review node scripts/parity/checkpoints/2026-11-05/library-recheck/structural-review.mjs "$result/structural" 8761946d "$AUDIT_SOURCE"
           fi
           if test "$status" -eq 0; then
-            python3 - "$result" <<'PY'
-          import json
-          from pathlib import Path
-          import sys
-          directory = Path(sys.argv[1])
-          def read(name):
-              return json.loads((directory / (name + '.json')).read_text())
-          roundtrip = read('roundtrip')
-          html = read('html-layers')
-          canonical = read('canonical-results')
-          structural = read('structural-review')
-          print('AUDIT_STRUCTURAL ' + json.dumps({
-              'source': structural['candidate'], 'browser': html['browser'],
-              'roundtrips': len(roundtrip['selectedCaseIds']), 'htmlCases': len(html['results']),
-              'canonicalCases': len(canonical['rows']), 'quantiles': structural['quantiles'],
-              'archives': structural['artifactCount'], 'dependencies': len(structural['dependencies']),
-              'moduleRecords': len(structural['modules']),
-              'largeCases': [{'shape': row['shape'], 'action': row['kind'],
-                  'childListsRead': [row['counters'][key]['childListsRead'] for key in ('baseline', 'candidate')],
-                  'settledP95Ms': [row['timing'][key]['settledRenderOpportunityMs']['p95'] for key in ('baseline', 'candidate')]}
-                  for row in structural['comparisons']],
-          }))
-          PY
+            python3 -B ../audit-tools/.github/scripts/rector-audit-structural-receipt.py "$result" "$AUDIT_SOURCE"
           fi
           test -z "$(git status --porcelain)"
           printf 'AUDIT_SOURCE %s\n' "$(git rev-parse HEAD)"

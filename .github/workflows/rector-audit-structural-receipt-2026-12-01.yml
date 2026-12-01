@@ -1,0 +1,32 @@
+name: Rector structural audit receipt
+
+on:
+  push:
+    branches:
+      - audit/rector-v2-2026-12-01-structural-receipt
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  AUDIT_RUN: '46704827031'
+  AUDIT_SOURCE: cb1fc198e3cbb2e7b89ea6d318caf5ce8634aa53
+
+jobs:
+  receipt:
+    name: Validate the recorded structural results
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Read and verify the original workflow archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          result="$RUNNER_TEMP/structural-evidence"
+          gh run download "$AUDIT_RUN" --repo "$GITHUB_REPOSITORY" --name "rector-structural-$AUDIT_SOURCE" --dir "$result"
+          python3 -B .github/scripts/rector-audit-structural-receipt.py "$result" "$AUDIT_SOURCE"
