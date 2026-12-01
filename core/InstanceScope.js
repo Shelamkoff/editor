@@ -260,7 +260,8 @@ export class InstanceScope{
       updateData:update,
       commitDomMutation:commitDom,
       createId:allocate,
-      isReadOnly:()=>this.readOnly,
+      // The runtime retires before mounted instances are torn down.
+      isReadOnly:()=>this.readOnly||this.#health()==='destroyed',
       beginTask:()=>this.#beginTask(updateData,prepareValue),
     })
   }

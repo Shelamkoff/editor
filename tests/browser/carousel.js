@@ -1,5 +1,7 @@
 import { createEditor } from '../../core/index.js'
 import { createCarouselPlugin } from '../../plugins/carousel/index.js'
+import { createImagePlugin } from '../../plugins/image/index.js'
+import { createPollPlugin } from '../../plugins/poll/index.js'
 import { EditorRenderer } from '../../renderer/index.js'
 
 const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADElEQVR42mNk+M/wHwAF/gL+Av7lWQAAAABJRU5ErkJggg=='
@@ -79,6 +81,99 @@ function submitSource(entry, kind, value) {
   )
   field.value = value
   form.requestSubmit()
+}
+
+async function verifySiblingTeardown() {
+  const holder = document.createElement('section')
+  sandbox.appendChild(holder)
+  let imageSignal, finishImage, retainedControls, connectedAtAbort
+  let carouselCalls = 0, voteCalls = 0, aborts = 0, teardownFocus = 0
+  const pollErrors = [], browserErrors = []
+  const image = createImagePlugin({ actions: [{
+    label: 'Pending image source',
+    handler({ signal }) {
+      imageSignal = signal
+      signal.addEventListener('abort', () => {
+        aborts++
+        connectedAtAbort = retainedControls.every(button => holder.contains(button) && !button.disabled)
+        for (const button of retainedControls) button.click()
+      }, { once: true })
+      return new Promise(resolve => { finishImage = resolve })
+    },
+  }] })
+  const carousel = createCarouselPlugin({ actions: [{
+    label: 'Sibling carousel source',
+    handler() { carouselCalls++; return [] },
+  }] })
+  const pollResults = { total: 0, options: [{ id: 'yes', votes: 0 }, { id: 'no', votes: 0 }] }
+  const poll = createPollPlugin({
+    dataSource: {
+      async load() { return pollResults },
+      async vote() { voteCalls++; return pollResults },
+    },
+    onError(error) { pollErrors.push(error) },
+  })
+  const editor = createEditor({
+    holder, plugins: [image, carousel, poll], defaultBlock: 'image', injectStyles: false,
+    data: { version: '2.0.0', blocks: [
+      { id: 'image', type: 'image', dataVersion: image.schema.currentVersion, data: image.schema.createDefault() },
+      { id: 'carousel', type: 'carousel', dataVersion: carousel.schema.currentVersion, data: carousel.schema.createDefault() },
+      { id: 'poll', type: 'poll', dataVersion: poll.schema.currentVersion, data: {
+        pollId: 'sibling-poll', question: 'Choose one', type: 'single', resultsMode: 'always',
+        options: [{ id: 'yes', text: 'Yes' }, { id: 'no', text: 'No' }],
+      } },
+    ] },
+  })
+  const observeError = event => {
+    browserErrors.push(event.reason ?? event.error ?? event.message)
+    event.preventDefault()
+  }
+  window.addEventListener('unhandledrejection', observeError)
+  window.addEventListener('error', observeError)
+  try {
+    const imageButton = buttonByText(holder, '[data-block-id="image"] button', 'Pending image source')
+    const carouselButton = buttonByText(holder, '[data-block-id="carousel"] button', 'Sibling carousel source')
+    const pollRoot = holder.querySelector('.oe-poll')
+    const choice = id => pollRoot.querySelector(`.oe-poll__option-marker[data-option-id="${id}"]`)
+    const submit = () => pollRoot.querySelector('.oe-poll__submit')
+    assert(imageButton && carouselButton && pollRoot && choice('yes'), 'sibling teardown controls are missing')
+    carouselButton.click()
+    await tick()
+    choice('yes').click()
+    const liveSubmit = submit()
+    assert(liveSubmit && !liveSubmit.disabled, 'live Poll submit must be enabled')
+    liveSubmit.click()
+    await tick()
+    assert(carouselCalls === 1 && voteCalls === 1 && pollErrors.length === 0, 'live sibling controls must reach their providers')
+
+    choice('no').click()
+    const voteButton = submit()
+    assert(choice('no').getAttribute('aria-pressed') === 'true' && voteButton && !voteButton.disabled,
+      'the second Poll choice must be selected and ready to submit')
+    retainedControls = [carouselButton, voteButton, choice('yes'), pollRoot.querySelector('.oe-poll__option-add'),
+      pollRoot.querySelector('[data-poll-action="type"]')]
+    assert(retainedControls.every(button => button instanceof HTMLButtonElement), 'sibling authoring controls are missing')
+    assert(document.activeElement !== pollRoot, 'Poll must start unfocused')
+    pollRoot.addEventListener('focus', () => { teardownFocus++ })
+    imageButton.click()
+    assert(imageSignal && !imageSignal.aborted, 'image source must be pending before destroy')
+    editor.destroy()
+    finishImage(null)
+    await tick()
+    await tick()
+
+    assert(aborts === 1 && imageSignal.aborted && connectedAtAbort, 'image cancellation must reach still-mounted sibling controls')
+    assert(carouselCalls === 1 && voteCalls === 1, 'destroyed sibling controls must not reach their providers')
+    assert(browserErrors.length === 0 && pollErrors.length === 0 && teardownFocus === 0,
+      `sibling teardown reported errors: ${[...browserErrors, ...pollErrors].map(String).join(', ')}; Poll focus events: ${teardownFocus}`)
+    assert(holder.childNodes.length === 0, 'sibling teardown must remove the editor root')
+  } finally {
+    window.removeEventListener('unhandledrejection', observeError)
+    window.removeEventListener('error', observeError)
+    editor.destroy()
+    finishImage?.(null)
+    holder.remove()
+  }
 }
 
 function renderAcrossDocuments() {
@@ -358,11 +453,12 @@ async function run() {
   assert(container.childNodes.length === 0, 'carousel renderer leaked DOM on destroy')
   container.remove()
   renderAcrossDocuments()
+  await verifySiblingTeardown()
 
   return {
     operations: [
       'custom source', 'filled URL/HTML source', 'model-first settings', 'source replacement',
-      'reorder', 'remove', 'read-only', 'upload abort', 'drop validation', 'extension fallback', 'renderer', 'renderer document changes',
+      'reorder', 'remove', 'read-only', 'upload abort', 'drop validation', 'extension fallback', 'renderer', 'renderer document changes', 'sibling teardown',
     ],
     mutations,
   }

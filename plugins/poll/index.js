@@ -135,6 +135,7 @@ export function createPollPlugin(config={}){
           let data=cloneData(initial)
           let readOnly=context.isReadOnly()
           let dead=false
+          const canAuthor=()=>!readOnly&&!dead&&!context.isReadOnly()
           let runtime=normalizePollResults(data.initialResults,data.options.map(option=>option.id),maxVoters,data.type)
           let selected=new Set(runtime.currentUserVote??[])
           let hasVoted=(runtime.currentUserVote?.length??0)>0
@@ -364,6 +365,7 @@ export function createPollPlugin(config={}){
               add.className='oe-poll__add oe-poll__option-add'
               add.textContent=runtimeContext.t('addOption','Add option')
               add.addEventListener('click',()=>{
+                if(!canAuthor())return
                 const id=context.createId('option')
                 retainControlFocus(wrapper,()=>context.updateData(current=>({...current,options:[...current.options,{id,text:''}]})))
               },{signal:runtimeSignal})
@@ -379,7 +381,7 @@ export function createPollPlugin(config={}){
                 button.textContent=label
                 button.addEventListener('mousedown',event=>event.preventDefault(),{signal:runtimeSignal})
                 button.addEventListener('click',()=>{
-                  if(dead||readOnly)return
+                  if(!canAuthor())return
                   wrapper.focus({preventScroll:true})
                   retainControlFocus(wrapper,()=>context.updateData(operation))
                 },{signal:runtimeSignal})
@@ -495,7 +497,7 @@ export function createPollPlugin(config={}){
           }
 
           const toggleSelection=optionId=>{
-            if(readOnly||dead||submitting)return
+            if(submitting||!canAuthor())return
             const next=new Set(selected)
             if(data.type==='single'){
               next.clear()
@@ -510,7 +512,7 @@ export function createPollPlugin(config={}){
           }
 
           const submitVote=async ()=>{
-            if(readOnly||dead||submitting||selected.size===0)return
+            if(submitting||selected.size===0||!canAuthor())return
             const previous=[...(runtime.currentUserVote??[])]
             const optionIds=[...selected]
             if(snapshot.dataSource&&!data.pollId){
