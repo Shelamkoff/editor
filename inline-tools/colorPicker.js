@@ -6,7 +6,7 @@ import {
   collectTextTargets,
   normalizeAfterEdit,
 } from './utils.js'
-import { parseRgbCss } from '@shelamkoff/color-picker'
+import { parseColorInput } from '@shelamkoff/color-picker'
 import { createOwnedColorPicker } from '../shared/colorPickerRealm.js'
 
 const ELEMENT_NODE = 1
@@ -87,16 +87,9 @@ export function createBgColorTool(label) {
     savedBookmark = range ? cbs.capture(range) : null
     if (!savedBookmark || !range) return
 
-    const existing = findBgSpan(range, documentFor(range))
-    let hex = '#ffffff'
-    let alpha = 1
-    if (existing) {
-      const parsed = parseRgbCss(existing.style.backgroundColor)
-      hex = parsed.hex
-      alpha = parsed.alpha
-    }
+    const background = findBgSpan(range, documentFor(range))?.style.backgroundColor
     pickerOpen = true
-    picker.open(hex, alpha)
+    picker.open(background && parseColorInput(background) ? background : '#ffffff')
   }
 
   function closePicker() {

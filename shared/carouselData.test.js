@@ -5,6 +5,14 @@ import {
   normalizeCarouselAspectRatio,
   validateCarouselData,
 } from './carouselData.js'
+import { carouselDataSchema } from './blockSchemas/carousel.js'
+
+test('Carousel data keeps positive autoplay delays within the supported timer range', () => {
+  const data = (autoplayDelay) => ({ slides: [], options: { autoplay: true, autoplayDelay } })
+  assert.equal(carouselDataSchema.encode(data(0.5)).data.options.autoplayDelay, 1)
+  assert.equal(carouselDataSchema.encode(data(2 ** 31)).data.options.autoplayDelay, 2 ** 31 - 1)
+  assert.equal(carouselDataSchema.encode(data(2300)).data.options.autoplayDelay, 2300)
+})
 
 const options = {
   loop: true, autoplay: false, autoplayDelay: 3000,

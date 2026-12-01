@@ -29,17 +29,7 @@ In your application directory, install the archive using the path to your Rector
 npm install "/path/to/rector/shelamkoff-rector-2.0.0.tgz"
 ```
 
-If npm reports `E404` for `@shelamkoff/infinite-scroll@1.0.2` while installing the archive, merge this override into your application's `package.json` and retry the same install command.
-
-```json
-{
-  "overrides": {
-    "@shelamkoff/masonry": {
-      "@shelamkoff/infinite-scroll": "1.0.1"
-    }
-  }
-}
-```
+The archive declares its runtime dependencies. npm installs them from the registry.
 
 ## Add a holder
 

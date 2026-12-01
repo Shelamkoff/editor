@@ -43,11 +43,13 @@ The text field stores a stable placeholder while the block-level `inline` map ow
 | --- | --- | --- |
 | `value` | yes | CSS color displayed by the sample. A fresh menu insertion defaults to `#4357b4`; invalid persisted values are rejected by the shared schema. |
 
-The paste matcher recognizes 3-, 6-, and 8-digit hexadecimal colors plus `rgb()`, `rgba()`, `hsl()`, and `hsla()` forms. The picker converts an applied value to six-digit hexadecimal form. Existing accepted values remain readable even before the user opens the picker.
+The paste matcher recognizes 3-, 6-, and 8-digit hexadecimal colors and supported comma-separated `rgb()`, `rgba()`, `hsl()`, and `hsla()` forms. In the picker, you can also enter four-digit hex, named colors, modern RGB and HSL syntax, or `oklch()`. The picker maps applied colors to sRGB, using six-digit hex for opaque colors and `rgba()` for colors with transparency. Saved values display as soon as the document opens.
 
 ## Interaction and history
 
 Clicking the sample opens `@shelamkoff/color-picker`. Picker movement is a temporary preview. Apply commits one widget-local command and therefore one undo/redo step; closing the popup without applying restores the previous value and creates no history entry. Insertion and removal use the editor's normal inline-widget commands.
+
+The full picker works under Trusted Types when the editor uses the same document as the module. An editor mounted in another document uses color and opacity controls owned by that document.
 
 In read-only mode the widget remains visible but does not open the picker. `editor.destroy()` closes the popup, destroys the picker, removes listeners, and releases reference-counted styles.
 

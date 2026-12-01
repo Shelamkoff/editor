@@ -42,7 +42,7 @@ export const carouselDataSchema=createVersionedDataSchema({
       loop:source.loop===true,
       autoplay:source.autoplay===true,
       autoplayDelay:typeof source.autoplayDelay==='number'&&Number.isFinite(source.autoplayDelay)&&source.autoplayDelay>0
-        ?Math.floor(source.autoplayDelay)
+        ?Math.min(2_147_483_647,Math.max(1,Math.floor(source.autoplayDelay)))
         :3000,
       navigation:source.navigation!==false,
       pagination:source.pagination!==false,

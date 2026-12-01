@@ -41,7 +41,8 @@ export function createCarouselRenderer(classPrefix, locale) {
       const resources = { carousel: null, html: new Set() }
       instances.set(root, resources)
       root.className = p
-      root.setAttribute('aria-label', t('label', 'Content carousel'))
+      const label = t('label', 'Content carousel')
+      root.setAttribute('aria-label', label)
       if (data.options.aspectRatio && data.options.aspectRatio !== 'auto') {
         root.classList.add(`${p}--fixed-ratio`)
         root.style.aspectRatio = data.options.aspectRatio
@@ -92,14 +93,11 @@ export function createCarouselRenderer(classPrefix, locale) {
       // Empty current carousels are valid authoring data and need no runtime instance.
       if (!slides.length) return root
 
-      // @shelamkoff/carousel 1.x resolves DOM constructors from its module
-      // realm and also assigns plain strings to HTML sinks. A renderer target
-      // may therefore be incompatible either because it belongs to another
-      // same-origin realm or because require-trusted-types-for is enforced.
-      // Keep every slide available with a native static fallback in both
-      // cases; same-realm rendering without TT enforcement retains the full
-      // interactive carousel.
-      if (context.ownerDocument !== globalThis.document || requiresTrustedHtml(context.ownerDocument)) {
+      // Carousel 2 uses the target document's realm. The stock arrow, dot and
+      // thumbnail plugins still write string markup. Use the static layout
+      // when those controls require HTML sinks blocked by the target policy.
+      const markupControls = data.options.navigation || data.options.pagination || data.options.thumbnails
+      if (!context.ownerDocument.defaultView || (markupControls && requiresTrustedHtml(context.ownerDocument))) {
         root.classList.add(`${p}--static`)
         if (data.options.aspectRatio && data.options.aspectRatio !== 'auto') {
           root.classList.remove(`${p}--fixed-ratio`)
@@ -122,12 +120,27 @@ export function createCarouselRenderer(classPrefix, locale) {
       if (data.options.thumbnails) plugins.push(createThumbnails())
       if (data.options.autoplay) plugins.push(createAutoplay({ interval: data.options.autoplayDelay }))
 
-      const instance = new Carousel(root, slides, { loop: data.options.loop, plugins })
+      const instance = new Carousel(root, slides, { loop: data.options.loop, plugins, ariaLabel: label })
       resources.carousel = instance
       root.querySelector('.carousel__arrow--prev')?.setAttribute('aria-label', t('previous', 'Previous slide'))
       root.querySelector('.carousel__arrow--next')?.setAttribute('aria-label', t('next', 'Next slide'))
-      root.querySelectorAll('.carousel__dot').forEach((dot, index) => dot.setAttribute('aria-label', `${t('page', 'Go to page')} ${index + 1}`))
-      root.querySelectorAll('.carousel__thumb').forEach((thumb, index) => thumb.setAttribute('aria-label', `${t('slide', 'Go to slide')} ${index + 1}`))
+
+      const pageLabel = data.options.pagination ? t('page', 'Go to page') : null
+      const slideLabel = data.options.thumbnails ? t('slide', 'Go to slide') : null
+      if (pageLabel !== null || slideLabel !== null) {
+        const labelControls = () => {
+          if (instances.get(root) !== resources) return
+          if (pageLabel !== null) root.querySelectorAll('.carousel__dot').forEach((dot, index) =>
+            dot.setAttribute('aria-label', `${pageLabel} ${index + 1}`))
+          if (slideLabel !== null) root.querySelectorAll('.carousel__thumb').forEach((thumb, index) =>
+            thumb.setAttribute('aria-label', `${slideLabel} ${index + 1}`))
+        }
+        labelControls()
+        // Pagination and thumbnails rebuild their DOM after a resize. A
+        // looping carousel may also rebuild pagination after navigation.
+        instance.on('resize', labelControls)
+        if (data.options.loop && data.options.pagination) instance.on('slide:change', labelControls)
+      }
       return root
     },
     destroy(element) {

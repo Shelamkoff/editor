@@ -1,5 +1,5 @@
 // @ts-check
-import { colorPickerStylesUrl, parseColorInput } from '@shelamkoff/color-picker'
+import { colorPickerStylesUrl, hsvToHex, parseColorInput } from '@shelamkoff/color-picker'
 import { createOwnedColorPicker } from '../shared/colorPickerRealm.js'
 import { colorWidgetSchema } from '../shared/inlineSchemas/color.js'
 
@@ -15,26 +15,11 @@ const PATTERNS=Object.freeze([
   /^hsla\(\s*\d{1,3}\s*,\s*\d{1,3}%\s*,\s*\d{1,3}%\s*,\s*[\d.]+\s*\)$/,
 ])
 
-function normalizeToHex6(value,ownerDocument){
-  const m3=value.match(/^#([0-9a-fA-F])([0-9a-fA-F])([0-9a-fA-F])$/)
-  if(m3)return '#'+m3[1]+m3[1]+m3[2]+m3[2]+m3[3]+m3[3]
-  const m8=value.match(/^#([0-9a-fA-F]{6})[0-9a-fA-F]{2}$/)
-  if(m8)return '#'+m8[1]
-  if(/^#[0-9a-fA-F]{6}$/.test(value))return value
-  const temp=ownerDocument.createElement('span')
-  temp.style.color=value
-  ownerDocument.body.appendChild(temp)
-  const computed=(ownerDocument.defaultView??globalThis).getComputedStyle(temp).color
-  temp.remove()
-  const m=computed.match(/(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/)
-  if(!m)return '#000000'
-  return '#'+[m[1],m[2],m[3]].map(n=>Number(n).toString(16).padStart(2,'0')).join('')
-}
-
-function displayValue(value,ownerDocument){
+function displayValue(value){
   const parsed=parseColorInput(value)
   if(!parsed)return '#000000'
-  return (parsed.a??1)<1?value:normalizeToHex6(value,ownerDocument)
+  const {h,s,v,a}=parsed
+  return a<1?value:hsvToHex(h,s,v)
 }
 
 /** Create the immutable inline color-swatch widget definition.\n * @returns {import('../plugin-kit/types').InlinePluginDefinition<{value:string}>}\n */
@@ -95,7 +80,7 @@ export function createColorSwatchPlugin(){
             let handle=null
             const picker=createOwnedColorPicker(document,{
               onApply(cssColor){
-                const next=displayValue(cssColor,document)
+                const next=displayValue(cssColor)
                 let focusAcquired=false
                 const noteFocus=()=>{focusAcquired=true}
                 document.addEventListener('focusin',noteFocus,true)
@@ -111,7 +96,7 @@ export function createColorSwatchPlugin(){
                 if(!focusAcquired&&!popupHandle&&!dead&&!readOnly&&span.isConnected&&span.ownerDocument===document)span.focus()
               },
               onChange(cssColor){
-                const next=displayValue(cssColor,document)
+                const next=displayValue(cssColor)
                 dot.style.backgroundColor=next
                 label.textContent=next
               },
@@ -124,7 +109,7 @@ export function createColorSwatchPlugin(){
             surface.style.display=''
             surface.style.position='static'
             surface.style.transform='none'
-            picker.open(parseColorInput(canonical)?canonical:normalizeToHex6(canonical,document))
+            picker.open(canonical)
             const onKeyDown=event=>{
               if(event.key!=='Escape')return
               event.preventDefault()

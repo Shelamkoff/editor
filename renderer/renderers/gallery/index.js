@@ -168,10 +168,9 @@ export function createGalleryRenderer(classPrefix, locale) {
         const idx = Array.from(container.querySelectorAll(`.${classPrefix}-gallery__item`)).indexOf(item)
         if (idx === -1) return
 
-        // @shelamkoff/expose 1.x owns its DOM through the module realm's
-        // global document/window. Renderer output may live in a different
-        // same-origin document, so keep lightbox DOM in the target realm with
-        // a native dialog instead of leaking an Expose overlay to the parent.
+        // Expose creates the overlay in its module's document and expects
+        // ordinary HTML strings for toolbar icons. Use a dialog in the
+        // output document for a foreign realm or enforcing Trusted Types.
         if (ownerDocument !== globalThis.document || requiresTrustedHtml(ownerDocument)) {
           let fallback = null
           fallback = openOwnedGalleryDialog(

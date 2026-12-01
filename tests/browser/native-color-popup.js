@@ -1,5 +1,9 @@
 
+import pickerStyles from '@shelamkoff/color-picker/styles.css?inline'
+import { createEditor } from '../../core/index.js'
 import { createColorSwatchPlugin } from '../../inline-plugins/color.js'
+import { createDefaultInlineTools } from '../../inline-tools/defaults.js'
+import { createParagraphPlugin } from '../../plugins/paragraph/index.js'
 import { test, make, blockElement, editorRoot, editorHolder, equal, assert, pause, run } from './regressions/harness.js'
 import { clickNative, dispatchKey, printable } from './native-input-helpers.js'
 
@@ -238,5 +242,82 @@ for (const destination of ['outside', 'another field', 'outside then blur']) tes
     await dispatchKey('z', 'KeyZ', 90, 10); equal(editor.save().blocks, after); equal(editor.canRedo, false)
   } finally { outside.remove() }
 })
+
+test('A color widget in the module document has the full palette under Trusted Types', () => {
+  const editor = make([colorWidgetBlock('#123456')], { inlinePlugins: [createColorSwatchPlugin()], injectStyles: true })
+  blockElement(editor, 'a').querySelector('[data-inline-plugin="color"]').click()
+  const palette = editorRoot(editor).querySelector('.oe-ip-popup .oe-color-sv')
+  assert(palette, 'The same-document color widget is missing its saturation and brightness controls')
+  equal(palette.getAttribute('role'), 'slider')
+})
+
+test('A color widget in a foreign document keeps the look of a translucent OKLCH color', async () => {
+  const source = 'oklch(0.62795536 0.25768331 29.23388519 / .5)'
+  const frame = document.createElement('iframe')
+  document.body.append(frame)
+  let editor
+  try {
+    const doc = frame.contentDocument
+    const style = doc.createElement('style')
+    style.textContent = pickerStyles
+    doc.head.append(style)
+    const holder = doc.createElement('section')
+    doc.body.append(holder)
+    editor = createEditor({
+      holder,
+      plugins: [createParagraphPlugin()],
+      inlinePlugins: [createColorSwatchPlugin()],
+      injectStyles: false,
+      data: { version: '2.0.0', blocks: [colorWidgetBlock(source)] },
+    })
+    holder.querySelector('[data-inline-plugin="color"]').click()
+    const picker = holder.querySelector('.oe-ip-popup .oe-color-dropdown--native-realm')
+    assert(picker, 'The foreign document did not open its own color picker')
+    equal(picker.querySelector('input[type="color"]').value, '#ff0000', 'The OKLCH red turns into a different sRGB color')
+    equal(picker.querySelector('input[type="range"]').value, '0.5', 'The picker lost the saved alpha')
+
+    const preview = picker.querySelector('.oe-color-preview')
+    const painted = frame.contentWindow.getComputedStyle(preview).backgroundImage
+    assert(painted.startsWith('linear-gradient(rgba(255, 0, 0, 0.5),'), 'Unexpected preview paint: ' + painted)
+
+    picker.querySelector('.oe-color-btn--apply').click()
+    equal(editor.save().blocks[0].inline.w_color.data.value, 'rgba(255, 0, 0, 0.5)')
+    assert(editor.canUndo, 'Applying the normalized color did not create an undo step')
+    editor.undo()
+    equal(editor.save().blocks[0].inline.w_color.data.value, source)
+  } finally {
+    editor?.destroy()
+    frame.remove()
+  }
+})
+
+test('The background tool opens a saved translucent OKLCH color', async () => {
+  const editor = make([{
+    id: 'a', type: 'paragraph', dataVersion: 2,
+    data: { text: '<span style="background-color: oklch(0.62795536 0.25768331 29.23388519 / .5)">Alpha</span>' },
+  }], { inlineTools: createDefaultInlineTools({ types: ['bgcolor'] }), injectStyles: true })
+  const before = editor.save().blocks
+  const root = editorRoot(editor)
+  const field = blockElement(editor, 'a').querySelector('.oe-paragraph')
+  const text = field.querySelector('span').firstChild
+  field.focus()
+  window.getSelection().setBaseAndExtent(text, 0, text, 5)
+  document.dispatchEvent(new Event('selectionchange'))
+  await pause(60)
+  await clickNative(root.querySelector('[data-tool="bgcolor"]'))
+  const input = root.querySelector('.oe-color-dropdown .oe-color-hex')
+  equal(input.value, '#ff000080', 'The toolbar lost the selected background color or its alpha')
+  await clickNative(input)
+  await dispatchKey('Escape', 'Escape', 27)
+  equal(editor.save().blocks, before)
+  equal(editor.canUndo, false)
+})
+
+function colorWidgetBlock(value) {
+  return {
+    id: 'a', type: 'paragraph', dataVersion: 2, data: { text: 'Alpha {{w_color}}' },
+    inline: { w_color: { type: 'color', dataVersion: 1, data: { value } } },
+  }
+}
 
 await run()

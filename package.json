@@ -107,12 +107,12 @@
     "prepack": "npm run build"
   },
   "dependencies": {
-    "@shelamkoff/carousel": "git+https://github.com/Shelamkoff/carousel.git#f7f6485886a1d77f9213d9079eb70000efeff499",
-    "@shelamkoff/color-picker": "^1.0.0",
-    "@shelamkoff/cropper": "^1.0.0",
+    "@shelamkoff/carousel": "^2.0.0",
+    "@shelamkoff/color-picker": "^1.1.0",
+    "@shelamkoff/cropper": "^1.0.1",
     "@shelamkoff/event-bus": "^1.0.0",
-    "@shelamkoff/expose": "^1.0.0",
-    "@shelamkoff/masonry": "^1.0.0",
+    "@shelamkoff/expose": "^2.0.0",
+    "@shelamkoff/masonry": "^2.0.0",
     "dompurify": "3.4.17",
     "highlight.js": "11.11.1",
     "jszip": "3.10.1"

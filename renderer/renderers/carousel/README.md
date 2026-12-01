@@ -1,7 +1,7 @@
 # Carousel renderer
 
 Renderer for the `carousel` block. It converts persisted block data into renderer-owned DOM.
-The Carousel renderer directly uses `@shelamkoff/carousel` and its `carouselStylesUrl` package export.
+The Carousel renderer uses `@shelamkoff/carousel` 2 and its `carouselStylesUrl` export.
 
 The `@shelamkoff/rector/renderer` entry contains the synchronous built-in preset, so `@shelamkoff/carousel` and `@shelamkoff/expose` must be installed before importing it. Passing `blockTypes: []` prevents default renderer construction but does not change ESM module resolution.
 
@@ -35,6 +35,8 @@ rendererStyles.destroy()
 ```
 
 The complete persisted-data contract, including per-slide requirements and option defaults, is defined by the matching [Carousel plugin](../../../plugins/carousel/README.md#field-reference).
+
+Interactive rendering works in the page and in same-origin frames. With Trusted Types enforcement, a carousel with `navigation`, `pagination` and `thumbnails` disabled still supports keyboard navigation, swiping and configured autoplay. If any of those three controls is enabled under enforcement, the renderer displays every slide in order in a static layout.
 
 Image and video sources use the media URL policy; HTML slides use the raw-HTML sanitizer and a scriptless content frame. Supply their application-owned CSS text with `EditorRenderer({ contentStyles: ['body { font: 20px sans-serif; }'] })`; page stylesheets are not copied. The output owns both Carousel and HTML resources and releases them in `destroy()`. It declares its own and Carousel styles.
 

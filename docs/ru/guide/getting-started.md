@@ -29,17 +29,7 @@ npm pack
 npm install "/path/to/rector/shelamkoff-rector-2.0.0.tgz"
 ```
 
-Если при установке архива npm сообщает об ошибке `E404` для `@shelamkoff/infinite-scroll@1.0.2`, добавьте это переопределение в `package.json` приложения и повторите ту же команду установки.
-
-```json
-{
-  "overrides": {
-    "@shelamkoff/masonry": {
-      "@shelamkoff/infinite-scroll": "1.0.1"
-    }
-  }
-}
-```
+Архив содержит список зависимостей времени выполнения. npm устанавливает их из реестра.
 
 ## Контейнер редактора
 

@@ -4,8 +4,6 @@ import { copyFile, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { packInstalledDependency } from './pack-installed-dependency.mjs'
-import { assertConsumerGitDependencies, assertGitArtifactIntegrity, getPinnedGitDependencies } from './package-git-dependencies.mjs'
 
 const editorRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const node = process.execPath
@@ -17,17 +15,6 @@ const viteCli = resolve(editorRoot, 'node_modules/vite/bin/vite.js')
 function run(executable, args, cwd, options = {}) {
   return execFileSync(executable, args, { cwd, encoding: 'utf8', stdio: options.capture ? 'pipe' : 'inherit',
     windowsHide: true, env: options.env ?? process.env })
-}
-
-function runWithGitArchiveModes(args, cwd, options) {
-  // npm packs the modes from its Git checkout during pack and install. Match
-  // the locked artifact's mask only for children using private temp storage.
-  const previousMask = process.umask(0o022)
-  try {
-    return run(node, [npmCli, ...args], cwd, options)
-  } finally {
-    process.umask(previousMask)
-  }
 }
 
 async function writeJson(path, value) {
@@ -114,136 +101,61 @@ try {
 
   const publishedManifest = JSON.parse(run('tar', ['-xOf', tarball, 'package/package.json'], editorRoot, { capture: true }))
   const projectLock = JSON.parse(await readFile(join(editorRoot, 'package-lock.json'), 'utf8'))
-  const pinnedGitDependencies = getPinnedGitDependencies(publishedManifest, projectLock)
-  const gitDependencyTarballs = new Map()
-  const dependencyInstallEnv = { ...process.env, npm_config_ignore_scripts: 'true' }
-  const gitPackRoot = join(temporaryRoot, 'git-dependencies')
-  await mkdir(gitPackRoot)
-  for (const dependency of pinnedGitDependencies) {
-    // A same-name file tarball cannot satisfy a Git edge. Pack the exact
-    // published pin into this disposable cache before the offline install.
-    // Both the CLI flag and inherited npm config disable lifecycle scripts,
-    // including any child npm process used while preparing a Git package.
-    const packed = JSON.parse(runWithGitArchiveModes([
-      'pack', dependency.spec, '--ignore-scripts', '--json',
-      '--pack-destination', gitPackRoot, '--cache', npmCache,
-    ], editorRoot, { capture: true, env: dependencyInstallEnv }))
-    if (packed.length !== 1 || packed[0].name !== dependency.name || packed[0].version !== dependency.version) {
-      throw new Error(`${dependency.name} packed Git artifact differs from the project lock`)
-    }
-    const artifact = packed[0]
-    const gitTarball = join(gitPackRoot, basename(artifact.filename))
-    const integrity = assertGitArtifactIntegrity(dependency, artifact, await readFile(gitTarball))
-    gitDependencyTarballs.set(dependency.name, gitTarball)
-    console.log(JSON.stringify({ gitDependency: dependency, integrity, lifecycleScripts: false }))
-  }
-
-  const dependencyPackRoot = join(temporaryRoot, 'dependencies')
-  await mkdir(dependencyPackRoot, { recursive: true })
-  // Check the artifacts selected for the consumer: staged published Git pins
-  // or exact installed registry bytes, with lifecycle scripts disabled.
-  const dependencyPackages = ['event-bus', 'color-picker', 'cropper', 'carousel', 'expose', 'infinite-scroll', 'masonry']
-    .map(directory => ({
-      directory,
-      packageRoot: dirname(fileURLToPath(import.meta.resolve(`@shelamkoff/${directory}/package.json`))),
-    }))
-  const dependencyReadmes = {
-    carousel: ['arrows', 'dots', 'thumbnails', 'keyboard', 'swipe', 'autoplay', 'lazyload', 'parallax'],
-    expose: ['captions', 'zoom', 'thumbnails', 'autoplay', 'transform', 'download', 'fullscreen'],
-  }
-  const dependencyTarballs = []
-  async function prepareDependencyTarball(packageRoot) {
-    const manifest = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'))
-    const gitTarball = gitDependencyTarballs.get(manifest.name)
-    if (gitTarball) return gitTarball
-    const dependencyTarball = await packInstalledDependency(packageRoot, dependencyPackRoot)
-    dependencyTarballs.push(dependencyTarball)
-    return dependencyTarball
-  }
-  for (const { directory, packageRoot } of dependencyPackages) {
-    const dependencyTarball = await prepareDependencyTarball(packageRoot)
-    const entries = run('tar', ['-tf', dependencyTarball], packageRoot, { capture: true }).split(/\r?\n/).filter(Boolean)
-    const required = ['package/README.md', 'package/README.ru.md', 'package/LICENSE', 'package/package.json']
-    for (const plugin of dependencyReadmes[directory] ?? []) {
-      required.push(`package/dist/src/plugins/${plugin}/README.md`)
-      required.push(`package/dist/src/plugins/${plugin}/README.ru.md`)
-    }
-    const missing = required.filter(entry => !entries.includes(entry))
-    if (missing.length) throw new Error(`${directory} tarball misses: ${missing.join(', ')}`)
-  }
-
-  // DOMPurify is an ordinary npm runtime dependency rather than a sibling
-  // @shelamkoff package. Resolve its exported ESM entry and move up from
-  // dist/ to the package root; package.json itself is intentionally not an
-  // exported subpath. Repack exact installed bytes without invoking prepare
-  // (older npm pack releases run it even with --ignore-scripts).
-  const domPurifyEntry = fileURLToPath(import.meta.resolve('dompurify'))
-  const domPurifyRoot = resolve(dirname(domPurifyEntry), '..')
-  await prepareDependencyTarball(domPurifyRoot)
-
-  const transitiveRuntimeDependencies = ['highlight.js', 'jszip', 'lie', 'immediate', 'pako', 'setimmediate']
-  for (const dependency of transitiveRuntimeDependencies) {
-    let entry
-    try { entry = fileURLToPath(import.meta.resolve(dependency)) } catch { continue }
-    let packageRoot = dirname(entry)
-    while (dirname(packageRoot) !== packageRoot) {
-      try {
-        const manifest = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'))
-        if (manifest.name === dependency) break
-      } catch {}
-      packageRoot = dirname(packageRoot)
-    }
-    await prepareDependencyTarball(packageRoot)
-  }
-
-  const nestedRuntimePackages = [
-    'node_modules/jszip/node_modules/readable-stream',
-    'node_modules/jszip/node_modules/safe-buffer',
-    'node_modules/core-util-is',
-    'node_modules/inherits',
-    'node_modules/isarray',
-    'node_modules/process-nextick-args',
-    'node_modules/jszip/node_modules/string_decoder',
-    'node_modules/util-deprecate',
-  ]
-  for (const relativeRoot of nestedRuntimePackages) {
-    try {
-      await prepareDependencyTarball(join(editorRoot, relativeRoot))
-    } catch (error) {
-      if (error?.code !== 'ENOENT') throw error
-    }
-  }
-
-
-
   const consumerRoot = join(temporaryRoot, 'consumer')
   await mkdir(join(consumerRoot, 'src'), { recursive: true })
   await writeJson(join(consumerRoot, 'package.json'), { private: true, type: 'module' })
-  runWithGitArchiveModes([
+  // Resolve the dependencies of the published archive through npm in a fresh consumer.
+  run(node, [
+    npmCli,
     'install',
-    '--offline',
     '--ignore-scripts',
     '--no-audit',
     '--no-fund',
     '--cache', npmCache,
     tarball,
-    ...dependencyTarballs,
-  ], consumerRoot, { env: dependencyInstallEnv })
+  ], consumerRoot)
 
-  const installedManifest = JSON.parse(await readFile(join(consumerRoot, 'node_modules', publishedManifest.name, 'package.json'), 'utf8'))
   const consumerLock = JSON.parse(await readFile(join(consumerRoot, 'package-lock.json'), 'utf8'))
-  assertConsumerGitDependencies(installedManifest, consumerLock, pinnedGitDependencies)
-  for (const { name } of pinnedGitDependencies) {
-    await assertExportTargets(join(consumerRoot, 'node_modules', name))
+  const consumerEditor = consumerLock.packages[`node_modules/${publishedManifest.name}`]
+  for (const [name, spec] of Object.entries(publishedManifest.dependencies)) {
+    if (consumerEditor?.dependencies?.[name] !== spec) {
+      throw new Error(`The archive consumer is missing the declared dependency ${name}@${spec}`)
+    }
   }
-  const installedGitDependencies = pinnedGitDependencies.map(({ name }) => ({
-    name,
-    declared: installedManifest.dependencies[name],
-    resolved: consumerLock.packages[`node_modules/${name}`].resolved,
-    version: consumerLock.packages[`node_modules/${name}`].version,
-    integrity: consumerLock.packages[`node_modules/${name}`].integrity,
-  }))
-  console.log(JSON.stringify({ offlineConsumerGitDependencies: installedGitDependencies, provenance: 'passed' }))
+  const dependencyReadmes = {
+    'event-bus': [],
+    'color-picker': [],
+    cropper: [],
+    carousel: ['arrows', 'dots', 'thumbnails', 'keyboard', 'swipe', 'autoplay', 'lazyload', 'parallax'],
+    expose: ['captions', 'zoom', 'thumbnails', 'autoplay', 'transform', 'download', 'fullscreen'],
+    'infinite-scroll': [],
+    masonry: [],
+  }
+  const registryDependencies = []
+  for (const [directory, plugins] of Object.entries(dependencyReadmes)) {
+    const name = `@shelamkoff/${directory}`
+    const path = `node_modules/${name}`
+    const installed = consumerLock.packages[path]
+    const locked = projectLock.packages[path]
+    if (!installed?.resolved?.startsWith('https://') || !installed.integrity) {
+      throw new Error(`The archive consumer did not resolve ${name} to an npm archive with an integrity hash`)
+    }
+    if (installed.version === locked?.version && installed.integrity !== locked.integrity) {
+      throw new Error(`${name}@${installed.version} does not match the project lock integrity`)
+    }
+    const packageRoot = join(consumerRoot, path)
+    await assertExportTargets(packageRoot)
+    const required = ['README.md', 'README.ru.md', 'LICENSE']
+    for (const plugin of plugins) {
+      required.push(`dist/src/plugins/${plugin}/README.md`, `dist/src/plugins/${plugin}/README.ru.md`)
+    }
+    for (const entry of required) {
+      await readFile(join(packageRoot, entry), 'utf8')
+    }
+    const { version, resolved, integrity } = installed
+    registryDependencies.push({ name, version, resolved, integrity })
+  }
+  console.log(JSON.stringify({ registryDependencies }))
 
   const consumerSource = `
 import { createEditor } from '@shelamkoff/rector'

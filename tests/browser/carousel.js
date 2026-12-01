@@ -3,6 +3,7 @@ import { createCarouselPlugin } from '../../plugins/carousel/index.js'
 import { createImagePlugin } from '../../plugins/image/index.js'
 import { createPollPlugin } from '../../plugins/poll/index.js'
 import { EditorRenderer } from '../../renderer/index.js'
+import carouselCssUrl from '@shelamkoff/carousel/styles.css?url'
 
 const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADElEQVR42mNk+M/wHwAF/gL+Av7lWQAAAABJRU5ErkJggg=='
 const options = {
@@ -27,6 +28,17 @@ async function waitFor(predicate, message) {
     await new Promise(resolve => setTimeout(resolve, 10))
   }
   throw new Error(message)
+}
+
+async function loadCarouselStyles(ownerDocument) {
+  // Use the published stylesheet export. Vite's dependency optimizer can
+  // relocate URLs computed inside a prebundled module into its cache.
+  const link = ownerDocument.createElement('link')
+  link.rel = 'stylesheet'
+  link.href = new URL(carouselCssUrl, import.meta.url).href
+  ownerDocument.head.append(link)
+  await waitFor(() => link.sheet, 'the published Carousel stylesheet did not load')
+  return link
 }
 
 function buttonByText(root, selector, text) {
@@ -176,15 +188,21 @@ async function verifySiblingTeardown() {
   }
 }
 
-function renderAcrossDocuments() {
+async function renderAcrossDocuments() {
   const holder = document.createElement('main')
   const frame = document.createElement('iframe')
   sandbox.append(holder, frame)
-  const renderer = new EditorRenderer({ blockTypes: ['carousel'] })
+  const renderer = new EditorRenderer({ blockTypes: ['carousel'], locale: {
+    'renderer.carousel.label': 'Image collection',
+    'renderer.carousel.previous': 'Previous image',
+    'renderer.carousel.next': 'Next image',
+    'renderer.carousel.page': 'Open page',
+    'renderer.carousel.slide': 'View slide',
+  } })
   const data = { version: '2.0.0', blocks: [{
     id: 'moved-carousel', type: 'carousel', dataVersion: 1, revision: 'same-content', data: {
       slides: [1, 2].map(index => ({ id: `slide-${index}`, type: 'image', src: pixel, alt: `Image ${index}` })),
-      options,
+      options: { ...options, thumbnails: true },
     },
   }] }
   const stylesheetLinks = () => [...document.querySelectorAll('link[data-oe-style]')]
@@ -199,24 +217,98 @@ function renderAcrossDocuments() {
     assert(holder.querySelector('.editor-carousel-block') === initial, 'a repeated render in the same document must retain the block')
 
     const owner = frame.contentDocument
+    const applicationStyles = await loadCarouselStyles(owner)
     owner.body.append(holder)
     renderer.renderTo(data, holder)
-    const fallback = holder.querySelector('.editor-carousel-block')
-    assert(fallback.ownerDocument === owner, 'the current result belongs to the new document')
-    assert(fallback.classList.contains('editor-carousel-block--static'), 'a moved mount must use the new document’s static fallback')
-    assert(!fallback.querySelector('.carousel'), 'the original window’s interactive carousel must retire')
-    assert([...fallback.querySelectorAll('img')].map(img => img.alt).join(',') === 'Image 1,Image 2', 'the fallback retains every slide in order')
+    const moved = holder.querySelector('.editor-carousel-block')
+    assert(moved.ownerDocument === owner, 'the current result belongs to the new document')
+    assert(moved !== initial && !initial.querySelector('.carousel'), 'the original document’s carousel must retire')
+    const interactive = moved.querySelector('.carousel')
+    assert(interactive, 'a same-origin document must retain the interactive carousel')
+    assert(interactive.ariaLabel === 'Image collection', 'the carousel region uses the localized label')
+    assert([...interactive.querySelectorAll('.carousel__slide img')].map(img => img.alt).join(',') === 'Image 1,Image 2',
+      'the new document retains every slide in order')
     assert(released.every(link => !link.isConnected), 'moving the last mount releases the automatic styles in the original document')
     assert(owner.querySelectorAll('link[data-oe-style]').length > 0, 'the new document acquires automatic renderer styles')
+
+    const previous = interactive.querySelector('.carousel__arrow--prev')
+    const next = interactive.querySelector('.carousel__arrow--next')
+    const dots = () => [...interactive.querySelectorAll('.carousel__dot')]
+    const thumbs = () => [...interactive.querySelectorAll('.carousel__thumb')]
+    assert(previous?.ariaLabel === 'Previous image' && next?.ariaLabel === 'Next image', 'arrow labels remain localized')
+    const initialDot = dots()[0]
+    holder.style.width = '140px'
+    await waitFor(() => dots()[0] && dots()[0] !== initialDot, 'resizing must exercise the rebuilt pagination')
+    assert(dots().map(dot => dot.ariaLabel).join(',') === 'Open page 1,Open page 2', 'rebuilt pagination remains localized')
+    assert(thumbs().map(thumb => thumb.ariaLabel).join(',') === 'View slide 1,View slide 2', 'rebuilt thumbnails remain localized')
+    next.focus()
+    assert(owner.activeElement === next, 'the new document owns arrow focus')
+    next.click()
+    await waitFor(() => dots()[1]?.getAttribute('aria-current') === 'page', 'the foreign next control did not navigate')
+    assert(owner.activeElement === previous, 'focus follows the available arrow at the end of the carousel')
+    thumbs()[0].click()
+    await waitFor(() => dots()[0]?.getAttribute('aria-current') === 'page', 'the foreign thumbnail did not navigate')
 
     sandbox.append(holder)
     renderer.renderTo(data, holder)
     assert(holder.querySelector('.carousel'), 'moving back restores the interactive carousel')
     assert(owner.querySelectorAll('link[data-oe-style]').length === 0, 'the departed document releases its automatic styles')
+    assert(applicationStyles.isConnected, 'the renderer leaves the application stylesheet connected')
   } finally { renderer.destroy(); holder.remove(); frame.remove() }
 }
 
+async function renderWithTrustedTypes() {
+  const frame = document.createElement('iframe')
+  sandbox.append(frame)
+  const ownerDocument = frame.contentDocument
+  const view = ownerDocument.defaultView
+  const policy = ownerDocument.createElement('meta')
+  policy.httpEquiv = 'Content-Security-Policy'
+  policy.content = "require-trusted-types-for 'script'; trusted-types rector dompurify"
+  ownerDocument.head.append(policy)
+
+  const holder = ownerDocument.createElement('main')
+  ownerDocument.body.append(holder)
+  const renderer = new EditorRenderer({ blockTypes: ['carousel'] })
+  const slides = [1, 2].map(index => ({ id: `slide-${index}`, type: 'image', src: pixel, caption: `Caption ${index}` }))
+  const render = flags => renderer.renderTo({ version: '2.0.0', blocks: [{
+    id: 'trusted-carousel', type: 'carousel', dataVersion: 1, data: { slides, options: { ...options, ...flags } },
+  }] }, holder)
+  try {
+    let blocked = false
+    try { ownerDocument.createElement('template').innerHTML = '' }
+    catch (error) { blocked = error instanceof view.TypeError }
+    assert(blocked && view.trustedTypes.defaultPolicy === null, 'the target document must enforce Trusted Types')
+    await loadCarouselStyles(ownerDocument)
+
+    render({ thumbnails: true })
+    assert(holder.querySelector('.editor-carousel-block--static'), 'controls that depend on string markup require static output')
+    const captions = () => [...holder.querySelectorAll('figcaption')].map(caption => caption.textContent).join(',')
+    assert(captions() === 'Caption 1,Caption 2', 'static output retains both captions')
+
+    render({ navigation: false, pagination: false, thumbnails: false })
+    const interactive = holder.querySelector('.carousel')
+    assert(interactive, 'DOM-only carousel should remain interactive under Trusted Types')
+    assert(captions() === 'Caption 1,Caption 2', 'interactive output retains both captions')
+    assert(!interactive.querySelector('.carousel__arrow, .carousel__dot, .carousel__thumb'), 'disabled controls stay absent')
+
+    const viewport = interactive.querySelector('.carousel__viewport')
+    const track = interactive.querySelector('.carousel__track')
+    const [first, second] = track.querySelectorAll('.carousel__slide')
+    const visible = slide => {
+      const bounds = viewport.getBoundingClientRect()
+      return bounds.width > 0 && Math.abs(slide.getBoundingClientRect().left - bounds.left) < 1
+    }
+    await waitFor(() => view.getComputedStyle(track).display === 'flex' && visible(first), 'the styled first slide must be visible')
+    interactive.focus()
+    assert(ownerDocument.activeElement === interactive, 'the carousel accepts keyboard focus')
+    interactive.dispatchEvent(new view.KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'ArrowRight' }))
+    await waitFor(() => visible(second), 'ArrowRight must move to the second rendered slide')
+  } finally { renderer.destroy(); frame.remove() }
+}
+
 async function run() {
+  await loadCarouselStyles(document)
   let mutations = 0
   const entry = mount({
     actions: [{
@@ -452,13 +544,15 @@ async function run() {
   renderer.destroy()
   assert(container.childNodes.length === 0, 'carousel renderer leaked DOM on destroy')
   container.remove()
-  renderAcrossDocuments()
+  await renderAcrossDocuments()
+  await renderWithTrustedTypes()
   await verifySiblingTeardown()
 
   return {
     operations: [
       'custom source', 'filled URL/HTML source', 'model-first settings', 'source replacement',
-      'reorder', 'remove', 'read-only', 'upload abort', 'drop validation', 'extension fallback', 'renderer', 'renderer document changes', 'sibling teardown',
+      'reorder', 'remove', 'read-only', 'upload abort', 'drop validation', 'extension fallback', 'renderer',
+      'renderer document changes', 'Trusted Types renderer', 'sibling teardown',
     ],
     mutations,
   }

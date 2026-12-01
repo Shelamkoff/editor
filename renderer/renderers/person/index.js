@@ -3,7 +3,6 @@ import { setTrustedHtml } from '../../../shared/sanitize/sanitizeHtml.js'
 import { personDataSchema } from '../../../shared/blockSchemas/person.js'
 import { Carousel, createSwipe, carouselStylesUrl } from '@shelamkoff/carousel'
 import { setSafeUrlAttribute } from '../../../shared/sanitize/sanitizeUrl.js'
-import { requiresTrustedHtml } from '../../../shared/sanitize/trustedHtml.js'
 import { localeText } from '../locale.js'
 import { createDerivedRendererClassName, registerBundledRendererStyle } from '../../bundledStyles.js'
 
@@ -70,15 +69,9 @@ export function createPersonRenderer(classPrefix, /** @type {Record<string, impo
                 list.append(...cards)
                 carouselContainer.appendChild(list)
 
-                // @shelamkoff/carousel 1.x is not safe to initialize in a
-                // foreign realm and writes plain strings to HTML sinks. Under
-                // require-trusted-types-for that third-party runtime would
-                // throw. Preserve every person through the native flex-list
-                // fallback in either environment; the ordinary same-realm
-                // non-enforced path keeps the responsive interactive carousel.
-                if (ownerDocument !== globalThis.document || requiresTrustedHtml(ownerDocument)) {
-                    return wrapper
-                }
+                // Carousel 2 owns its target realm. Person supplies existing
+                // DOM cards and its own Trusted Types-compatible controls.
+                if (ownerDocument.defaultView === null) return wrapper
 
                 const slides = cards.map(card => ({
                     content: () => {

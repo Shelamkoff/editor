@@ -1,5 +1,6 @@
 import { createPersonPlugin } from '../../../plugins/person/index.js'
 import { createParagraphPlugin } from '../../../plugins/paragraph/index.js'
+import { EditorRenderer } from '../../../renderer/index.js'
 import { test, make, equal, assert, pause } from './harness.js'
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADElEQVR42mNk+M/wHwAF/gL+Av7lWQAAAABJRU5ErkJggg=='
@@ -58,6 +59,54 @@ export function register(enforced = false) {
     assert(blocked, 'test page is not enforcing Trusted Types')
     equal(window.trustedTypes.defaultPolicy, null)
   })
+
+  for (const foreign of [false, true]) {
+    test(`Person profiles retain navigation under Trusted Types${foreign ? ' in a same-origin frame' : ''}`, async () => {
+      const frame = foreign ? document.createElement('iframe') : null
+      if (frame) document.body.append(frame)
+      const ownerDocument = frame?.contentDocument ?? document
+      const holder = ownerDocument.createElement('section')
+      holder.style.width = '320px'
+      ownerDocument.body.append(holder)
+      const block = person()
+      block.data.persons.push({ id: 'second', name: 'Second person', avatar: '', role: '', bio: '', links: [] })
+      const data = { version: '2.0.0', blocks: [block] }
+      const renderer = new EditorRenderer({ blockTypes: ['person'] })
+      try {
+        // A same-origin about:blank frame inherits the creating page's policy.
+        let blocked = false
+        try { ownerDocument.createElement('template').innerHTML = '' }
+        catch (error) { blocked = error instanceof ownerDocument.defaultView.TypeError }
+        assert(blocked, 'Person fixture requires Trusted Types in its target document')
+        equal(ownerDocument.defaultView.trustedTypes.defaultPolicy, null)
+
+        renderer.renderTo(data, holder)
+        const cards = [...holder.querySelectorAll('.editor-person__card')]
+        equal(cards.map(card => card.textContent), ['Example', 'Second person'])
+        await until(() => holder.querySelector('.editor-person__nav-btn'))
+        const controls = [...holder.querySelectorAll('.editor-person__nav-btn')]
+        equal(controls.map(control => control.ariaLabel), ['Previous person', 'Next person'])
+        equal(controls.every(control => control.ownerDocument === ownerDocument), true)
+        equal(cards.every(card => holder.contains(card)), true, 'mounting retains each profile node')
+        const positions = () => [...holder.querySelectorAll('.carousel__slide')].map(slide => slide.style.transform)
+        const before = positions()
+        controls[1].focus()
+        equal(ownerDocument.activeElement, controls[1])
+        controls[1].click()
+        await until(() => JSON.stringify(positions()) !== JSON.stringify(before))
+        assert(JSON.stringify(positions()) !== JSON.stringify(before), 'Next did not scroll the Person profiles')
+
+        renderer.destroy(holder)
+        controls[1].click()
+        await pause(20)
+        equal(holder.childNodes.length, 0, 'retired controls left the holder empty')
+      } finally {
+        renderer.destroy()
+        holder.remove()
+        frame?.remove()
+      }
+    })
+  }
 
   for (const mode of ['local', 'remote']) {
     test(`Person ${mode} avatar upload works under Trusted Types and remains undoable`, async () => {

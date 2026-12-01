@@ -1,4 +1,4 @@
-import { ColorPicker, parseColorInput } from '@shelamkoff/color-picker'
+import { ColorPicker, hsvToHex, parseColorInput } from '@shelamkoff/color-picker'
 
 /**
  * @typedef {{
@@ -12,7 +12,7 @@ import { ColorPicker, parseColorInput } from '@shelamkoff/color-picker'
 
 /**
  * Create the full ColorPicker when its module realm owns the target document.
- * The 1.x picker builds its DOM through the module-global document, so a
+ * The picker builds its DOM through the module-global document, so a
  * renderer/editor mounted into another same-origin realm uses a native fallback
  * whose DOM, listeners, and AbortController belong to that target document.
  *
@@ -21,29 +21,15 @@ import { ColorPicker, parseColorInput } from '@shelamkoff/color-picker'
  * @returns {{ element: HTMLElement, open(color: string, alpha?: number): void, close(): void, destroy(): void }}
  */
 export function createOwnedColorPicker(ownerDocument, options = {}) {
-  if (ownerDocument === globalThis.document && !requiresTrustedHtml(ownerDocument)) {
+  if (ownerDocument === globalThis.document) {
     return new ColorPicker(/** @type {any} */ (options))
   }
   return new NativeRealmColorPicker(ownerDocument, options)
 }
 
-/** @param {Document} ownerDocument */
-function requiresTrustedHtml(ownerDocument) {
-  const view = ownerDocument.defaultView
-  if (!view?.trustedTypes) return false
-  try {
-    const probe = ownerDocument.createElement('template')
-    probe.innerHTML = ''
-    return false
-  } catch {
-    return true
-  }
-}
-
 class NativeRealmColorPicker {
   /** @param {Document} ownerDocument @param {OwnedColorPickerOptions} options */
   constructor(ownerDocument, options) {
-    this.ownerDocument = ownerDocument
     this.options = options
     const view = ownerDocument.defaultView
     const AbortControllerCtor = view?.AbortController ?? AbortController
@@ -115,14 +101,14 @@ class NativeRealmColorPicker {
     alpha.addEventListener('input', () => {
       // A range input can fire before the text field's blur/change commits.
       // Read its pending RGB value before synchronizing the visible controls.
-      const pending = normalizeColor(text.value, ownerDocument)
+      const pending = normalizeColor(text.value)
       if (pending) this.hex = pending.hex
       this.alpha = clampAlpha(Number(alpha.value))
       this.#syncTextAndPreview()
       options.onChange?.(this.#cssColor())
     }, { signal: this.controller.signal })
     text.addEventListener('change', () => {
-      const normalized = normalizeColor(text.value, ownerDocument)
+      const normalized = normalizeColor(text.value)
       if (!normalized) {
         this.#syncTextAndPreview()
         return
@@ -136,7 +122,7 @@ class NativeRealmColorPicker {
       event.stopPropagation()
       if (event.key === 'Enter') {
         event.preventDefault()
-        const normalized = normalizeColor(text.value, ownerDocument)
+        const normalized = normalizeColor(text.value)
         if (normalized) {
           this.hex = normalized.hex
           this.alpha = normalized.alpha
@@ -163,7 +149,7 @@ class NativeRealmColorPicker {
 
   /** @param {string} color @param {number} [alpha] */
   open(color, alpha) {
-    const normalized = normalizeColor(color, this.ownerDocument) ?? { hex: '#000000', alpha: 1 }
+    const normalized = normalizeColor(color) ?? { hex: '#000000', alpha: 1 }
     this.hex = normalized.hex
     this.alpha = clampAlpha(alpha ?? normalized.alpha)
     this.#syncControls()
@@ -189,7 +175,7 @@ class NativeRealmColorPicker {
   #syncTextAndPreview() {
     const css = this.#cssColor()
     this.text.value = css
-    this.preview.style.backgroundColor = css
+    this.preview.style.setProperty('--oe-preview-color', css)
   }
 
   #cssColor() {
@@ -214,28 +200,10 @@ function hexChannels(hex) {
   ]
 }
 
-/** @param {string} value @param {Document} ownerDocument */
-function normalizeColor(value, ownerDocument) {
-  const source = String(value || '').trim()
-  const parsed = parseColorInput(source)
+/** @param {string} value */
+function normalizeColor(value) {
+  const parsed = parseColorInput(value)
   if (!parsed) return null
-
-  const m6 = source.match(/^#([0-9a-f]{6})$/i)
-  if (m6) return { hex: `#${m6[1].toLowerCase()}`, alpha: parsed.a ?? 1 }
-  const m3 = source.match(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/i)
-  if (m3) return { hex: `#${m3[1]}${m3[1]}${m3[2]}${m3[2]}${m3[3]}${m3[3]}`.toLowerCase(), alpha: parsed.a ?? 1 }
-  const m8 = source.match(/^#([0-9a-f]{6})([0-9a-f]{2})$/i)
-  if (m8) return { hex: `#${m8[1].toLowerCase()}`, alpha: parsed.a ?? 1 }
-
-  const probe = ownerDocument.createElement('span')
-  probe.style.color = source
-  ;(ownerDocument.body ?? ownerDocument.documentElement).appendChild(probe)
-  const computed = (ownerDocument.defaultView ?? globalThis).getComputedStyle(probe).color
-  probe.remove()
-  const match = computed.match(/rgba?\(\s*(\d+)\D+(\d+)\D+(\d+)(?:\D+([\d.]+))?/i)
-  if (!match) return null
-  const hex = '#' + [match[1], match[2], match[3]]
-    .map(channel => Number(channel).toString(16).padStart(2, '0'))
-    .join('')
-  return { hex, alpha: parsed.a ?? (match[4] === undefined ? 1 : Number(match[4])) }
+  const { h, s, v, a } = parsed
+  return { hex: hsvToHex(h, s, v), alpha: a }
 }

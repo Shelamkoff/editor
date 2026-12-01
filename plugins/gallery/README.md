@@ -61,7 +61,7 @@ The registered block type is `gallery`. Its factory is also exported by the comp
 | `options.thumbnails` | no | Shows viewer thumbnails; the new-block default is `false`. |
 | `options.autoplayInterval` | no | Positive finite interval in milliseconds. Omit it to disable autoplay. `0` is not valid persisted data. |
 
-Without `uploadFile`, local files become data URLs. Callback results are accepted only when `url` passes the shared media URL policy. The viewer requires `@shelamkoff/expose`. The `masonry` layout is measured and positioned by `@shelamkoff/masonry`; it is not a CSS-columns approximation.
+Without `uploadFile`, local files become data URLs. Callback results are accepted only when `url` passes the shared media URL policy. The `masonry` layout is measured and positioned by `@shelamkoff/masonry`. Fullscreen viewing takes place in the [Gallery renderer](../../renderer/renderers/gallery/README.md).
 
 ## Configuration
 

@@ -1,7 +1,7 @@
 # Person renderer
 
 Renderer for the `person` block. It converts persisted block data into renderer-owned DOM.
-The Person renderer directly uses `@shelamkoff/carousel` and its `carouselStylesUrl` package export.
+The Person renderer uses `@shelamkoff/carousel` 2 and its `carouselStylesUrl` export.
 
 The `@shelamkoff/rector/renderer` entry contains the synchronous built-in preset, so `@shelamkoff/carousel` and `@shelamkoff/expose` must be installed before importing it. Passing `blockTypes: []` prevents default renderer construction but does not change ESM module resolution.
 
@@ -45,6 +45,8 @@ rendererStyles.destroy()
 ```
 
 The complete persisted-data contract is defined by the matching [Person plugin](../../../plugins/person/README.md#field-reference).
+
+Profiles are available as a list before layout and stay in the list when they fit the container. A narrow container adds navigation and swiping, including in same-origin frames and documents that enforce Trusted Types.
 
 Profile text uses the inline parser; avatars and links use the media and external URL policies. Multi-profile output owns a Carousel and navigation listeners, released in `destroy()`. The renderer declares profile and Carousel styles.
 
