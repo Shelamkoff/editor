@@ -1,3 +1,6 @@
+import './regressions/image-settings-focus.js'
+import './regressions/image-settings-native-focus.js'
+import './regressions/plugin-control-focus.js'
 import './regressions/person-url-owner-native.js'
 import './regressions/person-roundtrip-renderer-native.js'
 import './regressions/gallery-derived-alt-native.js'
