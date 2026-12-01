@@ -291,7 +291,9 @@ export function createEditorRuntime(input){
   const selectionPort={
     capture:()=>crossSelection?.bookmark??logicalSelection?.capture()??null,
     restore:(bookmark,{reason=''}={})=>{
-      if(bookmark?.anchor.blockId!==bookmark?.focus.blockId&&crossSelection?.restore(bookmark))return true
+      const {anchor,focus}=bookmark??{}
+      const spansFields=anchor&&focus&&(anchor.blockId!==focus.blockId||anchor.fieldKey!==focus.fieldKey)
+      if(spansFields&&crossSelection?.restore(bookmark))return true
       if(reason==='history')return view?.restoreHistorySelection(bookmark)??false
       return logicalSelection?.restore(bookmark)
     },

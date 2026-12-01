@@ -37,6 +37,73 @@ function caret(editor, id, offset, selector) {
   equal(getTextOffset(field, native.anchorNode, native.anchorOffset), offset)
 }
 
+for (const type of ['paragraph', 'code']) test(`Native typing respects a moved caret in ${type} history`, async () => {
+  const code = createCodePlugin()
+  const record = type === 'code'
+    ? { id: 'a', type, dataVersion: code.schema.currentVersion, data: { code: 'Alpha', language: 'text' } }
+    : para('a', 'Alpha')
+  const editor = make([record], {
+    injectStyles: true, plugins: [createParagraphPlugin(), code], historyCoalesceMs: 60_000,
+  })
+  const fieldKey = type === 'code' ? 'code' : 'text'
+  const value = () => editor.blocks.get('a').data[fieldKey]
+  assert(editor.blocks.focus('a', { offset: 'end' }))
+
+  const typed = []
+  editorRoot(editor).addEventListener('input', event => {
+    if (event.inputType === 'insertText') typed.push([event.data, event.isTrusted])
+  })
+  await printable('X')
+  await printable('Y')
+  equal(value(), 'AlphaXY')
+  await dispatchKey('Home', 'Home', 36)
+  await printable('Z')
+  equal(value(), 'ZAlphaXY')
+  equal(typed, [['X', true], ['Y', true], ['Z', true]])
+
+  await dispatchKey('z', 'KeyZ', 90, 2)
+  equal(value(), 'AlphaXY', 'Undo removed typing from before the caret moved')
+  await dispatchKey('z', 'KeyZ', 90, 2)
+  equal(value(), 'Alpha', 'Continuous typing did not form one Undo step')
+  equal(editor.canUndo, false)
+  await dispatchKey('z', 'KeyZ', 90, 10)
+  equal(value(), 'AlphaXY')
+  await dispatchKey('z', 'KeyZ', 90, 10)
+  equal(value(), 'ZAlphaXY')
+})
+
+for (const backwards of [false, true]) test(`Native Quote Undo restores a ${backwards ? 'backward' : 'forward'} cross-field range`, async () => {
+  const quote = createQuotePlugin()
+  const editor = make([
+    { id: 'q', type: 'quote', dataVersion: quote.schema.currentVersion, data: { text: 'Alpha', caption: 'Bravo' } },
+  ], { injectStyles: true, plugins: [createParagraphPlugin(), quote] })
+  const text = () => editableField(editor, 'q', '.oe-quote__text')
+  const caption = () => editableField(editor, 'q', '.oe-quote__caption')
+  const value = () => {
+    const data = editor.blocks.get('q').data
+    return [data.text, data.caption]
+  }
+  await dragAcross(editor, text(), 2, caption(), 2, backwards)
+  await dispatchKey('Backspace', 'Backspace', 8)
+  equal(value(), ['Al', 'avo'])
+  equal(editor.blocks.selectedIds(), [])
+  assert(editor.undo())
+  equal(value(), ['Alpha', 'Bravo'])
+  equal(editor.blocks.selectedIds(), ['q'], 'Undo lost the selection spanning the two Quote fields')
+  const native = window.getSelection()
+  const anchor = backwards ? caption() : text()
+  const focus = backwards ? text() : caption()
+  assert(anchor.contains(native.anchorNode) && focus.contains(native.focusNode), 'Undo changed the selection direction')
+  equal(getTextOffset(anchor, native.anchorNode, native.anchorOffset), 2)
+  equal(getTextOffset(focus, native.focusNode, native.focusOffset), 2)
+  equal(editor.canUndo, false)
+
+  // The range is usable immediately by the next native command.
+  await dispatchKey('Backspace', 'Backspace', 8)
+  equal(value(), ['Al', 'avo'])
+  equal(editor.canRedo, false)
+})
+
 for (const scenario of [
   { name: 'current middle block', current: 'c', removed: 'c', next: 'd', text: 'Delta' },
   { name: 'current last block', current: 'd', removed: 'd', next: 'c', text: 'Charlie' },
