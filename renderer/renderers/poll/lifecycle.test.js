@@ -61,10 +61,10 @@ const block = {
 }
 const emptyResults = () => ({ total: 0, options: [{ id: 'yes', votes: 0 }, { id: 'no', votes: 0 }] })
 const settle = async () => { for (let index = 0; index < 8; index++) await Promise.resolve() }
-function mounted(config) {
+function mounted(config, data = block.data) {
   const doc = ownerDocument()
   const renderer = createPollRenderer('test', {}, config)
-  const element = renderer.render(block, value => ({ textContent: value }), { ownerDocument: doc })
+  const element = renderer.render({ ...block, data }, value => ({ textContent: value }), { ownerDocument: doc })
   const find = cls => {
     const walk = node => node.className === cls ? node : node.children?.map(walk).find(Boolean)
     return walk(element)
@@ -130,7 +130,7 @@ test('a live Poll still loads once and disposes its subscription exactly once', 
 })
 
 
-function editorPoll(config) {
+function editorPoll(config, data = { ...block.data, resultsMode: 'hidden', options: [{ id: 'yes', text: '' }, { id: 'no', text: '' }] }) {
   const doc = ownerDocument()
   const definition = createPollPlugin(config)
   const runtimeController = new AbortController()
@@ -141,7 +141,6 @@ function editorPoll(config) {
     t: (_key, fallback = '') => fallback,
   })
   const instanceController = new AbortController()
-  const data = { ...block.data, resultsMode: 'hidden', options: [{ id: 'yes', text: '' }, { id: 'no', text: '' }] }
   const instance = runtime.create(data, {
     ownerDocument: doc,
     signal: instanceController.signal,
@@ -154,6 +153,55 @@ function editorPoll(config) {
     isReadOnly: () => true,
   })
   return { runtime, instance, element: instance.element }
+}
+
+const revisionResult = (revision, yes, no) => ({
+  revision, total: yes + no, options: [{ id: 'yes', votes: yes }, { id: 'no', votes: no }],
+})
+
+for (const [surface, open, prefix] of [['renderer', mounted, 'test'], ['editor', editorPoll, 'oe']]) {
+  const percentages = poll => poll.element.querySelectorAll(`.${prefix}-poll__pct`).map(node => node.textContent)
+  const destroy = poll => {
+    if (poll.renderer) poll.renderer.destroy(poll.element)
+    else { poll.instance.destroy(); poll.runtime.destroy() }
+  }
+
+  test(`${surface} Poll finishes loading after stale and duplicate subscription snapshots`, async t => {
+    const poll = open({
+      compareRevisions: (next, current) => Number(next) - Number(current),
+      dataSource: {
+        async load() { return revisionResult('3', 1, 3) },
+        async vote() { return emptyResults() },
+        subscribe({ onUpdate }) {
+          onUpdate(revisionResult('1', 4, 0))
+          onUpdate(revisionResult('2', 4, 0))
+        },
+      },
+    }, { ...block.data, initialResults: revisionResult('2', 2, 2) })
+    t.after(() => destroy(poll))
+    await settle()
+    assert.deepEqual(percentages(poll), ['25%', '75%'])
+    assert.equal(poll.element.querySelector(`.${prefix}-poll__status`), null)
+  })
+
+  test(`${surface} Poll keeps a newer subscription snapshot when the initial load returns late`, async t => {
+    let finishLoad, publish
+    const poll = open({
+      compareRevisions: (next, current) => Number(next) - Number(current),
+      dataSource: {
+        load() { return new Promise(resolve => { finishLoad = resolve }) },
+        async vote() { return emptyResults() },
+        subscribe({ onUpdate }) { publish = onUpdate },
+      },
+    }, { ...block.data, initialResults: revisionResult('2', 2, 2) })
+    t.after(() => destroy(poll))
+    await settle()
+    publish(revisionResult('3', 1, 3))
+    assert.deepEqual(percentages(poll), ['25%', '75%'])
+    finishLoad(revisionResult(undefined, 4, 0))
+    await settle()
+    assert.deepEqual(percentages(poll), ['25%', '75%'])
+  })
 }
 
 test('editor Poll does not start deferred load after destruction', async () => {

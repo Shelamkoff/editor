@@ -446,10 +446,12 @@ export function createPollPlugin(config={}){
                   signal:connectionController.signal,
                   onUpdate(results){
                     if(dead||connectionController.signal.aborted||version!==connectionVersion)return
-                    loadVersion++
-                    loading=false
-                    try{if(acceptResults(results))refreshRuntime()}
-                    catch(error){report(error)}
+                    try{
+                      if(!acceptResults(results))return
+                      loadVersion++
+                      loading=false
+                      refreshRuntime()
+                    }catch(error){report(error)}
                   },
                   onError:error=>{if(!dead&&!connectionController.signal.aborted&&version===connectionVersion)report(error)},
                 }))

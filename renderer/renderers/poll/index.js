@@ -46,8 +46,8 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
   /** @param {string} key @param {string} fallback */
   const t = (key, fallback) => localeText(locale, `renderer.poll.${key}`, fallback)
 
-  /** @param {HTMLElement} wrapper @param {any} state @param {unknown} input @param {boolean} [confirmedVote] */
-  function accept(wrapper, state, input, confirmedVote = false) {
+  /** @param {HTMLElement} wrapper @param {any} state @param {unknown} input @param {'load' | 'vote' | 'subscription'} origin */
+  function accept(wrapper, state, input, origin) {
     const next = normalizePollResults(input, state.data.options.map(option => option.id), config.maxVoters, state.data.type)
     let accepted
     try {
@@ -56,15 +56,17 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
       fail(wrapper, state, error)
       return
     }
-    if (confirmedVote) state.hasVoted = true
-    if (!accepted) {
-      state.error = false
-      build(wrapper, state)
-      return
+    if (origin === 'subscription') {
+      if (!accepted) return
+      state.loadVersion++
+      state.loading = false
     }
-    state.results = next
-    state.selected = new Set(next.currentUserVote || state.selected)
-    state.hasVoted ||= (next.currentUserVote?.length || 0) > 0
+    if (origin === 'vote') state.hasVoted = true
+    if (accepted) {
+      state.results = next
+      state.selected = new Set(next.currentUserVote || state.selected)
+      state.hasVoted ||= (next.currentUserVote?.length || 0) > 0
+    }
     state.error = false
     build(wrapper, state)
   }
@@ -260,7 +262,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
     void Promise.resolve(voteRequest).then(result => {
       if (states.get(wrapper) === state && !state.controller.signal.aborted
         && connectionVersion === state.connectionVersion && voteVersion === state.voteVersion) {
-        accept(wrapper, state, result, true)
+        accept(wrapper, state, result, 'vote')
       }
     }).catch(error => {
       if (states.get(wrapper) === state && !state.controller.signal.aborted
@@ -293,9 +295,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
           signal: controller.signal,
           onUpdate: result => {
             if (states.get(wrapper) !== state || controller.signal.aborted) return
-            state.loadVersion++
-            state.loading = false
-            accept(wrapper, state, result)
+            accept(wrapper, state, result, 'subscription')
           },
           onError: error => {
             if (states.get(wrapper) === state && !controller.signal.aborted) fail(wrapper, state, error)
@@ -322,7 +322,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
       })
     }).then(result => {
       if (states.get(wrapper) === state && !controller.signal.aborted
-        && connectionVersion === state.connectionVersion && loadVersion === state.loadVersion) accept(wrapper, state, result)
+        && connectionVersion === state.connectionVersion && loadVersion === state.loadVersion) accept(wrapper, state, result, 'load')
     }).catch(error => {
       if (states.get(wrapper) === state && !controller.signal.aborted
         && connectionVersion === state.connectionVersion && loadVersion === state.loadVersion) fail(wrapper, state, error)
