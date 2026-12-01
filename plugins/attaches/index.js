@@ -215,7 +215,7 @@ export function createAttachesPlugin(config={}){
               cancelText:runtimeContext.t('cancel','Cancel'),
               invalidText:runtimeContext.t('invalidUrl','Invalid file URL'),
               normalize:sanitizeDownloadUrl,
-              onSubmit:url=>addResolved([{id:context.createId('file'),url,name:urlName(url,document.baseURI)||'file',size:0,extension:getExtension(urlName(url,document.baseURI))}]),
+              onSubmit:url=>addResolved([{url}]),
             })
           }
 

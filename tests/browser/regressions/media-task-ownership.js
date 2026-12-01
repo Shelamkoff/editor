@@ -124,3 +124,37 @@ for (const spec of [image, ...cases]) {
     equal(h.editor.save().blocks, h.initial)
   })
 }
+
+test('Attaches discards a pending URL submit during destruction', async () => {
+  let retiredForm, submittedWhileConnected = false
+  const h = mount(cases[2], () => {
+    submittedWhileConnected = retiredForm.isConnected
+    retiredForm.requestSubmit()
+  })
+  const openUrl = url => {
+    h.button('Insert a URL').click()
+    const form = h.root().querySelector('.oe-source-editor[aria-hidden="false"] form')
+    assert(form, 'Expected a live file URL editor')
+    form.querySelector('input').value = url
+    return form
+  }
+
+  const url = 'https://example.test/attachment.pdf'
+  openUrl(url).requestSubmit()
+  const [original, attached] = h.items()
+  assert(attached.id && attached.id !== original.id, 'The live URL submit did not allocate a file id')
+  equal({ ...attached, id: null }, { id: null, url, name: 'attachment.pdf', size: 0, extension: 'pdf' })
+  assert(h.editor.undo())
+  equal(h.editor.save().blocks, h.initial)
+
+  h.fromSource('First')
+  await pause()
+  assert(h.requests.length === 1 && !h.requests[0].signal.aborted)
+  retiredForm = openUrl(url)
+  const transactionCount = h.transactions.length
+  h.editor.destroy()
+  h.requests[0].resolve([])
+  await pause()
+  assert(submittedWhileConnected && h.requests[0].signal.aborted, 'The abort callback did not reach the live form')
+  equal(h.transactions.length, transactionCount)
+})
