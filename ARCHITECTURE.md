@@ -13,6 +13,8 @@ The [publication review](docs/architecture/rector-v2/PUBLICATION_REVIEW.md) reco
 
 ## Readiness
 
+The [December stability follow-up](RECTOR_V2_STABILITY_AUDIT_2026-12-01.md) verifies editor `d11ae0d0` and TOC `ebd0ba3` across the full browser and comparison registries, structural measurements, and the installed package pair.
+
 The [December full-library audit](RECTOR_V2_LIBRARY_AUDIT_2026-12-01.md) records verification of editor `cb1fc198` and TOC `b151f3c`, including the full native browser registry, the 100 comparative corpora and the structural and release gates.
 
 The [fresh full-library recheck](RECTOR_V2_LIBRARY_RECHECK_2026-11-05.md) after `d7a32b63` is complete. It repairs deferred rich inline highlighting, JSON array/object shape capture and file-picker retirement. Production `d8b1c4f2`, frozen verification `125b3e22` and test-only `8c975088` retain all 209 obligations: Node 20/22/24, the complete ordinary/native registries, all 100 comparative corpora and full structural/resource checks. Original failed attempts and complete source-specific follow-ups remain explicit. Earlier acceptance below keeps its recorded source and scope.
