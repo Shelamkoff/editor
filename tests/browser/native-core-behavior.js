@@ -8,6 +8,8 @@ import { createColorSwatchPlugin } from '../../inline-plugins/color.js'
 import { createMentionPlugin } from '../../inline-plugins/mention/index.js'
 import { createStructuralFixture, structuralShapes } from './structural-authoring-fixture.js'
 import './regressions/inline-style-native-history.js'
+import './regressions/inline-command-focus.js'
+import './regressions/mention-focus-ownership.js'
 import { registerCommitFocusCases } from './regressions/commit-focus-ownership.js'
 
 registerCommitFocusCases('structural')

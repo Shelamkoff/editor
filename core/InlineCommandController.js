@@ -7,15 +7,17 @@ export class InlineCommandController {
   #runtime
   #registry
   #selection
+  #readNativeFocusVersion
   #onFreshText
 
-  constructor({ runtime, registry, selection, onFreshText = null }) {
+  constructor({ runtime, registry, selection, onFreshText = null, readNativeFocusVersion = () => 0 }) {
     if (!runtime?.insertInlineWidget) throw new TypeError('InlineCommandController requires a DocumentRuntime')
     if (!registry?.getInlineDefinition) throw new TypeError('InlineCommandController requires an ExtensionRegistry')
     if (!selection?.capture) throw new TypeError('InlineCommandController requires LogicalSelection')
     this.#runtime = runtime
     this.#registry = registry
     this.#selection = selection
+    this.#readNativeFocusVersion = readNativeFocusVersion
     this.#onFreshText = typeof onFreshText === 'function' ? onFreshText : null
   }
 
@@ -261,9 +263,13 @@ export class InlineCommandController {
     // DOM movement from a newer observer decision. In particular a multiline
     // Paste may target a newly created field while native selection is still
     // in the source. A different field alone cannot classify that as reentry.
-    const capture = () => cloneEditorData(this.#selection.capture() ?? null)
+    const capture = () => {
+      const version = this.#readNativeFocusVersion()
+      const bookmark = cloneEditorData(this.#selection.capture() ?? null)
+      return { bookmark, version, stable: version === this.#readNativeFocusVersion() }
+    }
     let expected = capture()
-    if (!this.#canRestoreCaret(lease)) return false
+    if (!expected.stable || !this.#canRestoreCaret(lease)) return false
     const result = this.#runtime.interact(name, operation, value => {
       expected = capture()
       const point = resultPoint(value)
@@ -274,7 +280,9 @@ export class InlineCommandController {
     let current
     try { current = capture() } catch { return result }
     if (!this.#canRestoreCaret(lease) || revision !== this.#runtime.revision
-      || !equalJsonValue(current, expected)) return result
+      // A remount and a newly focused external control both capture as null.
+      || !expected.stable || !current.stable || current.version !== expected.version
+      || !equalJsonValue(current.bookmark, expected.bookmark)) return result
     const point = resultPoint(result)
     if (point) this.#selection.setCaret(point.blockId, { fieldKey: point.fieldKey, offset: point.offset })
     return result

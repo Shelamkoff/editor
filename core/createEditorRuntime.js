@@ -421,6 +421,7 @@ export function createEditorRuntime(input){
   }))
   const inlineCommands=new InlineCommandController({
     runtime,
+    readNativeFocusVersion,
     registry,
     selection:logicalSelection,
     onFreshText:queueTriggerRefresh,
