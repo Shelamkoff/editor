@@ -124,7 +124,7 @@ class FakeElement {
   closest() { return null }
 }
 
-function mount() {
+function mount(config = {}) {
   const ownerDocument = {
     activeElement: null,
     defaultView: { AbortController, addEventListener() {}, removeEventListener() {} },
@@ -137,7 +137,7 @@ function mount() {
     addEventListener() {},
   }
   const owner = new AbortController()
-  const definition = createImagePlugin({ injectStyles: false })
+  const definition = createImagePlugin({ injectStyles: false, ...config })
   let canonical = {
     ...definition.schema.createDefault(),
     file: { url: 'https://example.test/image.png' },
@@ -152,6 +152,18 @@ function mount() {
     isReadOnly: () => false,
     getData: () => canonical,
     createId: () => 'id',
+    beginTask() {
+      const task = new AbortController()
+      return {
+        signal: task.signal,
+        cancel() { task.abort() },
+        commit(producer) {
+          if (task.signal.aborted) return false
+          context.updateData(producer)
+          return true
+        },
+      }
+    },
     updateData(producer) {
       canonical = producer(structuredClone(canonical))
       updates.push(structuredClone(canonical))
@@ -169,6 +181,9 @@ function mount() {
     ownerDocument,
     instance,
     control,
+    action(label) {
+      return instance.element.querySelectorAll('button').findLast(button => button.textContent === label)
+    },
     model: () => canonical,
     updates,
     external(next) {
@@ -228,4 +243,33 @@ test('Image settings revoke listeners on block disposal', () => {
   height.fire('change')
   assert.equal(h.model().styles.height, original)
   assert.equal(h.updates.length, 0)
+})
+
+test('Image keeps the later source action started during cancellation of its predecessor', async t => {
+  const calls = []
+  const host = mount({ actions: [
+    { label: 'First source', handler({ signal }) {
+      signal.addEventListener('abort', () => host.action('Latest source').fire('click'), { once: true })
+      return new Promise(resolve => calls.push({ action: 'first', resolve, signal }))
+    } },
+    { label: 'Intermediate source', handler({ signal }) {
+      return new Promise(resolve => calls.push({ action: 'intermediate', resolve, signal }))
+    } },
+    { label: 'Latest source', handler({ signal }) {
+      return new Promise(resolve => calls.push({ action: 'latest', resolve, signal }))
+    } },
+  ] })
+  t.after(() => host.destroy())
+  host.action('First source').fire('click')
+  host.action('Intermediate source').fire('click')
+
+  assert.deepEqual(calls.map(call => call.action), ['first', 'latest'])
+  assert.equal(calls[0].signal.aborted, true)
+  assert.equal(calls[1].signal.aborted, false)
+  calls[1].resolve({ url: 'https://example.test/latest.png' })
+  await Promise.resolve()
+  calls[0].resolve({ url: 'https://example.test/stale.png' })
+  await Promise.resolve()
+  assert.equal(host.model().file.url, 'https://example.test/latest.png')
+  assert.equal(host.updates.length, 1)
 })

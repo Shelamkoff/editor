@@ -341,7 +341,6 @@ export function createImagePlugin(config={}){
           }
           let readOnly=context.isReadOnly()
           let dead=false
-          let requestGeneration=0
           let currentTask=null
           let settingsController=null
           context.signal.addEventListener('abort',()=>settingsController?.abort(),{once:true})
@@ -409,22 +408,29 @@ export function createImagePlugin(config={}){
             // Retire presentation ownership before abort callbacks can start
             // a successor request. A retired promise may settle much later.
             currentTask=null
-            ++requestGeneration
             wrapper.classList.remove(CSS.loading)
             task?.cancel()
           }
           const beginTask=()=>{
-            currentTask?.cancel()
+            const previous=currentTask
             const task=context.beginTask()
-            const generation=++requestGeneration
             currentTask=task
-            return {task,generation}
+            // Canceling the preceding request may synchronously start a newer
+            // one through an application's abort listener.
+            previous?.cancel()
+            if(currentTask!==task||task.signal.aborted)return null
+            wrapper.classList.add(CSS.loading)
+            return task
           }
-          const finishSource=(request,result)=>{
-            if(dead||readOnly||request.task.signal.aborted||request.generation!==requestGeneration)return false
+          const finishTask=task=>{
+            if(currentTask===task)cancelSource()
+            else task.cancel()
+          }
+          const finishSource=(task,result)=>{
+            if(dead||readOnly||task.signal.aborted||currentTask!==task)return false
             const url=sanitizeMediaUrl(result?.url??'')
             if(!url)return false
-            return retainControlFocus(wrapper,()=>request.task.commit(current=>({
+            return retainControlFocus(wrapper,()=>task.commit(current=>({
               ...current,
               file:{url},
               caption:current.caption||(typeof result?.alt==='string'?result.alt:''),
@@ -433,28 +439,24 @@ export function createImagePlugin(config={}){
           const runCustomAction=async action=>{
             if(readOnly||dead)return
             const task=beginTask()
-            wrapper.classList.add(CSS.loading)
+            if(!task)return
             try{
-              const result=await action.handler({signal:task.task.signal})
+              const result=await action.handler({signal:task.signal})
               finishSource(task,result)
             }catch(error){
-              if(!task.task.signal.aborted)console.warn('[Image] Source action failed',error)
+              if(!task.signal.aborted)console.warn('[Image] Source action failed',error)
             }finally{
-              task.task.cancel()
-              if(currentTask===task.task)currentTask=null
-              if(task.generation===requestGeneration)wrapper.classList.remove(CSS.loading)
+              finishTask(task)
             }
           }
           const uploadFile=async file=>{
             if(readOnly||!isSupportedImageFile(file))return
             const task=beginTask()
-            wrapper.classList.add(CSS.loading)
+            if(!task)return
             try{
-              await resolveImageFile(snapshot.uploadFile,file,result=>finishSource(task,result),task.task.signal,document)
+              await resolveImageFile(snapshot.uploadFile,file,result=>finishSource(task,result),task.signal,document)
             }finally{
-              task.task.cancel()
-              if(currentTask===task.task)currentTask=null
-              if(task.generation===requestGeneration)wrapper.classList.remove(CSS.loading)
+              finishTask(task)
             }
           }
           const chooseFile=()=>{
