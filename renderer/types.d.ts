@@ -1,7 +1,8 @@
 import type { EditorBlockData } from '../shared/documentTypes.js'
-import type { BlockType, PollResults } from '../shared/blockDataTypes.js'
+import type { BlockType, CarouselOptions, CarouselSlide, PollResults } from '../shared/blockDataTypes.js'
 import type { LocaleValue } from '../shared/localeTypes.js'
 import type { BlockDataSchema, InlineWidgetSchema } from '../plugin-kit/types.js'
+import type { CarouselOptions as CarouselLibraryOptions, CarouselPlugin } from '@shelamkoff/carousel'
 export type { LocaleValue, PluralForms } from '../shared/localeTypes.js'
 
 export interface PollDataSource {
@@ -29,6 +30,24 @@ export interface PollRendererConfig {
     compareRevisions?: (next: string, current: string) => number
 }
 
+export interface CarouselRuntimePresetContext {
+    /** Detached root of the result being prepared. */
+    readonly root: HTMLElement
+    readonly ownerDocument: Document
+    /** Detached snapshots of the persisted settings and slide records. */
+    readonly options: Readonly<CarouselOptions>
+    readonly slides: readonly Readonly<CarouselSlide>[]
+    /** Built-in plugins selected by the saved settings for this instance. */
+    readonly plugins: readonly CarouselPlugin[]
+}
+
+export type CarouselRuntimePreset = (context: CarouselRuntimePresetContext) => Partial<CarouselLibraryOptions>
+
+export interface CarouselRendererConfig {
+    /** Trusted application factories selected by a saved runtimePreset id. */
+    readonly runtimePresets?: Readonly<Record<string, CarouselRuntimePreset>>
+}
+
 // ── Renderer Interfaces ─────────────────────────────────────────────────────
 
 export type InlineParser = (text: string) => DocumentFragment
@@ -38,6 +57,8 @@ export interface RendererContext {
     readonly ownerDocument: Document
     /** Configured application-owned CSS text; optional for standalone renderer-factory calls. */
     readonly contentStyles?: readonly string[]
+    /** Scope for rich-text fields that a renderer creates after its initial render. */
+    readonly contentStyleScopeId?: string
 }
 
 export interface BlockRenderer<T extends EditorBlockData = EditorBlockData> {
@@ -76,6 +97,7 @@ export interface RendererConfig {
     /** Per-built-in-renderer runtime configuration. */
     blockConfigs?: {
         poll?: PollRendererConfig
+        carousel?: CarouselRendererConfig
         [type: string]: unknown
     }
     /** Read-only inline widget renderers used to project canonical inline records. */

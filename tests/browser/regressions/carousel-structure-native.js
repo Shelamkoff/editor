@@ -1,3 +1,4 @@
+import { waitForCarouselSettings } from '../carousel-settings-helpers.js'
 import { createCarouselPlugin } from '../../../plugins/carousel/index.js'
 import { createParagraphPlugin } from '../../../plugins/paragraph/index.js'
 import { test, make, para, blockElement, editorHolder, pause, equal, assert } from './harness.js'
@@ -200,6 +201,7 @@ test('Carousel source activation replaces the previous manual settings target wi
   const h = structureEditor(createCarouselPlugin({ actions: [{ label: 'Append proof slide', handler: async () => [controlSlide] }] }))
   const picker = () => h.root().querySelector('.oe-carousel-block__dropdown-panel .oe-carousel-block__slide-select')
   await clickNative(h.button('Settings'))
+  await waitForCarouselSettings(h.root())
   await clickNative(picker())
   await dispatchKey('ArrowDown', 'ArrowDown', 40)
   await dispatchKey('Enter', 'Enter', 13)
@@ -209,6 +211,7 @@ test('Carousel source activation replaces the previous manual settings target wi
   await clickNative(h.button('Append proof slide'))
   equal(h.field().dataset.slideId, 'delta')
   await clickNative(h.button('Settings'))
+  await waitForCarouselSettings(h.root())
   equal(picker().value, 'delta', 'Added-slide navigation left settings editing a different old slide')
   equal(h.root().querySelector('.oe-carousel-block__dropdown-panel textarea')?.value, '<p>Delta HTML</p>')
 })

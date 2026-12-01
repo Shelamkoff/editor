@@ -1,4 +1,5 @@
 // @ts-check
+import { snapshotCarouselRuntimePresets } from '../../shared/carouselRuntimePresets.js'
 
 /**
  * Capture immutable configuration records without freezing callers.
@@ -27,15 +28,19 @@ export function snapshotConfigRecords(records, kind) {
 /**
  * Capture block options and their built-in record lists before an async import.
  * @param {Record<string, unknown>} config
+ * @param {string} [type]
  * @returns {Readonly<Record<string, unknown>>}
  */
-export function snapshotBlockPluginConfig(config) {
+export function snapshotBlockPluginConfig(config, type) {
   const snapshot = { ...config }
   for (const key of /** @type {const} */ (['actions', 'socialResolvers'])) {
     if (Array.isArray(snapshot[key])) snapshot[key] = snapshotConfigRecords(snapshot[key], key)
   }
   if (snapshot.dataSource && typeof snapshot.dataSource === 'object') {
     snapshot.dataSource = snapshotConfigMethods(snapshot.dataSource, ['load', 'vote', 'subscribe'])
+  }
+  if (type === 'carousel' && snapshot.runtimePresets !== undefined) {
+    snapshot.runtimePresets = snapshotCarouselRuntimePresets(snapshot.runtimePresets)
   }
   return Object.freeze(snapshot)
 }

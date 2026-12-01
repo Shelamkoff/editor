@@ -34,12 +34,70 @@ rendererStyles.destroy()
 }
 ```
 
-The complete persisted-data contract, including per-slide requirements and option defaults, is defined by the matching [Carousel plugin](../../../plugins/carousel/README.md#field-reference).
+The matching plugin documents responsive options, all built-in transitions,
+and the per-slide requirements for the same saved data. [Carousel block fields](../../../plugins/carousel/README.md#field-reference)
 
-Interactive rendering works in the page and in same-origin frames. With Trusted Types enforcement, a carousel with `navigation`, `pagination` and `thumbnails` disabled still supports keyboard navigation, swiping and configured autoplay. If any of those three controls is enabled under enforcement, the renderer displays every slide in order in a static layout.
+## Presentation
 
-Image and video sources use the media URL policy; HTML slides use the raw-HTML sanitizer and a scriptless content frame. Supply their application-owned CSS text with `EditorRenderer({ contentStyles: ['body { font: 20px sans-serif; }'] })`; page stylesheets are not copied. The output owns both Carousel and HTML resources and releases them in `destroy()`. It declares its own and Carousel styles.
+Interactive rendering works in the page and in frames of the same origin.
+The renderer uses the window of the target document for responsive widths,
+input and motion preferences. The settings control how many slides are
+visible, how far navigation moves, the layout, and the transition. Short
+loops and surface transitions can show decorative snapshots of slide content.
+Live media and embedded content stay in the original slides.
+
+Without an active window, the renderer shows the slides in order in a static
+layout. A document enforcing `Trusted Types` also uses that layout when stock
+arrows, page indicators or thumbnails are enabled. Set `navigation`,
+`pagination` and `thumbnails` to `false` to use interactive playback, keyboard
+navigation, swiping and the compatible effects under that policy. Disabled
+plugins remain disabled in both rendering modes.
+
+## Application presets
+
+Use `options.runtimePreset` in saved data to select a name registered by your
+application. The following example applies the `feature-story` preset when
+that name is saved in the block.
+
+```js
+import { EditorRenderer } from '@shelamkoff/rector/renderer'
+import { createFocusEffect } from '@shelamkoff/carousel'
+
+const runtimePresets = {
+  'feature-story': () => ({
+    plugins: [createFocusEffect({ scale: 0.9, opacity: 0.7 })],
+  }),
+}
+const renderer = new EditorRenderer({
+  blockTypes: ['carousel'],
+  blockConfigs: { carousel: { runtimePresets } },
+})
+renderer.renderTo(documentData, document.querySelector('#article'))
+renderer.destroy()
+```
+
+Pass `{ runtimePresets }` as the third argument to `createCarouselRenderer()`
+when registering the block directly. A factory receives `root`,
+`ownerDocument`, detached `options` and `slides` snapshots, and a read-only
+list of the default `plugins` for this mount. Return an options object
+synchronously. Its fields override the saved presentation. In its `plugins`
+list, a plugin with the same name replaces the existing plugin and other names
+add plugins. Create fresh plugin instances for each carousel. An unregistered
+preset name uses the saved settings.
+
+Custom geometry, layouts, effects, transitions, counter formatters and arrow
+markup belong in application code. A saved document stores the preset name
+and JSON settings. The application supplies the registered functions and
+assumes their lifecycle. See the upstream contract for runtime factories.
+[Carousel 2 documentation](https://github.com/Shelamkoff/carousel/blob/master/README.md)
+
+## Output ownership
+
+Image and video sources use the media URL policy. HTML slides use the raw HTML
+sanitizer and a scriptless content frame. Supply their CSS text through
+`EditorRenderer({ contentStyles: ['body { font: 20px sans-serif; }'] })`.
+The output owns the Carousel, subscriptions and embedded HTML. It releases
+them in `destroy()` and declares both the renderer stylesheet and the
+Carousel stylesheet.
 
 When styles are declared, the explicit `EditorRenderer.injectStyles()` call shown above acquires them and its returned owner releases them.
-
-The VitePress guide documents renderer ownership, inline widget reconstruction, styles, cleanup, and security boundaries.

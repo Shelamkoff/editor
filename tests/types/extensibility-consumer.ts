@@ -1,7 +1,7 @@
 import { createEditor, type BlockPluginDefinition, type InlinePluginDefinition, type EditorConfig } from '../../.package-tmp/declaration-tests/core/index.js'
-import type { EditorBlockData, EditorInlineWidget, EditorOutputData, InlineTool, ParagraphBlock, PollData, Block, BlockType, BlockInstance, EditableField } from '../../.package-tmp/declaration-tests/types.js'
+import type { EditorBlockData, EditorInlineWidget, EditorOutputData, InlineTool, CarouselBlock, ParagraphBlock, PollData, Block, BlockType, BlockInstance, EditableField } from '../../.package-tmp/declaration-tests/types.js'
 import { EditorRenderer } from '../../.package-tmp/declaration-tests/renderer/index.js'
-import type { BlockRendererDefinition, InlineWidgetRenderer, PollDataSource } from '../../.package-tmp/declaration-tests/renderer/types.js'
+import type { BlockRendererDefinition, CarouselRendererConfig, InlineWidgetRenderer, PollDataSource } from '../../.package-tmp/declaration-tests/renderer/types.js'
 import { setSanitizedHtml } from '../../.package-tmp/declaration-tests/plugin-kit/index.js'
 
 // These former aliases must not keep a second document vocabulary alive.
@@ -194,6 +194,37 @@ renderer.render(builtinDocument)
 paragraph.data.text = 42
 // @ts-expect-error the canonical widget still requires an exact schema version
 const unversionedWidget: EditorInlineWidget = { type: 'external-badge', data: badge }
+
+const portableCarousel: CarouselBlock = {
+  id: 'portable-carousel',
+  type: 'carousel',
+  dataVersion: 1,
+  data: {
+    slides: [{
+      id: 'photo', type: 'image', src: '/photo.jpg', thumb: '/thumbnail.jpg', lazy: true,
+      meta: { category: 'travel', dimensions: [640, 480] },
+    }],
+    options: {
+      loop: true, autoplay: true, autoplayDelay: 3000, navigation: true, pagination: true, thumbnails: false,
+      orientation: 'vertical', viewportHeight: 360, slidesPerView: 1.25, slidesPerScroll: 'auto', gap: 12,
+      transition: { kind: 'surface-page-turn', perspective: 900, commitAt: 0.5 },
+      breakpoints: { 640: { slidesPerView: 2.25, gap: 18, transition: 'grid-flip' } },
+      plugins: { controls: { counter: true, progress: 'bar' }, lazyLoad: { preload: 1 } },
+      runtimePreset: 'article',
+    },
+  },
+}
+const carouselDocument: EditorOutputData<CarouselBlock> = { version: '2.0.0', blocks: [portableCarousel] }
+const carouselRendererConfig: CarouselRendererConfig = {
+  runtimePresets: { article: ({ options }) => ({ transitionDuration: options.transitionDuration ?? 240 }) },
+}
+const carouselRenderer = new EditorRenderer({ blockConfigs: { carousel: carouselRendererConfig } })
+editor.render(carouselDocument)
+carouselRenderer.render(carouselDocument)
+// @ts-expect-error breakpoint entries only accept responsive settings
+portableCarousel.data.options.breakpoints = { 640: { startIndex: 1 } }
+// @ts-expect-error executable plugins belong to a host preset
+portableCarousel.data.options.plugins = { controls: { formatCounter: () => 'custom' } }
 
 const builtinTypes: Record<BlockType, true> = {
   paragraph: true, heading: true, list: true, quote: true, code: true, image: true,

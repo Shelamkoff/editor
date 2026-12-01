@@ -2,6 +2,7 @@
 import { EditorRenderer as EditorRendererImpl, getSupportedBlockTypes } from './EditorRenderer.js'
 import { snapshotCurrentBlockEnvelope, snapshotCurrentDocumentEnvelope } from '../shared/DocumentSchema.js'
 import { snapshotPollRendererConfig } from './pollConfigSnapshot.js'
+import { snapshotCarouselRendererConfig } from './carouselConfigSnapshot.js'
 import { snapshotDataSchema } from '../shared/snapshotDataSchema.js'
 import { snapshotContentStyles } from '../shared/contentStyles.js'
 
@@ -167,7 +168,9 @@ function snapshotBlockConfigs(input, blockTypes) {
   for (const type of new Set(requested)) {
     if (!Object.hasOwn(source, type)) continue
     const value = source[type]
-    snapshot[type] = type === 'poll' ? snapshotPollRendererConfig(value) : value
+    if (type === 'poll') snapshot[type] = snapshotPollRendererConfig(value)
+    else if (type === 'carousel') snapshot[type] = snapshotCarouselRendererConfig(value)
+    else snapshot[type] = value
   }
   return snapshot
 }

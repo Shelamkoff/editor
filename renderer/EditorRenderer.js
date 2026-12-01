@@ -419,7 +419,10 @@ export class EditorRenderer {
     } : parse
     let element
     try {
-      element = synchronousResult(renderer.render(renderableBlock, inlineParser, { ownerDocument, contentStyles: this.#config.contentStyles }))
+      element = synchronousResult(renderer.render(renderableBlock, inlineParser, {
+        ownerDocument, contentStyles: this.#config.contentStyles,
+        ...(this.#contentStyleScope ? { contentStyleScopeId: this.#contentStyleScope.id } : {}),
+      }))
     } finally {
       // Some renderers reuse the parser for later presentation. Only fields
       // created while staging this output belong to this provisional capture.

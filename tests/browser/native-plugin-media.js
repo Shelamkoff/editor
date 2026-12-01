@@ -7,9 +7,12 @@ import './regressions/person-url-owner-native.js'
 import './regressions/person-roundtrip-renderer-native.js'
 import './regressions/gallery-derived-alt-native.js'
 import './regressions/carousel-caption-native.js'
+import './regressions/carousel-settings-native.js'
+import './regressions/carousel-playback-preview.js'
 import './regressions/native-derived-owner.js'
 import { test, make, editorRoot, blockElement, pause, assert, equal, run } from './regressions/harness.js'
 import { clickNative, dispatchKey, waitForStyles } from './native-input-helpers.js'
+import { waitForCarouselSettings } from './carousel-settings-helpers.js'
 import { waitForEmbeddedDocument } from './embedded-html-helpers.js'
 import { createParagraphPlugin, createEmbedPlugin, createImagePlugin, createGalleryPlugin, createCarouselPlugin, createAttachesPlugin, createTogglePlugin, createSpoilerPlugin } from '../../plugins/index.js'
 import { pixel } from './plugin-parity-fixtures.js'
@@ -241,7 +244,7 @@ test('Carousel inline Settings changes thumbnails visibly and preserves native h
   await pause(120)
   const before = editor.save().blocks
   await clickNative(button(editor, 'Settings'))
-  const panel = blockElement(editor, 'a').querySelector('.oe-carousel-block__dropdown-panel')
+  const panel = await waitForCarouselSettings(blockElement(editor, 'a'))
   const label = [...panel.querySelectorAll('label')].find(element => element.textContent.trim() === 'Thumbnails')
   await clickNative(label.querySelector('input'))
   const after = editor.save().blocks
@@ -476,6 +479,7 @@ for (const [name, factory, data, selector] of [
       const before = editor.save().blocks
       await clickNative(button(editor, 'Settings'))
       const panel = blockElement(editor, 'a').querySelector(selector)
+      if (name === 'Carousel') await waitForCarouselSettings(panel)
       const rect = panel.getBoundingClientRect()
       assert(rect.top >= 8 && rect.bottom <= 492 && rect.left >= 8 && rect.right <= 312, `Settings escapes the viewport: ${JSON.stringify({ panel: rect.toJSON(), anchor: panel.parentElement.getBoundingClientRect().toJSON(), css: panel.style.cssText })}`)
       assert(panel.scrollWidth <= Math.ceil(rect.width), 'Settings requires horizontal scrolling')
@@ -538,6 +542,7 @@ test(`${name} open Settings follows viewport resizing without changing author co
     const editor = mount(factory(), data)
     const before = editor.save().blocks
     await clickNative(button(editor, 'Settings'))
+    if (name === 'Carousel') await waitForCarouselSettings(blockElement(editor, 'a'))
     await window.__testInput('Viewport.set', { width: 320, height: 500 })
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     const rect = blockElement(editor, 'a').querySelector(selector).getBoundingClientRect()

@@ -38,6 +38,8 @@ export interface BlockPluginRuntimeContext {
   readonly signal: AbortSignal
   readonly isDefaultBlock: boolean
   readonly editorPlaceholder?: string
+  /** Whether the editor enables automatic UI styles, including lazy block previews. */
+  readonly injectStyles?: boolean
   /** Immutable application-owned CSS text for rich/derived and embedded document content. */
   readonly contentStyles?: readonly string[]
   /** An own numeric params.count selects the locale plural form; other values use ordinary translation. */

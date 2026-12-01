@@ -154,9 +154,63 @@ export interface CarouselSlide {
     caption?: string
     poster?: string
     html?: string
+    thumb?: string
+    lazy?: boolean
+    meta?: Record<string, unknown>
 }
 
-export interface CarouselOptions {
+export type CarouselTransitionSetting =
+    | 'slide' | 'fade' | 'stairs' | 'stairs-horizontal' | 'pixel' | 'curtain'
+    | 'diamond-wipe' | 'directional-wipe' | 'clock-wipe' | 'aperture-wipe'
+    | 'polka-dots' | 'grid-flip' | 'doorway' | 'water-drop'
+    | { kind: 'surface-crossfade'; name?: string; commitAt?: number }
+    | { kind: 'surface-page-turn'; name?: string; commitAt?: number; perspective?: number }
+
+export interface CarouselResponsiveSettings {
+    slidesPerView?: number
+    slidesPerScroll?: number | 'auto'
+    orientation?: 'horizontal' | 'vertical'
+    layout?: 'standard' | 'expand'
+    expandVisible?: number
+    expandRatio?: number
+    expandPeek?: number
+    viewportHeight?: number
+    gap?: number
+    transition?: CarouselTransitionSetting
+    transitionDuration?: number
+    ariaLabel?: string
+    loop?: boolean
+}
+
+export interface CarouselPluginSettings {
+    arrows?: { hideOnEdge?: boolean; hideOnIdle?: boolean }
+    dots?: { clickable?: boolean }
+    thumbnails?: { width?: number; height?: number; position?: 'bottom' | 'left' | 'right' }
+    keyboard?: false | { scope?: 'container' | 'document' }
+    swipe?: false | { threshold?: number; mouse?: boolean; resistance?: number }
+    autoplay?: { pauseOnHover?: boolean; pauseOnFocus?: boolean; pauseOnInteraction?: boolean }
+    autoScroll?: {
+        speed?: number
+        direction?: 'forward' | 'backward'
+        autoStart?: boolean
+        pauseOnHover?: boolean
+        pauseOnFocus?: boolean
+        pauseOnInteraction?: boolean
+        respectReducedMotion?: boolean
+    }
+    controls?: {
+        playPause?: boolean
+        progress?: 'circle' | 'bar' | false
+        counter?: boolean
+        position?: 'below' | 'overlay'
+        labels?: { play?: string; pause?: string; progress?: string; counter?: string; controls?: string }
+    }
+    lazyLoad?: { rootMargin?: string; threshold?: number; preload?: number }
+    parallax?: { factor?: number }
+    focusEffect?: { scale?: number; opacity?: number; offset?: number; selector?: string; name?: string }
+}
+
+export interface CarouselOptions extends CarouselResponsiveSettings {
     loop: boolean
     autoplay: boolean
     autoplayDelay: number
@@ -164,6 +218,10 @@ export interface CarouselOptions {
     pagination: boolean
     thumbnails: boolean
     aspectRatio?: string
+    startIndex?: number
+    breakpoints?: Record<number, CarouselResponsiveSettings>
+    runtimePreset?: string
+    plugins?: CarouselPluginSettings
 }
 
 export interface CarouselData extends Record<string, unknown> {

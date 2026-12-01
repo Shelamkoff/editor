@@ -3,6 +3,7 @@ import { BLOCK_TYPES } from '../../shared/blockTypes.js'
 import { decodeCurrentBlock, snapshotCurrentDocumentEnvelope } from '../../shared/DocumentSchema.js'
 import { getBuiltInBlockDataSchema } from '../../shared/blockSchemas/index.js'
 import { snapshotPollRendererConfig } from '../pollConfigSnapshot.js'
+import { snapshotCarouselRendererConfig } from '../carouselConfigSnapshot.js'
 
 /** @typedef {(prefix: string, locale: Record<string, import('../../shared/localeTypes').LocaleValue>, config?: unknown) => import('../types').BlockRendererDefinition} RendererFactory */
 /** @typedef {() => Promise<RendererFactory>} RendererLoader */
@@ -57,6 +58,7 @@ function snapshotLocale(locale) {
 /** Snapshot one renderer config without imposing a shape on renderer-specific options. */
 function snapshotRendererConfig(type, value) {
   if (type === 'poll') return snapshotPollRendererConfig(value, 'configs.poll')
+  if (type === 'carousel') return snapshotCarouselRendererConfig(value, 'configs.carousel')
   if (Array.isArray(value)) return [...value]
   if (value && typeof value === 'object') return { .../** @type {Record<string, unknown>} */ (value) }
   return value

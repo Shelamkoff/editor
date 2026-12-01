@@ -18,7 +18,8 @@ const budgets = {
   core: 51 * KIB,
   paragraph: 40 * KIB,
   defaultInteractive: 64 * KIB,
-  fullPreset: 96 * KIB,
+  // Carousel's persisted options are checked on load, and its preview emits the renderer stylesheet.
+  fullPreset: 97 * KIB,
 }
 // The core size is reported, but is not a completion gate (owner decision, 2026-10-04).
 const enforcedPresets = new Set(['paragraph', 'defaultInteractive', 'fullPreset'])

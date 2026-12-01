@@ -1,158 +1,204 @@
 // @ts-check
 import { carouselDataSchema } from '../../../shared/blockSchemas/carousel.js'
-import {
-  Carousel,
-  carouselStylesUrl,
-  createArrows,
-  createAutoplay,
-  createDots,
-  createKeyboard,
-  createSwipe,
-  createThumbnails,
-} from '@shelamkoff/carousel'
+import { Carousel, carouselStylesUrl } from '@shelamkoff/carousel'
 import { mountEmbeddedHtml } from '../../../shared/embeddedHtml.js'
+import { CONTENT_STYLE_FIELD, CONTENT_STYLE_OWNER } from '../../../shared/contentClassStyles.js'
 import { setSafeUrlAttribute } from '../../../shared/sanitize/sanitizeUrl.js'
 import { requiresTrustedHtml } from '../../../shared/sanitize/trustedHtml.js'
 import { localeText } from '../locale.js'
-import { registerBundledRendererStyle } from '../../bundledStyles.js'
+import { createDerivedRendererClassName, registerBundledRendererStyle } from '../../bundledStyles.js'
+import { snapshotCarouselRendererConfig } from '../../carouselConfigSnapshot.js'
+import { applyRuntimePreset, createRuntimeOptions } from './runtimeOptions.js'
 
 const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.url).href)
+const markupControlNames = new Set(['arrows', 'dots', 'thumbnails'])
 
 /**
  * Create the mixed-media carousel renderer and own its Carousel instances.
  * @param {string} classPrefix
  * @param {Record<string, import('../../../shared/localeTypes').LocaleValue>} locale
+ * @param {import('../../types.js').CarouselRendererConfig} [config]
  * @returns {import('../../types').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').CarouselBlock>}
  */
-export function createCarouselRenderer(classPrefix, locale) {
+export function createCarouselRenderer(classPrefix, locale, config) {
+  const runtimePresets = snapshotCarouselRendererConfig(config)?.runtimePresets
   const p = `${classPrefix}-carousel-block`
-  /** @type {WeakMap<HTMLElement, {carousel:Carousel|null, html:Set<{destroy():void}>}>} */
+  /** @type {WeakMap<HTMLElement, {
+   *   carousel: Carousel | null,
+   *   staticSlides: Set<import('@shelamkoff/carousel').SlideContentInstance>,
+   *   ownerDocument: Document,
+   *   contentStyleScopeId?: string,
+   * }>} */
   const instances = new WeakMap()
   /** @param {string} key @param {string} fallback */
   const t = (key, fallback) => localeText(locale, `renderer.carousel.${key}`, fallback)
+
+  /** @param {HTMLElement} element */
+  function destroy(element) {
+    const resources = instances.get(element)
+    if (!resources) return
+    instances.delete(element)
+    /** @type {unknown[]} */
+    const failures = []
+    try {
+      if (resources.contentStyleScopeId && resources.ownerDocument === element.ownerDocument
+          && element.getAttribute(CONTENT_STYLE_OWNER) === resources.contentStyleScopeId) {
+        element.removeAttribute(CONTENT_STYLE_OWNER)
+      }
+    } catch (error) { failures.push(error) }
+    try { resources.carousel?.destroy() } catch (error) { failures.push(error) }
+    for (const slide of resources.staticSlides) {
+      try { slide.destroy?.() } catch (error) { failures.push(error) }
+    }
+    resources.staticSlides.clear()
+    if (failures.length) throw failures[0]
+  }
 
   return {
     type: 'carousel',
     schema: carouselDataSchema,
     styles: [styles, carouselStylesUrl],
     render(block, parseInline, context = { ownerDocument: globalThis.document }) {
-      const data = block.data
-      const root = context.ownerDocument.createElement('div')
-      const resources = { carousel: null, html: new Set() }
+      const { ownerDocument, contentStyleScopeId } = context
+      const { slides: records, options } = block.data
+      const root = ownerDocument.createElement('div')
+      const resources = { carousel: null, staticSlides: new Set(), ownerDocument, contentStyleScopeId }
       instances.set(root, resources)
       root.className = p
-      const label = t('label', 'Content carousel')
+      const label = options.ariaLabel ?? (t('label', 'Content carousel').trim() || 'Content carousel')
       root.setAttribute('aria-label', label)
-      if (data.options.aspectRatio && data.options.aspectRatio !== 'auto') {
+      const fixedRatio = options.aspectRatio && options.aspectRatio !== 'auto' ? options.aspectRatio : null
+      if (fixedRatio) {
         root.classList.add(`${p}--fixed-ratio`)
-        root.style.aspectRatio = data.options.aspectRatio
+        root.style.aspectRatio = fixedRatio
       }
 
-      const slides = data.slides.map(slide => {
+      const ownerIsCurrent = () => instances.get(root) === resources && root.ownerDocument === ownerDocument
+      const assertDetached = () => {
+        if (!ownerIsCurrent() || root.parentNode || root.isConnected) {
+          throw new TypeError('The staged Carousel output must remain detached in the owning document')
+        }
+      }
+      if (contentStyleScopeId && records.some(slide => slide.caption)) {
+        // The owner may have no caption at initial mount if every caption is
+        // deferred. Late fields use the same acquired scope as eager fields.
+        root.setAttribute(CONTENT_STYLE_OWNER, contentStyleScopeId)
+      }
+      const lazySettings = options.plugins?.lazyLoad
+      const lazilyLoad = typeof ownerDocument.defaultView?.IntersectionObserver === 'function'
+        && (lazySettings !== undefined || records.some(slide => slide.lazy === true))
+      const slides = records.map(slide => {
+        /** @returns {import('@shelamkoff/carousel').SlideContentInstance} */
         const content = () => {
-          const figure = context.ownerDocument.createElement('figure')
-          figure.className = `${p}__slide`
+          if (!ownerIsCurrent()) throw new Error('Carousel slide no longer belongs to its render document')
+          const classes = createDerivedRendererClassName(root, classPrefix, 'carousel-block')
+          const figure = ownerDocument.createElement('figure')
+          figure.className = classes('__slide')
+          let caption
+          if (slide.caption) {
+            caption = figure.appendChild(ownerDocument.createElement('figcaption'))
+            caption.appendChild(parseInline(slide.caption))
+            if (!ownerIsCurrent()) throw new Error('Carousel caption no longer belongs to its render document')
+            if (contentStyleScopeId && caption.hasChildNodes()) caption.setAttribute(CONTENT_STYLE_FIELD, contentStyleScopeId)
+          }
+          let cleanup
           if (slide.type === 'image') {
-            const image = context.ownerDocument.createElement('img')
+            const image = ownerDocument.createElement('img')
             setSafeUrlAttribute(image, 'src', slide.src || '', 'media')
             image.alt = slide.alt || ''
             image.loading = 'lazy'
-            figure.appendChild(image)
+            figure.insertBefore(image, caption ?? null)
           } else if (slide.type === 'video') {
-            const video = context.ownerDocument.createElement('video')
+            const video = ownerDocument.createElement('video')
             video.controls = true
             video.preload = 'metadata'
             setSafeUrlAttribute(video, 'src', slide.src || '', 'media')
             setSafeUrlAttribute(video, 'poster', slide.poster || '', 'media')
             video.setAttribute('aria-label', slide.alt || t('video', 'Video slide'))
-            figure.appendChild(video)
+            figure.insertBefore(video, caption ?? null)
+            cleanup = () => { if (video.parentNode === figure) video.pause() }
           } else {
-            const html = context.ownerDocument.createElement('div')
-            html.className = `${p}__html`
-            resources.html.add(mountEmbeddedHtml(html, slide.html || '', {
+            const html = ownerDocument.createElement('div')
+            html.className = classes('__html')
+            figure.insertBefore(html, caption ?? null)
+            const embedded = mountEmbeddedHtml(html, slide.html || '', {
               contentStyles: context.contentStyles,
               title: t('html', 'HTML slide'),
-            }))
-            figure.appendChild(html)
+            })
+            cleanup = embedded.destroy
           }
-          if (slide.caption) {
-            const caption = context.ownerDocument.createElement('figcaption')
-            caption.appendChild(parseInline(slide.caption))
-            figure.appendChild(caption)
-          }
-          return figure
+          return { element: figure, destroy: cleanup }
         }
+        const thumb = slide.thumb ?? (slide.type === 'image' ? slide.src : slide.poster)
         return {
+          id: slide.id,
           content,
-          ...(slide.type === 'image' && slide.src ? { thumb: slide.src } : {}),
-          ...(slide.type === 'video' && slide.poster ? { thumb: slide.poster } : {}),
-          meta: { id: slide.id, type: slide.type },
+          ...(thumb ? { thumb } : {}),
+          ...(lazilyLoad ? { lazy: slide.lazy ?? (lazySettings !== undefined) } : {}),
+          meta: slide.meta ?? { id: slide.id, type: slide.type },
         }
       })
 
       // Empty current carousels are valid authoring data and need no runtime instance.
       if (!slides.length) return root
 
-      // Carousel 2 uses the target document's realm. The stock arrow, dot and
-      // thumbnail plugins still write string markup. Use the static layout
-      // when those controls require HTML sinks blocked by the target policy.
-      const markupControls = data.options.navigation || data.options.pagination || data.options.thumbnails
-      if (!context.ownerDocument.defaultView || (markupControls && requiresTrustedHtml(context.ownerDocument))) {
-        root.classList.add(`${p}--static`)
-        if (data.options.aspectRatio && data.options.aspectRatio !== 'auto') {
-          root.classList.remove(`${p}--fixed-ratio`)
-          root.style.aspectRatio = ''
-        }
-        for (const slide of slides) {
-          const element = slide.content()
-          if (data.options.aspectRatio && data.options.aspectRatio !== 'auto') {
-            element.classList.add(`${p}__slide--fixed-ratio`)
-            element.style.aspectRatio = data.options.aspectRatio
+      try {
+        const preset = options.runtimePreset === undefined ? undefined : runtimePresets?.[options.runtimePreset]
+        const runtimeOptions = ownerDocument.defaultView ? applyRuntimePreset(
+          createRuntimeOptions(options, label, lazilyLoad, t), preset, { root, ownerDocument, options, slides: records },
+        ) : null
+        assertDetached()
+        // The stock arrow, dot and thumbnail plugins use string HTML sinks.
+        // Keep all authored slide content available in enforcing documents.
+        const markupControls = runtimeOptions?.plugins?.some(plugin => markupControlNames.has(plugin?.name))
+        if (!runtimeOptions || (markupControls && requiresTrustedHtml(ownerDocument))) {
+          root.classList.add(`${p}--static`)
+          if (fixedRatio) {
+            root.classList.remove(`${p}--fixed-ratio`)
+            root.style.aspectRatio = ''
           }
-          root.appendChild(element)
+          for (const slide of slides) {
+            const result = slide.content()
+            resources.staticSlides.add(result)
+            if (fixedRatio) {
+              result.element.classList.add(`${p}__slide--fixed-ratio`)
+              result.element.style.aspectRatio = fixedRatio
+            }
+            root.appendChild(result.element)
+            assertDetached()
+          }
+          return root
         }
-        return root
-      }
 
-      const plugins = [createKeyboard({ scope: 'container' }), createSwipe({ mouse: true })]
-      if (data.options.navigation) plugins.push(createArrows())
-      if (data.options.pagination) plugins.push(createDots())
-      if (data.options.thumbnails) plugins.push(createThumbnails())
-      if (data.options.autoplay) plugins.push(createAutoplay({ interval: data.options.autoplayDelay }))
+        const instance = new Carousel(root, slides, runtimeOptions)
+        resources.carousel = instance
+        assertDetached()
+        root.querySelector('.carousel__arrow--prev')?.setAttribute('aria-label', t('previous', 'Previous slide'))
+        root.querySelector('.carousel__arrow--next')?.setAttribute('aria-label', t('next', 'Next slide'))
 
-      const instance = new Carousel(root, slides, { loop: data.options.loop, plugins, ariaLabel: label })
-      resources.carousel = instance
-      root.querySelector('.carousel__arrow--prev')?.setAttribute('aria-label', t('previous', 'Previous slide'))
-      root.querySelector('.carousel__arrow--next')?.setAttribute('aria-label', t('next', 'Next slide'))
-
-      const pageLabel = data.options.pagination ? t('page', 'Go to page') : null
-      const slideLabel = data.options.thumbnails ? t('slide', 'Go to slide') : null
-      if (pageLabel !== null || slideLabel !== null) {
-        const labelControls = () => {
-          if (instances.get(root) !== resources) return
-          if (pageLabel !== null) root.querySelectorAll('.carousel__dot').forEach((dot, index) =>
-            dot.setAttribute('aria-label', `${pageLabel} ${index + 1}`))
-          if (slideLabel !== null) root.querySelectorAll('.carousel__thumb').forEach((thumb, index) =>
-            thumb.setAttribute('aria-label', `${slideLabel} ${index + 1}`))
+        const pageLabel = options.pagination ? t('page', 'Go to page') : null
+        const slideLabel = options.thumbnails ? t('slide', 'Go to slide') : null
+        if (pageLabel !== null || slideLabel !== null) {
+          const labelControls = () => {
+            if (!ownerIsCurrent()) return
+            if (pageLabel !== null) root.querySelectorAll('button.carousel__dot').forEach((dot, index) =>
+              dot.setAttribute('aria-label', `${pageLabel} ${index + 1}`))
+            if (slideLabel !== null) root.querySelectorAll('.carousel__thumb').forEach((thumb, index) =>
+              thumb.setAttribute('aria-label', `${slideLabel} ${index + 1}`))
+          }
+          labelControls()
+          // These plugins may recreate controls when geometry changes or a
+          // loop rolls onto a page outside the previous pagination anchors.
+          instance.on('resize', labelControls)
+          if (options.pagination) instance.on('slide:change', labelControls)
         }
-        labelControls()
-        // Pagination and thumbnails rebuild their DOM after a resize. A
-        // looping carousel may also rebuild pagination after navigation.
-        instance.on('resize', labelControls)
-        if (data.options.loop && data.options.pagination) instance.on('slide:change', labelControls)
+        assertDetached()
+      } catch (error) {
+        try { destroy(root) } catch { /* Preserve the initial render failure. */ }
+        throw error
       }
       return root
     },
-    destroy(element) {
-      const resources = instances.get(element)
-      instances.delete(element)
-      if (!resources) return
-      let failed = false, failure
-      const dispose = operation => { try { operation() } catch (error) { if (!failed) { failed = true; failure = error } } }
-      dispose(() => resources.carousel?.destroy())
-      for (const html of resources.html) dispose(() => html.destroy())
-      resources.html.clear()
-      if (failed) throw failure
-    },
+    destroy,
   }
 }

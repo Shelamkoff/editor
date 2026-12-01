@@ -1,3 +1,4 @@
+import { waitForCarouselSettings } from './carousel-settings-helpers.js'
 import './regressions/carousel-structure-native.js'
 import './regressions/attaches-filename-native.js'
 import './regressions/compound-rich-siblings-native.js'
@@ -1445,6 +1446,12 @@ test('Gallery identical and style-removal updates do not replace the focused cap
 })
 
 
+async function openCarouselSettings(editor) {
+  const block = blockElement(editor, 'a')
+  await clickNative(block.querySelector('.oe-carousel-block__dropdown > button'))
+  return waitForCarouselSettings(block)
+}
+
 test('Carousel inactive slide caption changes preserve active editing and settings', async () => {
   const fixture = pluginParityFixtures.find(entry => entry.name === 'Carousel')
   const editor = pluginEditor({ ...fixture, data: {
@@ -1464,14 +1471,14 @@ test('Carousel inactive slide caption changes preserve active editing and settin
   const after = editor.save().blocks
   equal(document.activeElement, field, 'Carousel replaced the focused caption for an inactive slide update')
   checkFieldCaret(field, 2)
-  const picker = blockElement(editor, 'a').querySelector('.oe-carousel-block__slide-select')
-  const secondOption = [...picker.options].find(option => option.value === 'second')
-  equal(secondOption?.textContent, '2 · Updated caption',
-    'Carousel hidden settings picker kept the old inactive slide caption')
   await printable('X')
   equal(editor.save().blocks[0].data.slides[0].caption, 'AlXpha',
     'Carousel typed into an obsolete editing field')
   checkFieldCaret(field, 3)
+  const picker = (await openCarouselSettings(editor)).querySelector('.oe-carousel-block__slide-select')
+  const secondOption = [...picker.options].find(option => option.value === 'second')
+  equal(secondOption?.textContent, '2 · Updated caption',
+    'Carousel settings picker kept the old inactive slide caption')
   equal(editor.undo(), true)
   equal(editor.save().blocks, after)
   equal(editor.undo(), true)
@@ -1504,6 +1511,7 @@ test('Carousel settings edit the currently active slide after navigation', async
   } })
   focusedField(editor, { key: 'slide:second:caption' }, 2)
   const settingsPanel = () => blockElement(editor, 'a').querySelector('.oe-carousel-block__dropdown-panel')
+  await openCarouselSettings(editor)
   const picker = settingsPanel().querySelector('.oe-carousel-block__slide-select')
   equal(picker.value, 'second', 'Carousel settings selected the first instead of the active slide')
   const altField = [...settingsPanel().querySelectorAll('label')]
@@ -1516,6 +1524,7 @@ test('Carousel settings edit the currently active slide after navigation', async
   const saved = editor.save().blocks[0].data.slides
   equal(saved[0].alt, 'First image', 'Carousel edited a nonactive slide')
   equal(saved[1].alt, 'Changed second image', 'Carousel lost active-slide settings change')
+  await openCarouselSettings(editor)
   equal(settingsPanel().querySelector('.oe-carousel-block__slide-select').value, 'second',
     'Carousel settings selection reset after committing active-slide metadata')
 })
@@ -1529,13 +1538,13 @@ test('Carousel settings follow active-slide navigation in both directions', asyn
       { id: 'second', type: 'image', src: pixel, alt: 'Second', caption: 'Bravo' },
     ],
   } })
-  const selectedSettings = () => blockElement(editor, 'a')
+  const selectedSettings = async () => (await openCarouselSettings(editor))
     .querySelector('.oe-carousel-block__slide-select')?.value
-  equal(selectedSettings(), 'first')
+  equal(await selectedSettings(), 'first')
   editor.blocks.focus('a', { fieldKey: 'slide:second:caption', offset: 'start' })
-  equal(selectedSettings(), 'second', 'navigating forward did not select the current settings slide')
+  equal(await selectedSettings(), 'second', 'navigating forward did not select the current settings slide')
   editor.blocks.focus('a', { fieldKey: 'slide:first:caption', offset: 'start' })
-  equal(selectedSettings(), 'first', 'navigating backward did not select the current settings slide')
+  equal(await selectedSettings(), 'first', 'navigating backward did not select the current settings slide')
 })
 
 
@@ -1548,6 +1557,7 @@ test('Carousel manually selected settings slide survives metadata save', async (
       { id: 'second', type: 'image', src: pixel, alt: 'Second image', caption: 'Bravo' },
     ],
   } })
+  await openCarouselSettings(editor)
   const panel = () => blockElement(editor, 'a').querySelector('.oe-carousel-block__settings-panel')
   const picker = panel().querySelector('.oe-carousel-block__slide-select')
   equal(picker.value, 'first', 'initial settings selection is incorrect')
@@ -1563,6 +1573,7 @@ test('Carousel manually selected settings slide survives metadata save', async (
   altField.dispatchEvent(new Event('change', { bubbles: true }))
   equal(editor.save().blocks[0].data.slides.map(slide => slide.alt),
     ['First image', 'Edited second'])
+  await openCarouselSettings(editor)
   equal(panel().querySelector('.oe-carousel-block__slide-select').value, 'second',
     'editing a slide from the selector reset the selection to a different slide')
 })
@@ -1577,6 +1588,7 @@ test('Carousel retired settings inputs cannot mutate prior slide after picker ch
       { id: 'second', type: 'image', src: pixel, caption: 'Bravo', alt: 'Second image' },
     ],
   } })
+  await openCarouselSettings(editor)
   const panel = () => blockElement(editor, 'a').querySelector('.oe-carousel-block__settings-panel')
   const altInput = () => [...panel().querySelectorAll('label')]
     .find(label => label.querySelector(':scope > span')?.textContent === 'Alternative text')
@@ -2160,12 +2172,12 @@ test('Carousel native caption then inactive slide edit keeps the active caret', 
   equal(document.activeElement, field,
     'Carousel inactive slide edit rebuilt a natively edited caption')
   checkFieldCaret(field, 3)
-  const picker = blockElement(editor, 'a').querySelector('.oe-carousel-block__slide-select')
-  equal([...picker.querySelectorAll('option')].find(opt => opt.value === 'second')?.textContent,
-    '2 · Updated Bravo')
   await printable('Y')
   equal(editor.save().blocks[0].data.slides[0].caption, 'AlXYpha')
   checkFieldCaret(field, 4)
+  const picker = (await openCarouselSettings(editor)).querySelector('.oe-carousel-block__slide-select')
+  equal([...picker.querySelectorAll('option')].find(opt => opt.value === 'second')?.textContent,
+    '2 · Updated Bravo')
   equal(editor.undo(), true)
   equal(editor.save().blocks, afterSibling)
   equal(editor.undo(), true)

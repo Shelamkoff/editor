@@ -3,6 +3,9 @@ import { createCarouselPlugin } from '../../plugins/carousel/index.js'
 import { createImagePlugin } from '../../plugins/image/index.js'
 import { createPollPlugin } from '../../plugins/poll/index.js'
 import { EditorRenderer } from '../../renderer/index.js'
+import { createCarouselRenderer } from '../../renderer/renderers/carousel/index.js'
+import { createDefaultRenderersAsync } from '../../renderer/renderers/async.js'
+import rendererLocaleRu from '../../renderer/locale/ru.js'
 import carouselCssUrl from '@shelamkoff/carousel/styles.css?url'
 
 const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADElEQVR42mNk+M/wHwAF/gL+Av7lWQAAAABJRU5ErkJggg=='
@@ -70,7 +73,7 @@ async function openSettings(entry) {
   const button = entry.holder.querySelector('.oe-toolbar__drag')
   assert(button instanceof HTMLButtonElement, 'core block settings trigger is missing')
   button.click()
-  await tick()
+  await waitFor(() => entry.holder.querySelector('.oe-carousel-block__settings-panel'), 'carousel model-first settings panel is missing')
   const panel = entry.holder.querySelector('.oe-carousel-block__settings-panel')
   assert(panel instanceof HTMLElement, 'carousel model-first settings panel is missing')
   return panel
@@ -305,6 +308,182 @@ async function renderWithTrustedTypes() {
     interactive.dispatchEvent(new view.KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'ArrowRight' }))
     await waitFor(() => visible(second), 'ArrowRight must move to the second rendered slide')
   } finally { renderer.destroy(); frame.remove() }
+}
+
+async function renderAuthoredLayout() {
+  const definition = createCarouselRenderer('editor', { ...rendererLocaleRu, 'renderer.carousel.counter': '' })
+  const holder = document.createElement('main')
+  holder.style.width = '320px'
+  sandbox.append(holder)
+  const slides = [1, 2, 3].map(index => ({ id: `slide-${index}`, type: 'image', src: pixel, alt: `Image ${index}` }))
+  const block = { id: 'authored-layout', type: 'carousel', dataVersion: 1, data: { slides, options: {
+    ...options, orientation: 'vertical', viewportHeight: 180, startIndex: 1, gap: 12,
+    transitionDuration: 0, ariaLabel: 'Authored carousel', thumbnails: true, autoplay: true, autoplayDelay: 30_000,
+    plugins: {
+      dots: { clickable: false }, thumbnails: { position: 'right', width: 44, height: 30 },
+      controls: { position: 'overlay', progress: 'bar', labels: { pause: 'Приостановить показ' } },
+    },
+  } } }
+  let output
+  try {
+    output = definition.render(block, () => document.createDocumentFragment(), { ownerDocument: document })
+    holder.append(output)
+    const region = output.querySelector('.carousel')
+    assert(region?.classList.contains('carousel--vertical'), 'the renderer must use the authored vertical orientation')
+    assert(region.ariaLabel === 'Authored carousel', 'the renderer must expose the authored region label')
+    assert(region.querySelector('.carousel__viewport').style.height === '180px', 'the vertical height must reach the runtime')
+    assert(region.querySelectorAll('.carousel__dot')[1]?.getAttribute('aria-current') === 'page', 'the configured second slide starts active')
+    assert(region.querySelector('.carousel__dot').tagName === 'SPAN', 'noninteractive pagination uses an indicator')
+    const thumbnail = region.querySelector('.carousel__thumbnails--right .carousel__thumb')
+    assert(thumbnail?.style.width.includes('44px') && thumbnail.style.height.includes('30px'), 'thumbnail position and dimensions were applied')
+    const controls = region.querySelector('.carousel__viewport .carousel__controls--overlay')
+    const playback = controls?.querySelector('.carousel__play-pause')
+    assert(controls?.ariaLabel === 'Управление каруселью', 'playback controls use the renderer locale')
+    assert(controls.querySelector('.carousel__autoplay-progress--bar')?.ariaLabel === 'Ход автовоспроизведения',
+      'the selected progress display uses the renderer locale')
+    assert(controls.querySelector('.carousel__counter')?.ariaLabel?.startsWith('Slide position '),
+      'a blank locale override falls back to an accessible label')
+    assert(playback?.ariaLabel === 'Приостановить показ', 'an authored label overrides the locale')
+    playback.click()
+    assert(playback.ariaLabel === 'Воспроизвести', 'the playback toggle uses the localized default play label')
+    region.focus()
+    region.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'ArrowDown' }))
+    await waitFor(() => region.querySelectorAll('.carousel__dot')[2]?.getAttribute('aria-current') === 'page', 'ArrowDown must navigate vertically')
+  } finally {
+    if (output) definition.destroy(output)
+    holder.remove()
+  }
+}
+
+async function renderLazyCaption() {
+  const holder = document.createElement('main')
+  const outside = document.createElement('span')
+  outside.className = 'lazy-caption-tone'
+  holder.style.width = '320px'
+  sandbox.append(holder, outside)
+  const color = 'rgb(37, 149, 91)'
+  const renderer = new EditorRenderer({ blockTypes: ['carousel'], classPrefix: 'article',
+    contentStyles: [`.lazy-caption-tone { color: ${color}; }`],
+  })
+  const beforeSheets = [...document.adoptedStyleSheets]
+  const data = { version: '2.0.0', blocks: [{ id: 'late-caption', type: 'carousel', dataVersion: 1, data: {
+    slides: [
+      { id: 'first', type: 'image', src: pixel, alt: 'Start', lazy: false },
+      { id: 'second', type: 'html', html: '<p>Second slide</p>', caption: '<span class="lazy-caption-tone">Late caption</span>' },
+    ],
+    options: { ...options, transitionDuration: 0, plugins: { lazyLoad: { rootMargin: '0px', preload: 0 } } },
+  } }] }
+  try {
+    renderer.renderTo(data, holder)
+    assert(holder.querySelector('img')?.alt === 'Start', 'eager content remains available before navigation')
+    assert(!holder.querySelector('figcaption, iframe'), 'the unvisited caption and HTML frame stay deferred')
+    holder.querySelector('.carousel__arrow--next').click()
+    await waitFor(() => holder.querySelector('figcaption')?.textContent === 'Late caption', 'navigation must load the deferred caption')
+    const caption = holder.querySelector('figcaption span')
+    const frame = holder.querySelector('iframe')
+    assert(frame?.getAttribute('sandbox') === 'allow-same-origin', 'deferred HTML retains its scriptless frame')
+    assert(caption.closest('figure').classList.contains('editor-carousel-block__slide'), 'deferred content retains bundled classes')
+    assert(getComputedStyle(caption).color === color, 'a late caption receives its acquired content styles')
+    assert(getComputedStyle(outside).color !== color, 'the style does not reach application content')
+    renderer.destroy(holder)
+    assert(holder.childNodes.length === 0 && !frame.isConnected, 'disposing the output releases the deferred frame')
+    assert(document.adoptedStyleSheets.length === beforeSheets.length
+      && beforeSheets.every((sheet, index) => document.adoptedStyleSheets[index] === sheet), 'the associated stylesheet is released')
+  } finally {
+    renderer.destroy()
+    holder.remove()
+    outside.remove()
+  }
+}
+
+async function renderApplicationPreset() {
+  const log = []
+  const presets = { featured({ root, ownerDocument, options, slides, plugins }) {
+    assert(root.ownerDocument === ownerDocument && !root.isConnected, 'preset receives the active render document and detached root')
+    assert(plugins.some(plugin => plugin.name === 'arrows'), 'the preset can use the selected built-in controls')
+    assert(slides.map(slide => slide.id).join(',') === 'first,second', 'preset receives stable saved slide identities')
+    options.gap = 777
+    slides[0].meta.category = 'mutated copy'
+    return { orientation: 'vertical', viewportHeight: 180, transitionDuration: 0, plugins: [{
+      name: 'fixture-events',
+      install(context) {
+        log.push(context.getSlide(0).meta.category)
+        context.on('slide:change', ({ slide }) => { log.push(slide.id) })
+      },
+      destroy() { log.push('disposed') },
+    }] }
+  } }
+  const config = { runtimePresets: presets }
+  const renderer = new EditorRenderer({ blockTypes: ['carousel'], blockConfigs: { carousel: config } })
+  const pending = createDefaultRenderersAsync('editor', {}, ['carousel'], { carousel: config })
+  presets.featured = () => { throw new Error('The captured preset was overwritten') }
+  const asyncRenderer = new EditorRenderer({ blockTypes: [] })
+  asyncRenderer.registerRenderer((await pending).get('carousel'))
+  const data = { version: '2.0.0', blocks: [{ id: 'host-preset', type: 'carousel', dataVersion: 1, data: {
+    options: { ...options, runtimePreset: 'featured', gap: 7 },
+    slides: ['first', 'second'].map(id => ({ id, type: 'image', src: pixel, meta: { category: 'saved' } })),
+  } }] }
+  const original = JSON.stringify(data)
+  const holder = document.createElement('main')
+  holder.style.width = '320px'
+  sandbox.append(holder)
+  try {
+    for (const owner of [renderer, asyncRenderer]) {
+      owner.renderTo(data, holder)
+      const region = holder.querySelector('.carousel--vertical')
+      const next = region?.querySelector('.carousel__arrow--next')
+      assert(next, 'the application plugin extends the existing authored navigation')
+      next.click()
+      assert(log.at(-1) === 'second', 'the host plugin saw the actual Carousel navigation event')
+      owner.destroy(holder)
+    }
+    assert(log.join(',') === 'saved,second,disposed,saved,second,disposed', 'both registrations capture, use and dispose the same preset once per output')
+    assert(JSON.stringify(data) === original, 'a trusted callback does not change the persisted block supplied by the caller')
+    data.blocks[0].data.options.runtimePreset = 'constructor'
+    renderer.renderTo(data, holder)
+    assert(holder.querySelector('.carousel') && !holder.querySelector('.carousel--vertical'), 'an unregistered preset name retains authored defaults')
+  } finally {
+    renderer.destroy()
+    asyncRenderer.destroy()
+    holder.remove()
+  }
+}
+
+function rejectClaimedCarouselRoot() {
+  const holder = document.createElement('main')
+  const outside = document.createElement('aside')
+  sandbox.append(holder, outside)
+  const existing = document.createElement('b')
+  existing.textContent = 'Existing mount'
+  holder.append(existing)
+  let installed = 0
+  let released = 0
+  let claimed
+  const renderer = new EditorRenderer({ blockTypes: ['carousel'], blockConfigs: { carousel: { runtimePresets: {
+    claim({ root }) {
+      return { plugins: [{
+        name: 'claim-root',
+        install() { installed++; claimed = root; outside.append(root) },
+        destroy() { released++ },
+      }] }
+    },
+  } } } })
+  const data = { version: '2.0.0', blocks: [{ id: 'claimed', type: 'carousel', dataVersion: 1, data: {
+    options: { ...options, runtimePreset: 'claim' },
+    slides: [{ id: 'first', type: 'image', src: pixel }],
+  } }] }
+  try {
+    let failure
+    try { renderer.renderTo(data, holder) } catch (error) { failure = error }
+    assert(failure instanceof TypeError, 'the render rejects a wrapper claimed before publication')
+    assert(holder.firstChild === existing, 'failed setup keeps the existing mount')
+    assert(claimed.parentNode === outside, 'cleanup leaves the adopted wrapper in its new host')
+    assert(installed === 1 && released === 1 && !claimed.querySelector('.carousel'), 'the failed result releases its runtime exactly once')
+  } finally {
+    renderer.destroy()
+    holder.remove()
+    outside.remove()
+  }
 }
 
 async function run() {
@@ -546,19 +725,24 @@ async function run() {
   container.remove()
   await renderAcrossDocuments()
   await renderWithTrustedTypes()
+  await renderAuthoredLayout()
+  await renderLazyCaption()
+  await renderApplicationPreset()
   await verifySiblingTeardown()
 
   return {
     operations: [
       'custom source', 'filled URL/HTML source', 'model-first settings', 'source replacement',
       'reorder', 'remove', 'read-only', 'upload abort', 'drop validation', 'extension fallback', 'renderer',
-      'renderer document changes', 'Trusted Types renderer', 'sibling teardown',
+      'renderer document changes', 'Trusted Types renderer', 'authored renderer settings', 'lazy slide ownership',
+      'application runtime preset', 'sibling teardown',
     ],
     mutations,
   }
 }
 
 try {
+  rejectClaimedCarouselRoot()
   const summary = await run()
   document.querySelector('#result').textContent = JSON.stringify(summary)
   document.body.dataset.status = 'pass'

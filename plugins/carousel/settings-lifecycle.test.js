@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createCarouselPlugin } from './index.js'
+import { renderCarouselSettings } from './settings.js'
 
-// Exercise the public settings-panel capability, not a copied render routine.
+// Exercise the model-first form after the browser settings shell loads it.
 // Signal-aware DOM controls faithfully model browser addEventListener lifetimes.
 class FakeElement {
   constructor(tag, ownerDocument) {
@@ -75,7 +75,7 @@ function fixture() {
     ],
     options: { autoplay: false, autoplayDelay: 3000, navigation: true, pagination: true, loop: false, thumbnails: false },
   }
-  const settings = createCarouselPlugin({ injectStyles: false }).capabilities.settings.render({
+  const settings = renderCarouselSettings({
     ownerDocument: document,
     t: ({ fallback }) => fallback,
     getData: () => data,

@@ -84,7 +84,7 @@ export function getAsyncBlockPluginTypes() {
 export async function loadBlockPluginDefinition(type, config = {}) {
   if (typeof type !== 'string') throw new TypeError('Editor block plugin type must be a string')
   if (!Object.hasOwn(pluginLoaders, type)) throw new RangeError(`Unknown editor block plugin type: ${type}`)
-  const snapshot = snapshotBlockPluginConfig(requireRecord(config, `config for ${type}`))
+  const snapshot = snapshotBlockPluginConfig(requireRecord(config, `config for ${type}`), type)
   const factory = await pluginLoaders[/** @type {import('../shared/blockDataTypes.js').BlockType} */ (type)]()
   return factory(snapshot)
 }

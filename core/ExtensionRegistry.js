@@ -502,6 +502,7 @@ export class ExtensionRegistry {
             signal: this.#abortController.signal,
             isDefaultBlock: definition.type === defaultBlock,
             editorPlaceholder: definition.type === defaultBlock ? options.placeholder : undefined,
+            injectStyles: acquireStyles,
             contentStyles,
             t: (key, fallback = '', params = undefined) => translate(`plugin.${definition.type}.${key}`, fallback, params),
           })

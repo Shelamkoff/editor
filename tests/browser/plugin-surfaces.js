@@ -1,3 +1,4 @@
+import { waitForCarouselSettings } from './carousel-settings-helpers.js'
 import { createEditor } from '../../core/index.js'
 import {
   createAttachesPlugin,
@@ -295,7 +296,7 @@ async function testSettingsPanels() {
     slides: [{ id: 'slide-1', type: 'image', src: pixel, alt: 'Pixel', caption: '' }],
   }, 'carousel-settings')
   menu = await openSettings(carousel)
-  panel = menu.querySelector('.oe-settings-menu__panel .oe-carousel-block__settings-panel')
+  panel = await waitForCarouselSettings(menu)
   assert(panel instanceof HTMLElement, 'carousel: v2 settings panel is missing')
   for (const label of ['Source URL','Alternative text','Autoplay delay','Aspect ratio']) {
     assert(controlByLabel(panel, label), `carousel: setting "${label}" is missing`)
