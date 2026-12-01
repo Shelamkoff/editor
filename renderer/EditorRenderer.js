@@ -3,6 +3,7 @@ import { InvalidBlockDataError, UnknownBlockTypeError } from './errors.js'
 import { createInlineParser } from './inline.js'
 import { createDefaultRenderers, getSupportedBlockTypes } from './renderers/index.js'
 import { renderInlineWidgets } from './inlineWidgets.js'
+import { usesBundledRendererStyles } from './bundledStyles.js'
 import { cloneEditorData } from '../shared/cloneEditorData.js'
 import { decodeSnapshottedInlineMap, snapshotCurrentInlineMap } from '../shared/DocumentSchema.js'
 import defaultLocale from './locale/en.js'
@@ -14,7 +15,6 @@ import { synchronousResult } from '../shared/synchronousResult.js'
 import { EMPTY_CONTENT_STYLES } from '../shared/contentStyles.js'
 
 const baseCssUrl = new URL('./styles/base.css', import.meta.url).href
-const bundledRendererCssRoot = new URL('./renderers/', import.meta.url).href
 const validationSourceKey = Symbol.for('@shelamkoff/rector/renderer-validation-source')
 const liveRenderedElements = new WeakMap()
 
@@ -851,7 +851,7 @@ export class EditorRenderer {
    */
   #addBundledStyleAliases(root, renderer) {
     const prefix = this.#config.classPrefix
-    if (prefix === 'editor' || !renderer.styles?.some(url => typeof url === 'string' && url.startsWith(bundledRendererCssRoot))) return
+    if (prefix === 'editor' || !usesBundledRendererStyles(renderer.styles)) return
 
     const sourcePrefix = prefix + '-'
     /** @type {Element[]} */

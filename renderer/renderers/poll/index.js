@@ -11,8 +11,9 @@ import {
 import { setSafeUrlAttribute } from '../../../shared/sanitize/sanitizeUrl.js'
 import { CONTENT_STYLE_FIELD, CONTENT_STYLE_OWNER } from '../../../shared/sanitize/contentClasses.js'
 import { localeText } from '../locale.js'
+import { registerBundledRendererStyle } from '../../bundledStyles.js'
 
-const styles = new URL('./styles.css', import.meta.url).href
+const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.url).href)
 
 /**
  * Interactive poll renderer. Author configuration stays in the document;

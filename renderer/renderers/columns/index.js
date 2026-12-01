@@ -1,7 +1,8 @@
 // @ts-check
 import { columnsDataSchema } from '../../../shared/blockSchemas/columns.js'
+import { registerBundledRendererStyle } from '../../bundledStyles.js'
 
-const styles = new URL('./styles.css', import.meta.url).href
+const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.url).href)
 
 /** @type {Record<string, string>} */
 const LAYOUT_GRIDS = {

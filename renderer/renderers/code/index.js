@@ -8,8 +8,9 @@ import {
 } from '../../../shared/highlightRuntime.js'
 import { escapeHtml } from '../../../shared/sanitize/escapeHtml.js'
 import { localeText } from '../locale.js'
+import { registerBundledRendererStyle } from '../../bundledStyles.js'
 
-const styles = new URL('./styles.css', import.meta.url).href
+const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.url).href)
 
 
 /**

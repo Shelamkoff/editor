@@ -14,8 +14,9 @@ import { mountEmbeddedHtml } from '../../../shared/embeddedHtml.js'
 import { setSafeUrlAttribute } from '../../../shared/sanitize/sanitizeUrl.js'
 import { requiresTrustedHtml } from '../../../shared/sanitize/trustedHtml.js'
 import { localeText } from '../locale.js'
+import { registerBundledRendererStyle } from '../../bundledStyles.js'
 
-const styles = new URL('./styles.css', import.meta.url).href
+const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.url).href)
 
 /**
  * Create the mixed-media carousel renderer and own its Carousel instances.

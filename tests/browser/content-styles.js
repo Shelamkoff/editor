@@ -4,10 +4,12 @@ import { createParagraphPlugin } from '../../plugins/paragraph/index.js'
 import { createRawPlugin } from '../../plugins/raw/index.js'
 import { createCarouselPlugin } from '../../plugins/carousel/index.js'
 import { EditorRenderer } from '../../renderer/index.js'
+import { createParagraphRenderer } from '../../renderer/renderers/paragraph/index.js'
 import { createRawRenderer } from '../../renderer/renderers/raw/index.js'
 import { test, assert, equal, pause, run } from './regressions/harness.js'
 import { waitForEmbeddedDocument } from './embedded-html-helpers.js'
 import pollStyles from '../../renderer/renderers/poll/styles.css?inline'
+import paragraphStyles from '../../renderer/renderers/paragraph/styles.css?inline'
 
 test('editor and renderer reject invalid application stylesheet collections before acquisition', () => {
   for (const value of [null, {}, 'body{color:red}', [7], Array(1)]) {
@@ -79,6 +81,38 @@ test('renderer retains immutable configured content styles across output routes 
       equal(styles, [css]); assert(Object.isFrozen(styles) && styles !== source)
     }
   } finally { renderer.destroy(); holder.remove(); frame.remove() }
+})
+
+test('bundled styles apply to a custom renderer prefix through default and explicit registration', () => {
+  const stylesheet = document.createElement('style')
+  stylesheet.textContent = paragraphStyles
+  document.head.append(stylesheet)
+  const holder = document.createElement('main')
+  holder.style.setProperty('--er-text-2', 'rgb(12, 84, 156)')
+  document.body.append(holder)
+  const block = { id: 'paragraph', type: 'paragraph', dataVersion: 2, data: { text: 'Article text' } }
+  const config = { classPrefix: 'article', injectStyles: false }
+  const def = createParagraphRenderer('article')
+  const defaultRenderer = new EditorRenderer({ ...config, blockTypes: ['paragraph'] })
+  const explicitRenderer = new EditorRenderer({ ...config, blockTypes: [] })
+  const hostRenderer = new EditorRenderer({ ...config, blockTypes: [] })
+  explicitRenderer.registerRenderer(def)
+  hostRenderer.registerRenderer({ ...def, styles: ['./host-style.css'] })
+  const renderers = [defaultRenderer, explicitRenderer, hostRenderer]
+  try {
+    const outputs = renderers.map(renderer => renderer.renderBlock(block))
+    holder.append(...outputs)
+    for (const output of outputs) {
+      assert(output.classList.contains('article-paragraph'), 'The host prefix is present')
+      equal(output.textContent, 'Article text')
+    }
+    equal(outputs.map(output => output.classList.contains('editor-paragraph')), [true, true, false])
+    equal(outputs.slice(0, 2).map(output => getComputedStyle(output).color), ['rgb(12, 84, 156)', 'rgb(12, 84, 156)'])
+  } finally {
+    for (const renderer of renderers) renderer.destroy()
+    holder.remove()
+    stylesheet.remove()
+  }
 })
 
 for (const remote of [false, true]) {

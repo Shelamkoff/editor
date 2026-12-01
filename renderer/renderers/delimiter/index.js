@@ -1,7 +1,8 @@
 // @ts-check
 import { delimiterDataSchema } from '../../../shared/blockSchemas/delimiter.js'
+import { registerBundledRendererStyle } from '../../bundledStyles.js'
 
-const styles = new URL('./styles.css', import.meta.url).href
+const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.url).href)
 
 /**
  * Delimiter block renderer

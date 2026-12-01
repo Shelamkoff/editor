@@ -1,7 +1,8 @@
 // @ts-check
 import { paragraphDataSchema } from '../../../shared/blockSchemas/paragraph.js'
+import { registerBundledRendererStyle } from '../../bundledStyles.js'
 
-const styles = new URL('./styles.css', import.meta.url).href
+const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.url).href)
 
 /**
  * Paragraph block renderer for the Rector document format.

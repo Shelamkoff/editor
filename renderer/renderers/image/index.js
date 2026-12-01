@@ -1,8 +1,9 @@
 // @ts-check
 import { imageDataSchema } from '../../../shared/blockSchemas/image.js'
 import { setSafeUrlAttribute } from '../../../shared/sanitize/sanitizeUrl.js'
+import { registerBundledRendererStyle } from '../../bundledStyles.js'
 
-const styles = new URL('./styles.css', import.meta.url).href
+const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.url).href)
 
 /**
  * Apply user-configured inline styles to the image and figure.
