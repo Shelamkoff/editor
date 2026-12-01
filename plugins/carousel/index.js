@@ -44,6 +44,16 @@ function carouselFileType(file){
   return null
 }
 
+async function readCarouselDataUrl(file,signal,ownerDocument){
+  if(signal.aborted)throw signal.reason??new Error('Aborted')
+  const {readDataUrl}=await import('./readDataUrl.js')
+  return readDataUrl(file,signal,ownerDocument)
+}
+
+function carouselLabel(key,fallback){
+  return Object.freeze({key,fallback})
+}
+
 /** @param {import('../../plugin-kit/types').SettingsPanelContext<any>} context
  * @param {import('./settings.js').CarouselSettingsOptions} options */
 function loadCarouselSettings(context,options){
@@ -104,20 +114,33 @@ export function createCarouselPlugin(config={}){
         if(input.kind!=='file')return null
         const type=carouselFileType(input.file)
         if(!type)return null
-        if(context.signal.aborted)throw context.signal.reason??new Error('Aborted')
-        const {resolveCarouselFile}=await import('./fileSources.js')
-        const slide=await resolveCarouselFile(input.file,type,{
-          signal:context.signal,
-          ownerDocument:context.ownerDocument,
-          uploadFile:snapshot.uploadFile,
-          createObjectURL:file=>context.createObjectURL(file),
-        })
-        if(!slide||context.signal.aborted)return null
+        let src=''
+        let poster=''
+        if(snapshot.uploadFile){
+          const result=await snapshot.uploadFile(input.file,{signal:context.signal})
+          src=sanitizeMediaUrl(result?.url||'')
+          poster=sanitizeMediaUrl(result?.poster||'')
+        }else if(type==='image'){
+          src=sanitizeMediaUrl(String(await readCarouselDataUrl(input.file,context.signal,context.ownerDocument)))
+        }else{
+          // Local video data: URLs are deliberately forbidden by the media
+          // policy. Use a host-owned blob resource so canceled/failed Paste
+          // revokes it, while committed Undo/Redo can still display the file.
+          src=sanitizeMediaUrl(context.createObjectURL(input.file))
+        }
+        if(context.signal.aborted||!src)return null
         return {
           kind:/** @type {'block'} */('block'),
           data:{
             ...carouselDataSchema.createDefault(),
-            slides:[{...slide,id:context.createId('slide')}],
+            slides:[{
+              id:context.createId('slide'),
+              type,
+              src,
+              ...(type==='video'&&poster?{poster}:{}),
+              alt:input.file.name||'',
+              caption:'',
+            }],
           },
         }
       },
@@ -228,22 +251,42 @@ export function createCarouselPlugin(config={}){
             if(readOnly||dead)return
             const task=beginMediaTask(context,tasks)
             if(!task)return
+            /** @type {Slide[]} */
+            const slides=[]
             const createdObjectUrls=[]
             let committed=false
             try{
-              const {resolveCarouselFiles}=await import('./fileSources.js')
-              const slides=await resolveCarouselFiles(files,carouselFileType,{
-                signal:task.signal,
-                ownerDocument:document,
-                uploadFile:snapshot.uploadFile,
-                createObjectURL(file){
-                  const URLCtor=document.defaultView?.URL??URL
-                  const url=URLCtor.createObjectURL(file)
-                  objectUrls.set(url,URLCtor)
-                  createdObjectUrls.push(url)
-                  return url
-                },
-              })
+              for(const file of files){
+                if(task.signal.aborted)break
+                const type=carouselFileType(file)
+                if(!type)continue
+                try{
+                  let src=''
+                  let poster=''
+                  if(snapshot.uploadFile){
+                    const result=await snapshot.uploadFile(file,{signal:task.signal})
+                    src=sanitizeMediaUrl(result?.url||'')
+                    poster=sanitizeMediaUrl(result?.poster||'')
+                  }else if(type==='image'){
+                    src=sanitizeMediaUrl(String(await readCarouselDataUrl(file,task.signal,document)))
+                  }else{
+                    const URLCtor=document.defaultView?.URL??URL
+                    src=URLCtor.createObjectURL(file)
+                    objectUrls.set(src,URLCtor)
+                    createdObjectUrls.push(src)
+                  }
+                  if(src)slides.push({
+                    id:'',
+                    type,
+                    src,
+                    ...(poster?{poster}:{}),
+                    alt:file.name||'',
+                    caption:'',
+                  })
+                }catch(error){
+                  if(!task.signal.aborted)console.warn('[Carousel] File resolution failed',error)
+                }
+              }
               committed=!task.signal.aborted&&addSlides(slides,task)
             }catch(error){
               // A failed canonical commit is not an owned media resource.

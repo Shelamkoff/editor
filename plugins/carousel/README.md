@@ -132,6 +132,10 @@ When automatic styles are disabled, include
 `@shelamkoff/rector/styles/renderers/carousel.css` for playback preview and
 publication. The renderer stylesheet includes the Carousel dependency styles.
 
+For automatic styles in Vite development, add `@shelamkoff/carousel` to
+`optimizeDeps.exclude` so its stylesheet URL is resolved from the package.
+The explicit stylesheet imports also work in development.
+
 HTML slides in editor and output use scriptless content documents. Supply their theme and classes through the editor and renderer's application-owned `contentStyles` CSS-text array. Page stylesheets are not copied. Explicit content styles remain available with `injectStyles:false`, and viewport lengths refer to the containing page window.
 
 `uploadFile?: (file: File, context: { signal: AbortSignal }) => Promise<{ url: string; poster?: string }>` persists image or video files. `actions?: Array<{ icon?; label; handler({ signal }): Promise<CarouselSlide[] | null> }>` adds application-provided slide sources. Both callbacks must respect the supplied abort signal.
@@ -186,9 +190,10 @@ Upload images and videos, add slides by URL or from sanitized HTML, and reorder
 or remove slides. Open **Settings → Advanced settings** to configure responsive
 layout, transitions, playback, navigation and effects. Choose **Preview** to
 inspect the current draft and **Apply** to save it as one history step. The
-preview is available from the settings opened on the block itself. Previewing
-and navigating add no history entry. Close settings to resume editing the
-selected slide and its caption.
+preview is available from the settings opened on the block itself. It shows
+formatted captions and displays inline widget references as document tokens.
+Previewing and navigating add no history entry. Close settings to resume
+editing the selected slide and its caption.
 
 ## Undo, lifecycle, and styles
 
