@@ -7,6 +7,18 @@ import { synchronousResult } from '../shared/synchronousResult.js'
 import { invokeObserver } from '../shared/invokeObserver.js'
 import { EMPTY_CONTENT_STYLES } from '../shared/contentStyles.js'
 
+const regExpSource = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source').get
+
+/** @param {RegExp} pattern */
+function snapshotPastePattern(pattern) {
+  if (!(pattern instanceof RegExp)) {
+    // The intrinsic getter verifies the native slot even across realms.
+    try { regExpSource.call(pattern) }
+    catch { throw new TypeError('Inline paste patterns must be RegExp values') }
+  }
+  return new RegExp(pattern.source, pattern.flags)
+}
+
 /** Snapshot by index without invoking an extension's map or iterator.
  * @template T,U
  * @param {readonly T[]} array
@@ -316,10 +328,7 @@ function snapshotInlineDefinition(source) {
       throw new TypeError(`Inline definition "${candidate.type}" paste must be an object`)
     }
     const patterns = candidate.paste.patterns
-    const ownedPatterns = mapDenseArray(patterns, `Inline definition "${candidate.type}" paste patterns`, pattern => {
-      if (!(pattern instanceof RegExp)) throw new TypeError('Inline paste patterns must be RegExp values')
-      return new RegExp(pattern.source, pattern.flags)
-    })
+    const ownedPatterns = mapDenseArray(patterns, `Inline definition "${candidate.type}" paste patterns`, snapshotPastePattern)
     paste = Object.freeze({
       patterns: Object.freeze(ownedPatterns),
       fromMatch: bindMethod(candidate.paste, candidate.paste.fromMatch, `Inline definition "${candidate.type}" paste fromMatch`),

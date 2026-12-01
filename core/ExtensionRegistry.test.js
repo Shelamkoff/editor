@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { runInNewContext } from 'node:vm'
 
 import { ExtensionRegistry } from './ExtensionRegistry.js'
 
@@ -829,6 +830,46 @@ test('ExtensionRegistry snapshots inline paste pattern arrays by index, not call
     assert.equal(captured[0].flags, 'gi')
     assert.notEqual(captured[0], patterns[0], 'registry retained mutable source RegExp')
   } finally { registry.destroy() }
+})
+
+test('ExtensionRegistry accepts genuine cross-realm inline paste patterns', () => {
+  const foreign = runInNewContext('/^#[a-f0-9]{6}$/gi')
+  assert.equal(foreign instanceof RegExp, false, 'fixture must come from another realm')
+  foreign.lastIndex = 5
+  const registry = new ExtensionRegistry({
+    ownerDocument: documentStub(),
+    blocks: [blockDefinition('paragraph')],
+    inline: [{
+      ...inlineDefinition('mention', '@'),
+      paste: { patterns: [foreign], fromMatch: value => ({ value }) },
+    }],
+  })
+  try {
+    const captured = registry.getInlineDefinition('mention').paste.patterns[0]
+    assert.ok(captured instanceof RegExp)
+    assert.notEqual(captured, foreign)
+    assert.equal(captured.source, '^#[a-f0-9]{6}$')
+    assert.equal(captured.flags, 'gi')
+    assert.equal(captured.lastIndex, 0)
+    assert.equal(captured.test('#AbC123'), true)
+    assert.equal(foreign.lastIndex, 5)
+  } finally { registry.destroy() }
+})
+
+test('ExtensionRegistry rejects spoofed RegExp identities before reading their pattern', () => {
+  const fake = {
+    [Symbol.toStringTag]: 'RegExp',
+    get source() { throw new Error('spoofed pattern must not execute') },
+    flags: 'g',
+  }
+  assert.throws(() => new ExtensionRegistry({
+    ownerDocument: documentStub(),
+    blocks: [blockDefinition('paragraph')],
+    inline: [{
+      ...inlineDefinition('mention', '@'),
+      paste: { patterns: [fake], fromMatch: value => ({ value }) },
+    }],
+  }), /Inline paste patterns must be RegExp values/)
 })
 
 test('ExtensionRegistry snapshots formatting and stylesheet arrays without caller iteration', () => {
