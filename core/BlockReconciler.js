@@ -271,6 +271,33 @@ export class BlockReconciler {
     return true
   }
 
+  /** Restore the mounted field after cancellation of a native preedit.
+   * @param {string} id
+   * @param {string} key
+   * @param {HTMLElement} element
+   * @param {string | undefined} valueBefore
+   */
+  restoreCancelledComposition(id, key, element, valueBefore) {
+    return this.#projectPresentation(() => {
+      const entry = this.#entries.get(id)
+      const owns = () => {
+        const owner = this.#currentFieldOwner(element)
+        return !this.#readOnly && this.#isCurrentMountedEntry(id, entry)
+          && entry.scope?.active && owner?.blockId === id && owner.fieldKey === key
+      }
+      if (!owns()) return false
+      const field = entry.fields.find(field => field.element === element && field.key === key)
+      if (field.mode === 'plain-text') {
+        // A live URL draft, for example, can differ from canonical data.
+        const input = /** @type {HTMLInputElement | HTMLTextAreaElement} */ (element)
+        if (typeof valueBefore !== 'string' || typeof input.value !== 'string') return false
+        if (input.value !== valueBefore) input.value = valueBefore
+      } else if (!this.#inlineProjection
+        || this.#registerFields(id, entry, true, false, this.#readOnly, field) === false) return false
+      return owns()
+    })
+  }
+
   get ids() {
     return [...this.#entries.keys()]
   }
@@ -1294,7 +1321,7 @@ export class BlockReconciler {
     return this.#projectPresentation(() => this.#registerFields(id, entry, projectPresentation, forceProjection, readOnly))
   }
 
-  #registerFields(id, entry, projectPresentation, forceProjection, readOnly) {
+  #registerFields(id, entry, projectPresentation, forceProjection, readOnly, restoreField = null) {
     let fields
     try{fields=captureEditableFields(entry.instance.editableFields?.()??[])}
     catch(error){
@@ -1303,16 +1330,19 @@ export class BlockReconciler {
     }
     const sameFields=(left,right)=>left?.length===right?.length&&left.every((field,index)=>
       field.key===right[index]?.key&&field.element===right[index]?.element&&field.mode===right[index]?.mode)
+    if (restoreField && !fields.some(field => field.key === restoreField.key
+      && field.element === restoreField.element && field.mode === restoreField.mode)) return false
     const previousFields=entry.fields??[]
     const failed=entry.presentationFailure
     if(failed&&sameFields(fields,failed.fields)&&this.#sameFailedContent(entry,failed)){
       this.#revalidateSettledFields(id,entry,failed)
       failed.record=entry.record
-      if(forceProjection&&this.#inlineProjection){
+      if((forceProjection||restoreField)&&this.#inlineProjection){
         const owners=new Map(entry.fields.map(field=>[field.element,this.#fieldOwners.get(field.element)]))
         try{
           this.#inlineProjection.reconcileBlock(id,entry.record,entry.definition,entry.fields,entry.baseContext,{
             projectionRoot:entry.element,
+            presentationFields:restoreField?entry.fields:null,
             canRetainField:field=>{
               const owner=owners.get(field.element)
               return this.#isCurrentMountedEntry(id,entry)&&owner?.blockId===id&&owner.fieldKey===field.key
@@ -1329,7 +1359,7 @@ export class BlockReconciler {
       return
     }
     const changed=!sameFields(fields,previousFields)
-    if(!changed&&!failed&&!forceProjection&&entry.scope?.active){
+    if(!changed&&!failed&&!forceProjection&&!restoreField&&entry.scope?.active){
       this.#revalidateSettledFields(id,entry)
       return
     }
@@ -1363,7 +1393,7 @@ export class BlockReconciler {
         else this.#fieldOwners.set(field.element,this.#makeFieldOwner(id,entry,field))
       }
     }
-    if(projectPresentation&&(changed||forceProjection)&&entry.scope?.active&&this.#inlineProjection){
+    if(projectPresentation&&(changed||forceProjection||restoreField)&&entry.scope?.active&&this.#inlineProjection){
       let retained=[]
       const completion={contents:null}
       try{

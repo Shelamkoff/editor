@@ -402,6 +402,8 @@ export class NativeInputController {
       trusted:event?.isTrusted===true,modeEpoch:this.#runtime.modeEpoch,
       generation: this.#runtime.generation,
       revision: this.#runtime.revision,
+      focusVersion: this.#readNativeFocusVersion(),
+      valueBefore: !replacement && owner.mode === 'plain-text' ? owner.element.value : undefined,
       selectionBefore: this.#selection?.capture(),
     }
     if (this.#pendingInput?.kind === 'inline') this.#pendingInput.valid = false
@@ -447,10 +449,24 @@ export class NativeInputController {
         this.#runtime.readOnly
         || this.#runtime.generation !== session.generation
         || this.#runtime.revision !== session.revision
+        || this.#runtime.modeEpoch !== session.modeEpoch
       ) return
       if (replacement) {
         if (text) replacement.commit(text)
         else replacement.cancel()
+        return
+      }
+      if (!text && session.trusted) {
+        // Cancellation can leave the native field without the selected text
+        // that the provisional composition displaced. It is not an edit.
+        const restored = this.#reconciler.restoreCancelledComposition(owner.blockId, owner.fieldKey, owner.element, session.valueBefore)
+        const bookmark = session.selectionBefore
+        const local = point => point?.blockId === owner.blockId && point?.fieldKey === owner.fieldKey
+        if (restored && local(bookmark?.anchor) && local(bookmark?.focus)
+          && this.#root.ownerDocument.activeElement === owner.element
+          && this.#canRestoreFocus(session.focusVersion, session.generation, session.modeEpoch)) {
+          this.#selection.restore(bookmark)
+        }
         return
       }
       this.#commit(owner, {

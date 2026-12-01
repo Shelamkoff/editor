@@ -1,11 +1,13 @@
 import { createMentionPlugin } from '../../inline-plugins/mention/index.js'
 import { getTextOffset } from '../../shared/textOffset.js'
 import { CLIPBOARD_FRAGMENT_MIME } from '../../core/ClipboardFragment.js'
-import { createParagraphPlugin, createQuotePlugin } from '../../plugins/index.js'
+import { createCodePlugin, createParagraphPlugin, createQuotePlugin } from '../../plugins/index.js'
 import { test, make, para, editableField, editorRoot, select, pause, assert, equal, texts, run } from './regressions/harness.js'
 import { selectAcross, dragAcross, dispatchKey } from './native-input-helpers.js'
 
-async function composition(editor, unchanged, final = '日本', { updates = ['に', '日本'], preedit = () => {} } = {}) {
+async function composition(editor, unchanged, final = '日本', {
+  updates = ['に', '日本'], preedit = () => {}, preeditText = () => editorRoot(editor).textContent,
+} = {}) {
   const events = []
   const couldUndo = editor.canUndo
   for (const type of ['compositionstart', 'compositionupdate', 'compositionend']) {
@@ -26,7 +28,7 @@ async function composition(editor, unchanged, final = '日本', { updates = ['�
     await pause(20)
     equal(editor.save().blocks, unchanged, 'an unfinished composition changed canonical data')
     equal(editor.canUndo, couldUndo, 'preedit changed history availability')
-    assert(editorRoot(editor).textContent.includes(text), 'native preedit was not displayed')
+    assert(preeditText().includes(text), 'native preedit was not displayed')
     await preedit(text)
   }
   if (final) await window.__testInput('Input.insertText', { text: final })
@@ -50,6 +52,55 @@ test('native browser IME commits one paragraph once and keeps its caret', async 
   equal(editor.canUndo, false, 'IME commit was not one history entry')
   editor.redo()
   equal(texts(editor), ['A日本B'])
+})
+
+for (const backwards of [false, true]) test(`Cancelling local IME replacement keeps ${backwards ? 'backward' : 'forward'} selected text`, async () => {
+  const editor = make([para('a', 'Alpha'), para('b', 'Bravo')])
+  const before = editor.save().blocks
+  const field = editableField(editor, 'a')
+  const sibling = editableField(editor, 'b')
+  field.focus()
+  window.getSelection().setBaseAndExtent(field.firstChild, backwards ? 4 : 1, field.firstChild, backwards ? 1 : 4)
+  equal(window.getSelection().toString(), 'lph')
+  const commits = []
+  editor.on('transaction:committed', event => commits.push(event.name))
+
+  await composition(editor, before, '')
+
+  equal(editor.save().blocks, before, 'Cancelling preedit removed the originally selected text')
+  assert(editableField(editor, 'a') === field, 'Cancellation replaced the editing host')
+  equal(editableField(editor, 'a').textContent, 'Alpha', 'Cancelling preedit lost the original document presentation')
+  assert(editableField(editor, 'b') === sibling, 'Cancellation replaced an untouched sibling field')
+  const native = window.getSelection()
+  equal(getTextOffset(field, native.anchorNode, native.anchorOffset), backwards ? 4 : 1)
+  equal(getTextOffset(field, native.focusNode, native.focusOffset), backwards ? 1 : 4)
+  equal(commits, [])
+  equal(editor.canUndo, false)
+})
+
+test('Cancelling local IME replacement keeps the Code input and backward selection', async () => {
+  const code = createCodePlugin()
+  const editor = make([
+    { id: 'a', type: 'code', dataVersion: code.schema.currentVersion, data: { code: 'Alpha', language: 'text' } },
+    para('b', 'Bravo'),
+  ], { plugins: [createParagraphPlugin(), code] })
+  const before = editor.save().blocks
+  assert(editor.blocks.focus('a', { fieldKey: 'code', offset: 'start' }))
+  const field = editableField(editor, 'a', 'textarea')
+  const sibling = editableField(editor, 'b')
+  field.setSelectionRange(1, 4, 'backward')
+  const commits = []
+  editor.on('transaction:committed', event => commits.push(event.name))
+
+  await composition(editor, before, '', { preeditText: () => field.value })
+
+  equal(editor.save().blocks, before)
+  assert(editableField(editor, 'a', 'textarea') === field && document.activeElement === field)
+  assert(editableField(editor, 'b') === sibling)
+  equal(field.value, 'Alpha')
+  equal([field.selectionStart, field.selectionEnd, field.selectionDirection], [1, 4, 'backward'])
+  equal(commits, [])
+  equal(editor.canUndo, false)
 })
 
 for (const backwards of [false, true]) test(`native browser IME replaces the full ${backwards ? 'backward' : 'forward'} cross-block selection atomically`, async () => {
