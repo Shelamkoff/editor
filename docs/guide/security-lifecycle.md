@@ -38,13 +38,32 @@ External previews, mentions, uploads, polls, and embeds should receive structure
 
 Client MIME types and extensions are hints, not proof. Before upload, enforce application limits for count and size. On the server, validate actual file content, generate safe names, isolate storage, and serve with correct content headers.
 
-Revoke every object URL after the preview is replaced or the block is destroyed.
+Release object URLs created by an extension when it disposes of the view that uses them. The editor owns URLs returned by the paste context's `createObjectURL()`. It releases them on cancellation or failure and keeps committed URLs until disposal so Undo and Redo can restore the media reference.
 
 ## Clipboard
 
-Paste routing first matches declared plugin capabilities and then passes a normalized event to the plugin. A plugin must still sanitize `event.element`, validate `event.file`, and parse `event.data` defensively.
+Paste routing uses a definition's `capabilities.paste.accepts(input)` and `resolve(input, context)`. `PasteInput` contains either `{ kind: 'text', text }` or `{ kind: 'file', file }`. A resolver prepares a `PasteResult` or returns `null`. The editor applies the prepared result to the document and mounted DOM in a clipboard transaction. Pass `context.signal` to cancellable work and check it after asynchronous work completes.
 
-Asynchronous paste work participates in one history transaction through `waitForPaste()`. Rejecting that promise must leave no partially committed document state.
+This example accepts a text file of up to 1 MiB and requests insertion as plain text. With `replacement.kind: 'text'`, the editor escapes the text for the destination rich-text field.
+
+```js
+/** @type {import('@shelamkoff/rector/types').PasteCapability<{text: string}>} */
+const textFilePaste = {
+  accepts(input) {
+    return input.kind === 'file' && input.file.type === 'text/plain'
+      && input.file.size <= 1024 * 1024
+  },
+  async resolve(input, context) {
+    if (context.signal.aborted || input.kind !== 'file'
+        || input.file.type !== 'text/plain' || input.file.size > 1024 * 1024) return null
+    const text = await input.file.text()
+    if (context.signal.aborted) return null
+    return { kind: 'rich-text', replacement: { kind: 'text', text } }
+  },
+}
+```
+
+Assign this object to the definition's `capabilities.paste`. Set MIME and size limits according to your application's policy. `File.text()` runs to completion, and the second signal check discards a late result. [Block extension contracts](/guide/extensions.md)
 
 ## Extension trust
 
@@ -74,30 +93,74 @@ If composition fails, Rector rolls back resources already acquired. If cleanup i
 
 ## Extension cleanup
 
-A block plugin's `destroy(element)` is called for each owned element. An inline plugin's `destroy()` is called when the editor is destroyed. Inline tool `destroy()` releases tool-wide resources. Temporary control groups may return their own `destroy()` callback.
+A reusable `BlockPluginDefinition.setup(runtimeContext)` creates one editor's `BlockPluginRuntime`. Its `create(initial, context)` creates a separate `BlockInstance` for each mounted block. The instance owns its DOM, listeners and observers and releases them in `BlockInstance.destroy()`, which takes no arguments. Runtime `destroy()` releases resources shared by the editor's blocks. Inline plugin runtimes and individual widgets have separate cleanup. Inline tool `destroy()` releases the mounted tool's resources.
 
-Track resources explicitly:
+Keep block state in the `create()` closure. This setup factory accepts an application observer that uses the block instance's lifecycle signal and returns a cleanup function.
 
 ```js
-class LiveBlock {
-  controllers = new WeakMap()
+/**
+ * @param {(element: HTMLElement, signal: AbortSignal) => () => void} watch
+ * @returns {import('@shelamkoff/rector/types').BlockPluginDefinition<{label: string}>['setup']}
+ */
+function createLiveBlockSetup(watch) {
+  return () => ({
+    create(initial, context) {
+      const element = context.ownerDocument.createElement('div')
+      let data = { ...initial }
+      let disposed = false
+      element.textContent = data.label
+      element.setAttribute('aria-readonly', String(context.isReadOnly()))
+      const stop = watch(element, context.signal)
+      const dispose = () => {
+        if (disposed) return
+        disposed = true
+        context.signal.removeEventListener('abort', dispose)
+        stop()
+      }
+      context.signal.addEventListener('abort', dispose, { once: true })
+      if (context.signal.aborted) dispose()
+      return {
+        element,
+        read: () => ({ ...data }),
+        update(next) {
+          data = { ...next }
+          element.textContent = data.label
+        },
+        setReadOnly(value) { element.setAttribute('aria-readonly', String(value)) },
+        destroy: dispose,
+      }
+    },
+    destroy() {}, // This runtime acquires no editor-wide resources.
+  })
+}
+```
 
-  render(data) {
-    const element = document.createElement('div')
-    const controller = new AbortController()
-    this.controllers.set(element, controller)
-    this.load(data.id, controller.signal)
-    return element
-  }
+Use the returned function as the definition's `setup`. The same definition can serve several editors, and each block receives its own element, state and idempotent cleanup. If the observer throws while acquiring resources, it must release what it already acquired before passing the error to the caller.
 
-  destroy(element) {
-    this.controllers.get(element)?.abort()
-    this.controllers.delete(element)
+## Asynchronous persisted updates
+
+Use the instance's `signal` for presentation work. For asynchronous updates to saved data, obtain a `DataTask` with `context.beginTask()`. Pass `task.signal` to the loader and call `task.commit(producer)` to update the current data. Replacement, destruction, document generation changes and entering read-only mode revoke the task. Revocation is permanent. A revoked task's `commit()` returns `false`.
+
+```js
+/**
+ * @param {import('@shelamkoff/rector/types').BlockInstanceContext<{label: string, note: string}>} context
+ * @param {(signal: AbortSignal) => Promise<string>} loadLabel
+ * @returns {Promise<boolean>}
+ */
+async function refreshLabel(context, loadLabel) {
+  if (context.signal.aborted || context.isReadOnly()) return false
+  const task = context.beginTask()
+  try {
+    const label = await loadLabel(task.signal)
+    if (task.signal.aborted) return false
+    return task.commit(current => ({ ...current, label }))
+  } finally {
+    task.cancel()
   }
 }
 ```
 
-Use `WeakMap` for per-element state because one plugin instance may render several blocks. Never keep the most recently rendered element in one shared field.
+The producer preserves fields edited while the loader was pending. Release the task in `finally` and handle loader errors in the calling application.
 
 ## Renderer lifecycle
 

@@ -38,13 +38,32 @@ Rector никогда не устанавливает политику по ум
 
 Клиентские MIME и расширение — подсказки, а не доказательство типа. До загрузки ограничивайте количество и размер средствами приложения. На сервере проверяйте фактическое содержимое, создавайте безопасные имена, изолируйте хранилище и отдавайте файлы с правильными заголовками.
 
-Отзывайте каждый объектный URL после замены предварительного просмотра или уничтожения блока.
+Освобождайте объектные URL расширения при удалении представления, которое их использует. URL из `createObjectURL()` контекста вставки принадлежат редактору. Он освобождает их при отмене вставки или ошибке, а после фиксации хранит до уничтожения редактора. Так отмена и повтор действий могут восстановить ссылку на файл.
 
 ## Буфер обмена
 
-Маршрутизация вставки сначала сопоставляет объявленные возможности плагинов, а затем передаёт плагину нормализованное событие. Плагин всё равно обязан очистить `event.element`, проверить `event.file` и осторожно разобрать `event.data`.
+Маршрутизация вставки использует `capabilities.paste.accepts(input)` и `resolve(input, context)` определения плагина. `PasteInput` содержит `{ kind: 'text', text }` либо `{ kind: 'file', file }`. Функция `resolve` подготавливает `PasteResult` или возвращает `null`. Редактор применяет подготовленный результат к документу и смонтированному DOM в транзакции вставки. Передавайте `context.signal` отменяемой операции и проверяйте его после завершения асинхронной работы.
 
-Асинхронная вставка участвует в одной транзакции истории через `waitForPaste()`. Отклонение этого промиса не должно оставлять частично зафиксированное состояние документа.
+В этом примере функция принимает текстовый файл размером до 1 МиБ и запрашивает вставку обычного текста. При `replacement.kind: 'text'` редактор экранирует текст для целевого поля форматированного текста.
+
+```js
+/** @type {import('@shelamkoff/rector/types').PasteCapability<{text: string}>} */
+const textFilePaste = {
+  accepts(input) {
+    return input.kind === 'file' && input.file.type === 'text/plain'
+      && input.file.size <= 1024 * 1024
+  },
+  async resolve(input, context) {
+    if (context.signal.aborted || input.kind !== 'file'
+        || input.file.type !== 'text/plain' || input.file.size > 1024 * 1024) return null
+    const text = await input.file.text()
+    if (context.signal.aborted) return null
+    return { kind: 'rich-text', replacement: { kind: 'text', text } }
+  },
+}
+```
+
+Назначьте этот объект свойству `capabilities.paste` определения плагина. Задайте ограничения MIME и размера для своего приложения. `File.text()` выполняется до конца, а повторная проверка сигнала отбрасывает запоздавший результат. [Контракты блочных расширений](/ru/guide/extensions.md)
 
 ## Доверие к расширениям
 
@@ -74,30 +93,74 @@ try {
 
 ## Освобождение ресурсов расширения
 
-`destroy(element)` блочного плагина вызывается для каждого принадлежащего ему элемента. `destroy()` внутристрочного плагина вызывается при уничтожении редактора. `destroy()` внутристрочного инструмента освобождает общие ресурсы инструмента. Временная группа элементов управления может вернуть собственный `destroy()`.
+Повторно используемый `BlockPluginDefinition.setup(runtimeContext)` создаёт `BlockPluginRuntime` одного редактора. Его `create(initial, context)` создаёт отдельный `BlockInstance` для каждого смонтированного блока. Экземпляр владеет DOM, обработчиками и наблюдателями и освобождает их через `BlockInstance.destroy()` без аргументов. `destroy()` среды исполнения освобождает ресурсы, общие для блоков редактора. Среда исполнения внутристрочного плагина и его виджеты освобождают ресурсы независимо. `destroy()` внутристрочного инструмента освобождает ресурсы его смонтированного экземпляра.
 
-Учитывайте ресурсы явно:
+Храните состояние блока в замыкании `create()`. Эта фабрика принимает наблюдателя, который использует сигнал жизненного цикла экземпляра и возвращает функцию очистки.
 
 ```js
-class LiveBlock {
-  controllers = new WeakMap()
+/**
+ * @param {(element: HTMLElement, signal: AbortSignal) => () => void} watch
+ * @returns {import('@shelamkoff/rector/types').BlockPluginDefinition<{label: string}>['setup']}
+ */
+function createLiveBlockSetup(watch) {
+  return () => ({
+    create(initial, context) {
+      const element = context.ownerDocument.createElement('div')
+      let data = { ...initial }
+      let disposed = false
+      element.textContent = data.label
+      element.setAttribute('aria-readonly', String(context.isReadOnly()))
+      const stop = watch(element, context.signal)
+      const dispose = () => {
+        if (disposed) return
+        disposed = true
+        context.signal.removeEventListener('abort', dispose)
+        stop()
+      }
+      context.signal.addEventListener('abort', dispose, { once: true })
+      if (context.signal.aborted) dispose()
+      return {
+        element,
+        read: () => ({ ...data }),
+        update(next) {
+          data = { ...next }
+          element.textContent = data.label
+        },
+        setReadOnly(value) { element.setAttribute('aria-readonly', String(value)) },
+        destroy: dispose,
+      }
+    },
+    destroy() {}, // У этой среды исполнения нет общих ресурсов редактора.
+  })
+}
+```
 
-  render(data) {
-    const element = document.createElement('div')
-    const controller = new AbortController()
-    this.controllers.set(element, controller)
-    this.load(data.id, controller.signal)
-    return element
-  }
+Используйте возвращённую функцию как `setup` определения. Одно определение может использоваться несколькими редакторами, а каждый блок получает собственный элемент, состояние и идемпотентную очистку. Если наблюдатель выбрасывает ошибку при получении ресурсов, он освобождает уже полученные ресурсы перед передачей ошибки вызывающему коду.
 
-  destroy(element) {
-    this.controllers.get(element)?.abort()
-    this.controllers.delete(element)
+## Асинхронное изменение сохраняемых данных
+
+Пользуйтесь сигналом экземпляра для работы с представлением. Для асинхронного изменения сохраняемых данных получите `DataTask` через `context.beginTask()`. Передайте загрузчику `task.signal` и вызовите `task.commit(producer)`, чтобы обновить текущие данные. Замена, уничтожение, смена поколения документа и переход в режим чтения отзывают задачу. Отзыв задачи необратим, и её `commit()` возвращает `false`.
+
+```js
+/**
+ * @param {import('@shelamkoff/rector/types').BlockInstanceContext<{label: string, note: string}>} context
+ * @param {(signal: AbortSignal) => Promise<string>} loadLabel
+ * @returns {Promise<boolean>}
+ */
+async function refreshLabel(context, loadLabel) {
+  if (context.signal.aborted || context.isReadOnly()) return false
+  const task = context.beginTask()
+  try {
+    const label = await loadLabel(task.signal)
+    if (task.signal.aborted) return false
+    return task.commit(current => ({ ...current, label }))
+  } finally {
+    task.cancel()
   }
 }
 ```
 
-Используйте `WeakMap` для состояния отдельного элемента, потому что один экземпляр плагина может отображать несколько блоков. Не храните последний созданный элемент в одном общем поле.
+Функция изменения сохраняет поля, отредактированные за время загрузки. Освобождайте задачу в `finally` и обрабатывайте ошибки загрузчика в вызывающем коде приложения.
 
 ## Жизненный цикл рендерера
 
