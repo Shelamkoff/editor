@@ -2,7 +2,7 @@ import { createMentionPlugin } from '../../inline-plugins/mention/index.js'
 import { getTextOffset } from '../../shared/textOffset.js'
 import { CLIPBOARD_FRAGMENT_MIME } from '../../core/ClipboardFragment.js'
 import { createCodePlugin, createParagraphPlugin, createQuotePlugin } from '../../plugins/index.js'
-import { test, make, para, editableField, editorRoot, select, pause, assert, equal, texts, run } from './regressions/harness.js'
+import { test, make, para, editableField, editorHolder, editorRoot, select, pause, assert, equal, texts, run } from './regressions/harness.js'
 import { selectAcross, dragAcross, dispatchKey } from './native-input-helpers.js'
 
 async function composition(editor, unchanged, final = '日本', {
@@ -282,6 +282,39 @@ for (const transition of ['render', 'read-only']) test('An owned mention IME can
     equal(editor.save().blocks[0].inline.person.data.name, 'AXda', 'Subsequent typing was blocked or published revoked preedit')
     editor.undo(); equal(editor.save().blocks, before); equal(editor.canUndo, false)
   }
+})
+
+test('Mention ignores composition dispatched by a block task aborting during editor destruction', () => {
+  const paragraph = createParagraphPlugin()
+  let context
+  const editor = make([para('a', '{{person}} tail', { inline: { person: { type: 'mention', dataVersion: 1, data: { id: 'old', name: 'Ada' } } } })], {
+    inlinePlugins: [createMentionPlugin()],
+    plugins: [{
+      ...paragraph,
+      setup(runtimeContext) {
+        const runtime = paragraph.setup(runtimeContext)
+        return { ...runtime, create(initial, instanceContext) {
+          context = instanceContext
+          return runtime.create(initial, instanceContext)
+        } }
+      },
+    }],
+  })
+  const field = editableField(editor, 'a')
+  const mention = field.querySelector('[data-inline-plugin="mention"]')
+  assert(mention?.firstChild?.nodeType === Node.TEXT_NODE, 'Mention label did not mount')
+
+  let aborts = 0
+  const task = context.beginTask()
+  task.signal.addEventListener('abort', () => {
+    aborts++
+    if (mention.isConnected) window.getSelection().setBaseAndExtent(mention.firstChild, 2, mention.firstChild, 2)
+    field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+  }, { once: true })
+
+  editor.destroy()
+  equal(aborts, 1, 'The block task did not receive cancellation')
+  assert(!editorHolder(editor).querySelector('.oe-editor'), 'Editor destruction left its DOM mounted')
 })
 
 test('IME replaces a selected mention fragment and confirms the final label with one Undo action', async () => {

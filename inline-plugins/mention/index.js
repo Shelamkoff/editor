@@ -801,7 +801,15 @@ export function createMentionPlugin(options={}){
         if(anchor===null||focus===null)return
         const version=focusVersion
         close()
-        compositionSession={entry,task:entry.context.beginTask(),anchor,focus,focusVersion:version}
+        let task
+        try{
+          task=entry.context.beginTask()
+        }catch(error){
+          // A retiring instance can still be connected while its tasks abort.
+          if(error?.name==='AbortError')return
+          throw error
+        }
+        compositionSession={entry,task,anchor,focus,focusVersion:version}
       },{capture:true,signal:runtimeContext.signal})
       const finishComposition=(session,confirmed)=>{
         const {entry,task,anchor,focus,focusVersion:version}=session
