@@ -1,0 +1,252 @@
+name: Rector full functional audit evidence
+
+on:
+  push:
+    branches:
+      - audit/rector-v2-2026-12-01-final-evidence
+
+permissions:
+  contents: read
+
+env:
+  AUDIT_SOURCE: 3b85468352614ecafdef1bbe368eb4d746c7b6b1
+
+jobs:
+  corpus:
+    name: Comparison shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: audit-tools
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.AUDIT_SOURCE }}
+          path: rector
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+      - name: Install exact editor dependencies and test tooling
+        working-directory: rector
+        run: |
+          umask 022
+          npm ci --ignore-scripts
+          npm install --prefix "$RUNNER_TEMP/rector-audit-tools" --no-audit --no-fund --ignore-scripts playwright@1.55.0
+          echo "EDITOR_PLAYWRIGHT_PATH=$RUNNER_TEMP/rector-audit-tools/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+          echo "EDITOR_CHROME_PATH=$(command -v google-chrome || command -v chromium)" >> "$GITHUB_ENV"
+          python3 -B scripts/parity/checkpoints/2026-11-05/audit-completion/restore-reference.py
+      - name: Run and independently review every assigned comparison
+        working-directory: rector
+        env:
+          AUDIT_SHARD: ${{ matrix.shard }}
+        run: |
+          python3 -B ../audit-tools/.github/scripts/rector-audit-comparisons.py "$AUDIT_SHARD" 10 "$RUNNER_TEMP/corpora"
+      - name: Preserve comparison inputs and results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rector-corpus-${{ matrix.shard }}-${{ env.AUDIT_SOURCE }}
+          path: ${{ runner.temp }}/corpora/
+          retention-days: 3
+
+  structural:
+    name: Roundtrip, HTML, and structural work
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: audit-tools
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.AUDIT_SOURCE }}
+          path: rector
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+      - name: Install exact editor dependencies and test tooling
+        working-directory: rector
+        run: |
+          umask 022
+          npm ci --ignore-scripts
+          npm install --prefix "$RUNNER_TEMP/rector-audit-tools" --no-audit --no-fund --ignore-scripts playwright@1.55.0
+          echo "EDITOR_PLAYWRIGHT_PATH=$RUNNER_TEMP/rector-audit-tools/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+          echo "EDITOR_CHROME_PATH=$(command -v google-chrome || command -v chromium)" >> "$GITHUB_ENV"
+          python3 -B scripts/parity/checkpoints/2026-11-05/audit-completion/restore-reference.py
+      - name: Run complete structural and roundtrip scopes
+        working-directory: rector
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$AUDIT_SOURCE"
+          result="$RUNNER_TEMP/structural-evidence"
+          mkdir -p "$result" "$RUNNER_TEMP/v1" "$RUNNER_TEMP/spec"
+          git archive 5e5c7f8d2d9e9a6cf2f95cfb7fd67aba227fa340 | tar -xf - -C "$RUNNER_TEMP/v1"
+          git archive e981ff308000c1d92d7e820df95113c1e19bcee8 | tar -xf - -C "$RUNNER_TEMP/spec"
+          export EDITOR_V1_ROOT="$RUNNER_TEMP/v1"
+          export EDITOR_SPEC_BASELINE_ROOT="$RUNNER_TEMP/spec"
+          git worktree add --quiet --detach "$RUNNER_TEMP/canonical" e99fec9d3cfe6b3b05028fb60bc26bb24c3924ef
+          cp -a node_modules "$RUNNER_TEMP/canonical/node_modules"
+          status=0
+          gate() {
+            local label="$1"
+            shift
+            local code=0
+            "$@" > "$result/$label.json" 2> "$result/$label.stderr" || code=$?
+            printf '%s exit=%s\n' "$label" "$code"
+            if test "$code" -ne 0; then
+              tail -n 25 "$result/$label.stderr"
+              status=1
+            fi
+          }
+          gate roundtrip node scripts/parity/block-roundtrip.mjs
+          gate html-layers node scripts/parity/html-native-layers.mjs "$AUDIT_SOURCE"
+          gate canonical-work node benchmarks/canonical-read-work.mjs "$RUNNER_TEMP/canonical" "$PWD" "$result/canonical-results.json"
+          gate structural node benchmarks/structural-authoring.mjs git:8761946d "git:$AUDIT_SOURCE" "$result/structural"
+          if test -f "$result/structural/results.json"; then
+            gate structural-review node scripts/parity/checkpoints/2026-11-05/library-recheck/structural-review.mjs "$result/structural" 8761946d "$AUDIT_SOURCE"
+          fi
+          test -z "$(git status --porcelain)"
+          printf 'AUDIT_SOURCE %s\n' "$(git rev-parse HEAD)"
+          exit "$status"
+      - name: Preserve structural results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rector-structural-${{ env.AUDIT_SOURCE }}
+          path: ${{ runner.temp }}/structural-evidence/
+          retention-days: 3
+
+  toc:
+    name: TOC installed consumer and Chromium
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Shelamkoff/rector-toc-plugin
+          ref: b151f3c95a8b5cff23518d21fa024b39e76b5dbe
+          path: toc
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.AUDIT_SOURCE }}
+          path: toc/rector
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+      - name: Test the exact plugin and editor together
+        working-directory: toc
+        run: |
+          set -euo pipefail
+          umask 022
+          test "$(git rev-parse HEAD)" = "b151f3c95a8b5cff23518d21fa024b39e76b5dbe"
+          test "$(git -C rector rev-parse HEAD)" = "$AUDIT_SOURCE"
+          npm ci --prefix rector --ignore-scripts
+          npm install --legacy-peer-deps --ignore-scripts --no-package-lock --no-audit --no-fund
+          npm run check
+          node rector/node_modules/typescript/bin/tsc -p tsconfig.integration.json
+          node test/browser/run.mjs
+          node test/package-consumer.mjs
+
+  native:
+    name: Native browser shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: audit-tools
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.AUDIT_SOURCE }}
+          path: rector
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+      - name: Install exact editor dependencies and test tooling
+        working-directory: rector
+        run: |
+          umask 022
+          npm ci --ignore-scripts
+          npm install --prefix "$RUNNER_TEMP/rector-audit-tools" --no-audit --no-fund --ignore-scripts playwright@1.55.0
+          echo "EDITOR_PLAYWRIGHT_PATH=$RUNNER_TEMP/rector-audit-tools/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+          echo "EDITOR_CHROME_PATH=$(command -v google-chrome || command -v chromium)" >> "$GITHUB_ENV"
+          python3 -B scripts/parity/checkpoints/2026-11-05/audit-completion/restore-reference.py
+      - name: Run all native bodies from each assigned page
+        working-directory: rector
+        env:
+          AUDIT_SHARD: ${{ matrix.shard }}
+        run: |
+          python3 -B ../audit-tools/.github/scripts/rector-audit-comparisons.py "$AUDIT_SHARD" 8 "$RUNNER_TEMP/native" --native
+      - name: Preserve native observations
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rector-native-${{ matrix.shard }}-${{ env.AUDIT_SOURCE }}
+          path: ${{ runner.temp }}/native/
+          retention-days: 3
+
+  browser_controls:
+    name: Ordinary browser, physical introduction, and heap
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: audit-tools
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.AUDIT_SOURCE }}
+          path: rector
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+      - name: Install exact editor dependencies and test tooling
+        working-directory: rector
+        run: |
+          umask 022
+          npm ci --ignore-scripts
+          npm install --prefix "$RUNNER_TEMP/rector-audit-tools" --no-audit --no-fund --ignore-scripts playwright@1.55.0
+          echo "EDITOR_PLAYWRIGHT_PATH=$RUNNER_TEMP/rector-audit-tools/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+          echo "EDITOR_CHROME_PATH=$(command -v google-chrome || command -v chromium)" >> "$GITHUB_ENV"
+          python3 -B scripts/parity/checkpoints/2026-11-05/audit-completion/restore-reference.py
+      - name: Verify the full ordinary registry and shared physical gates
+        working-directory: rector
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$AUDIT_SOURCE"
+          result="$RUNNER_TEMP/browser-controls"
+          mkdir -p "$result"
+          node tests/browser/run.mjs | tee "$result/ordinary.log"
+          node tests/browser/physical-history.mjs --intro-only | tee "$result/physical.log"
+          node tests/browser/heap-gate.mjs | tee "$result/heap.log"
+          test -z "$(git status --porcelain)"
+      - name: Preserve browser control results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rector-browser-controls-${{ env.AUDIT_SOURCE }}
+          path: ${{ runner.temp }}/browser-controls/
+          retention-days: 3
