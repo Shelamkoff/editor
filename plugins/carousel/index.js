@@ -10,6 +10,7 @@ import { carouselDataSchema } from '../../shared/blockSchemas/carousel.js'
 import { createTextSelectionSlice } from '../shared/textSelectionSlice.js'
 import { createTextClipboardSlice } from '../shared/textClipboardSlice.js'
 import { retainControlFocus } from '../shared/retainControlFocus.js'
+import { cancelMediaTasks } from '../shared/cancelMediaTasks.js'
 import { normalizeCarouselAspectRatio } from '../../shared/carouselData.js'
 import { sanitizeMediaUrl } from '../../shared/sanitize/sanitizeUrl.js'
 import { sanitizeRawHtml } from '../../shared/sanitize/index.js'
@@ -399,10 +400,6 @@ export function createCarouselPlugin(config={}){
             task.cancel()
             tasks.delete(task)
           }
-          const abortTasks=()=>{
-            for(const task of tasks)task.cancel()
-            tasks.clear()
-          }
 
           const normalizeSlide=(slide,current)=>{
             try{
@@ -788,7 +785,7 @@ export function createCarouselPlugin(config={}){
               clear.setAttribute('aria-label',runtimeContext.t('deleteAll','Remove all slides'))
               clear.textContent=runtimeContext.t('deleteAll','Remove all slides')
               clear.addEventListener('click',()=>{
-                abortTasks()
+                cancelMediaTasks(tasks)
                 activeIndex=0
                 retainControlFocus(wrapper,()=>context.updateData(current=>({...current,slides:[]})))
               },{signal:viewSignal})
@@ -923,7 +920,7 @@ export function createCarouselPlugin(config={}){
               if(index>=0&&index!==activeIndex)activate(index)
               ;(captionFields.get(data.slides[activeIndex]?.id)??wrapper.querySelector('button'))?.focus()
             },
-            destroy(){dead=true;viewController?.abort();clearAutoplay();abortTasks();captionFields.clear()},
+            destroy(){dead=true;viewController?.abort();clearAutoplay();cancelMediaTasks(tasks);captionFields.clear()},
           }
         },
         destroy(){

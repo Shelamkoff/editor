@@ -5,6 +5,7 @@ import { insertTrustedHtml, setTrustedHtml } from '../../shared/sanitize/sanitiz
 import { attachesDataSchema } from '../../shared/blockSchemas/attaches.js'
 import { sanitizeDownloadUrl } from '../../shared/sanitize/sanitizeUrl.js'
 import { retainControlFocus } from '../shared/retainControlFocus.js'
+import { cancelMediaTasks } from '../shared/cancelMediaTasks.js'
 import { formatSize, getExtension, getFileIcon, EXT_COLORS } from '../../shared/fileUtils.js'
 import { triggerFileInput } from '../shared/fileInput.js'
 import { openSourceEditor, preloadSourceEditor } from '../shared/sourceEditor.js'
@@ -99,7 +100,7 @@ export function createAttachesPlugin(config={}){
             groupChevron?.setAttribute('aria-expanded',String(value))
           }
 
-          const updateData=producer=>context.updateData(producer)
+          const updateData=producer=>retainControlFocus(wrapper,()=>context.updateData(producer))
           const syncLoading=()=>wrapper.classList.toggle('oe-attaches--loading',tasks.size>0)
 
           const addResolved=(entries,task=null)=>{
@@ -128,7 +129,7 @@ export function createAttachesPlugin(config={}){
               ],
             })
             if(task)return retainControlFocus(wrapper,()=>task.commit(producer))
-            retainControlFocus(wrapper,()=>context.updateData(producer))
+            updateData(producer)
             return true
           }
 
@@ -148,8 +149,7 @@ export function createAttachesPlugin(config={}){
             syncLoading()
           }
           const abortTasks=()=>{
-            for(const task of tasks)task.cancel()
-            tasks.clear()
+            cancelMediaTasks(tasks)
             syncLoading()
           }
 
@@ -322,7 +322,6 @@ export function createAttachesPlugin(config={}){
               remove.addEventListener('click',()=>{
                 if(readOnly||dead)return
                 updateData(current=>({...current,files:current.files.filter(entry=>entry.id!==file.id)}))
-                wrapper.focus()
               },{signal:settingsController.signal})
               row.appendChild(remove)
             }
@@ -476,8 +475,7 @@ export function createAttachesPlugin(config={}){
                   button.addEventListener('mousedown',event=>event.preventDefault(),{signal:menuSignal})
                   button.addEventListener('click',()=>{
                     if(dead||readOnly)return
-                    context.updateData(current=>({...current,variant}))
-                    wrapper.focus({preventScroll:true})
+                    updateData(current=>({...current,variant}))
                   },{signal:menuSignal})
                   grid.appendChild(button)
                 }
@@ -502,8 +500,7 @@ export function createAttachesPlugin(config={}){
                 removeAll.textContent=runtimeContext.t('deleteAll','Delete all')
                 removeAll.addEventListener('click',()=>{
                   abortTasks()
-                  context.updateData(current=>({...current,files:[]}))
-                  wrapper.focus()
+                  updateData(current=>({...current,files:[]}))
                 },{signal:viewSignal})
                 actions.appendChild(removeAll)
                 wrapper.appendChild(actions)

@@ -15,6 +15,7 @@ import { gallerySlotCount, autoGalleryLayout, galleryOrientation } from '../../s
 import { createTextSelectionSlice } from '../shared/textSelectionSlice.js'
 import { createTextClipboardSlice } from '../shared/textClipboardSlice.js'
 import { retainControlFocus } from '../shared/retainControlFocus.js'
+import { cancelMediaTasks } from '../shared/cancelMediaTasks.js'
 import { createPluginPanelPositioner } from '../shared/positionPluginPanel.js'
 import { createPluginLayer } from '../shared/layer.js'
 
@@ -292,8 +293,7 @@ export function createGalleryPlugin(config={}){
             syncLoading()
           }
           const abortTasks=()=>{
-            for(const task of tasks)task.cancel()
-            tasks.clear()
+            cancelMediaTasks(tasks)
             syncLoading()
           }
 
