@@ -412,6 +412,7 @@ export function createImagePlugin(config={}){
             task?.cancel()
           }
           const beginTask=()=>{
+            if(context.isReadOnly())return null
             const previous=currentTask
             const task=context.beginTask()
             currentTask=task

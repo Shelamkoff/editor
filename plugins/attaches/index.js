@@ -134,6 +134,7 @@ export function createAttachesPlugin(config={}){
           }
 
           const beginTask=()=>{
+            if(context.isReadOnly())return null
             const task=context.beginTask()
             tasks.add(task)
             task.signal.addEventListener('abort',()=>{
@@ -156,6 +157,7 @@ export function createAttachesPlugin(config={}){
           const resolveFiles=async files=>{
             if(readOnly||dead||files.length===0)return
             const task=beginTask()
+            if(!task)return
             const createdObjectUrls=[]
             let committed=false
             try{
@@ -241,6 +243,7 @@ export function createAttachesPlugin(config={}){
           const runAction=async action=>{
             if(readOnly||dead)return
             const task=beginTask()
+            if(!task)return
             try{
               const result=await action.handler({signal:task.signal})
               if(task.signal.aborted||!Array.isArray(result))return

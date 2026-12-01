@@ -391,6 +391,7 @@ export function createCarouselPlugin(config={}){
           const updateData=next=>context.updateData(()=>next)
 
           const beginTask=()=>{
+            if(context.isReadOnly())return null
             const task=context.beginTask()
             tasks.add(task)
             task.signal.addEventListener('abort',()=>tasks.delete(task),{once:true})
@@ -440,6 +441,7 @@ export function createCarouselPlugin(config={}){
           const resolveFiles=async files=>{
             if(readOnly||dead)return
             const task=beginTask()
+            if(!task)return
             /** @type {Slide[]} */
             const slides=[]
             const createdObjectUrls=[]
@@ -547,6 +549,7 @@ export function createCarouselPlugin(config={}){
           const runAction=async action=>{
             if(readOnly||dead)return
             const task=beginTask()
+            if(!task)return
             try{
               const result=await action.handler({signal:task.signal})
               if(!task.signal.aborted&&Array.isArray(result))addSlides(result,task)

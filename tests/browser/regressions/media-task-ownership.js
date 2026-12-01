@@ -1,6 +1,7 @@
 import { createGalleryPlugin } from '../../../plugins/gallery/index.js'
 import { createCarouselPlugin } from '../../../plugins/carousel/index.js'
 import { createAttachesPlugin } from '../../../plugins/attaches/index.js'
+import { createImagePlugin } from '../../../plugins/image/index.js'
 import { createParagraphPlugin } from '../../../plugins/paragraph/index.js'
 import { assert, equal, make, para, editorHolder, pause, test } from './harness.js'
 import { clickNative, dispatchKey } from '../native-input-helpers.js'
@@ -23,15 +24,17 @@ function mount(spec, onCancel) {
     if(label==='First'&&onCancel)signal.addEventListener('abort',()=>onCancel(fixture),{once:true})
     return new Promise(resolve=>requests.push({label,signal,resolve}))
   }}))})
+  const seed = spec.data ?? { [spec.key]: [spec.seed] }
   const initial=[{id:'m',type:definition.type,dataVersion:definition.schema.currentVersion,
-    data:definition.schema.encode({...definition.schema.createDefault(),[spec.key]:[spec.seed]}).data},para('p','Other block')]
+    data:definition.schema.encode({...definition.schema.createDefault(),...seed}).data},para('p','Other block')]
   const editor=make(initial,{plugins:[createParagraphPlugin(),definition],injectStyles:true})
   editor.on('transaction:committed',event=>transactions.push(event))
   const root=()=>editorHolder(editor).querySelector(spec.selector)
   const button=label=>[...root().querySelectorAll('button')].find(el=>el.textContent.trim()===label&&el.checkVisibility())
-  const fixture={editor,initial,requests,transactions,root,button,
+  const showSources=()=>{if(spec.sourceMenu)button(spec.sourceMenu).click()}
+  const fixture={editor,initial,requests,transactions,root,button,showSources,
     fromSource(label){
-      if(spec.sourceMenu)button(spec.sourceMenu).click()
+      showSources()
       button(label).click()
     },
     items:()=>editor.save().blocks[0].data[spec.key],
@@ -79,3 +82,45 @@ test('Attaches variant action preserves focus acquired by a committed observer',
     assert(document.activeElement===outside,'Attaches reclaimed the focus after its caller committed the change')
   } finally {outside.remove()}
 })
+
+const image = {
+  factory: createImagePlugin, selector: '.oe-image', sourceMenu: 'Replace', key: 'file',
+  data: { file: { url: photo }, caption: 'Keep' }, next: { url: other }, urlKey: 'url',
+}
+for (const spec of [image, ...cases]) {
+  test(`${spec.key} keeps a removed source inert through abort, Undo, and retry`, async () => {
+    let retiredButton, attempts = 0
+    const h = mount(spec, () => { attempts++; retiredButton.click() })
+    await pause()
+    h.showSources()
+    retiredButton = h.button('Latest')
+    assert(retiredButton, 'Expected a live source control before removal')
+    h.button('First').click()
+    await pause()
+    equal(h.requests.map(request => request.label), ['First'])
+
+    const formerRoot = h.root()
+    h.editor.blocks.remove('m')
+    await pause()
+    assert(h.requests[0].signal.aborted)
+    equal(attempts, 1)
+    equal(h.requests.map(request => request.label), ['First'])
+    const result = spec === image ? spec.next : [spec.next]
+    h.requests[0].resolve(result)
+    await pause()
+    equal(h.editor.save().blocks, h.initial.slice(1))
+
+    assert(h.editor.undo())
+    equal(h.editor.save().blocks, h.initial)
+    assert(h.root() !== formerRoot, 'Undo must mount a new source owner')
+    h.fromSource('Latest')
+    equal(h.requests.map(request => request.label), ['First', 'Latest'])
+    h.requests[1].resolve(result)
+    await pause()
+    const data = h.editor.save().blocks[0].data
+    const actual = spec === image ? data.file : data[spec.key].at(-1)
+    equal(actual[spec.urlKey], spec.next[spec.urlKey])
+    assert(h.editor.undo())
+    equal(h.editor.save().blocks, h.initial)
+  })
+}

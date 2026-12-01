@@ -278,6 +278,7 @@ export function createGalleryPlugin(config={}){
           const updateData=producer=>retainControlFocus(wrapper,()=>context.updateData(producer))
           const syncLoading=()=>wrapper.classList.toggle(CSS.loading,tasks.size>0)
           const beginTask=()=>{
+            if(context.isReadOnly())return null
             const task=context.beginTask()
             tasks.add(task)
             task.signal.addEventListener('abort',()=>{
@@ -328,6 +329,7 @@ export function createGalleryPlugin(config={}){
             const accepted=files.filter(isSupportedImageFile)
             if(!accepted.length)return
             const task=beginTask()
+            if(!task)return
             try{
               await resolveGalleryFiles(accepted,images=>{
                 if(!task.signal.aborted)addImages(images,task)
@@ -370,6 +372,7 @@ export function createGalleryPlugin(config={}){
           const runAction=async action=>{
             if(readOnly||dead)return
             const task=beginTask()
+            if(!task)return
             try{
               const result=await action.handler({signal:task.signal})
               if(!task.signal.aborted&&Array.isArray(result))addImages(result,task)
