@@ -10,7 +10,7 @@ import { carouselDataSchema } from '../../shared/blockSchemas/carousel.js'
 import { createTextSelectionSlice } from '../shared/textSelectionSlice.js'
 import { createTextClipboardSlice } from '../shared/textClipboardSlice.js'
 import { retainControlFocus } from '../shared/retainControlFocus.js'
-import { cancelMediaTasks } from '../shared/cancelMediaTasks.js'
+import { beginMediaTask, cancelMediaTasks, finishMediaTask } from '../shared/cancelMediaTasks.js'
 import { normalizeCarouselAspectRatio } from '../../shared/carouselData.js'
 import { sanitizeMediaUrl } from '../../shared/sanitize/sanitizeUrl.js'
 import { sanitizeRawHtml } from '../../shared/sanitize/index.js'
@@ -390,18 +390,6 @@ export function createCarouselPlugin(config={}){
           }
           const updateData=next=>context.updateData(()=>next)
 
-          const beginTask=()=>{
-            if(context.isReadOnly())return null
-            const task=context.beginTask()
-            tasks.add(task)
-            task.signal.addEventListener('abort',()=>tasks.delete(task),{once:true})
-            return task
-          }
-          const finishTask=task=>{
-            task.cancel()
-            tasks.delete(task)
-          }
-
           const normalizeSlide=(slide,current)=>{
             try{
               const withId={
@@ -440,7 +428,7 @@ export function createCarouselPlugin(config={}){
 
           const resolveFiles=async files=>{
             if(readOnly||dead)return
-            const task=beginTask()
+            const task=beginMediaTask(context,tasks)
             if(!task)return
             /** @type {Slide[]} */
             const slides=[]
@@ -491,7 +479,7 @@ export function createCarouselPlugin(config={}){
                   objectUrls.delete(url)
                 }
               }
-              finishTask(task)
+              finishMediaTask(tasks,task)
             }
           }
 
@@ -548,7 +536,7 @@ export function createCarouselPlugin(config={}){
 
           const runAction=async action=>{
             if(readOnly||dead)return
-            const task=beginTask()
+            const task=beginMediaTask(context,tasks)
             if(!task)return
             try{
               const result=await action.handler({signal:task.signal})
@@ -556,7 +544,7 @@ export function createCarouselPlugin(config={}){
             }catch(error){
               if(!task.signal.aborted)console.warn('[Carousel] Source action failed',error)
             }finally{
-              finishTask(task)
+              finishMediaTask(tasks,task)
             }
           }
 

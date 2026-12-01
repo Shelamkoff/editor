@@ -5,7 +5,7 @@ import { insertTrustedHtml, setTrustedHtml } from '../../shared/sanitize/sanitiz
 import { attachesDataSchema } from '../../shared/blockSchemas/attaches.js'
 import { sanitizeDownloadUrl } from '../../shared/sanitize/sanitizeUrl.js'
 import { retainControlFocus } from '../shared/retainControlFocus.js'
-import { cancelMediaTasks } from '../shared/cancelMediaTasks.js'
+import { beginMediaTask, cancelMediaTasks, finishMediaTask } from '../shared/cancelMediaTasks.js'
 import { formatSize, getExtension, getFileIcon, EXT_COLORS } from '../../shared/fileUtils.js'
 import { triggerFileInput } from '../shared/fileInput.js'
 import { openSourceEditor, preloadSourceEditor } from '../shared/sourceEditor.js'
@@ -133,30 +133,9 @@ export function createAttachesPlugin(config={}){
             return true
           }
 
-          const beginTask=()=>{
-            if(context.isReadOnly())return null
-            const task=context.beginTask()
-            tasks.add(task)
-            task.signal.addEventListener('abort',()=>{
-              tasks.delete(task)
-              syncLoading()
-            },{once:true})
-            syncLoading()
-            return task
-          }
-          const finishTask=task=>{
-            task.cancel()
-            tasks.delete(task)
-            syncLoading()
-          }
-          const abortTasks=()=>{
-            cancelMediaTasks(tasks)
-            syncLoading()
-          }
-
           const resolveFiles=async files=>{
             if(readOnly||dead||files.length===0)return
-            const task=beginTask()
+            const task=beginMediaTask(context,tasks,syncLoading)
             if(!task)return
             const createdObjectUrls=[]
             let committed=false
@@ -209,7 +188,7 @@ export function createAttachesPlugin(config={}){
                   objectUrls.delete(url)
                 }
               }
-              finishTask(task)
+              finishMediaTask(tasks,task,syncLoading)
             }
           }
 
@@ -242,7 +221,7 @@ export function createAttachesPlugin(config={}){
 
           const runAction=async action=>{
             if(readOnly||dead)return
-            const task=beginTask()
+            const task=beginMediaTask(context,tasks,syncLoading)
             if(!task)return
             try{
               const result=await action.handler({signal:task.signal})
@@ -257,7 +236,7 @@ export function createAttachesPlugin(config={}){
             }catch(error){
               if(!task.signal.aborted)console.warn('[Attaches] Source action failed',error)
             }finally{
-              finishTask(task)
+              finishMediaTask(tasks,task,syncLoading)
             }
           }
 
@@ -502,7 +481,7 @@ export function createAttachesPlugin(config={}){
                 removeAll.className='oe-attaches__action-btn oe-attaches__action-btn--danger'
                 removeAll.textContent=runtimeContext.t('deleteAll','Delete all')
                 removeAll.addEventListener('click',()=>{
-                  abortTasks()
+                  cancelMediaTasks(tasks,syncLoading)
                   updateData(current=>({...current,files:[]}))
                 },{signal:viewSignal})
                 actions.appendChild(removeAll)
@@ -569,7 +548,7 @@ export function createAttachesPlugin(config={}){
               const id=target?.fieldKey?.match(/^file:(.+):name$/)?.[1]??data.files[0]?.id
               ;(nameFields.get(id)??wrapper)?.focus()
             },
-            destroy(){dead=true;settingsController?.abort();abortTasks()},
+            destroy(){dead=true;settingsController?.abort();cancelMediaTasks(tasks,syncLoading)},
           }
         },
         destroy(){

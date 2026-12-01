@@ -15,7 +15,7 @@ import { gallerySlotCount, autoGalleryLayout, galleryOrientation } from '../../s
 import { createTextSelectionSlice } from '../shared/textSelectionSlice.js'
 import { createTextClipboardSlice } from '../shared/textClipboardSlice.js'
 import { retainControlFocus } from '../shared/retainControlFocus.js'
-import { cancelMediaTasks } from '../shared/cancelMediaTasks.js'
+import { beginMediaTask, cancelMediaTasks, finishMediaTask } from '../shared/cancelMediaTasks.js'
 import { createPluginPanelPositioner } from '../shared/positionPluginPanel.js'
 import { createPluginLayer } from '../shared/layer.js'
 
@@ -277,27 +277,6 @@ export function createGalleryPlugin(config={}){
 
           const updateData=producer=>retainControlFocus(wrapper,()=>context.updateData(producer))
           const syncLoading=()=>wrapper.classList.toggle(CSS.loading,tasks.size>0)
-          const beginTask=()=>{
-            if(context.isReadOnly())return null
-            const task=context.beginTask()
-            tasks.add(task)
-            task.signal.addEventListener('abort',()=>{
-              tasks.delete(task)
-              syncLoading()
-            },{once:true})
-            syncLoading()
-            return task
-          }
-          const finishTask=task=>{
-            task.cancel()
-            tasks.delete(task)
-            syncLoading()
-          }
-          const abortTasks=()=>{
-            cancelMediaTasks(tasks)
-            syncLoading()
-          }
-
           const addImages=(images,task=null)=>{
             if(dead||readOnly)return false
             const safe=images.flatMap(image=>{
@@ -328,7 +307,7 @@ export function createGalleryPlugin(config={}){
             if(readOnly||dead)return
             const accepted=files.filter(isSupportedImageFile)
             if(!accepted.length)return
-            const task=beginTask()
+            const task=beginMediaTask(context,tasks,syncLoading)
             if(!task)return
             try{
               await resolveGalleryFiles(accepted,images=>{
@@ -337,7 +316,7 @@ export function createGalleryPlugin(config={}){
             }catch(error){
               if(!task.signal.aborted)console.warn('[Gallery] Upload failed',error)
             }finally{
-              finishTask(task)
+              finishMediaTask(tasks,task,syncLoading)
             }
           }
 
@@ -371,7 +350,7 @@ export function createGalleryPlugin(config={}){
 
           const runAction=async action=>{
             if(readOnly||dead)return
-            const task=beginTask()
+            const task=beginMediaTask(context,tasks,syncLoading)
             if(!task)return
             try{
               const result=await action.handler({signal:task.signal})
@@ -379,7 +358,7 @@ export function createGalleryPlugin(config={}){
             }catch(error){
               if(!task.signal.aborted)console.warn('[Gallery] Source action failed',error)
             }finally{
-              finishTask(task)
+              finishMediaTask(tasks,task,syncLoading)
             }
           }
 
@@ -665,7 +644,7 @@ export function createGalleryPlugin(config={}){
               clear.type='button'
               clear.className=CSS.actionBtn+' '+CSS.actionBtnDanger
               clear.textContent=runtimeContext.t('deleteAll','Delete all')
-              clear.addEventListener('click',()=>{abortTasks();retainControlFocus(wrapper,()=>context.updateData(current=>({...current,images:[]})))},{signal:viewController.signal})
+              clear.addEventListener('click',()=>{cancelMediaTasks(tasks,syncLoading);retainControlFocus(wrapper,()=>context.updateData(current=>({...current,images:[]})))},{signal:viewController.signal})
               mainView.appendChild(clear)
               for(const action of snapshot.actions){
                 const button=document.createElement('button')
@@ -769,7 +748,7 @@ export function createGalleryPlugin(config={}){
               const id=target?.fieldKey?.match(/^image:(.+):caption$/)?.[1]??data.images[0]?.id
               ;(captionFields.get(id)?.caption??wrapper)?.focus()
             },
-            destroy(){dead=true;viewController?.abort();abortTasks();captionFields.clear()},
+            destroy(){dead=true;viewController?.abort();cancelMediaTasks(tasks,syncLoading);captionFields.clear()},
           }
         },
         destroy(){destroyed=true},
