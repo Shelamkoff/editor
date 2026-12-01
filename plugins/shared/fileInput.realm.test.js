@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { triggerFileInput } from './fileInput.js'
 
-function pickerFixture({ create, append, files = [] } = {}) {
+function pickerFixture({ create, beforeAppend, append, files = [] } = {}) {
   const listeners = new Map()
   const counts = { creates: 0, appends: 0, clicks: 0, removes: 0, deliveries: 0 }
   const controller = new AbortController()
@@ -14,7 +14,15 @@ function pickerFixture({ create, append, files = [] } = {}) {
   }
   const ownerDocument = {
     createElement() { counts.creates++; create?.(controller); return input },
-    body: { appendChild(node) { counts.appends++; node.parentNode = this; append?.(controller); return node } },
+    body: {
+      appendChild(node) {
+        counts.appends++
+        beforeAppend?.(controller)
+        node.parentNode = this
+        append?.(controller)
+        return node
+      },
+    },
   }
   const config = { ownerDocument, signal: controller.signal, onFiles() { counts.deliveries++ } }
   return { input, listeners, counts, controller, config }
@@ -33,6 +41,16 @@ test('retirement during file input mounting prevents the dialog action', () => {
   assert.equal(fixture.counts.clicks, 0)
   assert.equal(fixture.input.parentNode, null)
   assert.equal(fixture.counts.removes, 1)
+})
+
+test('a retired picker is removed when mounting finishes after cancellation', () => {
+  const fixture = pickerFixture({ beforeAppend(controller) { controller.abort() }, files: [{}] })
+  triggerFileInput(fixture.config)
+  fixture.listeners.get('change')()
+  assert.equal(fixture.counts.appends, 1)
+  assert.equal(fixture.counts.clicks, 0)
+  assert.equal(fixture.counts.deliveries, 0)
+  assert.equal(fixture.input.parentNode, null)
 })
 
 test('partial file input mounting failure releases the input and original signal lease', () => {

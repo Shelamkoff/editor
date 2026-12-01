@@ -22,7 +22,8 @@ export function triggerFileInput(config) {
   const signal = config.signal
   if (signal?.aborted) return
   const ownerDocument = config.ownerDocument ?? globalThis.document
-  if (!ownerDocument?.body) throw new Error('File input requires an owning document with a body')
+  const body = ownerDocument?.body
+  if (!body) throw new Error('File input requires an owning document with a body')
   const input = ownerDocument.createElement('input')
   input.type = 'file'
   input.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0.01;pointer-events:none;z-index:-1'
@@ -30,9 +31,11 @@ export function triggerFileInput(config) {
   if (config.multiple) input.multiple = true
   let cleaned = false
   const cleanup = () => {
-    if (cleaned) return
-    cleaned = true
-    signal?.removeEventListener('abort', cleanup)
+    if (!cleaned) {
+      cleaned = true
+      signal?.removeEventListener('abort', cleanup)
+    } else if (input.parentNode !== body) return
+    // Mounting may have attached the input after the abort listener ran.
     input.remove()
   }
   signal?.addEventListener('abort', cleanup, { once: true })
@@ -55,7 +58,7 @@ export function triggerFileInput(config) {
     // DOM adapters can retire this view during creation or mounting. A
     // retired picker must neither remain mounted nor open a native dialog.
     if (cleaned || signal?.aborted) { cleanup(); return }
-    ownerDocument.body.appendChild(input)
+    body.appendChild(input)
     if (cleaned || signal?.aborted) { cleanup(); return }
     input.click()
   } catch (error) {
