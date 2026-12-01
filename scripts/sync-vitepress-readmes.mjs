@@ -8,8 +8,6 @@ const outputRoot = join(docsRoot, 'reference')
 const ruOutputRoot = join(docsRoot, 'ru', 'reference')
 const generatedCatalogPath = join(docsRoot, '.vitepress', 'readme-catalog.json')
 
-const packageReadmes = []
-
 const readmeCollections = [
   ['plugins', 'editor/plugins', 'Rector block plugins'],
   ['inline-plugins', 'editor/inline-plugins', 'Rector inline plugins'],
@@ -21,7 +19,7 @@ function toPosix(value) {
 }
 
 async function collectReadmes() {
-  const specs = packageReadmes.map(([source, route, group]) => ({ source, route, group }))
+  const specs = []
 
   for (const [sourceDirectory, routeDirectory, group] of readmeCollections) {
     const absoluteDirectory = join(workspaceRoot, sourceDirectory)
@@ -146,7 +144,6 @@ for (const spec of specs) {
 
 const groups = [...new Set(catalog.map(item => item.group))]
 const groupTitlesRu = {
-  Rector: 'Rector',
   'Rector block plugins': 'Блочные плагины Rector',
   'Rector inline plugins': 'Инлайн-плагины Rector',
   'Rector renderers': 'Рендереры Rector',

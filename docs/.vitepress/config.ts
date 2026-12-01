@@ -12,7 +12,7 @@ const asset = (path: string) => `${base}${path.replace(/^\/+/, '')}`
 
 const readmeGroups = [...new Set(readmeCatalog.map(item => item.group))].map(group => ({
   text: group,
-  collapsed: group !== 'Rector',
+  collapsed: true,
   items: readmeCatalog
     .filter(item => item.group === group)
     .map(item => ({ text: item.title, link: item.route })),
@@ -21,7 +21,6 @@ const readmeGroups = [...new Set(readmeCatalog.map(item => item.group))].map(gro
 const readmeGroupsRu = readmeGroups.map(group => ({
   ...group,
   text: ({
-    Rector: 'Rector',
     'Rector block plugins': 'Блочные плагины Rector',
     'Rector inline plugins': 'Инлайн-плагины Rector',
     'Rector renderers': 'Рендереры Rector',
@@ -108,8 +107,8 @@ const completeGuideSidebarRu = [
   },
 ]
 
-const referenceSidebar = [...completeGuideSidebar, ...readmeGroups.filter(group => group.text !== 'Rector')]
-const referenceSidebarRu = [...completeGuideSidebarRu, ...readmeGroupsRu.filter(group => group.text !== 'Rector')]
+const referenceSidebar = [...completeGuideSidebar, ...readmeGroups]
+const referenceSidebarRu = [...completeGuideSidebarRu, ...readmeGroupsRu]
 
 const completeGuideNav = [
   ...completeGuideSidebar,
