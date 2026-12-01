@@ -14,7 +14,7 @@ const TEXT_NODE = 3
  * different bookmark provenance; no raw selection/highlight controller leaks.
  *
  * @returns {{
- *   port: import('./types').InlineSelectionPort,
+ *   port: import('./types').InlineSelectionPort & { isValid(bookmark: import('./types').InlineSelectionBookmark): boolean },
  *   bind: (port: import('./types').InlineSelectionPort | null) => void,
  * }}
  */
@@ -25,6 +25,18 @@ export function createSelectionPortBinding() {
     port: {
       get range() { return current?.range ?? null },
       capture(range) { return current?.capture(range) ?? null },
+      isValid(bookmark) {
+        const owner = current
+        if (!owner) return false
+        const validate = owner.isValid
+        // Older standalone hosts may supply only capture/restore. Their mount
+        // remains responsible for selection validity; the editor always checks
+        // bookmark provenance before delayed work can acquire native focus.
+        const valid = validate === undefined
+          ? typeof owner.capture === 'function' && typeof owner.restore === 'function'
+          : typeof validate === 'function' && validate.call(owner, bookmark) === true
+        return valid && current === owner
+      },
       restore(bookmark, options) { return current?.restore(bookmark, options) === true },
     },
     bind(port) { current = port ?? null },
