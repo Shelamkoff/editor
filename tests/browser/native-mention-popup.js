@@ -375,7 +375,9 @@ async function retainedTrigger(extraBlocks = []) {
       }
     },
   }
-  const editor = make([{ id: 'a', type: 'paragraph', dataVersion: 2, data: { text: '' } }, ...extraBlocks], { injectStyles: true, inlinePlugins: [definition] })
+  const editor = make([{ id: 'a', type: 'paragraph', dataVersion: 2, data: { text: '' } }, ...extraBlocks], {
+    injectStyles: true, inlinePlugins: [definition], historyCoalesceMs: 60_000,
+  })
   await clickNative(blockElement(editor, 'a').querySelector('.oe-paragraph'))
   await printable('@'); await printable('A')
   const retired = sessions.at(-1)
@@ -575,6 +577,7 @@ test('A queued fresh inline query cannot reopen autocomplete in read-only mode',
 
 test('A read-only transition retires the generic autocomplete session even after editing resumes', async () => {
   const { editor, current, cancellations } = await retainedTrigger(), before = editor.save().blocks
+  equal(before[0].data.text, '@BA')
   editor.setReadOnly(true); editor.setReadOnly(false)
   editor.blocks.focus('a', { offset: 2 })
   const events = []
@@ -583,7 +586,15 @@ test('A read-only transition retires the generic autocomplete session even after
   equal(editor.save().blocks, before); equal(events.length, 0)
   equal(cancellations.length, 1, 'The runtime was not notified that its query was retired')
   await dispatchKey('z', 'KeyZ', 90, 2)
-  equal(editor.save().blocks[0].data.text, '', 'A retired result added an Undo action')
+  equal(editor.save().blocks[0].data.text, '@A', 'The first Undo must remove only the edit after moving the caret')
+  await dispatchKey('z', 'KeyZ', 90, 2)
+  equal(editor.save().blocks[0].data.text, '', 'The second Undo must remove the initial query typing')
+  equal(editor.canUndo, false, 'A retired result added an Undo action')
+  await dispatchKey('z', 'KeyZ', 90, 10)
+  equal(editor.save().blocks[0].data.text, '@A')
+  await dispatchKey('z', 'KeyZ', 90, 10)
+  equal(editor.save().blocks, before)
+  equal(editor.canRedo, false)
 })
 
 test('A reused custom mention row commits its current candidate after the query changes', async () => {
