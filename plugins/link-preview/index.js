@@ -197,6 +197,8 @@ export function createLinkPreviewPlugin(config={}){
           let inputTimer=null
           let submittedValue=null
           let composing=false
+          // The instance scope retires before its DOM listeners are removed.
+          const canSubmitUrl=()=>!readOnly&&!dead&&!context.signal.aborted&&!context.isReadOnly()
           const timerHost=document.defaultView??globalThis
           const clearInputTimer=()=>{
             if(inputTimer!==null)timerHost.clearTimeout(inputTimer)
@@ -264,13 +266,14 @@ export function createLinkPreviewPlugin(config={}){
           }
 
           const resolveMeta=async(url,{authorSubmission=false}={})=>{
+            if(!snapshot.fetchMeta||!url||!canSubmitUrl())return
             // Abort listeners can synchronously submit a newer request. Retire
             // this slot before notifying them and keep their successor current.
             const retiredTask=currentTask
             currentTask=null
             const current=++generation
             retiredTask?.cancel()
-            if(!snapshot.fetchMeta||!url||readOnly||dead||context.signal.aborted||generation!==current)return
+            if(generation!==current||!canSubmitUrl())return
             const task=context.beginTask()
             currentTask=task
             try{
@@ -302,20 +305,20 @@ export function createLinkPreviewPlugin(config={}){
           }
 
           const commitUrl=()=>{
-            if(composing)return
+            if(composing||!canSubmitUrl())return
             clearInputTimer()
-            if(readOnly||dead)return
             const url=sanitizeUrl(input.value,{policy:'external',allowRelative:false,fallback:''})
             context.updateData(current=>url?{...(url===current.url?current:{...linkPreviewDataSchema.createDefault(),template:current.template}),url,domain:host(url)}:{...linkPreviewDataSchema.createDefault(),template:current.template})
-            if(dead||readOnly||context.signal.aborted)return
+            if(!canSubmitUrl())return
             // Native input can already own the canonical URL. Its deferred
             // submission is then a no-op and has no update() projection.
             if(data.url!==url){
               const accepted=context.getData()
               if(data.url!==accepted.url)project(accepted,accepted)
             }
-            if(data.url===url)submittedValue=input.value
-            if(url&&!dead&&!readOnly&&!context.signal.aborted&&data.url===url)void resolveMeta(url,{authorSubmission:true})
+            if(data.url!==url||!canSubmitUrl())return
+            submittedValue=input.value
+            if(url)void resolveMeta(url,{authorSubmission:true})
           }
 
           const setOpen=open=>{
@@ -389,7 +392,7 @@ export function createLinkPreviewPlugin(config={}){
           const initialMetaUrl=data.url
           if(snapshot.fetchMeta&&!context.restoring&&initialMetaUrl&&!data.title&&!data.image&&!data.favicon){
             queueMicrotask(()=>{
-              if(dead||readOnly||context.signal.aborted||currentTask
+              if(!canSubmitUrl()||currentTask
                 ||data.url!==initialMetaUrl||data.title||data.image||data.favicon)return
               void resolveMeta(initialMetaUrl)
             })

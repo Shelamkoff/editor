@@ -1,5 +1,6 @@
 import { createLinkPreviewPlugin } from '../../plugins/link-preview/index.js'
-import { test, make, blockElement, assert, equal, pause } from './regressions/harness.js'
+import { createParagraphPlugin } from '../../plugins/paragraph/index.js'
+import { test, make, para, blockElement, assert, equal, pause } from './regressions/harness.js'
 import { printable, dispatchKey } from './native-input-helpers.js'
 
 const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPwKZz9HwAEvQJYppltbwAAAABJRU5ErkJggg=='
@@ -142,5 +143,69 @@ test('LinkPreview same-URL resubmission cannot fetch a URL superseded by metadat
     equal(editor.save().blocks[0].data.url, 'https://successor.example/final')
     equal(blockElement(editor, 'link').querySelector('.oe-lp__card').getAttribute('href'), 'https://successor.example/final')
     equal(requests, [originalUrl], 'The metadata snapshot must still belong to the submitted URL')
+  } finally { editor.destroy() }
+})
+
+for (const replaceUrl of [false, true]) test(`LinkPreview ignores Enter on its retired input with a ${replaceUrl ? 'new' : 'matching'} URL`, async () => {
+  const url = 'https://example.test/first'
+  const requests = [], transactions = []
+  let input, retiredSubmissions = 0, removing = false
+  const definition = createLinkPreviewPlugin({ fetchMeta(requestedUrl, { signal }) {
+    if (!requests.length) signal.addEventListener('abort', () => {
+      if (!removing) return
+      retiredSubmissions++
+      if (replaceUrl) input.value = 'https://example.test/retired'
+      // Application cancellation is synchronous. The former native input
+      // can still receive a submitted event before its listener is removed.
+      input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter', code: 'Enter' }))
+    }, { once: true })
+    return new Promise(resolve => requests.push({ url: requestedUrl, signal, resolve }))
+  } })
+  const editor = make([
+    { id: 'link', type: 'linkPreview', dataVersion: 1,
+      data: { ...definition.schema.createDefault(), url, domain: 'example.test' } },
+    para('other', 'Unaffected'),
+  ], { plugins: [createParagraphPlugin(), definition], inlineTools: [] })
+  try {
+    const before = editor.save().blocks
+    editor.on('transaction:committed', event => transactions.push(event.action))
+    input = blockElement(editor, 'link').querySelector('.oe-lp__url-input')
+    await pause()
+    equal(requests.map(request => request.url), [url])
+    assert(!requests[0].signal.aborted)
+
+    removing = true
+    editor.blocks.remove('link')
+    removing = false
+    equal(retiredSubmissions, 1)
+    assert(requests[0].signal.aborted && !input.isConnected)
+    requests[0].resolve({ title: 'Retired result' })
+    await pause()
+    equal(editor.save().blocks, before.slice(1))
+    equal(requests.map(request => request.url), [url])
+    assert(editor.canUndo && !editor.canRedo)
+
+    assert(editor.undo())
+    equal(editor.save().blocks, before)
+    const restored = blockElement(editor, 'link').querySelector('.oe-lp__url-input')
+    assert(restored !== input && restored.value === url)
+    await pause()
+    equal(requests.map(request => request.url), [url], 'Undo must not repeat initial metadata enrichment')
+    assert(editor.blocks.focus('link', { fieldKey: 'url', offset: 'end' }))
+    await dispatchKey('Enter', 'Enter', 13)
+    equal(requests.map(request => request.url), [url, url])
+    assert(!requests[1].signal.aborted)
+    requests[1].resolve({ title: 'Current result' })
+    await pause()
+
+    const after = structuredClone(before)
+    after[0].data.title = 'Current result'
+    equal(editor.save().blocks, after)
+    equal(blockElement(editor, 'link').querySelector('.oe-lp__title').textContent, 'Current result')
+    assert(editor.undo())
+    equal(editor.save().blocks, before)
+    assert(editor.redo())
+    equal(editor.save().blocks, after)
+    equal(transactions, ['commit', 'undo', 'commit', 'undo', 'redo'])
   } finally { editor.destroy() }
 })
