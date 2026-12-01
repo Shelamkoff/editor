@@ -501,6 +501,7 @@ export class BlockReconciler {
     }
 
     let applied = false
+    let attemptedUpdates = 0
     /** @type {Map<string, any> | null} */
     let publishedEntries = null
     let recovered = false
@@ -535,6 +536,9 @@ export class BlockReconciler {
         const nextEntries = new Map(previousEntries)
 
         for (const item of updates) {
+          // A throwing hook may already have changed its view. Later updates
+          // have not run and must keep their mounted instances and tasks.
+          attemptedUpdates++
           const failedPresentation=item.entry.presentationFailure
           const completedSourceField=item.id===sourceBlockId&&completedSourceFieldKey!==undefined
             ?item.entry.fields.find(field=>field.key===completedSourceFieldKey):null
@@ -668,10 +672,10 @@ export class BlockReconciler {
           for (const item of replacements) this.#recoverPreparedInline(item.after)
           for (const item of insertions) this.#recoverPreparedInline(item.entry)
 
-          const damagedIds = new Set(updates.map(item => item.id))
           const restored = new Map()
           try {
-            for (const id of damagedIds) {
+            for (let index = 0; index < attemptedUpdates; index++) {
+              const { id } = updates[index]
               const record = store.peek(id)
               if (!record) continue
               restored.set(id, this.#createEntry(record, {

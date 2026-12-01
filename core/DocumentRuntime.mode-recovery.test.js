@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DocumentRuntime } from './DocumentRuntime.js'
+import { EditorBlocksApi } from './PublicEditorApi.js'
 import { BlockReconciler } from './BlockReconciler.js'
 import { ReadOnlyRecoveryError } from './ReadOnlyRecoveryError.js'
 
@@ -35,7 +36,7 @@ function thrown(operation) {
   assert.fail('Expected the operation to throw')
 }
 
-function fixture({ readOnly = false, inlineProjection = null } = {}) {
+function fixture({ readOnly = false, inlineProjection = null, onBlockUpdate } = {}) {
   const ownerDocument = { defaultView: { HTMLElement: Element, AbortController },
     createElement(tag) { return new Element(tag, ownerDocument) },
   }
@@ -61,7 +62,10 @@ function fixture({ readOnly = false, inlineProjection = null } = {}) {
       let current = data
       return { element,
         read: () => ({ ...current }),
-        update(next) { current = next },
+        update(next) {
+          current = next
+          onBlockUpdate?.(control, next)
+        },
         setReadOnly(value) {
           if (flags.armed && !context.restoring) {
             calls.push([control.id, value])
@@ -87,6 +91,42 @@ function fixture({ readOnly = false, inlineProjection = null } = {}) {
   const modes = () => ['a', 'b'].map(id => reconciler.getElement(id).firstChild.disabled)
   return { runtime, reconciler, flags, controls, calls, commits, modes }
 }
+
+test('a failed compound update preserves the later block and its pending task', () => {
+  const failure = new Error('plugin could not project the edit')
+  const attempted = []
+  const h = fixture({ onBlockUpdate(control) {
+    attempted.push(control.id)
+    if (control.id === 'a') throw failure
+  } })
+  try {
+    const blocks = new EditorBlocksApi({ runtime: h.runtime, view: {} })
+    const [first, second] = h.controls
+    const task = second.context.beginTask()
+    const before = h.runtime.save().blocks
+    const revision = h.runtime.revision
+
+    assert.equal(thrown(() => blocks.update('b', () => {
+      blocks.update('a', () => ({ data: { text: 'failed edit' } }))
+      return { data: { text: 'unapplied edit' } }
+    })), failure)
+
+    assert.deepEqual(attempted, ['a'])
+    assert.deepEqual(h.runtime.save().blocks, before)
+    assert.equal(h.runtime.revision, revision)
+    assert.equal(h.runtime.canUndo, false)
+    assert.deepEqual(h.commits, [])
+    assert.equal(h.reconciler.readBlock('a').data.text, 'a')
+    assert.equal(first.context.signal.aborted, true)
+    assert.equal(h.reconciler.getElement('b').firstChild === second.element, true,
+      'rollback replaced the second block before its update ran')
+    assert.equal(second.context.signal.aborted, false)
+    assert.equal(task.commit(() => ({ text: 'loaded result' })), true)
+    assert.equal(blocks.get('b').data.text, 'loaded result')
+    assert.equal(h.runtime.undo(), true)
+    assert.deepEqual(h.runtime.save().blocks, before)
+  } finally { h.runtime.destroy() }
+})
 
 test('a null rollback throw restores committed controls instead of leaving public and instance modes split', () => {
   const h = fixture()
