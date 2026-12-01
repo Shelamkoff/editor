@@ -201,13 +201,12 @@ export class TransactionEngine {
     }
     this.#current = null
 
-    const changes = draft.changes
-    if (changes.length === 0) {
+    if (!draft.hasEffect) {
       this.#phase = 'idle'
       return result
     }
 
-    const ownedChanges = cloneEditorData(changes)
+    const ownedChanges = cloneEditorData(draft.changes)
     const replacesDocument = ownedChanges.some(change => change.kind === 'document.replace')
     const storeCommit = this.#store.prepareCommit(draft, { newGeneration: replacesDocument })
     let prepared = null

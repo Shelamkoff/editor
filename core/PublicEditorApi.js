@@ -115,7 +115,10 @@ export class EditorBlocksApi {
     // Otherwise a type/toolbox getter can reenter host mutations while the
     // transaction is building, or destroy the owner before commit.
     const captured = target && typeof target === 'object'
-      ? this.#runtime.prepareExtensionValue(() => ({ ...target }))
+      ? this.#runtime.prepareExtensionValue(() => ({
+        type: target.type,
+        toolboxItemId: target.toolboxItemId,
+      }))
       : target
     this.#assertLive()
     this.#runtime.assertCommandAuthority('host')
@@ -130,7 +133,10 @@ export class EditorBlocksApi {
     // Keep optional undefined fields intact; focus targets are not persisted
     // document payloads and need no JSON format conversion.
     const captured = target && typeof target === 'object'
-      ? this.#runtime.prepareExtensionValue(() => ({ ...target }))
+      ? this.#runtime.prepareExtensionValue(() => ({
+        fieldKey: target.fieldKey,
+        offset: target.offset,
+      }))
       : target
     this.#assertLive()
     this.#runtime.assertControlAuthority()

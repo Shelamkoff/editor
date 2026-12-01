@@ -97,6 +97,7 @@ export class DocumentDraft {
   #version
   #order
   #blocks
+  #baseState
   #changes = []
   #orderShared = false
 
@@ -117,7 +118,8 @@ export class DocumentDraft {
     const next = state ? (borrowing ? source : cloneState(source, { ownRecords: true })) : stateFromDocument(source)
     this.#version = next.version
     this.#order = next.order
-    this.#orderShared = borrowing
+    this.#baseState = next
+    this.#orderShared = true
     this.#blocks = next.blocks instanceof PersistentBlockMap
       ? next.blocks : PersistentBlockMap.fromEntries(next.blocks)
   }
@@ -133,6 +135,29 @@ export class DocumentDraft {
 
   get version() {
     return this.#version
+  }
+
+  /** Whether the final draft changes the document or replaces its lifetime. */
+  get hasEffect() {
+    const count = this.#changes.length
+    if (count < 2) return count === 1
+    // Explicit render/clear retires the old lifetime even for equal data.
+    if (this.#changes.some(change => change.kind === 'document.replace')) return true
+
+    const { order, blocks } = this.#baseState
+    if (this.#order !== order && (this.#order.length !== order.length
+      || this.#order.some((id, index) => id !== order[index]))) return true
+
+    // Compare each touched ID once. Unchanged siblings share the base records.
+    const touched = new Set()
+    for (const change of this.#changes) {
+      if (change.kind === 'block.update') touched.add(change.id)
+      else if (change.kind === 'block.insert' || change.kind === 'block.remove') touched.add(change.block.id)
+    }
+    for (const id of touched) {
+      if (!equalJsonValue(blocks.get(id), this.#blocks.get(id))) return true
+    }
+    return false
   }
 
   get changes() {

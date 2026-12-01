@@ -33,6 +33,31 @@ function setup() {
   return { runtime, api, handle, controls, view }
 }
 
+test('nested public update restoring the original record preserves Redo and document lifetime', () => {
+  const { runtime, api, handle } = setup()
+  try {
+    api.update('a', () => ({ data: { text: 'Real change' } }))
+    assert.equal(handle.undo(), true)
+    const revision = runtime.revision
+    const generation = runtime.generation
+
+    api.update('a', original => {
+      api.update('a', () => ({ data: { text: 'Temporary' } }))
+      return { data: original.data }
+    })
+
+    assert.equal(api.get('a').data.text, 'A')
+    assert.equal(runtime.revision, revision)
+    assert.equal(runtime.generation, generation)
+    assert.equal(handle.canUndo, false)
+    assert.equal(handle.canRedo, true)
+    assert.equal(handle.redo(), true)
+    assert.equal(api.get('a').data.text, 'Real change')
+  } finally {
+    handle.destroy()
+  }
+})
+
 test('public insert captures supported fields once under preparation before dispatch', () => {
   const { runtime, api } = setup()
   let producers = 0
@@ -183,6 +208,28 @@ test('public focus without a target remains supported', () => {
   handle.destroy()
 })
 
+test('public focus honors a field and its caret exposed by class accessors', () => {
+  const { api, handle, view } = setup()
+  const reads = []
+  class CaptionTarget {
+    get fieldKey() { reads.push('fieldKey'); return 'caption' }
+    get offset() { reads.push('offset'); return 'end' }
+  }
+  view.focus = (id, target) => {
+    assert.equal(id, 'a')
+    assert.equal(target.fieldKey, 'caption')
+    assert.equal(target.offset, 'end')
+    return true
+  }
+
+  try {
+    assert.equal(api.focus('a', new CaptionTarget()), true)
+    assert.deepEqual(reads, ['fieldKey', 'offset'])
+  } finally {
+    handle.destroy()
+  }
+})
+
 
 test('public conversion target getter cannot mutate a building transaction', () => {
   const { api, runtime, handle, view } = setup()
@@ -234,6 +281,26 @@ test('public conversion snapshots ordinary target fields while retaining optiona
   assert.equal(runtime.canUndo, false)
   handle.destroy()
 })
+
+test('public conversion accepts the type exposed by a class accessor', () => {
+  const { api, runtime, handle, view } = setup()
+  let reads = 0
+  class ParagraphTarget {
+    get type() { reads++; return 'paragraph' }
+  }
+  view.convert = (id, target, authority) => runtime.convert(id, target, authority)
+
+  try {
+    const result = api.convert('a', new ParagraphTarget())
+    assert.equal(result.type, 'paragraph')
+    assert.equal(result.data.text, 'A')
+    assert.equal(reads, 1)
+    assert.equal(handle.canUndo, false)
+  } finally {
+    handle.destroy()
+  }
+})
+
 test('public iterator refuses stale reads after editor teardown', () => {
   const { api, handle } = setup()
   api.insert({ type: 'paragraph', data: { text: 'B' } }, 1)
