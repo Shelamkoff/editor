@@ -87,6 +87,51 @@ for (const { name, modifiers, action, result, destination, offset } of [
   })
 }
 
+for (const { name, operation, clipboard, result } of [
+  { name: 'cut', operation: 'cut', clipboard: null, result: ['Ala', 'Bravo'] },
+  { name: 'local paste', operation: 'paste', clipboard: 'XY', result: ['AlXYa', 'Bravo'] },
+  { name: 'multiline paste', operation: 'paste', clipboard: 'One\nTwo', result: ['AlOnea', 'Two', 'Bravo'] },
+]) test(`Native clipboard ${name} respects a newer caret in the same field`, async () => {
+  if (clipboard) {
+    const external = document.createElement('textarea')
+    external.value = clipboard
+    document.body.append(external)
+    try {
+      external.focus()
+      external.select()
+      await dispatchKey('c', 'KeyC', 67, 2)
+    } finally { external.remove() }
+  }
+  const editor = make([para('a', 'Alpha'), para('b', 'Bravo')], { injectStyles: true })
+  const before = editor.save().blocks
+  const field = editableField(editor, 'a')
+  select(field, 2, 4)
+  let trusted = false, activeAtHandoff
+  const commits = []
+  field.addEventListener(operation, event => { trusted = event.isTrusted }, { once: true })
+  const stop = editor.on('transaction:committed', event => {
+    commits.push(event.name)
+    activeAtHandoff = document.activeElement
+    const current = editableField(editor, 'a')
+    window.getSelection().setBaseAndExtent(current.firstChild, 1, current.firstChild, 1)
+  })
+  if (operation === 'cut') await dispatchKey('x', 'KeyX', 88, 2)
+  else await dispatchKey('v', 'KeyV', 86, 2)
+  stop()
+  assert(trusted, 'The fixture needs native clipboard input')
+  assert(activeAtHandoff === field && editableField(editor, 'a') === field)
+  equal(commits, [`clipboard.${operation}`])
+  const after = editor.save().blocks
+  equal(after.map(block => block.data.text), result)
+  caret(editor, 'a', 1)
+  equal(editor.blocks.currentId, 'a')
+  await dispatchKey('z', 'KeyZ', 90, 2)
+  equal(editor.save().blocks, before)
+  equal(editor.canUndo, false)
+  await dispatchKey('z', 'KeyZ', 90, 10)
+  equal(editor.save().blocks, after)
+})
+
 for (const type of ['paragraph', 'code']) test(`Native typing respects a moved caret in ${type} history`, async () => {
   const code = createCodePlugin()
   const record = type === 'code'

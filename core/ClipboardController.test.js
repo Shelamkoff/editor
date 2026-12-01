@@ -145,6 +145,9 @@ for (const operation of ['whole-block Cut', 'local Paste', 'multiline Paste']) {
       }
       h.runtime.interact = (_name, action, selectionAfter) => {
         const result = action()
+        // The real engine applies projection before capturing the history
+        // selection. Removing a field can blur it without a focusin event.
+        if (handoff === 'no handoff') h.ownerDocument.activeElement = {}
         selectionAfter?.(result)
         const handOverFocus = () => {
           h.focus(outside)
@@ -152,9 +155,6 @@ for (const operation of ['whole-block Cut', 'local Paste', 'multiline Paste']) {
         }
         if (handoff.startsWith('synchronous observer')) handOverFocus()
         if (handoff.startsWith('queued observer')) queueMicrotask(handOverFocus)
-        // Moving or replacing a field can blur it to the document body
-        // without granting another element ownership of native focus.
-        if (handoff === 'no handoff') h.ownerDocument.activeElement = {}
         return result
       }
       try {

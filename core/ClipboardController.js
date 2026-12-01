@@ -12,6 +12,7 @@ import { sanitizeSubtree } from '../shared/sanitize/walker.js'
 import { findNodeAtOffset, getTextLength } from '../shared/textOffset.js'
 import { editingHostForEvent } from '../shared/editableFields.js'
 import { synchronousResult } from '../shared/synchronousResult.js'
+import { captureSelectionCheck } from './LogicalSelection.js'
 
 function stripClipboardProjection(root) {
   for (const element of root.querySelectorAll('button,input,select,textarea,.oe-source-editor,.oe-settings-menu,.oe-toolbar,.oe-toolbox,[data-oe-caret-padding]')) {
@@ -525,11 +526,11 @@ export class ClipboardController {
           ||!sameIds(selected,this.#crossSelection?.wholeBlockIds)
         )return
         if(!this.#canPresent())return
-        const result=this.#mutateCut(()=>this.#runtime.applyPreparedClipboardCut(plan))
-        if(!result||!this.#canPresent(focusVersion))return
+        const { result, canPresent }=this.#mutateCut(()=>this.#runtime.applyPreparedClipboardCut(plan))
+        if(!result||!canPresent()||!this.#canPresent(focusVersion))return
         this.#crossSelection.clear()
-        if(this.#canPresent(focusVersion))this.#view.reconcileInteraction()
-        if(this.#canPresent(focusVersion))this.#view.setCurrent(result.blockId)
+        if(canPresent()&&this.#canPresent(focusVersion))this.#view.reconcileInteraction()
+        if(canPresent()&&this.#canPresent(focusVersion))this.#view.setCurrent(result.blockId)
         return
       }
 
@@ -557,11 +558,11 @@ export class ClipboardController {
       }))return
       if(!sameBookmark(plan.bookmark,this.#crossSelection?.bookmark))return
       if(!this.#canPresent())return
-      const result=this.#mutateCut(() => this.#runtime.applyPreparedClipboardCut(plan))
-      if(!result||!this.#canPresent(focusVersion))return
+      const { result, canPresent }=this.#mutateCut(() => this.#runtime.applyPreparedClipboardCut(plan))
+      if(!result||!canPresent()||!this.#canPresent(focusVersion))return
       this.#crossSelection.clear()
-      if(this.#canPresent(focusVersion))this.#view.reconcileInteraction()
-      if(result?.blockId&&this.#canPresent(focusVersion))this.#view.setCurrent(result.blockId)
+      if(canPresent()&&this.#canPresent(focusVersion))this.#view.reconcileInteraction()
+      if(result?.blockId&&canPresent()&&this.#canPresent(focusVersion))this.#view.setCurrent(result.blockId)
       return
     }
 
@@ -580,10 +581,10 @@ export class ClipboardController {
     const presentation=clipboardFromRichTextSelection(owner.element,range)
     if(!this.#writeCanonicalClipboard(event.clipboardData,fragment,presentation))return
     if(!sameBookmark(plan.bookmark,this.#selection.capture())||!this.#canPresent())return
-    const result=this.#mutateCut(() => this.#runtime.applyPreparedClipboardCut(plan))
-    if(!result||!this.#canPresent(focusVersion))return
+    const { result, canPresent }=this.#mutateCut(() => this.#runtime.applyPreparedClipboardCut(plan))
+    if(!result||!canPresent()||!this.#canPresent(focusVersion))return
     this.#view.reconcileInteraction()
-    if(result?.blockId&&this.#canPresent(focusVersion))this.#view.setCurrent(result.blockId)
+    if(result?.blockId&&canPresent()&&this.#canPresent(focusVersion))this.#view.setCurrent(result.blockId)
     } catch (error) {
       this.#reportDiagnosticError('cut.failed', 'clipboard.cut', error)
     }
@@ -658,11 +659,11 @@ export class ClipboardController {
         const plan=this.#runtime.prepareLogicalClipboardSlice(this.#crossSelection.bookmark, this.#crossSelection.wholeBlockIds)
         if(!plan||!this.#canPaste(modeEpoch,turn,event))return
         try {
-          const result=this.#mutatePaste(() => this.#runtime.replacePreparedClipboardSlice(plan,fragment.parts))
-          if(result&&this.#canPaste(modeEpoch,turn,event,focusVersion)){
+          const { result, canPresent }=this.#mutatePaste(() => this.#runtime.replacePreparedClipboardSlice(plan,fragment.parts))
+          if(result&&canPresent()&&this.#canPaste(modeEpoch,turn,event,focusVersion)){
             this.#crossSelection.clear()
-            if(this.#canPaste(modeEpoch,turn,event,focusVersion))this.#view.reconcileInteraction()
-            if(this.#canPaste(modeEpoch,turn,event,focusVersion))this.#view.setCurrent(result.blockId)
+            if(canPresent()&&this.#canPaste(modeEpoch,turn,event,focusVersion))this.#view.reconcileInteraction()
+            if(canPresent()&&this.#canPaste(modeEpoch,turn,event,focusVersion))this.#view.setCurrent(result.blockId)
           }
         } catch (error) {
           this.#reportDiagnosticError('paste.failed', 'clipboard.private-composite', error)
@@ -676,14 +677,14 @@ export class ClipboardController {
       if (!range||!this.#canPaste(modeEpoch,turn,event)) return
 
       try {
-        const result = this.#mutatePaste(() => this.#runtime.insertClipboardParts(
+        const { result, canPresent } = this.#mutatePaste(() => this.#runtime.insertClipboardParts(
           owner.blockId,
           owner.fieldKey,
           range,
           fragment.parts,
         ))
-        if(this.#canPaste(modeEpoch,turn,event,focusVersion))this.#view.reconcileInteraction()
-        if(this.#canPaste(modeEpoch,turn,event,focusVersion))this.#view.setCurrent(result.blockId)
+        if(canPresent()&&this.#canPaste(modeEpoch,turn,event,focusVersion))this.#view.reconcileInteraction()
+        if(canPresent()&&this.#canPaste(modeEpoch,turn,event,focusVersion))this.#view.setCurrent(result.blockId)
       } catch (error) {
         this.#reportDiagnosticError('paste.failed', 'clipboard.private-fragment', error)
       }
@@ -728,11 +729,11 @@ export class ClipboardController {
 
       event.preventDefault()
       try{
-        const result=this.#mutatePaste(() => this.#runtime.replacePreparedClipboardSlice(plan,parts))
-        if(result&&this.#canPaste(modeEpoch,turn,event,focusVersion)){
+        const { result, canPresent }=this.#mutatePaste(() => this.#runtime.replacePreparedClipboardSlice(plan,parts))
+        if(result&&canPresent()&&this.#canPaste(modeEpoch,turn,event,focusVersion)){
           this.#crossSelection.clear()
-          if(this.#canPaste(modeEpoch,turn,event,focusVersion))this.#view.reconcileInteraction()
-          if(this.#canPaste(modeEpoch,turn,event,focusVersion))this.#view.setCurrent(result.blockId)
+          if(canPresent()&&this.#canPaste(modeEpoch,turn,event,focusVersion))this.#view.reconcileInteraction()
+          if(canPresent()&&this.#canPaste(modeEpoch,turn,event,focusVersion))this.#view.setCurrent(result.blockId)
         }
       }catch(error){
         this.#reportDiagnosticError('paste.failed', 'clipboard.selection-paste', error)
@@ -808,22 +809,22 @@ export class ClipboardController {
           const parts=plan.blocks.map((block,index)=>index===0
             ?{kind:'rich-text',html:plan.leadingInlineHtml}
             :{kind:'local-block',type:block.type,data:block.data})
-          const result=this.#mutatePaste(() => this.#runtime.insertClipboardParts(
+          const { result, canPresent }=this.#mutatePaste(() => this.#runtime.insertClipboardParts(
             owner.blockId,owner.fieldKey,range,parts,
           ))
-          if(this.#canPaste(modeEpoch,turn,event,focusVersion))this.#view.reconcileInteraction()
-          if(result?.blockId&&this.#canPaste(modeEpoch,turn,event,focusVersion))this.#view.setCurrent(result.blockId)
+          if(canPresent()&&this.#canPaste(modeEpoch,turn,event,focusVersion))this.#view.reconcileInteraction()
+          if(result?.blockId&&canPresent()&&this.#canPaste(modeEpoch,turn,event,focusVersion))this.#view.setCurrent(result.blockId)
           return
         }
         // A structural first root (table, image, etc.) is inserted after
         // the current block in v1. Its presence does not delete selected
         // inline text in the existing block.
-        const inserted=this.#mutatePaste(() => this.#runtime.insertLocalBlocks(
+        const { result: inserted, canPresent }=this.#mutatePaste(() => this.#runtime.insertLocalBlocks(
           owner.blockId,plan.blocks,{replaceEmpty:range.start===range.end,name:'clipboard.html-import'},
         ))
-        if(this.#canPaste(modeEpoch,turn,event,focusVersion))this.#view.reconcileInteraction()
+        if(canPresent()&&this.#canPaste(modeEpoch,turn,event,focusVersion))this.#view.reconcileInteraction()
         const last=inserted.at(-1)
-        if(last&&this.#canPaste(modeEpoch,turn,event,focusVersion))this.#view.setCurrent(last)
+        if(last&&canPresent()&&this.#canPaste(modeEpoch,turn,event,focusVersion))this.#view.setCurrent(last)
         return
       }
     }
@@ -842,12 +843,12 @@ export class ClipboardController {
     // when no non-empty segment is available after routing/pattern handling.
     if (!lines.length) return
     if (lines.length > 1) {
-      const result = this.#mutatePaste(() => this.#runtime.insertClipboardParts(
+      const { result, canPresent } = this.#mutatePaste(() => this.#runtime.insertClipboardParts(
         owner.blockId, owner.fieldKey, range,
         lines.map(line => ({ kind: 'rich-text', html: escapeHtml(line) })),
       ))
-      if(this.#canPaste(modeEpoch,turn,event,focusVersion))this.#view.reconcileInteraction()
-      if(this.#canPaste(modeEpoch,turn,event,focusVersion))this.#view.setCurrent(result.blockId)
+      if(canPresent()&&this.#canPaste(modeEpoch,turn,event,focusVersion))this.#view.reconcileInteraction()
+      if(canPresent()&&this.#canPaste(modeEpoch,turn,event,focusVersion))this.#view.setCurrent(result.blockId)
       return
     }
     // v1 pastes one meaningful line without leading/trailing empty lines.
@@ -870,19 +871,19 @@ export class ClipboardController {
 
   #mutateCut(operation) {
     try {
-      const focusVersion=this.#readNativeFocusVersion()
-      const result=this.#runtime.interact('clipboard.cut', operation, result => {
-      if (!result?.blockId) return null
-      const fields = this.#reconciler.getEditableFields(result.blockId)
-      const field = fields.find(field => field.key === result.focus?.fieldKey) ?? fields[0]
-      const point = { blockId: result.blockId, fieldKey: field?.key ?? '', offset: result.focus?.offset ?? 0 }
-      return { anchor: point, focus: { ...point } }
+      const command=this.#mutateWithSelection('clipboard.cut', operation, result => {
+        if (!result?.blockId) return null
+        const fields = this.#reconciler.getEditableFields(result.blockId)
+        const field = fields.find(field => field.key === result.focus?.fieldKey) ?? fields[0]
+        const point = { blockId: result.blockId, fieldKey: field?.key ?? '', offset: result.focus?.offset ?? 0 }
+        return { anchor: point, focus: { ...point } }
       })
-      if(result?.blockId)this.#scheduleFocus(result.blockId,result.focus??{offset:'start'},focusVersion)
-      return result
+      const { result, canPresent, focusVersion } = command
+      if(result?.blockId&&canPresent())this.#scheduleFocus(result.blockId,result.focus??{offset:'start'},focusVersion)
+      return command
     } catch(error) {
       this.#reportDiagnosticError('cut.failed', 'clipboard.cut', error)
-      return null
+      return { result: null, canPresent: () => false }
     }
   }
 
@@ -914,8 +915,7 @@ export class ClipboardController {
   }
 
   #mutatePaste(operation) {
-    const focusVersion=this.#readNativeFocusVersion()
-    const result=this.#runtime.interact('clipboard.paste', operation, result => {
+    const command=this.#mutateWithSelection('clipboard.paste', operation, result => {
       const blockId = Array.isArray(result) ? result.at(-1) : result?.blockId
       if (!blockId) return null
       const fields = this.#reconciler.getEditableFields(blockId)
@@ -925,24 +925,39 @@ export class ClipboardController {
       const point = { blockId, fieldKey: result?.focus?.fieldKey ?? field?.key ?? '', offset }
       return { anchor: point, focus: { ...point } }
     })
+    const { result, canPresent, focusVersion } = command
     const blockId=Array.isArray(result)?result.at(-1):result?.blockId
-    if(blockId&&this.#canPresent())this.#scheduleFocus(blockId,result?.focus??{offset:'end'},focusVersion,this.#task?.signal)
-    return result
+    if(blockId&&canPresent())this.#scheduleFocus(blockId,result?.focus??{offset:'end'},focusVersion,this.#task?.signal)
+    return command
   }
 
   #replaceLocal(owner, range, replacement) {
-    const focusVersion=this.#readNativeFocusVersion()
     const point = offset => ({ blockId: owner.blockId, fieldKey: owner.fieldKey, offset })
-    const result = this.#runtime.interact('clipboard.paste', () => this.#runtime.replaceLogicalRange(
+    const { result, canPresent, focusVersion } = this.#mutateWithSelection('clipboard.paste', () => this.#runtime.replaceLogicalRange(
       { anchor: point(range.start), focus: point(range.end) }, replacement,
     ), caret => caret ? { anchor: caret, focus: { ...caret } } : null)
     if (!result) return false
-    if (!this.#canPresent(focusVersion)) return true
+    if (!canPresent()) return true
     this.#scheduleFocus(result.blockId,{fieldKey:result.fieldKey,offset:result.offset},focusVersion)
-    if (!this.#canPresent(focusVersion)) return true
+    if (!canPresent()) return true
     this.#view.reconcileInteraction()
-    if (this.#canPresent(focusVersion)) this.#view.setCurrent(result.blockId)
+    if (canPresent()) this.#view.setCurrent(result.blockId)
     return true
+  }
+
+  #mutateWithSelection(name, operation, bookmarkFor) {
+    const focusVersion = this.#readNativeFocusVersion()
+    const generation = this.#runtime.generation, modeEpoch = this.#runtime.modeEpoch
+    const ownsFocus = () => this.#canPresent(focusVersion)
+      && this.#runtime.generation === generation && this.#runtime.modeEpoch === modeEpoch
+    let selectionCurrent
+    const result = this.#runtime.interact(name, operation, outcome => {
+      const bookmark = bookmarkFor(outcome)
+      selectionCurrent = captureSelectionCheck(this.#selection)
+      return bookmark
+    })
+    const canPresent = () => ownsFocus() && (!selectionCurrent || (selectionCurrent() && ownsFocus()))
+    return { result, canPresent, focusVersion }
   }
 
 
@@ -1150,12 +1165,12 @@ export class ClipboardController {
       applying = true
       try{
         const focusVersion=this.#readNativeFocusVersion()
-        const applied=this.#mutatePaste(() => this.#runtime.applyPasteResults(
+        const { result: applied, canPresent }=this.#mutatePaste(() => this.#runtime.applyPasteResults(
           owner.blockId,owner.fieldKey,range,resolved,
         ))
         persisted = this.#runtime.revision !== revision
-        if(this.#canPresent(focusVersion))this.#view.reconcileInteraction()
-        if(this.#canPresent(focusVersion))this.#view.setCurrent(applied.blockId)
+        if(canPresent()&&this.#canPresent(focusVersion))this.#view.reconcileInteraction()
+        if(canPresent()&&this.#canPresent(focusVersion))this.#view.setCurrent(applied.blockId)
       }catch(error){
         // A committed transaction can still encounter a presentation error.
         // If canonical revision advanced, the document already owns the blob.
