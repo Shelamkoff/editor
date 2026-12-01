@@ -125,6 +125,29 @@ for (const operation of ['renderBlock', 'render']) {
   })
 }
 
+test('renderTo releases scoped styles from the previous document when its last mount moves', () => {
+  const holder = document.createElement('main')
+  const frame = document.createElement('iframe')
+  document.body.append(holder, frame)
+  const owner = frame.contentDocument
+  const renderer = new EditorRenderer({ blockTypes: ['paragraph'], injectStyles: false,
+    contentStyles: ['.moving-tone{color:rgb(37,149,91)}'],
+  })
+  const data = { version: '2.0.0', blocks: [{ id: 'moving', type: 'paragraph', dataVersion: 2,
+    data: { text: '<span class="moving-tone">Move me</span>' },
+  }] }
+  const originallyAdopted = [...document.adoptedStyleSheets]
+  try {
+    renderer.renderTo(data, holder)
+    equal(getComputedStyle(holder.querySelector('span')).color, 'rgb(37, 149, 91)')
+    assert(document.adoptedStyleSheets.length > originallyAdopted.length, 'the original mount owns a stylesheet')
+    owner.body.append(holder)
+    renderer.renderTo(data, holder)
+    equal(owner.defaultView.getComputedStyle(holder.querySelector('span')).color, 'rgb(37, 149, 91)')
+    equal([...document.adoptedStyleSheets], originallyAdopted, 'the original document no longer owns any result')
+  } finally { renderer.destroy(); holder.remove(); frame.remove() }
+})
+
 test('bundled styles apply to a custom renderer prefix through default and explicit registration', () => {
   const stylesheet = document.createElement('style')
   stylesheet.textContent = paragraphStyles

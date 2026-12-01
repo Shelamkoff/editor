@@ -81,6 +81,46 @@ function submitSource(entry, kind, value) {
   form.requestSubmit()
 }
 
+function renderAcrossDocuments() {
+  const holder = document.createElement('main')
+  const frame = document.createElement('iframe')
+  sandbox.append(holder, frame)
+  const renderer = new EditorRenderer({ blockTypes: ['carousel'] })
+  const data = { version: '2.0.0', blocks: [{
+    id: 'moved-carousel', type: 'carousel', dataVersion: 1, revision: 'same-content', data: {
+      slides: [1, 2].map(index => ({ id: `slide-${index}`, type: 'image', src: pixel, alt: `Image ${index}` })),
+      options,
+    },
+  }] }
+  const stylesheetLinks = () => [...document.querySelectorAll('link[data-oe-style]')]
+  const before = new Set(stylesheetLinks())
+  try {
+    renderer.renderTo(data, holder)
+    const initial = holder.querySelector('.editor-carousel-block')
+    assert(initial.querySelector('.carousel'), 'initial rendering must use the interactive carousel')
+    const released = stylesheetLinks().filter(link => !before.has(link))
+    assert(released.length > 0, 'the original document must acquire renderer styles')
+    renderer.renderTo(data, holder)
+    assert(holder.querySelector('.editor-carousel-block') === initial, 'a repeated render in the same document must retain the block')
+
+    const owner = frame.contentDocument
+    owner.body.append(holder)
+    renderer.renderTo(data, holder)
+    const fallback = holder.querySelector('.editor-carousel-block')
+    assert(fallback.ownerDocument === owner, 'the current result belongs to the new document')
+    assert(fallback.classList.contains('editor-carousel-block--static'), 'a moved mount must use the new document’s static fallback')
+    assert(!fallback.querySelector('.carousel'), 'the original window’s interactive carousel must retire')
+    assert([...fallback.querySelectorAll('img')].map(img => img.alt).join(',') === 'Image 1,Image 2', 'the fallback retains every slide in order')
+    assert(released.every(link => !link.isConnected), 'moving the last mount releases the automatic styles in the original document')
+    assert(owner.querySelectorAll('link[data-oe-style]').length > 0, 'the new document acquires automatic renderer styles')
+
+    sandbox.append(holder)
+    renderer.renderTo(data, holder)
+    assert(holder.querySelector('.carousel'), 'moving back restores the interactive carousel')
+    assert(owner.querySelectorAll('link[data-oe-style]').length === 0, 'the departed document releases its automatic styles')
+  } finally { renderer.destroy(); holder.remove(); frame.remove() }
+}
+
 async function run() {
   let mutations = 0
   const entry = mount({
@@ -317,11 +357,12 @@ async function run() {
   renderer.destroy()
   assert(container.childNodes.length === 0, 'carousel renderer leaked DOM on destroy')
   container.remove()
+  renderAcrossDocuments()
 
   return {
     operations: [
       'custom source', 'filled URL/HTML source', 'model-first settings', 'source replacement',
-      'reorder', 'remove', 'read-only', 'upload abort', 'drop validation', 'extension fallback', 'renderer',
+      'reorder', 'remove', 'read-only', 'upload abort', 'drop validation', 'extension fallback', 'renderer', 'renderer document changes',
     ],
     mutations,
   }

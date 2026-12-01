@@ -129,7 +129,7 @@ export class EditorRenderer {
   #renderers
   /** @type {Map<string, import('./types').InlineWidgetRenderer>} */
   #inlineRenderers
-  /** @type {Map<HTMLElement, { wrapper: HTMLElement, blocks: Map<string, MountedBlock> }>} */
+  /** @type {Map<HTMLElement, { ownerDocument: Document, wrapper: HTMLElement, blocks: Map<string, MountedBlock> }>} */
   #mountedContainers = new Map()
   /** Containers currently inside renderTo(); protects staged ownership from same-container reentry. */
   /** @type {WeakSet<HTMLElement>} */
@@ -597,6 +597,9 @@ export class EditorRenderer {
       const ownerDocument = container.ownerDocument ?? globalThis.document
       this.#ensureStyles(ownerDocument)
       const mounted = this.#mountedContainers.get(container)
+      // Adopting a container changes its DOM document, but the old block
+      // controllers still own the realm they were created for.
+      const sameDocument = mounted?.ownerDocument === ownerDocument
       const wrapper = mounted?.wrapper ?? ownerDocument.createElement('div')
       if (!mounted) {
         liveRenderedElements.set(wrapper, this)
@@ -627,7 +630,7 @@ export class EditorRenderer {
           const revision = this.#rendererRevisions.get(block.type) ?? 0
           const signature = this.#blockSignature(block, revision)
           let entry = previous.get(key)
-          if (!entry || entry.type !== block.type || entry.signature !== signature) {
+          if (!sameDocument || !entry || entry.type !== block.type || entry.signature !== signature) {
             const rendered = this.#createRenderedBlock(block, ownerDocument, undefined, !hasProducerRevision(block.revision))
             entry = { ...rendered, signature }
             created.push(entry)
@@ -713,14 +716,17 @@ export class EditorRenderer {
 
       // Publish ownership before calling third-party destroy hooks. On any
       // failed DOM commit the previous entries remain owned and undestroyed.
-      this.#mountedContainers.set(container, { wrapper, blocks: next })
+      this.#mountedContainers.set(container, { ownerDocument, wrapper, blocks: next })
       provisionalWrapper = null
       for (const [key, entry] of previous) {
         if (next.get(key)?.element !== entry.element) this.#disposeRenderedElement(entry)
       }
       // Removing retired styles is post-commit maintenance. A stylesheet host
       // failure cannot roll back an otherwise successful DOM transaction.
-      try { this.#ensureStyles(ownerDocument) }
+      try {
+        if (mounted && !sameDocument) this.#releaseAutomaticStylesIfIdle()
+        else this.#ensureStyles(ownerDocument)
+      }
       catch (error) { warnRendererFailure('Failed to refresh styles after render:', error) }
     } catch (error) {
       if (provisionalWrapper && liveRenderedElements.get(provisionalWrapper) === this) {
