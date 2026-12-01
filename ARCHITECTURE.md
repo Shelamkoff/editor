@@ -13,6 +13,8 @@ The [publication review](docs/architecture/rector-v2/PUBLICATION_REVIEW.md) reco
 
 ## Readiness
 
+The [December full-library audit](RECTOR_V2_LIBRARY_AUDIT_2026-12-01.md) records verification of editor `cb1fc198` and TOC `b151f3c`, including the full native browser registry, the 100 comparative corpora and the structural and release gates.
+
 The [fresh full-library recheck](RECTOR_V2_LIBRARY_RECHECK_2026-11-05.md) after `d7a32b63` is complete. It repairs deferred rich inline highlighting, JSON array/object shape capture and file-picker retirement. Production `d8b1c4f2`, frozen verification `125b3e22` and test-only `8c975088` retain all 209 obligations: Node 20/22/24, the complete ordinary/native registries, all 100 comparative corpora and full structural/resource checks. Original failed attempts and complete source-specific follow-ups remain explicit. Earlier acceptance below keeps its recorded source and scope.
 
 The previous [complete audit acceptance](docs/architecture/rector-v2/PUBLICATION_REVIEW.md#complete-audit-acceptance-2026-11-05) closes C01–C12, R01–R20 and all 209 preservation obligations on immutable runtime `e88992ee` in the supported Chromium environment. B-HTML, B-STYLE and the settled field-local B-PRESENTATION proof are complete. Ten frozen integration gates, all 159 native pages, all 100 maintained differential corpora and the separate architecture-to-target comparison pass within their recorded scopes. Subsequent test/CI/documentation changes preserve the same production bytes. Superior current behavior remains; historical failures and unexecuted engines are not relabeled as passes. This is audit acceptance, not a public release receipt.
