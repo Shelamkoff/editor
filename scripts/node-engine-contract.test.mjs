@@ -8,7 +8,9 @@ const guide = await readFile(new URL('docs/guide/getting-started.md', root), 'ut
 const guideRu = await readFile(new URL('docs/ru/guide/getting-started.md', root), 'utf8')
 
 test('Node engine contract matches the Vite 7 build floor in both guides', () => {
-  assert.equal(manifest.engines.node, '^20.19.0 || >=22.12.0')
-  assert.match(guide, /Node\.js 20\.19\+ or 22\.12\+/)
-  assert.match(guideRu, /Node\.js 20\.19\+ или 22\.12\+/)
+  const range = manifest.engines.node
+  assert.equal(range, '^20.19.0 || >=22.12.0')
+  const documentedRange = `Node.js \`${range}\``
+  assert.ok(guide.includes(documentedRange), 'English guide must list the package engine range')
+  assert.ok(guideRu.includes(documentedRange), 'Russian guide must list the package engine range')
 })
