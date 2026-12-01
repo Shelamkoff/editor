@@ -245,4 +245,62 @@ for(const type of ['fontSize','bgcolor'])for(const backwards of [false,true]){
  });
 }
 
+test('Native toolbar retires a custom action panel adopted during connection', async () => {
+  const outside = document.createElement('section')
+  const focused = document.createElement('input')
+  outside.append(focused)
+  document.body.append(outside)
+  const tag = 'rector-adopted-tool-panel'
+  if (!customElements.get(tag)) customElements.define(tag, class extends HTMLElement {
+    connectedCallback() {
+      const connect = this.connect
+      this.connect = null
+      connect?.()
+    }
+  })
+  let captured, panel, adopted, retiredOnAdoption
+  const tool = {
+    type: 'adoptionProbe', icon: 'Actions', isActive: () => false, toggle() {},
+    renderActions(context) {
+      captured = context
+      panel = document.createElement(tag)
+      panel.append(document.createElement('input'))
+      panel.connect = () => {
+        outside.append(panel)
+        retiredOnAdoption = captured.range === null
+        focused.focus()
+        adopted = panel.parentNode === outside && document.activeElement === focused
+      }
+      return panel
+    },
+  }
+  const editor = make([para('a', 'Alpha')], { injectStyles: true, inlineTools: [tool] })
+  try {
+    const before = editor.save().blocks
+    const field = editableField(editor, 'a')
+    field.focus()
+    window.getSelection().setBaseAndExtent(field.firstChild, 0, field.firstChild, 3)
+    document.dispatchEvent(new Event('selectionchange'))
+    await pause(40)
+    const button = editorRoot(editor).querySelector('[data-tool="adoptionProbe"]')
+    let trusted = false
+    button.addEventListener('click', event => { trusted = event.isTrusted }, { capture: true })
+    await clickNative(button)
+    assert(trusted, 'The toolbar did not receive a trusted native click')
+    assert(captured && adopted, 'The custom element did not hand off to its application owner')
+    const keptFocus = document.activeElement === focused
+    const rangeRetired = captured.range === null
+    let mutations = 0
+    const restored = captured.restoreSelection()
+    captured.mutate(() => { mutations++; return true })
+    captured.close()
+    equal(editor.save().blocks, before)
+    equal([editor.canUndo, editor.canRedo], [false, false])
+    editor.destroy()
+    equal({ keptFocus, retiredOnAdoption, rangeRetired, restored, mutations, retained: panel.parentNode === outside },
+      { keptFocus: true, retiredOnAdoption: true, rangeRetired: true, restored: false, mutations: 0, retained: true },
+      'The editor used or removed a panel after its connected callback gave it to the application')
+  } finally { outside.remove() }
+})
+
 await run()

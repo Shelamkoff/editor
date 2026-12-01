@@ -421,11 +421,13 @@ export class InlineToolbar {
       const actionLease = this.#actionVersion
       const generation = this.#runtime.generation
       let expectedRevision = this.#runtime.revision
+      let panelMounted = false
       let owners = selection.blockIds.map(blockId => ({ blockId, element: this.#view.element(blockId) }))
       const isCurrent = () => !this.#destroyed && !this.#readOnly
         && expectedRevision === this.#runtime.revision
         && lease === this.#selectionVersion && actionLease === this.#actionVersion
         && generation === this.#runtime.generation
+        && (!panelMounted || this.#actions?.parentNode === this.#element)
         && owners.every(owner => owner.element === this.#view.element(owner.blockId))
       let panelBookmark = cloneBookmark(selection.bookmark)
       let panelRange = range
@@ -551,8 +553,14 @@ export class InlineToolbar {
         this.#actions = panel
         this.#actionsToolType = tool.type
         this.#buttonsPanel.style.display = 'none'
+        panelMounted = true
         this.#element.append(panel)
-        this.#show(selection)
+        // A connected callback can adopt the panel or retire its owner.
+        if (isCurrent()) this.#show(selection)
+        if (!isCurrent()) {
+          if (this.#panelSelection === panelPort) this.#closeActions()
+          return false
+        }
         if (!panel.contains(panel.ownerDocument.activeElement)) {
           const control = /** @type {HTMLElement | null} */ (panel.querySelector(
             'input:not([type="hidden"]):not(:disabled), textarea:not(:disabled), select:not(:disabled)',
@@ -1258,14 +1266,12 @@ export class InlineToolbar {
     this.#panelSelection = null
     this.#actionsToolType = null
     this.#tooltip.hide()
-    if (!this.#actions) {
-      this.#buttonsPanel.style.display = ''
-      return
-    }
-    if (this.#actionKeydown) this.#actions.removeEventListener('keydown', this.#actionKeydown)
-    this.#actionKeydown = null
-    this.#actions.remove()
+    const panel = this.#actions
+    const keydown = this.#actionKeydown
     this.#actions = null
+    this.#actionKeydown = null
     this.#buttonsPanel.style.display = ''
+    if (keydown) panel?.removeEventListener('keydown', keydown)
+    if (panel?.parentNode === this.#element) panel.remove()
   }
 }
