@@ -462,6 +462,7 @@ export function createEditorRuntime(input){
   }))
 
   clipboard=lifecycle.register(new ClipboardController({
+    readNativeFocusVersion,
     root,
     runtime,
     registry,

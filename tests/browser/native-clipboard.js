@@ -1,4 +1,5 @@
 import './html-root-parity.js'
+import { registerCommitFocusCases } from './regressions/commit-focus-ownership.js'
 import { createColorSwatchPlugin } from '../../inline-plugins/color.js'
 import { createMentionPlugin } from '../../inline-plugins/mention/index.js'
 import { toTrustedHtml } from '../../shared/sanitize/trustedHtml.js'
@@ -954,5 +955,7 @@ test(`${path} clipboard ${operation} preserves authored line breaks in an extern
   } finally { receiver.remove() }
 })
 }
+
+registerCommitFocusCases('clipboard')
 
 await run()
