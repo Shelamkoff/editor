@@ -166,14 +166,17 @@ A block renderer must return a **fresh `HTMLElement` in `context.ownerDocument`*
 For a smaller initial graph, create plugins and renderers from a document or explicit type list through asynchronous entry points.
 
 ```js
-import { createBlockPluginsAsync } from '@shelamkoff/rector/plugins/async'
+import { createBlockPluginsAsync, loadBlockPluginDefinition } from '@shelamkoff/rector/plugins/async'
 import { createDefaultRenderersAsync } from '@shelamkoff/rector/renderer/renderers/async'
 
 const plugins = await createBlockPluginsAsync(documentData)
+if (!plugins.some(plugin => plugin.type === 'paragraph')) {
+  plugins.unshift(await loadBlockPluginDefinition('paragraph'))
+}
 const renderers = await createDefaultRenderersAsync('oe', {}, documentData)
 ```
 
-The asynchronous helpers use known public block types. An unknown type rejects rather than importing an arbitrary path.
+The Paragraph definition supplies an editable default for an empty document or a document containing only non-text blocks. With a document input, the helpers select built-in types. Register any custom extensions separately. With an explicit list of types, an unknown name rejects the request.
 
 ## Inline formatting and widgets
 

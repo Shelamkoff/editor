@@ -111,7 +111,7 @@ async function verifyGettingStartedGuide(path) {
   assert(response.ok, `Getting-started guide is missing: ${path}`)
   const markdown = await response.text()
   const examples = [...markdown.matchAll(/```(?:js|javascript)\s*\r?\n([\s\S]*?)```/g)].map(match => match[1])
-  assert(examples.length === 4, `${path}: expected the complete create/save/render/destroy walkthrough`)
+  assert(examples.length === 5, `${path}: expected the complete create/ready/save/render/destroy walkthrough`)
   const entries = new Map([
     ['@shelamkoff/rector', '../../index.js'],
     ['@shelamkoff/rector/plugins/paragraph', '../../plugins/paragraph/index.js'],
@@ -139,12 +139,18 @@ async function verifyGettingStartedGuide(path) {
       guideEditor = editor
       observation.initial = editor.save()
       observation.heading = holder.querySelector('h2')?.textContent
+      observation.readyAtReturn = editor.isReady
+      let readyEvents = 0
+      editor.on('editor:ready', () => { readyEvents++ })
       ${examples[1]}
-      observation.saved = { documentData, json }
+      observation.readyAfterExample = editor.isReady
+      observation.readyEvents = readyEvents
       ${examples[2]}
+      observation.saved = { documentData, json }
+      ${examples[3]}
       observation.loaded = editor.save()
       observation.text = holder.querySelector('[contenteditable="true"]')?.textContent
-      ${examples[3]}
+      ${examples[4]}
       observation.destroyed = !editor.isReady && !holder.querySelector('.oe-editor')
     } finally {
       guideEditor?.destroy()
@@ -156,6 +162,8 @@ async function verifyGettingStartedGuide(path) {
     assert(result.initial.version === '2.0.0', `${path}: creation did not produce a current document`)
     assert(JSON.stringify(result.initial.blocks.map(block => block.type)) === '["heading","paragraph"]', `${path}: initial blocks were not created`)
     assert(result.heading === result.initial.blocks[0].data.text, `${path}: initial Heading was not projected`)
+    assert(!result.readyAtReturn, `${path}: readiness was reported before the ready microtask`)
+    assert(result.readyAfterExample && result.readyEvents === 1, `${path}: example did not wait for readiness`)
     assert(JSON.stringify(result.saved.documentData.blocks) === JSON.stringify(result.initial.blocks), `${path}: saving changed the documented content`)
     assert(JSON.stringify(JSON.parse(result.saved.json)) === JSON.stringify(result.saved.documentData), `${path}: saved JSON does not round-trip`)
     assert(result.loaded.blocks.length === 1 && result.loaded.blocks[0].id === 'loaded'

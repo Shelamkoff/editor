@@ -37,7 +37,7 @@ const plugins = await createBlockPluginsAsync(documentData, {
 })
 ```
 
-The async loader deduplicates imports and preserves the first-occurrence order from the supplied type list or document. When no source is supplied, it uses the built-in catalog order. Unknown types reject instead of being silently ignored.
+The async loader deduplicates imports and preserves the first-occurrence order from the supplied type list or document. When no source is supplied, it uses the built-in catalog order. A document selects its built-in types, and an explicit list rejects unknown names. Register custom plugins separately. Before mounting the editor, include its default block plugin even when the document contains no block of that type.
 
 ## Configuration ownership
 

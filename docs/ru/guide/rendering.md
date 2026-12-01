@@ -165,14 +165,17 @@ renderer.unregisterRenderer('callout')
 Для уменьшения исходного графа создавайте плагины и рендереры по документу или явному списку типов через асинхронные точки входа.
 
 ```js
-import { createBlockPluginsAsync } from '@shelamkoff/rector/plugins/async'
+import { createBlockPluginsAsync, loadBlockPluginDefinition } from '@shelamkoff/rector/plugins/async'
 import { createDefaultRenderersAsync } from '@shelamkoff/rector/renderer/renderers/async'
 
 const plugins = await createBlockPluginsAsync(documentData)
+if (!plugins.some(plugin => plugin.type === 'paragraph')) {
+  plugins.unshift(await loadBlockPluginDefinition('paragraph'))
+}
 const renderers = await createDefaultRenderersAsync('oe', {}, documentData)
 ```
 
-Асинхронные вспомогательные функции работают только с известными публичными типами. Неизвестный тип отклоняется, а не превращается в произвольный путь импорта.
+Paragraph служит редактируемым блоком по умолчанию для пустого документа или документа без текстовых блоков. При передаче документа функции выбирают встроенные типы. Собственные расширения регистрируйте отдельно. Явный список с неизвестным типом приводит к ошибке.
 
 ## Внутристрочное форматирование и виджеты
 
