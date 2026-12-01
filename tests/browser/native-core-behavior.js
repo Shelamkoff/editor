@@ -43,6 +43,50 @@ function caret(editor, id, offset, selector) {
   equal(getTextOffset(field, native.anchorNode, native.anchorOffset), offset)
 }
 
+for (const { name, modifiers, action, result, destination, offset } of [
+  { name: 'Enter split', modifiers: 0, action: 'block.split', result: ['Al', 'pha', 'Bravo'], destination: 1, offset: 0 },
+  { name: 'Shift+Enter break', modifiers: 8, action: 'input.line-break', result: ['Al<br>pha', 'Bravo'], destination: 0, offset: 3 },
+]) for (const handoff of [false, true]) {
+  test(`Native ${name} respects ${handoff ? 'a newer caret in the same field' : 'its own planned caret'}`, async () => {
+    const editor = make([para('a', 'Alpha'), para('b', 'Bravo')], { injectStyles: true })
+    const before = editor.save().blocks
+    assert(editor.blocks.focus('a', { offset: 2 }))
+    const source = editableField(editor, 'a')
+    const commits = []
+    let activeAtHandoff
+    const stop = editor.on('transaction:committed', event => {
+      commits.push(event.name)
+      if (!handoff) return
+      activeAtHandoff = document.activeElement
+      const current = editableField(editor, 'a')
+      window.getSelection().setBaseAndExtent(current.firstChild, 1, current.firstChild, 1)
+    })
+    let trusted = false
+    source.addEventListener('keydown', event => { trusted = event.isTrusted }, { once: true })
+    await dispatchKey('Enter', 'Enter', 13, modifiers)
+    stop()
+    assert(trusted, 'The fixture needs a native Enter key')
+    equal(commits, [action])
+    const after = editor.save().blocks
+    equal(after.map(block => block.data.text), result)
+    if (handoff) {
+      assert(activeAtHandoff === source && editableField(editor, 'a') === source,
+        'The observer must move only the caret in the still-focused host')
+      caret(editor, 'a', 1)
+      equal(editor.blocks.currentId, 'a')
+    } else {
+      caret(editor, after[destination].id, offset)
+      equal(editor.blocks.currentId, after[destination].id)
+    }
+    await dispatchKey('z', 'KeyZ', 90, 2)
+    equal(editor.save().blocks, before)
+    equal(editor.canUndo, false)
+    await dispatchKey('z', 'KeyZ', 90, 10)
+    equal(editor.save().blocks, after)
+    caret(editor, after[destination].id, offset)
+  })
+}
+
 for (const type of ['paragraph', 'code']) test(`Native typing respects a moved caret in ${type} history`, async () => {
   const code = createCodePlugin()
   const record = type === 'code'

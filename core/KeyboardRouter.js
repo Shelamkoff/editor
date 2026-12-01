@@ -2,6 +2,7 @@
 import { editingHostForEvent } from '../shared/editableFields.js'
 import { getTextLength, getTextOffset } from '../shared/textOffset.js'
 import { shortcutKey } from '../shared/shortcutKey.js'
+import { captureSelectionCheck } from './LogicalSelection.js'
 
 function sameEditableRange(bookmark, owner) {
   const anchor = bookmark?.anchor
@@ -394,19 +395,19 @@ export class KeyboardRouter {
             : {},
         )
     if (!bookmark || typeof fieldKey !== 'string' || !fieldKey) return false
-    const focusVersion = this.#readNativeFocusVersion()
-    const nextId = this.#mutate('block.split', () => this.#runtime.splitBlock(blockId, fieldKey, bookmark), id => ({ blockId: id, offset: 'start' }))
+    const { result: nextId, canPresent } = this.#mutate('block.split',
+      () => this.#runtime.splitBlock(blockId, fieldKey, bookmark), id => ({ blockId: id, offset: 'start' }))
     if (!nextId) return false
-    this.#presentStructuralResult({ blockId: nextId, offset: 'start' }, focusVersion)
+    this.#presentStructuralResult({ blockId: nextId, offset: 'start' }, canPresent)
     return true
   }
 
   exit(blockId, data = undefined) {
     if (this.#controller.signal.aborted || this.#runtime.readOnly) return false
-    const focusVersion = this.#readNativeFocusVersion()
-    const nextId=this.#mutate('block.exit',()=>this.#runtime.exitBlock(blockId,data),id=>id?({blockId:id,offset:'start'}):null)
+    const { result: nextId, canPresent } = this.#mutate('block.exit',
+      () => this.#runtime.exitBlock(blockId,data), id => id ? { blockId: id, offset: 'start' } : null)
     if(!nextId)return false
-    if (this.#runtime.has(nextId)) this.#presentStructuralResult({ blockId: nextId, offset: 'start' }, focusVersion)
+    if (this.#runtime.has(nextId)) this.#presentStructuralResult({ blockId: nextId, offset: 'start' }, canPresent)
     return true
   }
 
@@ -432,12 +433,12 @@ export class KeyboardRouter {
     }
     // Give an initially unfocused editor a valid history restore point.
     if (!this.#selection.capture() && lastId) this.#view.focus(lastId, { offset: 'end' })
-    const focusVersion = this.#readNativeFocusVersion()
-    const id = this.#mutate('block.append', () => this.#runtime.insert(this.#registry.defaultBlockType), result => ({ blockId: result, offset: 'start' }))
+    const { result: id, canPresent } = this.#mutate('block.append',
+      () => this.#runtime.insert(this.#registry.defaultBlockType), result => ({ blockId: result, offset: 'start' }))
     if (!id) return false
-    if (!this.#canPresent(focusVersion)) return true
+    if (!canPresent()) return true
     this.#view.reconcileInteraction()
-    if (this.#canPresent(focusVersion)) this.#view.focus(id, { offset: 'start' })
+    if (canPresent()) this.#view.focus(id, { offset: 'start' })
     return true
   }
 
@@ -454,10 +455,9 @@ export class KeyboardRouter {
   }
 
   #handleShortcut(owner,event,range,keys){
-    const focusVersion = this.#readNativeFocusVersion()
-    let result
+    let command
     try{
-      result=this.#mutate('block.shortcut',tx=>{
+      command=this.#mutate('block.shortcut',tx=>{
         const action=this.#runtime.prepareExtensionValue(()=>{
           const lengths=new Map(this.#reconciler.getEditableFields(owner.blockId).map(field=>[field.key,fieldLength(field)]))
           return this.#runtime.prepareShortcutAction(tx,owner.blockId,{
@@ -484,13 +484,14 @@ export class KeyboardRouter {
       try{this.#reportError(error)}catch{}
       return true
     }
-    if(!this.#canPresent(focusVersion))return result?.handled===true
+    const { result, canPresent } = command
+    if(!canPresent())return result?.handled===true
     if(result.reconcile){
       this.#view.reconcileInteraction()
-      if(!this.#canPresent(focusVersion))return result.handled
+      if(!canPresent())return result.handled
       if(result.historyTarget&&this.#runtime.has(result.historyTarget.blockId))this.#view.setCurrent(result.historyTarget.blockId)
     }
-    if(result.focus)this.#restoreShortcutFocus(result.focus,focusVersion)
+    if(result.focus)this.#restoreShortcutFocus(result.focus,canPresent)
     return result.handled
   }
 
@@ -535,30 +536,28 @@ export class KeyboardRouter {
       && !this.#runtime.readOnly
   }
 
-  #presentStructuralResult(target, focusVersion) {
-    if (!this.#canPresent(focusVersion)) return
+  #presentStructuralResult(target, canPresent) {
+    if (!canPresent()) return
     this.#view.reconcileInteraction()
-    if (!this.#canPresent(focusVersion)) return
+    if (!canPresent()) return
     this.#view.setCurrent(target.blockId)
-    this.#restoreShortcutFocus(target, focusVersion)
+    this.#restoreShortcutFocus(target, canPresent)
   }
 
-  #restoreShortcutFocus(target,focusVersion){
-    if(!this.#canPresent(focusVersion))return
+  #restoreShortcutFocus(target,canPresent){
+    if(!canPresent())return
     const generation=this.#runtime.generation,revision=this.#runtime.revision
     const modeEpoch=this.#runtime.modeEpoch
     const mounted=this.#view.element?.(target.blockId)
     const authorSelection=this.#selection.capture()
     queueMicrotask(()=>{
-      if(!this.#canPresent(focusVersion)
+      if(!canPresent()
         ||this.#runtime.generation!==generation||this.#runtime.revision!==revision
         ||this.#runtime.modeEpoch!==modeEpoch||!this.#runtime.has(target.blockId)
         ||(mounted&&this.#view.element?.(target.blockId)!==mounted)
         ||(this.#view.currentId&&this.#view.currentId!==target.blockId)
-        // A user may move the caret within the same target block without an
-        // authored revision or changing the current block. Do not steal it.
         ||(authorSelection&&!sameLogicalSelection(authorSelection,this.#selection.capture()))
-        ||!this.#canPresent(focusVersion))return
+        ||!canPresent())return
       this.#view.focus(target.blockId,target)
     })
   }
@@ -570,14 +569,14 @@ export class KeyboardRouter {
 
     const previousField = this.#reconciler.getEditableFields(previousId).at(-1)
     const target = { blockId: previousId, ...(previousField ? { fieldKey: previousField.key } : {}), offset: previousField ? fieldLength(previousField) : 0 }
-    const focusVersion = this.#readNativeFocusVersion()
     if (this.#runtime.isEmpty(blockId)) {
-      this.#mutate('block.remove', () => this.#runtime.remove(blockId), () => target)
-      this.#presentStructuralResult(target, focusVersion)
+      const { canPresent } = this.#mutate('block.remove', () => this.#runtime.remove(blockId), () => target)
+      this.#presentStructuralResult(target, canPresent)
       return true
     }
-    if(this.#mutate('block.merge', () => this.#runtime.mergeAdjacent(previousId,blockId), () => target)){
-      this.#presentStructuralResult(target, focusVersion)
+    const { result, canPresent } = this.#mutate('block.merge', () => this.#runtime.mergeAdjacent(previousId,blockId), () => target)
+    if(result){
+      this.#presentStructuralResult(target, canPresent)
       return true
     }
     return false
@@ -588,15 +587,16 @@ export class KeyboardRouter {
     const nextId=this.#runtime.idAt(index+1)
     if(index<0||!nextId)return false
     const target = { blockId, fieldKey, offset: caretOffset }
-    const focusVersion = this.#readNativeFocusVersion()
 
     if(this.#runtime.isEmpty(nextId)){
-      this.#mutate('block.remove', () => this.#runtime.remove(nextId), () => ({ blockId, offset: caretOffset }))
-      this.#presentStructuralResult(target, focusVersion)
+      const { canPresent } = this.#mutate('block.remove', () => this.#runtime.remove(nextId), () => ({ blockId, offset: caretOffset }))
+      this.#presentStructuralResult(target, canPresent)
       return true
     }
-    if(this.#mutate('block.merge', () => this.#runtime.mergeAdjacent(blockId,nextId), () => ({ blockId, offset: caretOffset }))){
-      this.#presentStructuralResult(target, focusVersion)
+    const { result, canPresent } = this.#mutate('block.merge', () => this.#runtime.mergeAdjacent(blockId,nextId),
+      () => ({ blockId, offset: caretOffset }))
+    if(result){
+      this.#presentStructuralResult(target, canPresent)
       return true
     }
     return false
@@ -604,17 +604,23 @@ export class KeyboardRouter {
 
   #mutate(name, operation, focusAfter) {
     const modeEpoch = this.#runtime.modeEpoch
+    const generation = this.#runtime.generation
+    const focusVersion = this.#readNativeFocusVersion()
+    const ownsFocus = () => this.#canPresent(focusVersion)
+      && this.#runtime.modeEpoch === modeEpoch && this.#runtime.generation === generation
     const before = this.#selection.capture()
     // The native selection reader can synchronously destroy this router or
     // complete a control-mode round trip while returning an old bookmark.
     // Never enter a canonical transaction with that retired authority.
-    if (!this.#canPresent() || this.#runtime.modeEpoch !== modeEpoch) return undefined
-    return this.#runtime.interact(name, operation, result => {
+    if (!ownsFocus()) return { result: undefined, canPresent: () => false }
+    let selectionCurrent
+    const result = this.#runtime.interact(name, operation, result => {
       const target = focusAfter(result)
       if(!target)return null
       const fields = target.blockId ? this.#reconciler.getEditableFields(target.blockId) : []
       const fieldKey = target.fieldKey ?? (before?.anchor.blockId === target.blockId ? before.anchor.fieldKey : null)
       const field = fieldKey ? fields.find(field => field.key === fieldKey) ?? fields[0] : fields[0]
+      selectionCurrent = captureSelectionCheck(this.#selection)
       if (!field) return null
       const length = fieldLength(field)
       const offset = target.offset === 'end' ? length
@@ -623,6 +629,7 @@ export class KeyboardRouter {
       const point = { blockId: target.blockId, fieldKey: field.key, offset }
       return { anchor: point, focus: { ...point } }
     })
+    return { result, canPresent: () => ownsFocus() && (!selectionCurrent || (selectionCurrent() && ownsFocus())) }
   }
 
   #atBlockEdge(owner, end) {

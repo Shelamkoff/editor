@@ -2,6 +2,7 @@
 import { editingHostForEvent } from '../shared/editableFields.js'
 import { isRichTextCaretPadding } from '../shared/richTextCaretPadding.js'
 import { equalJsonValue } from '../shared/jsonData.js'
+import { captureSelectionCheck } from './LogicalSelection.js'
 
 const SOURCE_PROJECTION_INPUTS = new Set([
   'insertText',
@@ -176,16 +177,21 @@ export class NativeInputController {
       if (bookmark && local(bookmark.anchor) && local(bookmark.focus)) {
         const focusVersion = this.#readNativeFocusVersion()
         const generation = this.#runtime.generation, modeEpoch = this.#runtime.modeEpoch
+        const ownsFocus = () => this.#canRestoreFocus(focusVersion, generation, modeEpoch)
+        let selectionCurrent = () => true
         const result = this.#runtime.interact('input.line-break',
           () => this.#runtime.replaceLogicalRange(bookmark, { kind: 'html', html: '<br>' }),
-          point => point ? { anchor: point, focus: { ...point } } : null,
+          point => {
+            selectionCurrent = captureSelectionCheck(this.#selection)
+            return point ? { anchor: point, focus: { ...point } } : null
+          },
         )
         if (result) {
           event.preventDefault?.()
           event.stopImmediatePropagation?.()
           this.#lastGroup = null
           this.#endingComposition = null
-          if (this.#canRestoreFocus(focusVersion, generation, modeEpoch)) {
+          if (ownsFocus() && selectionCurrent() && ownsFocus()) {
             this.#selection.setCaret(result.blockId, { fieldKey: result.fieldKey, offset: result.offset })
           }
           return

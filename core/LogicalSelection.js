@@ -1,6 +1,18 @@
 // @ts-check
 import { findNodeAtOffset, getTextLength, getTextOffset } from '../shared/textOffset.js'
 import { isRichTextCaretPadding } from '../shared/richTextCaretPadding.js'
+import { equalJsonValue } from '../shared/jsonData.js'
+
+/** Capture the projected selection before commit observers can move it. */
+export function captureSelectionCheck(selection) {
+  let bookmark
+  try { bookmark = selection.capture() ?? null }
+  catch { return () => false }
+  return () => {
+    try { return equalJsonValue(bookmark, selection.capture() ?? null) }
+    catch { return false }
+  }
+}
 
 function clamp(value,min,max){
   return Math.max(min,Math.min(max,value))
