@@ -6,7 +6,7 @@ const copy=v=>JSON.parse(JSON.stringify(v)),stable=v=>Array.isArray(v)?v.map(sta
 const data=(url=BEFORE,loaded=true)=>({url,title:loaded?'Before title':'',description:loaded?'Before description':'',image:'',favicon:'',domain:new URL(url).hostname,template:'horizontal'})
 const records=(value,legacy,other=false)=>[{id:'link',type:'linkPreview',...(!legacy?{dataVersion:1}:{}),data:copy(value)},{id:'b',type:'paragraph',...(!legacy?{dataVersion:2}:{}),data:{text:other?'BravoX':'Bravo'}}]
 async function waitFor(predicate){const deadline=Date.now()+3000;while(!predicate()){if(Date.now()>deadline)throw new Error('Metadata request did not start');await pause()}}
-export async function runLinkPreviewMetadataCase({sourceBase='../../',legacy=false,spec,nativeInput}){
+export async function runLinkPreviewMetadataCase({sourceBase='../../',legacy=false,separateReplacementHistory=!legacy,spec,nativeInput}){
  const base=new URL(sourceBase,import.meta.url),[core,paragraph,link]=await Promise.all(['core/index.js','plugins/paragraph/index.js','plugins/link-preview/index.js'].map(p=>import(new URL(p,base))))
  const holder=document.createElement('section');document.body.append(holder);const observations=[],diagnostics=[],transactions=[],requests=[],nativeEvents=[],changeTrace=[],pageErrors=[],unhandled=[],unsupported=[],replayTrace={undo:[],redo:[]},planned=['load','submit','intervene','complete','replay','dispose'],completedPhases=[]
  const check=(phase,property,actual,expected)=>{const a=copy(actual),e=copy(expected);observations.push({phase,property,actual:a,expected:e,status:same(a,e)?'PASS':'FAIL'})}
@@ -53,6 +53,7 @@ export async function runLinkPreviewMetadataCase({sourceBase='../../',legacy=fal
   else if(v==='intervening'){expectedUndo=[records(submitted,legacy,true),submittedRows,before];expectedRedo=[submittedRows,records(submitted,legacy,true),completedRows]}
   else if(v==='host-title'){expectedUndo=[hostRows,submittedRows,before];expectedRedo=[submittedRows,hostRows,completedRows]}
   else if(v==='host-away-back'){expectedUndo=[submittedRows,hostRows,submittedRows,before];expectedRedo=[submittedRows,hostRows,submittedRows,completedRows]}
+  else if(v==='replace'&&separateReplacementHistory){expectedUndo=[submittedRows,before];expectedRedo=[submittedRows,completedRows]}
   else if(v==='host-url'||lifetime==='render'){expectedUndo=[submittedRows,before];expectedRedo=[submittedRows,completedRows]}
   const expectedCursor=lifetime==='destroy'?[false,false]:lifetime==='remove-undo'?[true,true]:[true,false]
   replayTrace.after=[editor.canUndo,editor.canRedo];check(phase,'historyBefore',replayTrace.before,expectedCursor);check(phase,'undoStates',replayTrace.undo,expectedUndo);check(phase,'redoStates',replayTrace.redo,expectedRedo);check(phase,'finalCanonical',editor.save().blocks,completedRows);check(phase,'cursorRoundtrip',replayTrace.after,replayTrace.before);check(phase,'requestCountAfterReplay',requests.length,hasRequest?(v==='replace'?2:1):0);completedPhases.push(phase)

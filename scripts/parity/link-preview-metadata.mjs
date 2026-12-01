@@ -108,7 +108,7 @@ try {
       const results = []
       const cases = linkPreviewMetadataCases
       for (const spec of cases.filter(value => (!source.legacy||!value.currentOnly)&&(!source.filter||value.id.includes(source.filter)))) results.push(await runLinkPreviewMetadataCase({ sourceBase: `/${source.label}/`,
-        legacy: source.legacy, spec, nativeInput: window.__basicMarkInput }))
+        legacy: source.legacy, separateReplacementHistory: source.label === 'candidate', spec, nativeInput: window.__basicMarkInput }))
       return JSON.stringify(results)
     }, { label: source.label, legacy: source.legacy, group, filter: process.env.EDITOR_LINK_PREVIEW_METADATA_FILTER ?? '' }))
     results.push({ source: source.label, cases, pageErrors, inputErrors,externalRequests,environmentRequests,unavailable:source.legacy?['host-title','host-away-back','host-url'].map(id=>({id,port:'blocks.update producer',reason:'Absent in the public v1 surface; common native/provider/abort/replay actions execute without producer emulation.'})):[] })
@@ -129,10 +129,10 @@ try {
     browser: browser.version(), platform: `${process.platform} ${process.arch}`, headBefore, headAfter,
     runnerSha256: digest(runnerBytes), fixtureSha256: digest(fixture),
     packageLockSha256: digest(await readFile(join(repo, 'package-lock.json'))),
-    sourceIdentity: 'Every production module is served unchanged from its exact Git object. Fixed fixtures adapt public API/wire spelling only.',
+    sourceIdentity: 'Every production module is served unchanged from its exact Git object. The fixed fixture adapts public API and wire spelling and preserves the historical replay expectations for pinned references.',
     filter: process.env.EDITOR_LINK_PREVIEW_METADATA_FILTER ?? '',
     group,
-    scope: `Concrete LinkPreview public provider requests, immediate URL submission, field ownership, qualified history, restore suppression and resolve/falsy rejection after replacement/mode/remove/render/destroy. True native URL and unrelated paragraph input; literal intermediate replay records. The replacement control explicitly uses the public v2 60-second native grouping window. Blocked OS antivirus injection attempts are recorded separately from product network requests.`,
+    scope: `Concrete LinkPreview public provider requests, immediate URL submission, field ownership, qualified history, restore suppression and resolve/falsy rejection after replacement/mode/remove/render/destroy. True native URL and unrelated paragraph input; literal intermediate replay records. The replacement control keeps the public v2 60-second grouping window. Current select-all URL replacements must replay as separate authoring actions. Historical references retain their grouped replay expectation. Blocked OS antivirus injection attempts are recorded separately from product network requests.`,
     sources, dependencyVersions, dependencyFiles, results, serverErrors, candidatePass,
     note: 'Historical defects remain raw FAIL observations. Unsupported legacy observation APIs are explicitly recorded and never inferred as passes.',
   }, null, 2))
