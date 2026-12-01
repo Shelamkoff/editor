@@ -114,7 +114,7 @@ jobs:
           gate canonical-work node benchmarks/canonical-read-work.mjs "$RUNNER_TEMP/canonical" "$PWD" "$result/canonical-results.json"
           gate structural node benchmarks/structural-authoring.mjs git:8761946d "git:$AUDIT_SOURCE" "$result/structural"
           if test -f "$result/structural/results.json"; then
-            gate structural-review node scripts/parity/checkpoints/2026-11-05/library-recheck/structural-review.mjs "$result/structural" 8761946d "$AUDIT_SOURCE"
+            gate structural-review node ../audit-tools/scripts/parity/checkpoints/2026-11-05/library-recheck/structural-review.mjs "$result/structural" 8761946d "$AUDIT_SOURCE"
           fi
           if test "$status" -eq 0; then
             python3 -B ../audit-tools/.github/scripts/rector-audit-structural-receipt.py "$result" "$AUDIT_SOURCE"

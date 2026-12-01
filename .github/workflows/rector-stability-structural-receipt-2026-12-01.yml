@@ -1,0 +1,48 @@
+name: Rector stability structural receipt
+
+on:
+  push:
+    branches:
+      - audit/rector-v2-stability-2026-12-01-structural-receipt
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  AUDIT_RUN: '46713514447'
+  AUDIT_SOURCE: d11ae0d00c237998e9cc02970770c68d0c94b570
+
+jobs:
+  receipt:
+    name: Verify the recorded structural run and exact source inventory
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: audit-tools
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.AUDIT_SOURCE }}
+          path: rector
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+      - name: Install exact editor dependencies
+        working-directory: rector
+        run: npm ci --ignore-scripts
+      - name: Download the completed measurements and recheck all evidence
+        working-directory: rector
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$AUDIT_SOURCE"
+          result="$RUNNER_TEMP/structural-evidence"
+          gh run download "$AUDIT_RUN" --repo "$GITHUB_REPOSITORY" --name "rector-structural-$AUDIT_SOURCE" --dir "$result"
+          node ../audit-tools/scripts/parity/checkpoints/2026-11-05/library-recheck/structural-review.mjs "$result/structural" 8761946d "$AUDIT_SOURCE" > "$result/structural-review.json"
+          python3 -B ../audit-tools/.github/scripts/rector-audit-structural-receipt.py "$result" "$AUDIT_SOURCE"
