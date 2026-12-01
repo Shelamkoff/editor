@@ -96,10 +96,19 @@ export function createColorSwatchPlugin(){
             const picker=createOwnedColorPicker(document,{
               onApply(cssColor){
                 const next=displayValue(cssColor,document)
-                context.updateData(()=>({value:next}))
-                committed=true
-                handle?.close()
-                if(!dead&&!readOnly&&span.isConnected)span.focus()
+                let focusAcquired=false
+                const noteFocus=()=>{focusAcquired=true}
+                document.addEventListener('focusin',noteFocus,true)
+                try{
+                  context.updateData(()=>({value:next}))
+                  committed=true
+                  handle?.close()
+                }finally{
+                  document.removeEventListener('focusin',noteFocus,true)
+                }
+                // A commit observer can acquire and release focus during Apply.
+                // Only uninterrupted completion returns focus to the swatch.
+                if(!focusAcquired&&!popupHandle&&!dead&&!readOnly&&span.isConnected&&span.ownerDocument===document)span.focus()
               },
               onChange(cssColor){
                 const next=displayValue(cssColor,document)

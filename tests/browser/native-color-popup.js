@@ -182,4 +182,61 @@ test('Applying the unchanged widget color preserves Redo and publishes no author
   await dispatchKey('z', 'KeyZ', 90, 2); equal(editor.save().blocks, before)
 })
 
+for (const destination of ['outside', 'another field', 'outside then blur']) test(`Color Apply preserves focus handed to ${destination} during commit`, async () => {
+  const outside = document.createElement('input')
+  outside.value = 'Host form'
+  document.body.append(outside)
+  const editor = make([
+    { id: 'a', type: 'paragraph', dataVersion: 2, data: { text: 'Alpha {{w_color}}' },
+      inline: { w_color: { type: 'color', dataVersion: 1, data: { value: '#123456' } } } },
+    { id: 'b', type: 'paragraph', dataVersion: 2, data: { text: 'Bravo' } },
+  ], { inlinePlugins: [createColorSwatchPlugin()], injectStyles: true })
+  try {
+    const before = editor.save().blocks
+    const root = editorRoot(editor)
+    const swatch = blockElement(editor, 'a').querySelector('[data-inline-plugin="color"]')
+    const sibling = blockElement(editor, 'b').querySelector('[contenteditable="true"]')
+    const target = destination === 'another field' ? sibling : outside
+    await clickNative(swatch)
+    await clickNative(root.querySelector('.oe-ip-popup .oe-color-hex'))
+    await dispatchKey('a', 'KeyA', 65, 2)
+    for (const character of '#ff0000') await printable(character)
+    await dispatchKey('Tab', 'Tab', 9)
+    equal(editor.save().blocks, before)
+    const commits = []
+    let focusAtCommit
+    const stop = editor.on('transaction:committed', event => {
+      commits.push(event.action)
+      target.focus()
+      if (target === outside) outside.setSelectionRange(1, 4, 'backward')
+      else window.getSelection().setBaseAndExtent(sibling.firstChild, 3, sibling.firstChild, 3)
+      focusAtCommit = document.activeElement
+      if (destination === 'outside then blur') outside.blur()
+    })
+    const apply = root.querySelector('.oe-ip-popup .oe-color-btn--apply')
+    let trusted = false
+    apply.addEventListener('click', event => { trusted = event.isTrusted }, { capture: true })
+    try { await clickNative(apply) } finally { stop() }
+    assert(trusted, 'Apply did not receive a trusted click')
+    assert(focusAtCommit === target, 'The host did not acquire the target during publication')
+    const after = structuredClone(before)
+    after[0].inline.w_color.data.value = '#ff0000'
+    equal(editor.save().blocks, after)
+    equal(commits, ['commit'])
+    assert(!root.querySelector('.oe-ip-popup'), 'Committed Color popup was not dismissed')
+    const expectedFocus = destination === 'outside then blur' ? document.body : target
+    assert(document.activeElement === expectedFocus, 'Color Apply reclaimed focus from the commit observer')
+    if (target === outside) equal([outside.selectionStart, outside.selectionEnd, outside.selectionDirection], [1, 4, 'backward'])
+    else {
+      const native = window.getSelection()
+      assert(native.anchorNode === sibling.firstChild && native.isCollapsed, 'The observer did not retain its author caret')
+      equal(native.anchorOffset, 3)
+      equal(editor.blocks.currentId, 'b')
+    }
+    editor.blocks.focus('b')
+    await dispatchKey('z', 'KeyZ', 90, 2); equal(editor.save().blocks, before); equal(editor.canUndo, false)
+    await dispatchKey('z', 'KeyZ', 90, 10); equal(editor.save().blocks, after); equal(editor.canRedo, false)
+  } finally { outside.remove() }
+})
+
 await run()
