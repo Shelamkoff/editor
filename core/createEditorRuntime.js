@@ -476,6 +476,7 @@ export function createEditorRuntime(input){
   }))
 
   toolbar=lifecycle.register(new BlockToolbar({
+    readNativeFocusVersion,
     root,
     runtime,
     registry,
@@ -496,6 +497,7 @@ export function createEditorRuntime(input){
   }))
 
   const drag=lifecycle.register(new DragController({
+    readNativeFocusVersion,
     runtime,
     view,
     handle:toolbar.dragHandle,

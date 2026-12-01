@@ -49,14 +49,16 @@ export class DragController {
   #destroyed=false
   #threshold
   #onPointerDown
+  #readNativeFocusVersion
   #clickCleanup=null
 
-  constructor({ runtime, view, handle, threshold = 5 }) {
+  constructor({ runtime, view, handle, threshold = 5, readNativeFocusVersion = () => 0 }) {
     if (!handle?.addEventListener) throw new TypeError('DragController requires a drag handle')
     if (!Number.isFinite(threshold) || threshold < 0) {
       throw new RangeError('Drag threshold must be a finite number greater than or equal to 0')
     }
     this.#runtime=runtime
+    this.#readNativeFocusVersion=readNativeFocusVersion
     this.#view=view
     this.#handle=handle
     this.#threshold=threshold
@@ -314,6 +316,10 @@ export class DragController {
     }
 
     if(currentIndex<0||targetIndex===currentIndex)return
+    // DOM reordering may blur a moved field without a new focus owner. Track
+    // actual focus acquisition so that loss can still receive the drag caret,
+    // while a commit observer's native control focus supersedes this gesture.
+    const focusVersion=this.#readNativeFocusVersion()
     this.#runtime.move(state.sourceId,targetIndex)
     // Publishing the completed move can synchronously invoke host callbacks
     // that destroy the editor or focus another block. Canonical commit stays
@@ -323,6 +329,7 @@ export class DragController {
       ||this.#runtime.modeEpoch!==state.modeEpoch
       ||!this.#runtime.has(state.sourceId)
       ||this.#view.element(state.sourceId)!==state.element
+      ||this.#readNativeFocusVersion()!==focusVersion
       ||this.#view.currentId!==state.sourceId)return
     this.#view.reconcileInteraction()
     this.#view.setCurrent(state.sourceId)
@@ -338,6 +345,7 @@ export class DragController {
       if(this.#destroyed||this.#runtime.readOnly
         ||this.#runtime.generation!==generation||this.#runtime.revision!==revision
         ||this.#runtime.modeEpoch!==modeEpoch||!this.#runtime.has(sourceId)||mounted!==state.element
+        ||this.#readNativeFocusVersion()!==focusVersion
         ||this.#view.element(sourceId)!==mounted||this.#view.currentId!==sourceId)return
       this.#view.focus(sourceId)
     })
