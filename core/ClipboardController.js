@@ -8,12 +8,13 @@ import {
 } from './ClipboardFragment.js'
 import { escapeHtml } from '../shared/sanitize/escapeHtml.js'
 import { toTrustedHtml } from '../shared/sanitize/trustedHtml.js'
-import { getTextLength } from '../shared/textOffset.js'
+import { sanitizeSubtree } from '../shared/sanitize/walker.js'
+import { findNodeAtOffset, getTextLength } from '../shared/textOffset.js'
 import { editingHostForEvent } from '../shared/editableFields.js'
 import { synchronousResult } from '../shared/synchronousResult.js'
 
 function stripClipboardProjection(root) {
-  for (const element of root.querySelectorAll('button,input,select,textarea,.oe-source-editor,.oe-settings-menu,.oe-toolbar,.oe-toolbox')) {
+  for (const element of root.querySelectorAll('button,input,select,textarea,.oe-source-editor,.oe-settings-menu,.oe-toolbar,.oe-toolbox,[data-oe-caret-padding]')) {
     element.remove()
   }
   for (const element of [root, ...root.querySelectorAll('*')]) {
@@ -31,10 +32,142 @@ function stripClipboardProjection(root) {
   return root
 }
 
+/** Read explicit author line breaks from a detached clipboard projection.
+ * textContent omits BRs; innerText depends on rendering and cannot be used on
+ * an inert template. Keep the HTML projection intact for the other MIME.
+ * @param {HTMLElement | DocumentFragment} root
+ */
+function clipboardPlainText(root) {
+  // NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, including inert documents
+  // whose defaultView is null and foreign-document clipboard projections.
+  const walker = root.ownerDocument.createTreeWalker(root, 1 | 4)
+  const parts = []
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.nodeType === 3) parts.push(node.nodeValue ?? '')
+    else if (node.nodeName === 'BR') parts.push('\n')
+  }
+  return parts.join('')
+}
+
+/** Read styles from the live presentation: a detached clone cannot resolve
+ * class rules or inherited visibility. Only the clipboard clone is changed.
+ * @param {Element} source
+ * @param {Element} clone
+ */
+function stripHiddenWidgetText(source, clone) {
+  const style = source.ownerDocument.defaultView?.getComputedStyle(source)
+  if (style?.display === 'none') {
+    clone.remove()
+    return
+  }
+  const visible = style?.visibility !== 'hidden' && style?.visibility !== 'collapse'
+  if (!visible && source.tagName === 'BR') {
+    clone.remove()
+    return
+  }
+  // Classes are removed from standard HTML. Keep the computed override so a
+  // visible child of a hidden ancestor stays visible in the exported markup.
+  const cloneStyle = /** @type {HTMLElement} */ (clone).style
+  if (style && cloneStyle) cloneStyle.visibility = style.visibility
+  const sourceChildren = [...source.childNodes]
+  const cloneChildren = [...clone.childNodes]
+  if (sourceChildren.length !== cloneChildren.length) {
+    throw new Error('Clipboard widget presentation changed while cloning')
+  }
+  for (const [index, child] of cloneChildren.entries()) {
+    if (child.nodeType === 3) {
+      if (!visible) child.remove()
+    } else if (child.nodeType === 1 && sourceChildren[index].nodeType === 1) {
+      // Visibility is inherited, but a descendant can explicitly restore it.
+      stripHiddenWidgetText(/** @type {Element} */ (sourceChildren[index]), /** @type {Element} */ (child))
+    }
+  }
+}
+
+/** Pair exact live/clone nodes before any clipboard cleanup can change order.
+ * @param {Element[]} sourceWidgets
+ * @param {ParentNode} container
+ */
+function stripHiddenClipboardWidgets(sourceWidgets, container) {
+  const clonedWidgets = [...container.querySelectorAll('[data-inline-plugin]')]
+  if (sourceWidgets.length !== clonedWidgets.length || clonedWidgets.some((widget, index) =>
+    widget.getAttribute('data-id') !== sourceWidgets[index].getAttribute('data-id')
+    || widget.getAttribute('data-inline-plugin') !== sourceWidgets[index].getAttribute('data-inline-plugin')
+  )) throw new Error('Clipboard widget presentation changed while cloning')
+  clonedWidgets.forEach((widget, index) => {
+    // An outer widget walk already handles every descendant before removals
+    // can change the correspondence between its source and clone children.
+    if (!widget.parentElement?.closest('[data-inline-plugin]')) {
+      stripHiddenWidgetText(sourceWidgets[index], widget)
+    }
+  })
+}
+
+/** Standard MIME exports the selected presentation; private MIME retains
+ * canonical placeholders and widget data independently.
+ * @param {HTMLElement} field
+ * @param {{start: number, end: number}} offsets
+ * @returns {{html: string, text: string}}
+ */
+function clipboardFromRichTextSelection(field, offsets) {
+  const ownerDocument = field.ownerDocument
+  const start = findNodeAtOffset(field, offsets.start, 'start')
+  const end = findNodeAtOffset(field, offsets.end, 'end')
+  const range = ownerDocument.createRange()
+  range.setStart(start.node, start.offset)
+  range.setEnd(end.node, end.offset)
+  // Logical offsets never enter atomic widgets. All intersecting widget roots
+  // are cloned whole and in document order, including those later discarded as
+  // service DOM. Pair before pruning; duplicate IDs cannot redirect the lookup.
+  const sourceWidgets = [...field.querySelectorAll('[data-inline-plugin]')]
+    .filter(widget => range.intersectsNode(widget))
+  const container = ownerDocument.createElement('div')
+  let contents = /** @type {Node} */ (range.cloneContents())
+  // cloneContents omits the common ancestor and its parents. Retain their
+  // formatting/link shells when the selection begins inside those wrappers.
+  let ancestor = range.commonAncestorContainer.nodeType === 1
+    ? range.commonAncestorContainer : range.commonAncestorContainer.parentNode
+  while (ancestor && ancestor !== field && field.contains(ancestor)) {
+    const shell = ancestor.cloneNode(false)
+    shell.appendChild(contents)
+    contents = shell
+    ancestor = ancestor.parentNode
+  }
+  container.appendChild(contents)
+  stripHiddenClipboardWidgets(sourceWidgets, container)
+
+  // Controls, service DOM and independent editing hosts can lie between
+  // authored endpoints without owning any of their logical text offsets.
+  for (const element of container.querySelectorAll('[hidden],button,input,select,textarea,option,[role="button"],script,style,.oe-source-editor,.oe-settings-menu,.oe-toolbar,.oe-toolbox,[data-oe-caret-padding]')) {
+    if (element.hasAttribute('hidden') || !element.hasAttribute('data-inline-plugin')) element.remove()
+  }
+  for (const element of container.querySelectorAll('[contenteditable]')) {
+    if (!element.closest('[data-inline-plugin]')) element.remove()
+  }
+  for (const widget of container.querySelectorAll('[data-inline-plugin]')) {
+    // Use text nodes, never parse widget labels as HTML. Preserve explicit
+    // label line breaks while discarding the live widget's UI and attributes.
+    for (const br of widget.querySelectorAll('br')) br.replaceWith(ownerDocument.createTextNode('\n'))
+    const label = ownerDocument.createDocumentFragment()
+    const lines = (widget.textContent ?? '').replace(/\r\n?/g, '\n').split('\n')
+    lines.forEach((line, index) => {
+      if (index) label.appendChild(ownerDocument.createElement('br'))
+      label.appendChild(ownerDocument.createTextNode(line))
+    })
+    widget.replaceWith(label)
+  }
+  stripClipboardProjection(container)
+  sanitizeSubtree(container)
+  const html = container.innerHTML
+  return { html, text: clipboardPlainText(container) }
+}
+
 function clipboardHtmlFromShell(shell, ownerDocument) {
   const source = shell?.firstElementChild ?? shell
   if (!source) return ''
+  const sourceWidgets = [...source.querySelectorAll('[data-inline-plugin]')]
   const clone = /** @type {HTMLElement} */ (source.cloneNode(true))
+  stripHiddenClipboardWidgets(sourceWidgets, clone)
   stripClipboardProjection(clone)
   if (
     clone.tagName === 'DIV'
@@ -252,7 +385,7 @@ export class ClipboardController {
           html.push(projection)
           const template = ownerDocument.createElement('template')
           template.innerHTML = /** @type {any} */ (toTrustedHtml(projection, ownerDocument))
-          plain.push(template.content.textContent ?? '')
+          plain.push(clipboardPlainText(template.content))
         }
         const fragment = createClipboardFragment(records.map(record => ({
           kind: 'block',
@@ -273,15 +406,20 @@ export class ClipboardController {
         :{kind:'rich-text',html:part.html,inline:part.inline}))
       const range=this.#crossSelection.range
       let html=''
+      let text=''
       if(range){
+        const sourceWidgets=[...this.#root.querySelectorAll('[data-inline-plugin]')]
+          .filter(widget=>range.intersectsNode(widget))
         const container=ownerDocument.createElement('div')
         container.appendChild(range.cloneContents())
+        stripHiddenClipboardWidgets(sourceWidgets,container)
         stripClipboardProjection(container)
         html=container.innerHTML
+        text=clipboardPlainText(container)
       }
       if(!this.#writeCanonicalClipboard(event.clipboardData,fragment,{
         html,
-        text:this.#crossSelection.text(),
+        text,
       }))return
       event.preventDefault()
       return
@@ -297,14 +435,8 @@ export class ClipboardController {
     const fragment=createClipboardFragment(plan.parts.map(part=>part.kind==='block'
       ?{kind:'block',block:transferBlockFromRecord(part.block)}
       :{kind:'rich-text',html:part.html,inline:part.inline}))
-    const first=fragment.parts[0]
-    const html=first?.kind==='rich-text'?first.html:''
-    const template=ownerDocument.createElement('template')
-    template.innerHTML=/** @type {any} */(toTrustedHtml(html,ownerDocument))
-    if(!this.#writeCanonicalClipboard(event.clipboardData,fragment,{
-      html,
-      text:template.content.textContent??'',
-    }))return
+    const presentation=clipboardFromRichTextSelection(owner.element,range)
+    if(!this.#writeCanonicalClipboard(event.clipboardData,fragment,presentation))return
     event.preventDefault()
   }
 
@@ -345,7 +477,7 @@ export class ClipboardController {
           html.push(projection)
           const template=ownerDocument.createElement('template')
           template.innerHTML=/** @type {any} */(toTrustedHtml(projection,ownerDocument))
-          plain.push(template.content.textContent??'')
+          plain.push(clipboardPlainText(template.content))
         }
         const fragment=createClipboardFragment(records.map(record=>({
           kind:'block',
@@ -379,15 +511,20 @@ export class ClipboardController {
         :{kind:'rich-text',html:part.html,inline:part.inline}))
       const range=this.#crossSelection.range
       let html=''
+      let text=''
       if(range){
+        const sourceWidgets=[...this.#root.querySelectorAll('[data-inline-plugin]')]
+          .filter(widget=>range.intersectsNode(widget))
         const container=ownerDocument.createElement('div')
         container.appendChild(range.cloneContents())
+        stripHiddenClipboardWidgets(sourceWidgets,container)
         stripClipboardProjection(container)
         html=container.innerHTML
+        text=clipboardPlainText(container)
       }
       if(!this.#writeCanonicalClipboard(event.clipboardData,fragment,{
         html,
-        text:this.#crossSelection.text(),
+        text,
       }))return
       if(!sameBookmark(plan.bookmark,this.#crossSelection?.bookmark))return
       if(!this.#canPresent())return
@@ -411,14 +548,8 @@ export class ClipboardController {
     const fragment=createClipboardFragment(plan.parts.map(part=>part.kind==='block'
       ?{kind:'block',block:transferBlockFromRecord(part.block)}
       :{kind:'rich-text',html:part.html,inline:part.inline}))
-    const first=fragment.parts[0]
-    const html=first?.kind==='rich-text'?first.html:''
-    const template=ownerDocument.createElement('template')
-    template.innerHTML=/** @type {any} */(toTrustedHtml(html,ownerDocument))
-    if(!this.#writeCanonicalClipboard(event.clipboardData,fragment,{
-      html,
-      text:template.content.textContent??'',
-    }))return
+    const presentation=clipboardFromRichTextSelection(owner.element,range)
+    if(!this.#writeCanonicalClipboard(event.clipboardData,fragment,presentation))return
     if(!sameBookmark(plan.bookmark,this.#selection.capture())||!this.#canPresent())return
     const result=this.#mutateCut(() => this.#runtime.applyPreparedClipboardCut(plan))
     if(!result||!this.#canPresent())return

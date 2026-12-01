@@ -1,8 +1,10 @@
 import './html-root-parity.js'
 import { createColorSwatchPlugin } from '../../inline-plugins/color.js'
+import { createMentionPlugin } from '../../inline-plugins/mention/index.js'
+import { toTrustedHtml } from '../../shared/sanitize/trustedHtml.js'
 import { createParagraphPlugin, createTablePlugin } from '../../plugins/index.js'
-import { restoreSelectionByOffsets } from '../../shared/textOffset.js'
-import { CLIPBOARD_FRAGMENT_MIME } from '../../core/ClipboardFragment.js'
+import { getTextLength, restoreSelectionByOffsets } from '../../shared/textOffset.js'
+import { CLIPBOARD_FRAGMENT_MIME, CLIPBOARD_FRAGMENT_VERSION } from '../../core/ClipboardFragment.js'
 import { test, make, para, editableField, editorRoot, select, paste, assert, equal, texts, run } from './regressions/harness.js'
 import { dispatchKey, selectAcross, decodeInline } from './native-input-helpers.js'
 
@@ -191,5 +193,766 @@ test('editor chrome button keeps native clipboard ownership with selected blocks
     editor.blocks.clearSelection()
   }
 })
+
+
+const externalClipboardFixtures = [
+  { name: 'line breaks', text: 'Alpha<br>Bravo', expected: 'Alpha\nBravo' },
+  { name: 'terminal authored break without caret padding', text: 'Alpha<br>', expected: 'Alpha\n' },
+  { name: 'consecutive authored breaks', text: 'Alpha<br><br>Bravo', expected: 'Alpha\n\nBravo' },
+  { name: 'mention label', text: 'A{{who}}B', mention: 'Ada', expected: 'A@AdaB' },
+  { name: 'color label', text: 'A{{swatch}}B', color: '#ff0000', expected: 'A#ff0000B' },
+  { name: 'visible RGB color', text: 'A{{swatch}}B', color: '#ff0000', expected: 'Argb(255, 0, 0)B',
+    prepare(field) { field.querySelector('.oe-ip__label').textContent = 'rgb(255, 0, 0)' } },
+  { name: 'escaped visible label', text: 'A{{who}}B', mention: '<b>Ada & Co</b>', expected: 'A@<b>Ada & Co</b>B' },
+  { name: 'authored literal beside a widget', text: '{{literal}} A{{who}}B', mention: 'Ada', expected: '{{literal}} A@AdaB' },
+]
+
+function clipboardEditor(fixture) {
+  const inline = {}
+  if (fixture.mention !== undefined) inline.who = { type: 'mention', dataVersion: 1, data: { id: 'ada', name: fixture.mention } }
+  if (fixture.color !== undefined) inline.swatch = { type: 'color', dataVersion: 1, data: { value: fixture.color } }
+  const editor = make([para('source', fixture.text, { inline })], {
+    inlinePlugins: [createMentionPlugin({ injectStyles: false }), createColorSwatchPlugin()],
+  })
+  const field = editableField(editor, 'source')
+  fixture.prepare?.(field)
+  return { editor, field }
+}
+
+function visibleClipboardText(root) {
+  const clone = root.cloneNode(true)
+  for (const br of clone.querySelectorAll('br')) br.replaceWith(document.createTextNode('\n'))
+  return clone.textContent
+}
+
+function inspectStandardClipboard(html, expected) {
+  const template = document.createElement('template')
+  // Parse the actual output without sanitizing it in the assertion.
+  template.innerHTML = toTrustedHtml(html, document)
+  const root = template.content
+  equal(visibleClipboardText(root), expected, 'Standard HTML changed the selected visible text')
+  assert(!root.querySelector('script,style,template,iframe,object,embed,img,svg,math,form,input,textarea,select,option,button'),
+    'Active markup or an internal control escaped into the standard clipboard')
+  for (const element of root.querySelectorAll('*')) {
+    for (const attribute of element.attributes) {
+      assert(!/^on/i.test(attribute.name), 'An event handler escaped into the standard clipboard')
+      assert(!/^(?:contenteditable|tabindex|role|data-inline-plugin|data-oe-inline-reference)$/i.test(attribute.name),
+        'An internal projection attribute escaped into the standard clipboard')
+    }
+    for (const attribute of ['href', 'src', 'action', 'formaction', 'poster']) {
+      if (!element.hasAttribute(attribute)) continue
+      const url = new URL(element.getAttribute(attribute), location.href)
+      assert(!['javascript:', 'vbscript:', 'data:', 'file:', 'filesystem:'].includes(url.protocol), 'An active URL escaped')
+      assert(!url.username && !url.password, 'A credential URL escaped')
+    }
+  }
+  return root
+}
+
+async function nativeStandardClipboard(editor, field, expected, { operation = 'copy', start = 0, end = getTextLength(field), backwards = false } = {}) {
+  field.focus()
+  restoreSelectionByOffsets(field, start, end)
+  if (backwards) {
+    const selection = window.getSelection()
+    selection.setBaseAndExtent(selection.focusNode, selection.focusOffset, selection.anchorNode, selection.anchorOffset)
+  }
+  let copied = null
+  const capture = event => {
+    copied = { trusted: event.isTrusted, prevented: event.defaultPrevented,
+      text: event.clipboardData.getData('text/plain'), html: event.clipboardData.getData('text/html'),
+      fragment: event.clipboardData.getData(CLIPBOARD_FRAGMENT_MIME) }
+  }
+  const root = editorRoot(editor)
+  root.addEventListener(operation, capture, { once: true })
+  try {
+    await dispatchKey(operation === 'copy' ? 'c' : 'x', operation === 'copy' ? 'KeyC' : 'KeyX', operation === 'copy' ? 67 : 88, 2)
+  } finally { root.removeEventListener(operation, capture) }
+  assert(copied?.trusted && copied.prevented, 'The editor did not own the real native clipboard event')
+  equal(copied.text, expected, 'Standard text/plain changed the selected visible text')
+  assert(copied.html, 'Standard text/html is missing')
+  assert(copied.fragment, 'Private fragment is missing')
+  JSON.parse(copied.fragment)
+  return { ...copied, parsed: inspectStandardClipboard(copied.html, expected) }
+}
+
+for (const operation of ['copy', 'cut']) for (const fixture of externalClipboardFixtures) {
+  test(`external standard clipboard ${operation} preserves ${fixture.name}`, async () => {
+    const { editor, field } = clipboardEditor(fixture)
+    const before = editor.save().blocks
+    await nativeStandardClipboard(editor, field, fixture.expected, { operation })
+    if (operation === 'copy') {
+      equal(editor.save().blocks, before, 'Copy changed the canonical source')
+      equal([editor.canUndo, editor.canRedo], [false, false], 'Copy created history')
+    } else {
+      const after = editor.save().blocks
+      equal(texts(editor), [''], 'Cut did not delete exactly the selected source content')
+      equal([editor.canUndo, editor.canRedo], [true, false])
+      editor.undo()
+      equal(editor.save().blocks, before, 'Cut Undo did not restore the source')
+      equal(editor.canUndo, false, 'Cut was not one history entry')
+      editor.redo()
+      equal(editor.save().blocks, after, 'Cut Redo changed the canonical result')
+    }
+  })
+}
+
+for (const backwards of [false, true]) test(`external standard clipboard preserves marks in a ${backwards ? 'backward' : 'forward'} partial selection`, async () => {
+  const { editor, field } = clipboardEditor({ text: '<b>XXAlpha</b><i>BravoYY</i>' })
+  const before = editor.save().blocks
+  const copied = await nativeStandardClipboard(editor, field, 'AlphaBravo', { start: 2, end: 12, backwards })
+  equal(copied.parsed.querySelector('b,strong')?.textContent, 'Alpha')
+  equal(copied.parsed.querySelector('i,em')?.textContent, 'Bravo')
+  equal(editor.save().blocks, before)
+  equal([editor.canUndo, editor.canRedo], [false, false])
+})
+
+test('external standard clipboard retains enclosing marks and links when pasted into another editing host', async () => {
+  const { editor, field } = clipboardEditor({ text: '<a href="https://example.test/story"><b>XXA</b>{{who}}<i>B<br>TailYY</i></a>', mention: 'Ada' })
+  const before = editor.save().blocks
+  const expected = 'A@AdaB\nTail'
+  const copied = await nativeStandardClipboard(editor, field, expected, { start: 2, end: getTextLength(field) - 2 })
+  const inspectMarks = root => {
+    equal(root.querySelector('a')?.getAttribute('href'), 'https://example.test/story')
+    equal(root.querySelector('b,strong')?.textContent, 'A')
+    equal(root.querySelector('i,em')?.textContent, 'BTail')
+    equal(root.querySelectorAll('br').length, 1)
+  }
+  inspectMarks(copied.parsed)
+  const external = document.createElement('div')
+  external.contentEditable = 'true'
+  external.style.cssText = 'min-height:50px;white-space:pre-wrap'
+  document.body.append(external)
+  try {
+    let received = null
+    external.addEventListener('paste', event => {
+      received = { trusted: event.isTrusted, text: event.clipboardData.getData('text/plain'), html: event.clipboardData.getData('text/html') }
+    }, { once: true })
+    external.focus(); restoreSelectionByOffsets(external, 0, 0)
+    await dispatchKey('v', 'KeyV', 86, 2)
+    assert(received?.trusted, 'Paste into the independent editing host was not native')
+    equal(received.text, expected)
+    inspectStandardClipboard(received.html, expected)
+    equal(visibleClipboardText(external), expected)
+    inspectMarks(external)
+    equal(editor.save().blocks, before)
+    equal([editor.canUndo, editor.canRedo], [false, false])
+  } finally { external.remove() }
+})
+
+test('external standard clipboard excludes controls and nested editing hosts between logical endpoints', async () => {
+  const { editor, field } = clipboardEditor({ text: 'A{{who}}B', mention: 'Ada' })
+  const widget = field.querySelector('[data-inline-plugin]')
+  for (const [tag, attributes] of [['button', {}], ['input', {}], ['textarea', {}], ['select', {}], ['span', { role: 'button' }], ['span', { contenteditable: 'true' }], ['span', { contenteditable: 'false' }], ['span', { hidden: '' }]]) {
+    const control = document.createElement(tag)
+    for (const [key, value] of Object.entries(attributes)) control.setAttribute(key, value)
+    control.textContent = 'DO_NOT_EXPORT'
+    widget.after(control)
+  }
+  const button = document.createElement('button'); button.textContent = 'DO_NOT_EXPORT'; widget.append(button)
+  const before = editor.save().blocks
+  await nativeStandardClipboard(editor, field, 'A@AdaB')
+  equal(editor.save().blocks, before)
+  equal([editor.canUndo, editor.canRedo], [false, false])
+})
+
+for (const kind of ['inert', 'aria-hidden', 'multiline', 'locked-label']) test(`external standard clipboard preserves a visible ${kind} atomic label`, async () => {
+  const { editor, field } = clipboardEditor({ text: 'A{{who}}B', mention: 'Ada' })
+  const widget = field.querySelector('[data-inline-plugin]'), label = document.createElement('span')
+  label.textContent = '@Ada'
+  if (kind === 'inert') label.setAttribute('inert', '')
+  if (kind === 'aria-hidden') label.setAttribute('aria-hidden', 'true')
+  if (kind === 'locked-label') label.contentEditable = 'false'
+  if (kind === 'multiline') label.append(document.createElement('br'), document.createTextNode('Byron'))
+  widget.replaceChildren(label)
+  const before = editor.save().blocks
+  await nativeStandardClipboard(editor, field, kind === 'multiline' ? 'A@Ada\nByronB' : 'A@AdaB')
+  equal(editor.save().blocks, before)
+  equal([editor.canUndo, editor.canRedo], [false, false])
+})
+
+function customCssClipboardWidget(kind) {
+  const color = createColorSwatchPlugin()
+  return Object.freeze({
+    ...color,
+    type: 'css-clipboard-label',
+    setup(runtimeContext) {
+      const runtime = color.setup(runtimeContext)
+      return {
+        ...runtime,
+        create(id, initial, context) {
+          const instance = runtime.create(id, initial, context)
+          const doc = runtimeContext.ownerDocument
+          const hidden = doc.createElement('span')
+          hidden.className = 'clipboard-hidden-label'
+          hidden.textContent = 'INTERNAL'
+          if (kind === 'display:none') hidden.style.display = 'none'
+          else {
+            hidden.style.visibility = 'hidden'
+            // Visibility can be restored by a descendant; dropping the whole
+            // hidden ancestor would incorrectly discard this visible text.
+            const visible = doc.createElement('span')
+            visible.className = 'clipboard-visible-child'
+            visible.style.visibility = 'visible'
+            visible.textContent = 'VISIBLE'
+            hidden.append(visible)
+          }
+          const control = doc.createElement('button')
+          control.type = 'button'
+          control.textContent = 'CONTROL'
+          control.style.display = 'none'
+          instance.element.append(hidden, control)
+          return instance
+        },
+      }
+    },
+  })
+}
+
+async function captureNativeClipboard(element, operation) {
+  let observed = null
+  const capture = event => {
+    observed = { trusted: event.isTrusted, prevented: event.defaultPrevented,
+      text: event.clipboardData.getData('text/plain'), html: event.clipboardData.getData('text/html'),
+      fragment: event.clipboardData.getData(CLIPBOARD_FRAGMENT_MIME) }
+  }
+  const [key, code, keyCode] = operation === 'copy' ? ['c', 'KeyC', 67]
+    : operation === 'cut' ? ['x', 'KeyX', 88] : ['v', 'KeyV', 86]
+  element.addEventListener(operation, capture, { once: true })
+  try { await dispatchKey(key, code, keyCode, 2) }
+  finally { element.removeEventListener(operation, capture) }
+  assert(observed?.trusted, `The ${operation} control did not receive a trusted native clipboard event`)
+  return observed
+}
+
+function selectNativeHostContents(element) {
+  element.focus()
+  const range = element.ownerDocument.createRange()
+  range.selectNodeContents(element)
+  const selection = element.ownerDocument.defaultView.getSelection()
+  selection.removeAllRanges()
+  selection.addRange(range)
+}
+
+for (const kind of ['display:none', 'visibility:hidden']) for (const operation of ['copy', 'cut']) {
+  const description = kind === 'display:none' ? 'display:none descendants'
+    : 'visibility:hidden text while preserving visible descendants'
+  test(`custom widget clipboard ${operation} excludes ${description}`, async () => {
+    const expected = kind === 'display:none' ? 'A#ff0000B' : 'A#ff0000VISIBLEB'
+    const editor = make([para('source', 'A{{badge}}B', { inline: {
+      badge: { type: 'css-clipboard-label', dataVersion: 1, data: { value: '#ff0000' } },
+    } })], { inlinePlugins: [customCssClipboardWidget(kind)] })
+    const field = editableField(editor, 'source')
+    const before = editor.save().blocks
+    const control = document.createElement('div'), receiver = document.createElement('div')
+    for (const host of [control, receiver]) {
+      host.contentEditable = 'true'
+      host.style.cssText = 'display:block;min-height:24px;white-space:pre-wrap'
+      document.body.append(host)
+    }
+    control.append(...[...field.childNodes].map(node => node.cloneNode(true)))
+    const diagnostics = { kind, operation, expected }
+    try {
+      const state = host => {
+        const hidden = host.querySelector('.clipboard-hidden-label')
+        const visible = host.querySelector('.clipboard-visible-child')
+        return { visibleText: host.innerText, html: host.innerHTML,
+          connected: host.isConnected, width: host.getBoundingClientRect().width,
+          hidden: { display: getComputedStyle(hidden).display, visibility: getComputedStyle(hidden).visibility },
+          visibleChild: visible ? { visibility: getComputedStyle(visible).visibility, text: visible.textContent } : null,
+          controlDisplay: getComputedStyle(host.querySelector('button')).display }
+      }
+      diagnostics.source = state(field)
+      diagnostics.controlBefore = state(control)
+      for (const observed of [diagnostics.source, diagnostics.controlBefore]) {
+        assert(observed.connected && observed.width > 0, 'CSS clipboard visibility control is not rendered')
+        equal(observed.visibleText, expected, 'CSS clipboard source visibility setup differs from the intended label')
+        equal(observed.controlDisplay, 'none')
+        if (kind === 'display:none') equal(observed.hidden.display, 'none')
+        else {
+          equal(observed.hidden.visibility, 'hidden')
+          equal(observed.visibleChild, { visibility: 'visible', text: 'VISIBLE' })
+        }
+      }
+      selectNativeHostContents(control)
+      diagnostics.controlCopy = await captureNativeClipboard(control, operation)
+      assert(!diagnostics.controlCopy.prevented, 'The independent clipboard control was intercepted')
+      selectNativeHostContents(receiver)
+      diagnostics.controlPaste = await captureNativeClipboard(receiver, 'paste')
+      diagnostics.controlPastedHtml = receiver.innerHTML
+      diagnostics.controlPastedVisibleText = receiver.innerText
+      assert(!diagnostics.controlPaste.prevented, 'The independent native paste was intercepted')
+      equal(diagnostics.controlPaste.text, expected, 'Native browser clipboard control did not preserve the visible label')
+      equal(diagnostics.controlPastedVisibleText, expected, 'Native browser paste control changed visible text')
+      equal(diagnostics.controlPaste.fragment, '', 'The independent control acquired editor private MIME')
+      equal(editor.save().blocks, before, 'Independent clipboard control changed the source editor')
+      equal([editor.canUndo, editor.canRedo], [false, false])
+
+      receiver.replaceChildren()
+      field.focus()
+      equal(getTextLength(field), 3, 'The custom widget is not one atomic parent-field unit')
+      restoreSelectionByOffsets(field, 0, getTextLength(field))
+      diagnostics.copied = await captureNativeClipboard(editorRoot(editor), operation)
+      assert(diagnostics.copied.prevented, 'The editor did not own the native clipboard event')
+      equal(JSON.parse(diagnostics.copied.fragment), { version: CLIPBOARD_FRAGMENT_VERSION,
+        parts: [{ kind: 'rich-text', html: before[0].data.text, inline: before[0].inline }] },
+      'Custom widget clipboard changed the canonical private fragment')
+      selectNativeHostContents(receiver)
+      diagnostics.pasted = await captureNativeClipboard(receiver, 'paste')
+      diagnostics.pastedHtml = receiver.innerHTML
+      diagnostics.pastedVisibleText = receiver.innerText
+      assert(!diagnostics.pasted.prevented, 'The external native paste was intercepted')
+      equal(diagnostics.pasted.fragment, diagnostics.copied.fragment, 'Private MIME changed during native clipboard transport')
+      const after = editor.save().blocks
+      diagnostics.after = { blocks: after, canUndo: editor.canUndo, canRedo: editor.canRedo }
+      if (operation === 'copy') {
+        equal(after, before, 'Custom widget Copy changed canonical source data')
+        equal([editor.canUndo, editor.canRedo], [false, false])
+      } else {
+        equal(after.length, 1)
+        equal(after[0].data.text, '', 'Custom widget Cut left selected author text')
+        equal(Object.keys(after[0].inline ?? {}), [], 'Custom widget Cut retained selected inline data')
+        equal([editor.canUndo, editor.canRedo], [true, false])
+        editor.undo()
+        equal(editor.save().blocks, before, 'Custom widget Cut Undo changed the original payload')
+        equal(editor.canUndo, false, 'Custom widget Cut was not one history entry')
+        editor.redo()
+        equal(editor.save().blocks, after, 'Custom widget Cut Redo changed its canonical result')
+      }
+      // Inspect both the captured export and the real browser transport only
+      // after recording controls and validating the unchanged private contract.
+      equal(diagnostics.copied.text, expected, 'Custom widget standard text/plain exposed CSS-hidden text')
+      inspectStandardClipboard(diagnostics.copied.html, expected)
+      equal(diagnostics.pasted.text, expected, 'Custom widget native clipboard transport exposed CSS-hidden text')
+      equal(diagnostics.pastedVisibleText, expected, 'Custom widget external paste exposed CSS-hidden text')
+    } catch (error) {
+      diagnostics.failureStack = error?.stack ?? String(error)
+      throw new Error(`${error?.message ?? String(error)}\nCustom widget clipboard diagnostics: ${JSON.stringify(diagnostics)}`, { cause: error })
+    } finally { control.remove(); receiver.remove() }
+  })
+}
+
+// The continuation cases exercise two public selection routes independently
+// of the single-field cases above. Clipboard delivery is trusted native input;
+// selectAcross is only the existing deterministic selection arrangement.
+function assertCssClipboardSegments(text, segments, label) {
+  assert(!text.includes('INTERNAL') && !text.includes('CONTROL'), `${label} exposed CSS-hidden text`)
+  if (segments.length === 1) {
+    equal(text, segments[0], `${label} changed the visible selected label`)
+    return { before: '', between: '', after: '' }
+  }
+  // Preserve literal segments exactly. Only paragraph boundaries may contain
+  // CR/LF; record them without imposing a new paragraph-separator contract.
+  const first = text.indexOf(segments[0])
+  assert(first >= 0, `${label} lost the first visible selected segment`)
+  const endFirst = first + segments[0].length
+  const second = text.indexOf(segments[1], endFirst)
+  assert(second >= 0, `${label} lost the last visible selected segment`)
+  const separators = { before: text.slice(0, first), between: text.slice(endFirst, second),
+    after: text.slice(second + segments[1].length) }
+  for (const value of Object.values(separators)) {
+    assert(/^[\r\n]*$/.test(value), `${label} added or changed selected content outside paragraph boundaries`)
+  }
+  return separators
+}
+
+function cssClipboardVisibility(host) {
+  const hidden = host.querySelector('.clipboard-hidden-label')
+  const visible = host.querySelector('.clipboard-visible-child')
+  const control = host.querySelector('button')
+  assert(hidden && control, 'Custom widget visibility fixture is incomplete')
+  return { html: host.innerHTML, visibleText: host.innerText, connected: host.isConnected,
+    width: host.getBoundingClientRect().width,
+    hidden: { display: getComputedStyle(hidden).display, visibility: getComputedStyle(hidden).visibility },
+    visibleChild: visible ? { visibility: getComputedStyle(visible).visibility, text: visible.textContent } : null,
+    controlDisplay: getComputedStyle(control).display }
+}
+
+function assertCssClipboardHtml(html, segments, label) {
+  assert(html, `${label} is missing`)
+  assert(!html.includes('INTERNAL') && !html.includes('CONTROL'), `${label} exposed CSS-hidden text`)
+  const template = document.createElement('template')
+  // Inspect the actual transferred HTML without sanitizing the observation.
+  template.innerHTML = toTrustedHtml(html, document)
+  return assertCssClipboardSegments(visibleClipboardText(template.content), segments, label)
+}
+
+for (const path of ['whole-block', 'cross-field']) {
+  for (const kind of ['display:none', 'visibility:hidden']) for (const operation of ['copy', 'cut']) {
+    const description = kind === 'display:none' ? 'display:none descendants'
+      : 'visibility:hidden text while preserving visible descendants'
+    test(`${path} custom widget clipboard ${operation} excludes ${description}`, async () => {
+      const crossField = path === 'cross-field'
+      const visible = kind === 'display:none' ? '' : 'VISIBLE'
+      const segments = [`A#ff0000${visible}B`, ...(crossField ? ['C'] : [])]
+      const editor = make([
+        para('source', `${crossField ? 'XX' : ''}A{{badge}}B`, { inline: {
+          badge: { type: 'css-clipboard-label', dataVersion: 1, data: { value: '#ff0000' } },
+        } }),
+        ...(crossField ? [para('end', 'CYY')] : []),
+        para('outside', 'KEEP{{outside}}TAIL', { inline: {
+          outside: { type: 'css-clipboard-label', dataVersion: 1, data: { value: '#00ff00' } },
+        } }),
+      ], { inlinePlugins: [customCssClipboardWidget(kind)] })
+      const field = editableField(editor, 'source')
+      const end = crossField ? editableField(editor, 'end') : null
+      const before = editor.save().blocks
+      const control = document.createElement('div'), receiver = document.createElement('div')
+      for (const host of [control, receiver]) {
+        host.contentEditable = 'true'
+        host.style.cssText = 'display:block;min-height:24px;white-space:pre-wrap'
+        document.body.append(host)
+      }
+      const controlFields = crossField ? [field, end].map(element => {
+        const clone = element.cloneNode(true)
+        // One independent native editing host, with the same two paragraph
+        // projections. Widget atomic contenteditable=false remains intact.
+        clone.removeAttribute('contenteditable')
+        control.append(clone)
+        return clone
+      }) : [control]
+      if (!crossField) control.append(...[...field.childNodes].map(node => node.cloneNode(true)))
+      const diagnostics = { path, kind, operation, segments, sourceBefore: before,
+        sourceFields: [field.innerHTML, ...(end ? [end.innerHTML] : [])], controlBefore: control.innerHTML }
+      try {
+        diagnostics.phase = 'independent-visibility-control'
+        diagnostics.sourceVisibility = cssClipboardVisibility(field)
+        diagnostics.controlVisibility = cssClipboardVisibility(controlFields[0])
+        for (const observed of [diagnostics.sourceVisibility, diagnostics.controlVisibility]) {
+          assert(observed.connected && observed.width > 0, 'CSS clipboard presentation is not rendered')
+          equal(observed.visibleText, `${crossField ? 'XX' : ''}${segments[0]}`,
+            'CSS clipboard visible source setup differs from the selected label')
+          equal(observed.controlDisplay, 'none')
+          if (kind === 'display:none') equal(observed.hidden.display, 'none')
+          else {
+            equal(observed.hidden.visibility, 'hidden')
+            equal(observed.visibleChild, { visibility: 'visible', text: 'VISIBLE' })
+          }
+        }
+        if (crossField) {
+          equal(controlFields[0].firstChild?.nodeType, 3)
+          equal(controlFields[0].firstChild.textContent, 'XXA')
+          equal(controlFields[1].firstChild?.nodeType, 3)
+          equal(controlFields[1].firstChild.textContent, 'CYY')
+          control.focus()
+          const range = document.createRange()
+          range.setStart(controlFields[0].firstChild, 2)
+          range.setEnd(controlFields[1].firstChild, 1)
+          const native = window.getSelection()
+          native.removeAllRanges(); native.addRange(range)
+          assert(document.activeElement === control, 'Independent cross-field control did not own focus')
+          assert(native.anchorNode === controlFields[0].firstChild && native.anchorOffset === 2
+            && native.focusNode === controlFields[1].firstChild && native.focusOffset === 1,
+          'Independent native selection did not retain the intended paragraph endpoints')
+        } else selectNativeHostContents(control)
+        diagnostics.controlCopy = await captureNativeClipboard(control, operation)
+        assert(!diagnostics.controlCopy.prevented, 'Independent clipboard control was intercepted')
+        selectNativeHostContents(receiver)
+        diagnostics.controlPaste = await captureNativeClipboard(receiver, 'paste')
+        diagnostics.controlPastedHtml = receiver.innerHTML
+        diagnostics.controlPastedVisibleText = receiver.innerText
+        assert(!diagnostics.controlPaste.prevented, 'Independent native paste was intercepted')
+        equal(diagnostics.controlPaste.fragment, '', 'Independent native control acquired editor private MIME')
+        diagnostics.controlSeparators = {
+          plain: assertCssClipboardSegments(diagnostics.controlPaste.text, segments, 'Independent native clipboard control'),
+          rendered: assertCssClipboardSegments(receiver.innerText, segments, 'Independent native pasted control'),
+        }
+        equal(editor.save().blocks, before, 'Independent native control changed source data')
+        equal([editor.canUndo, editor.canRedo], [false, false])
+
+        diagnostics.phase = 'public-source-selection'
+        receiver.replaceChildren()
+        if (crossField) {
+          equal(getTextLength(field), 5)
+          equal(getTextLength(end), 3)
+          await selectAcross(editor, field, 2, end, 1)
+          const native = window.getSelection()
+          assert(native.anchorNode === field.firstChild && native.anchorOffset === 2
+            && native.focusNode === end.firstChild && native.focusOffset === 1,
+          'Cross-field source selection did not retain the intended logical endpoints')
+          equal(editor.blocks.selectedIds(), ['source', 'end'])
+        } else {
+          editor.blocks.focus('source', { offset: 0 })
+          editor.blocks.select(['source'])
+          equal(editor.blocks.selectedIds(), ['source'])
+          const native = window.getSelection()
+          assert(native.rangeCount === 1 && native.isCollapsed && field.contains(native.anchorNode),
+            'Whole-block clipboard setup lost the independent collapsed source caret')
+        }
+        assert(document.activeElement === field, 'Source field did not own native clipboard focus')
+        diagnostics.selectedIds = editor.blocks.selectedIds()
+        diagnostics.phase = 'source-native-clipboard'
+        diagnostics.copied = await captureNativeClipboard(editorRoot(editor), operation)
+        assert(diagnostics.copied.prevented, 'Editor did not own the native clipboard event')
+        const { type, dataVersion, data, tunes, inline } = before[0]
+        const expectedParts = crossField
+          ? [{ kind: 'rich-text', html: 'A{{badge}}B', inline }, { kind: 'rich-text', html: 'C' }]
+          : [{ kind: 'block', block: { type, dataVersion, data, inline,
+            ...(tunes === undefined ? {} : { tunes }) } }]
+        equal(JSON.parse(diagnostics.copied.fragment), { version: CLIPBOARD_FRAGMENT_VERSION, parts: expectedParts },
+          'CSS clipboard selection changed the exact canonical private fragment')
+        selectNativeHostContents(receiver)
+        diagnostics.pasted = await captureNativeClipboard(receiver, 'paste')
+        diagnostics.pastedHtml = receiver.innerHTML
+        diagnostics.pastedVisibleText = receiver.innerText
+        assert(!diagnostics.pasted.prevented, 'External native paste was intercepted')
+        equal(diagnostics.pasted.fragment, diagnostics.copied.fragment, 'Private MIME changed during native transport')
+
+        diagnostics.phase = 'source-history-contract'
+        const after = editor.save().blocks
+        diagnostics.sourceAfter = after
+        if (operation === 'copy') {
+          equal(after, before, 'CSS clipboard Copy changed source data')
+          equal([editor.canUndo, editor.canRedo], [false, false])
+        } else {
+          if (crossField) {
+            equal(after.length, 2)
+            equal(after[0].id, 'source')
+            equal(after[0].data, { ...before[0].data, text: 'XXYY' })
+            equal(after[0].tunes, before[0].tunes)
+            equal(Object.keys(after[0].inline ?? {}), [], 'Cross-field Cut retained selected inline data')
+            equal(after[1], before.at(-1), 'Cross-field Cut changed the unselected block or widget')
+          } else equal(after, [before[1]], 'Whole-block Cut changed the unselected block or widget')
+          equal([editor.canUndo, editor.canRedo], [true, false])
+          editor.undo()
+          equal(editor.save().blocks, before, 'CSS clipboard Cut Undo changed the original payload')
+          equal([editor.canUndo, editor.canRedo], [false, true], 'CSS clipboard Cut was not one history entry')
+          editor.redo()
+          equal(editor.save().blocks, after, 'CSS clipboard Cut Redo changed its canonical result')
+          equal([editor.canUndo, editor.canRedo], [true, false])
+        }
+        // Validate ownership/private transport/one-step Cut history before the
+        // output regression assertion so a RED cannot hide an arrange failure.
+        diagnostics.phase = 'standard-visible-output'
+        diagnostics.sourceSeparators = {
+          plain: assertCssClipboardSegments(diagnostics.copied.text, segments, `${path} standard text/plain`),
+          html: assertCssClipboardHtml(diagnostics.copied.html, segments, `${path} standard text/html`),
+          pastedPlain: assertCssClipboardSegments(diagnostics.pasted.text, segments, `${path} native pasted text/plain`),
+          pastedHtml: assertCssClipboardHtml(diagnostics.pasted.html, segments, `${path} native pasted text/html`),
+          rendered: assertCssClipboardSegments(receiver.innerText, segments, `${path} external pasted visible text`),
+          renderedHtml: assertCssClipboardHtml(receiver.innerHTML, segments, `${path} external pasted HTML`),
+        }
+      } catch (error) {
+        diagnostics.failureStack = error?.stack ?? String(error)
+        throw new Error(`${error?.message ?? String(error)}\nAdditional clipboard path diagnostics: ${JSON.stringify(diagnostics)}`, { cause: error })
+      } finally { control.remove(); receiver.remove() }
+    })
+  }
+}
+
+function classVisibleClipboardWidget() {
+  const definition = customCssClipboardWidget('visibility:hidden')
+  return Object.freeze({
+    ...definition,
+    setup(context) {
+      const runtime = definition.setup(context)
+      return {
+        ...runtime,
+        create(id, initial, options) {
+          const instance = runtime.create(id, initial, options)
+          const visible = instance.element.querySelector('.clipboard-visible-child')
+          assert(visible, 'Class visibility widget is missing its visible child')
+          visible.style.removeProperty('visibility')
+          visible.classList.add('clipboard-class-visible-child')
+          return instance
+        },
+      }
+    },
+  })
+}
+
+for (const path of ['whole-block', 'cross-field']) {
+  test(path + ' custom widget clipboard copy preserves a class-visible child in HTML-rich Paste', async () => {
+    const crossField = path === 'cross-field'
+    const segments = ['A#ff0000VISIBLEB', ...(crossField ? ['C'] : [])]
+    const style = document.createElement('style')
+    style.textContent = '.clipboard-class-visible-child { visibility: visible; }'
+    const control = document.createElement('div'), receiver = document.createElement('div')
+    const diagnostics = { path, segments }
+    try {
+      document.head.append(style)
+      const editor = make([
+        para('source', (crossField ? 'XX' : '') + 'A{{badge}}B', { inline: {
+          badge: { type: 'css-clipboard-label', dataVersion: 1, data: { value: '#ff0000' } },
+        } }),
+        ...(crossField ? [para('end', 'CYY')] : []),
+        para('outside', 'KEEP'),
+      ], { inlinePlugins: [classVisibleClipboardWidget()] })
+      const field = editableField(editor, 'source')
+      const end = crossField ? editableField(editor, 'end') : null
+      const before = editor.save().blocks
+      diagnostics.sourceBefore = before
+      for (const host of [control, receiver]) {
+        host.contentEditable = 'true'
+        host.style.cssText = 'display:block;min-height:24px;white-space:pre-wrap'
+        document.body.append(host)
+      }
+      const controlFields = crossField ? [field, end].map(element => {
+        const clone = element.cloneNode(true)
+        clone.removeAttribute('contenteditable')
+        control.append(clone)
+        return clone
+      }) : [control]
+      if (!crossField) control.append(...[...field.childNodes].map(node => node.cloneNode(true)))
+
+      diagnostics.phase = 'independent-class-visibility-control'
+      diagnostics.visibility = [field, controlFields[0]].map(host => ({
+        ...cssClipboardVisibility(host),
+        childInlineVisibility: host.querySelector('.clipboard-visible-child').style.visibility,
+        childHasVisibleClass: host.querySelector('.clipboard-visible-child').classList.contains('clipboard-class-visible-child'),
+      }))
+      for (const observed of diagnostics.visibility) {
+        assert(observed.connected && observed.width > 0, 'Class visibility clipboard fixture is not rendered')
+        equal(observed.visibleText, (crossField ? 'XX' : '') + segments[0])
+        equal(observed.hidden.visibility, 'hidden')
+        equal(observed.visibleChild, { visibility: 'visible', text: 'VISIBLE' })
+        equal(observed.childInlineVisibility, '', 'The visible child must depend on its CSS class')
+        equal(observed.childHasVisibleClass, true)
+        equal(observed.controlDisplay, 'none')
+      }
+      if (crossField) {
+        equal(controlFields[0].firstChild?.nodeType, 3)
+        equal(controlFields[0].firstChild.textContent, 'XXA')
+        equal(controlFields[1].firstChild?.nodeType, 3)
+        equal(controlFields[1].firstChild.textContent, 'CYY')
+        control.focus()
+        const range = document.createRange()
+        range.setStart(controlFields[0].firstChild, 2)
+        range.setEnd(controlFields[1].firstChild, 1)
+        const native = window.getSelection()
+        native.removeAllRanges(); native.addRange(range)
+        assert(document.activeElement === control
+          && native.anchorNode === controlFields[0].firstChild && native.anchorOffset === 2
+          && native.focusNode === controlFields[1].firstChild && native.focusOffset === 1,
+        'Independent class visibility control did not retain its native selection')
+      } else selectNativeHostContents(control)
+      diagnostics.controlCopy = await captureNativeClipboard(control, 'copy')
+      assert(!diagnostics.controlCopy.prevented, 'Independent class visibility Copy was intercepted')
+      selectNativeHostContents(receiver)
+      diagnostics.controlPaste = await captureNativeClipboard(receiver, 'paste')
+      diagnostics.controlPastedHtml = receiver.innerHTML
+      diagnostics.controlPastedVisibleText = receiver.innerText
+      assert(!diagnostics.controlPaste.prevented, 'Independent class visibility Paste was intercepted')
+      equal(diagnostics.controlPaste.fragment, '')
+      diagnostics.controlSeparators = {
+        plain: assertCssClipboardSegments(diagnostics.controlPaste.text, segments, 'Independent class visibility native clipboard'),
+        rendered: assertCssClipboardSegments(receiver.innerText, segments, 'Independent class visibility native HTML-rich Paste'),
+      }
+      equal(editor.save().blocks, before)
+      equal([editor.canUndo, editor.canRedo], [false, false])
+
+      diagnostics.phase = 'public-source-selection'
+      receiver.replaceChildren()
+      if (crossField) {
+        equal(getTextLength(field), 5)
+        equal(getTextLength(end), 3)
+        await selectAcross(editor, field, 2, end, 1)
+        const native = window.getSelection()
+        assert(native.anchorNode === field.firstChild && native.anchorOffset === 2
+          && native.focusNode === end.firstChild && native.focusOffset === 1,
+        'Class visibility cross-field source selection changed its endpoints')
+        equal(editor.blocks.selectedIds(), ['source', 'end'])
+      } else {
+        editor.blocks.focus('source', { offset: 0 })
+        editor.blocks.select(['source'])
+        equal(editor.blocks.selectedIds(), ['source'])
+        const native = window.getSelection()
+        assert(native.rangeCount === 1 && native.isCollapsed && field.contains(native.anchorNode),
+          'Class visibility whole-block selection lost its owned collapsed caret')
+      }
+      assert(document.activeElement === field, 'Class visibility source does not own clipboard focus')
+      diagnostics.selectedIds = editor.blocks.selectedIds()
+      diagnostics.phase = 'native-private-and-source-contract'
+      diagnostics.copied = await captureNativeClipboard(editorRoot(editor), 'copy')
+      assert(diagnostics.copied.prevented, 'Editor did not own class visibility Copy')
+      const { type, dataVersion, data, tunes, inline } = before[0]
+      const parts = crossField
+        ? [{ kind: 'rich-text', html: 'A{{badge}}B', inline }, { kind: 'rich-text', html: 'C' }]
+        : [{ kind: 'block', block: { type, dataVersion, data, inline,
+          ...(tunes === undefined ? {} : { tunes }) } }]
+      equal(JSON.parse(diagnostics.copied.fragment), { version: CLIPBOARD_FRAGMENT_VERSION, parts },
+        'Class visibility Copy changed the exact private fragment')
+      selectNativeHostContents(receiver)
+      diagnostics.pasted = await captureNativeClipboard(receiver, 'paste')
+      diagnostics.pastedHtml = receiver.innerHTML
+      diagnostics.pastedVisibleText = receiver.innerText
+      assert(!diagnostics.pasted.prevented, 'Class visibility external native Paste was intercepted')
+      equal(diagnostics.pasted.fragment, diagnostics.copied.fragment)
+      diagnostics.sourceAfter = editor.save().blocks
+      diagnostics.historyAfter = [editor.canUndo, editor.canRedo]
+      equal(diagnostics.sourceAfter, before, 'Class visibility Copy changed canonical data')
+      equal(diagnostics.historyAfter, [false, false], 'Class visibility Copy changed history')
+
+      diagnostics.phase = 'standard-data-output'
+      diagnostics.sourceSeparators = {
+        plain: assertCssClipboardSegments(diagnostics.copied.text, segments, path + ' class visibility text/plain'),
+        html: assertCssClipboardHtml(diagnostics.copied.html, segments, path + ' class visibility text/html'),
+        pastedPlain: assertCssClipboardSegments(diagnostics.pasted.text, segments, path + ' class visibility pasted text/plain'),
+        pastedHtml: assertCssClipboardHtml(diagnostics.pasted.html, segments, path + ' class visibility pasted text/html'),
+      }
+      // Plain text and raw HTML must already be correct. This assertion checks
+      // whether a class-based visible child survives actual HTML rendering.
+      diagnostics.phase = 'html-visible-output'
+      assert(receiver.innerText.includes(segments[0]),
+        path + ' HTML-rich Paste lost the class-visible widget label')
+      diagnostics.renderedSeparators = assertCssClipboardSegments(receiver.innerText, segments,
+        path + ' class visibility rendered HTML-rich Paste')
+    } catch (error) {
+      diagnostics.failureStack = error?.stack ?? String(error)
+      throw new Error((error?.message ?? String(error)) + '\nClass visibility clipboard diagnostics: '
+        + JSON.stringify(diagnostics), { cause: error })
+    } finally { style.remove(); control.remove(); receiver.remove() }
+  })
+}
+
+for (const path of ['whole-block', 'cross-field']) for (const operation of ['copy', 'cut']) {
+test(`${path} clipboard ${operation} preserves authored line breaks in an external text field`, async () => {
+  const crossField = path === 'cross-field'
+  const editor = make([
+    para('source', `${crossField ? 'XX' : ''}Alpha<br><br>Bravo<br>`),
+    ...(crossField ? [para('end', 'Tail<br>EndYY')] : []),
+    para('outside', 'KEEP'),
+  ])
+  const before = editor.save().blocks
+  if (crossField) {
+    await selectAcross(editor, editableField(editor, 'source'), 2, editableField(editor, 'end'), 8)
+    equal(editor.blocks.selectedIds(), ['source', 'end'])
+  } else {
+    editor.blocks.focus('source', { offset: 0 })
+    editor.blocks.select(['source'])
+    equal(editor.blocks.selectedIds(), ['source'])
+  }
+  const copied = await captureNativeClipboard(editorRoot(editor), operation)
+  assert(copied.prevented, `The editor did not own ${path} ${operation}`)
+  equal(JSON.parse(copied.fragment), { version: CLIPBOARD_FRAGMENT_VERSION, parts: crossField
+    ? [{ kind: 'rich-text', html: 'Alpha<br><br>Bravo<br>' }, { kind: 'rich-text', html: 'Tail<br>End' }]
+    : [{ kind: 'block', block: { type: 'paragraph', dataVersion: 2, data: { text: 'Alpha<br><br>Bravo<br>' } } }],
+  }, 'Standard clipboard cleanup changed the canonical private fragment')
+  if (operation === 'copy') {
+    equal(editor.save().blocks, before, 'Copy changed the canonical document')
+    equal([editor.canUndo, editor.canRedo], [false, false])
+  } else {
+    const after = editor.save().blocks
+    equal(texts(editor), crossField ? ['XXYY', 'KEEP'] : ['KEEP'])
+    editor.undo()
+    equal(editor.save().blocks, before, 'Cut Undo changed the source document')
+    equal(editor.canUndo, false, 'Cut created more than one history entry')
+    editor.redo()
+    equal(editor.save().blocks, after, 'Cut Redo changed the committed result')
+  }
+  const expected = crossField ? 'Alpha\n\nBravo\nTail\nEnd' : 'Alpha\n\nBravo\n'
+  const receiver = document.createElement('textarea')
+  document.body.append(receiver)
+  try {
+    receiver.focus()
+    const pasted = await captureNativeClipboard(receiver, 'paste')
+    assert(!pasted.prevented, 'The independent text field lost native Paste ownership')
+    equal(receiver.value, expected, 'Plain-text Paste lost authored line breaks or included caret padding')
+    equal(copied.text, expected, 'Standard text omitted authored line breaks')
+    const template = document.createElement('template')
+    template.innerHTML = toTrustedHtml(copied.html, document)
+    equal(visibleClipboardText(template.content), expected, 'Standard HTML included projection caret padding')
+  } finally { receiver.remove() }
+})
+}
 
 await run()
