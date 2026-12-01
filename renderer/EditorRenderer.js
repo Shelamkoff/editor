@@ -4,6 +4,7 @@ import { createInlineParser } from './inline.js'
 import { createDefaultRenderers, getSupportedBlockTypes } from './renderers/index.js'
 import { renderInlineWidgets } from './inlineWidgets.js'
 import { cloneEditorData } from '../shared/cloneEditorData.js'
+import { decodeSnapshottedInlineMap, snapshotCurrentInlineMap } from '../shared/DocumentSchema.js'
 import defaultLocale from './locale/en.js'
 import { acquireStyleUrls, acquireContentStyles } from '../shared/styleRegistry.js'
 import { createContentStyleScope, CONTENT_STYLE_OWNER, CONTENT_STYLE_FIELD } from '../shared/contentClassStyles.js'
@@ -250,7 +251,7 @@ export class EditorRenderer {
     // between admission and the renderer's owned JSON snapshot.
     const source = /** @type {any} */ (block)?.[validationSourceKey] ?? block
     this.#assertBlockVersion(block, source)
-    const owned = cloneEditorData(block)
+    const owned = this.#snapshotBlockPayload(block)
     const ownerDocument = globalThis.document
     this.#ensureStyles(ownerDocument)
     try {
@@ -328,13 +329,24 @@ export class EditorRenderer {
     }
     return blocks.map(block => {
       if (hasProducerRevision(block.revision)) return block
-      const snapshot = cloneEditorData(block)
+      const snapshot = this.#snapshotBlockPayload(block)
       Object.defineProperty(snapshot, validationSourceKey, {
         value: /** @type {any} */ (block)[validationSourceKey] ?? block,
         enumerable: false,
       })
       return snapshot
     })
+  }
+
+  /** @param {import('../shared/documentTypes.js').EditorBlockData} block */
+  #snapshotBlockPayload(block) {
+    const { inline, ...envelope } = block
+    /** @type {import('../shared/documentTypes.js').EditorBlockData} */
+    const snapshot = cloneEditorData(envelope)
+    if (inline !== undefined) {
+      snapshot.inline = snapshotCurrentInlineMap(inline, type => this.#inlineRenderers.get(type)?.schema)
+    }
+    return snapshot
   }
 
   /**
@@ -351,35 +363,39 @@ export class EditorRenderer {
     // Reject a registered version mismatch before traversing opaque data.
     // Only admitted content crosses the deep JSON ownership boundary.
     this.#assertBlockVersion(block, validationSource)
-    if (!alreadyOwned) block = cloneEditorData(block)
+    if (!alreadyOwned) block = this.#snapshotBlockPayload(block)
     const renderer = this.#renderers.get(block.type)
 
-    if (!renderer) {
-      if (this.#config.throwOnUnknown) {
-        throw new UnknownBlockTypeError(block.type, block.id)
-      }
+    if (!renderer && this.#config.throwOnUnknown) {
+      throw new UnknownBlockTypeError(block.type, block.id)
+    }
 
+    let renderableBlock = block
+    if (renderer) {
+      try {
+        const decoded = renderer.schema.decode({
+          dataVersion: block.dataVersion,
+          data: block.data,
+        })
+        renderableBlock = { ...block, dataVersion: decoded.dataVersion, data: decoded.data }
+      } catch (error) {
+        this.#rejectBlockSchema(block, validationSource, error)
+      }
+    }
+
+    // Validate each known widget even when a renderer does not display its
+    // placeholder. Reuse the decoded values in later presentation refreshes.
+    const inline = block.inline && this.#inlineRenderers.size
+      ? decodeSnapshottedInlineMap(block.inline, type => this.#inlineRenderers.get(type)?.schema)
+      : null
+
+    if (!renderer) {
       // Return empty div for unknown blocks when not throwing
       const placeholder = ownerDocument.createElement('div')
       placeholder.className = this.#withStableClass(`${this.#config.classPrefix}-unknown`)
       placeholder.dataset.blockType = block.type
       liveRenderedElements.set(placeholder, this)
       return { element: placeholder, type: block.type }
-    }
-
-    let renderableBlock
-    try {
-      const decoded = renderer.schema.decode({
-        dataVersion: block.dataVersion,
-        data: block.data,
-      })
-      renderableBlock = {
-        ...block,
-        dataVersion: decoded.dataVersion,
-        data: decoded.data,
-      }
-    } catch (error) {
-      this.#rejectBlockSchema(block, validationSource, error)
     }
 
     // Sanitize document HTML first, then mount schema-decoded widget DOM.
@@ -392,8 +408,8 @@ export class EditorRenderer {
     const ownsInline = ownsInlineElement.bind(null, inlineOwner)
     /** @type {import('./types').InlineParser} */
     const baseParser = html => parser(html, ownsInline)
-    const parse = renderableBlock.inline && this.#inlineRenderers.size > 0
-      ? html => renderInlineWidgets(baseParser(html), renderableBlock.inline, this.#inlineRenderers, ownerDocument)
+    const parse = inline
+      ? html => renderInlineWidgets(baseParser(html), inline, this.#inlineRenderers, ownerDocument)
       : baseParser
     /** @type {{first:ChildNode,last:ChildNode}[]} */
     const parsedFields = []

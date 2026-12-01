@@ -1,12 +1,13 @@
 // @ts-check
 import { synchronousResult } from '../shared/synchronousResult.js'
+import { cloneEditorData } from '../shared/cloneEditorData.js'
 
 const PLACEHOLDER_RE = /\{\{([A-Za-z0-9_-]+)\}\}/g
 
 /**
  * Project canonical inline widget references into read-only widget DOM.
- * Unknown widgets remain literal tokens. Registered schemas reject invalid
- * payloads; schema and projection errors abort the render operation.
+ * The owning block already schema-decoded these records. Unknown widgets
+ * remain literal tokens and each occurrence gets its own widget data.
  *
  * @param {DocumentFragment} fragment
  * @param {Record<string, import('../shared/documentTypes.js').EditorInlineWidget> | null | undefined} inline
@@ -37,8 +38,7 @@ export function renderInlineWidgets(fragment, inline, registry, ownerDocument) {
       const renderer = registry.get(ref.type)
       if (!renderer) continue
 
-      const decoded = renderer.schema.decode({ dataVersion: ref.dataVersion, data: ref.data })
-      const element = synchronousResult(renderer.render(id, decoded.data, { ownerDocument }))
+      const element = synchronousResult(renderer.render(id, cloneEditorData(ref.data), { ownerDocument }))
       const HTMLElementCtor = ownerDocument.defaultView?.HTMLElement ?? globalThis.HTMLElement
       if (!HTMLElementCtor || !(element instanceof HTMLElementCtor)) {
         throw new TypeError(`Inline renderer "${ref.type}" render() must return an HTMLElement`)

@@ -196,6 +196,23 @@ export function snapshotCurrentDocumentEnvelope(input, options = {}) {
  * @param {{ getInlineSchema?: (type: string) => any }} [resolvers]
  */
 export function decodeCurrentInlineMap(input, resolvers = {}) {
+  return ownCurrentInlineMap(input, resolvers.getInlineSchema, { decode: true })
+}
+
+/** Capture exact envelopes and owned widget payloads without invoking schemas.
+ * Renderer signatures and staged input ownership use this before projection.
+ * @param {unknown} input
+ * @param {(type: string) => any} getInlineSchema
+ */
+export function snapshotCurrentInlineMap(input, getInlineSchema) {
+  return ownCurrentInlineMap(input, getInlineSchema, { decode: false })
+}
+
+/** @param {unknown} input
+ * @param {((type: string) => any) | undefined} getInlineSchema
+ * @param {{ decode: boolean }} options
+ */
+function ownCurrentInlineMap(input, getInlineSchema, { decode }) {
   return validationBoundary({ reason: 'invalid-input' }, () => {
     if (input === undefined) return undefined
     assertPlainJsonObject(input, 'Inline map')
@@ -228,36 +245,49 @@ export function decodeCurrentInlineMap(input, resolvers = {}) {
       if (!Object.hasOwn(value, 'data')) {
         throw new TypeError(`Inline widget "${id}" data is required`)
       }
-      const schema = resolvers.getInlineSchema?.(type)
+      const schema = getInlineSchema?.(type)
       if (schema) {
         assertSchemaVersion(schema, version, `inline widget "${type}"`, { inlineId: id, type })
       }
       const data = value.data
       assertPlainJsonObject(data, `Inline widget "${id}" data`)
-      const ownedData = cloneEditorData(data)
-      if (!schema) {
-        Object.defineProperty(result, id, { value: { type, dataVersion: version, data: ownedData }, enumerable: true, configurable: true, writable: true })
-        continue
-      }
-
-      const decodedValue = schemaValidationBoundary({ inlineId: id, type }, () => {
-        const decoded = schema.decode({ dataVersion: version, data: ownedData })
-        const dataVersion = decoded?.dataVersion
-        const data = decoded?.data
-        if (dataVersion !== schema.currentVersion) {
-          throw new TypeError(`Inline widget "${type}" schema returned an invalid version`)
-        }
-        assertPlainJsonObject(data, `Inline widget "${type}" decoded data`)
-        return {
-          type,
-          dataVersion: schema.currentVersion,
-          data: cloneEditorData(data),
-        }
+      const record = { type, dataVersion: version, data: cloneEditorData(data) }
+      Object.defineProperty(result, id, {
+        value: schema && decode ? decodeInlineRecord(record, id, schema) : record,
+        enumerable: true, configurable: true, writable: true,
       })
-      Object.defineProperty(result, id, { value: decodedValue, enumerable: true, configurable: true, writable: true })
     }
     return result
   })
+}
+
+/** Decode widget data after its envelope and version have passed admission.
+ * @param {import('./documentTypes').EditorInlineWidget} record
+ * @param {string} inlineId
+ * @param {any} schema
+ */
+function decodeInlineRecord({ type, dataVersion, data }, inlineId, schema) {
+  return schemaValidationBoundary({ inlineId, type }, () => {
+    const decoded = schema.decode({ dataVersion, data })
+    const version = decoded?.dataVersion
+    const value = decoded?.data
+    if (version !== schema.currentVersion) {
+      throw new TypeError(`Inline widget "${type}" schema returned an invalid version`)
+    }
+    assertPlainJsonObject(value, `Inline widget "${type}" decoded data`)
+    return { type, dataVersion: version, data: cloneEditorData(value) }
+  })
+}
+
+/** Run schemas against an admitted map captured by snapshotCurrentInlineMap().
+ * @param {Record<string, import('./documentTypes').EditorInlineWidget>} map
+ * @param {(type: string) => any} getInlineSchema Same registry as used for capture.
+ */
+export function decodeSnapshottedInlineMap(map, getInlineSchema) {
+  return Object.fromEntries(Object.entries(map).map(([id, record]) => {
+    const schema = getInlineSchema(record.type)
+    return [id, schema ? decodeInlineRecord(record, id, schema) : record]
+  }))
 }
 
 /**

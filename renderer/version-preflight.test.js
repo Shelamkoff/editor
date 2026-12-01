@@ -51,12 +51,13 @@ ownerDocument.defaultView = { HTMLElement: FakeElement }
 globalThis.HTMLElement = FakeElement
 globalThis.document = ownerDocument
 
-function fixture(EditorRenderer) {
+function fixture(EditorRenderer, config = {}) {
   let projected = 0
   const issues = []
   const renderer = new EditorRenderer({
     blockTypes: [], injectStyles: false,
     onValidationError(issue) { issues.push(issue) },
+    ...config,
   })
   renderer.registerRenderer({
     type: 'strict-version',
@@ -73,6 +74,98 @@ function fixture(EditorRenderer) {
   })
   return { renderer, issues, projected: () => projected }
 }
+
+for (const operation of ['renderBlock', 'render', 'renderTo']) {
+  test(`${operation} rejects a malformed inline record even without a widget renderer`, async () => {
+    const { EditorRenderer } = await import('./index.js')
+    const { renderer } = fixture(EditorRenderer)
+    const container = ownerDocument.createElement('main')
+    const block = { id: 'block', type: 'strict-version', dataVersion: 1, data: {} }
+    const output = value => ({ version: '2.0.0', blocks: [value] })
+
+    try {
+      renderer.renderTo(output(block), container)
+      const previous = container.firstChild.firstChild
+      const invalid = { ...block, inline: { one: { type: 'unloaded', data: {} } } }
+      assert.throws(() => {
+        if (operation === 'renderBlock') renderer.renderBlock(invalid)
+        else if (operation === 'render') renderer.render(output(invalid))
+        else renderer.renderTo(output(invalid), container)
+      }, /dataVersion is required/)
+      assert.equal(container.firstChild.firstChild, previous)
+
+      const valid = { ...block, inline: { one: { type: 'unloaded', dataVersion: 2, data: {} } } }
+      assert.equal(renderer.renderBlock(valid).dataset.blockId, block.id)
+    } finally { renderer.destroy() }
+  })
+}
+
+const widgetRenderer = {
+  type: 'strict-widget',
+  schema: {
+    currentVersion: 1,
+    createDefault: () => ({ label: 'Default' }),
+    encode: data => ({ dataVersion: 1, data }),
+    decode(input) {
+      if (typeof input.data.label !== 'string') throw new TypeError('Widget label must be a string')
+      return input
+    },
+  },
+  render() { return ownerDocument.createElement('span') },
+}
+
+test('changed producer revision rejects an unreferenced widget version before reading its payload', async () => {
+  const { EditorRenderer } = await import('./index.js')
+  const { renderer } = fixture(EditorRenderer, { inlineRenderers: [widgetRenderer] })
+  const container = ownerDocument.createElement('main')
+  const block = { id: 'block', type: 'strict-version', dataVersion: 1, data: {}, revision: 'original' }
+  const output = value => ({ version: '2.0.0', blocks: [value] })
+  let reads = 0
+  const inline = { one: {
+    type: 'strict-widget', dataVersion: 99,
+    get data() { reads++; return { label: 'Original' } },
+  } }
+
+  try {
+    renderer.renderTo(output(block), container)
+    const previous = container.firstChild.firstChild
+    renderer.renderTo(output({ ...block, inline }), container)
+    assert.equal(container.firstChild.firstChild, previous)
+    assert.equal(reads, 0, 'unchanged producer revision must keep the original snapshot')
+
+    assert.throws(() => renderer.renderTo(output({ ...block, revision: 'changed', inline }), container),
+      { name: 'RangeError', message: /Unsupported inline widget "strict-widget" data version 99/ })
+    assert.equal(reads, 0, 'a version mismatch must not inspect widget data')
+    assert.equal(container.firstChild.firstChild, previous)
+  } finally { renderer.destroy() }
+})
+
+test('a known widget payload is schema-validated even when its placeholder is absent', async () => {
+  const { EditorRenderer } = await import('./index.js')
+  const { renderer, projected } = fixture(EditorRenderer, { inlineRenderers: [widgetRenderer] })
+  const block = { id: 'block', type: 'strict-version', dataVersion: 1, data: {} }
+  const withWidget = label => ({ ...block, inline: { one: { type: 'strict-widget', dataVersion: 1, data: { label } } } })
+
+  try {
+    assert.throws(() => renderer.renderBlock(withWidget(false)), /Widget label must be a string/)
+    assert.equal(projected(), 0)
+    assert.equal(renderer.renderBlock(withWidget('Valid')).dataset.blockId, block.id)
+  } finally { renderer.destroy() }
+})
+
+test('an inert block still rejects a malformed payload for a registered widget', async () => {
+  const { EditorRenderer } = await import('./index.js')
+  const renderer = new EditorRenderer({
+    blockTypes: [], injectStyles: false, throwOnUnknown: false, inlineRenderers: [widgetRenderer],
+  })
+  const block = { id: 'block', type: 'unloaded', dataVersion: 1, data: {} }
+  const withWidget = label => ({ ...block, inline: { one: { type: 'strict-widget', dataVersion: 1, data: { label } } } })
+
+  try {
+    assert.throws(() => renderer.renderBlock(withWidget(false)), /Widget label must be a string/)
+    assert.equal(renderer.renderBlock(withWidget('Valid')).dataset.blockType, block.type)
+  } finally { renderer.destroy() }
+})
 
 for (const operation of ['renderBlock', 'render', 'renderTo']) {
   for (const revisioned of [false, true]) {
