@@ -165,25 +165,48 @@ DOM виджета — проекция канонических данных. �
 
 ## Асинхронная работа
 
-Сохраняйте асинхронные результаты через отзывную задачу `DataTask`; обработчики данных и изменения DOM остаются синхронными.
+Сохраняйте асинхронные результаты через отзывную задачу `DataTask`. Функции изменения данных и защищённые операции с DOM остаются синхронными.
 
 ```js
-button.addEventListener('click', async () => {
-  const task = context.beginTask()
+let currentUpload = null
+
+async function submitUpload() {
+  if (context.signal.aborted || context.isReadOnly()) return
+  if (currentUpload && !currentUpload.signal.aborted) return
+  let task
+  try {
+    task = context.beginTask()
+  } catch (error) {
+    if (error && typeof error === 'object' && 'name' in error && error.name === 'AbortError') return
+    throw error
+  }
+  currentUpload = task
   button.disabled = true
   try {
     const uploaded = await uploadFile(file, { signal: task.signal })
-    task.commit(current => ({ ...current, url: uploaded.url }))
+    if (currentUpload === task && !task.signal.aborted) {
+      task.commit(current => ({ ...current, url: uploaded.url }))
+    }
   } finally {
+    const ownsButton = currentUpload === task
+    if (ownsButton) currentUpload = null
     task.cancel()
-    if (!context.signal.aborted) button.disabled = context.isReadOnly()
+    if (ownsButton && !currentUpload && !context.signal.aborted && !context.isReadOnly()) {
+      button.disabled = false
+    }
   }
-}, { signal: context.signal })
+}
+
+button.addEventListener('click', () => submitUpload().catch(reportUploadError), {
+  signal: context.signal,
+})
 ```
 
-Замена документа, уничтожение, смена поколения и переход в режим чтения отзывают задачу. Устаревшая задача возвращает `false`, не вызывая обработчик данных; возврат к редактированию её не возобновляет.
+Здесь `reportUploadError` — обработчик ошибок приложения. Метод экземпляра `setReadOnly(readOnly)` отключает кнопку в режиме только для чтения или пока действует её текущая задача. Отозванная загрузка может завершиться после начала новой. Пример проверяет текущую задачу перед фиксацией и заново проверяет владельца кнопки после `cancel()`, который может вызвать код приложения.
 
 Неудачная смена режима возвращает исходное направленное выделение, даже если восстановление пересоздаёт блок. Повторный вход в `commit()` той же задачи возвращает `false` до вызова ещё одного обработчика данных.
+
+Замена, уничтожение, смена поколения документа и переход в режим чтения необратимо отзывают задачу. Устаревшая задача возвращает `false` без вызова функции изменения. Если зафиксированный результат изменил документ, он доступен для отмены и повтора в общей истории. См. [правила жизненного цикла экземпляра и запуска задач](/ru/guide/security-lifecycle).
 
 ## Буфер обмена и составные выделения
 

@@ -37,6 +37,8 @@ const editor = createEditor({
 
 In manual mode Rector acquires neither core nor definition styles. Import the required files in the host bundle. Built-in factories that expose their own `injectStyles` option can suppress their definition-specific URL as well.
 
+With Vite's default development optimizer and the external TOC plugin, set `injectStyles: false` on both the editor and renderer. Import `@shelamkoff/rector/styles.css` and `@shelamkoff/rector-toc-plugin/styles.css` in the application. [Automatic injection and CSP examples](https://github.com/Shelamkoff/rector-toc-plugin#vite-styles)
+
 ## Embedded HTML content
 
 Pass `contentStyles: readonly string[]` to `createEditor()` and `EditorRenderer` to supply self-contained, application-owned CSS text for Raw and HTML Carousel content. For example, `contentStyles: ['body { font: 20px sans-serif; } .article-accent { color: #12549c; }']`. These styles apply even with `injectStyles:false`; the option controls automatic UI styles.

@@ -78,7 +78,9 @@ const poll = createPollPlugin({
 })
 ```
 
-`load` obtains the initial authoritative snapshot. `vote` submits the complete current selection, not a delta, and returns the new authoritative snapshot. `subscribe` sends later snapshots through `onUpdate`; call `onError` for connection errors and return an idempotent cleanup function. The plugin also aborts the supplied signal when the block or editor is disposed. Do not assume revisions are numeric unless the application supplies a numeric `compareRevisions` as in the example.
+`load` provides the initial authoritative snapshot. `vote` submits the complete current selection and returns the new authoritative snapshot. `subscribe` sends snapshots through `onUpdate`. Call `onError` for connection errors and return an idempotent cleanup function. When the block is removed or the editor is destroyed, the plugin aborts the signal and the block's editing and voting controls stop responding.
+
+An accepted subscription snapshot supersedes the initial load. An equal revision or one rejected by `compareRevisions` leaves the initial load eligible to finish. When comparing two different revision strings, return a finite number synchronously. A positive value marks the next revision as newer. If another snapshot is accepted during comparison, that snapshot stays current.
 
 ## Capabilities
 

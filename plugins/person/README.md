@@ -69,6 +69,8 @@ Every built-in block plugin accepts two style ownership options: `injectStyles?:
 
 When the editor is mounted in a different document from the cropper module, or Trusted Types enforcement blocks the cropper toolbar, the interactive crop step is skipped. The original image is used instead, preserving its filename and MIME type for `uploadFile`. No default Trusted Types policy is installed.
 
+Selecting a new avatar for the same person cancels the pending avatar request. Uploads already underway for other cards can finish independently. The result applies only to its original card. Removing the card or the block discards any late result.
+
 ## Capabilities
 
 Multiple profiles; tab reordering; avatar crop/upload; social links; read-only profile navigation; deterministic dialog cleanup.

@@ -86,9 +86,11 @@ Read-only controls interaction authority, not host ownership. While `readOnly ==
 
 `isReady` becomes `true` after successful composition reaches the ready microtask. It is the one handle state that remains readable after `destroy()` and then returns `false`.
 
-`destroy()` is idempotent. It aborts editor-scoped and block-scoped work, removes owned DOM/styles/listeners, and releases the holder lease.
+`destroy()` is idempotent. It marks the handle destroyed before calling disposers. When the editing runtime begins destruction, mounted instance contexts report `isReadOnly() === true`, including during task abort callbacks. Cleanup aborts owned work, removes the editor's DOM, styles and listeners, and releases the holder lease.
 
-All retained editor/block handles are revoked after destruction. Reads, writes and new subscriptions reject instead of recreating resources or exposing stale state. An unsubscribe function obtained before destruction remains safe to call.
+Destruction is available once the runtime has settled after a failure. A call in a protected operation of a live runtime rejects.
+
+Reads, writes and new subscriptions through retained editor and block handles reject as soon as the handle is destroyed. An unsubscribe function obtained before destruction remains safe to call. See [Security and lifecycle](/guide/security-lifecycle) for instance signals and tasks.
 
 ## DOM ownership
 

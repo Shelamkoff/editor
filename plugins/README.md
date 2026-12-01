@@ -26,6 +26,8 @@ The package ships 21 editable block plugins. Import a single plugin from `@shela
 | [Poll](./poll/README.md) | `poll` | Single- or multiple-choice poll with local results or an application-provided live data source. |
 | [Person](./person/README.md) | `person` | One or more profile cards with cropped avatars, biography, role, and social links. |
 
+Live, nested tables of contents are available through an external `toc` block and its matching renderer. [Rector TOC integration](https://github.com/Shelamkoff/rector-toc-plugin#readme)
+
 ## Loading only document types
 
 ```js

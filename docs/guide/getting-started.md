@@ -7,18 +7,39 @@ This page builds the smallest complete integration. The following chapters expla
 ## Requirements
 
 - current stable Chrome or Chromium for the release-tested editing runtime;
-- Node.js 20.19+ or 22.12+ for installation and build tooling;
+- Node.js `^20.19.0 || >=22.12.0` for installation and build tooling;
 - an application that can import CSS and ESM packages.
 
 Rector depends on native `contenteditable`, Selection/Range, clipboard, focus, keyboard, and composition behavior. The automated release gate currently verifies those semantics in Chrome/Chromium. Firefox and WebKit/Safari may work, but they are not part of the supported browser contract until equivalent native engine gates are added.
 
 ## Install
 
+As of 2026-12-01, the public npm `latest` tag points to Rector `1.0.5`. Build the v2 archive from the source branch.
+
 ```bash
-npm install @shelamkoff/rector
+git clone --branch refactor/rector-v2-architecture https://github.com/Shelamkoff/editor.git rector
+cd rector
+npm ci --ignore-scripts
+npm pack
 ```
 
-Rector installs its required runtime dependencies automatically, including the `Carousel`, `Expose`, and `Masonry` integrations used by media plugins. In a source checkout, run `npm ci` before starting the demo.
+In your application directory, install the archive using the path to your Rector checkout.
+
+```bash
+npm install "/path/to/rector/shelamkoff-rector-2.0.0.tgz"
+```
+
+If npm reports `E404` for `@shelamkoff/infinite-scroll@1.0.2` while installing the archive, merge this override into your application's `package.json` and retry the same install command.
+
+```json
+{
+  "overrides": {
+    "@shelamkoff/masonry": {
+      "@shelamkoff/infinite-scroll": "1.0.1"
+    }
+  }
+}
+```
 
 ## Add a holder
 

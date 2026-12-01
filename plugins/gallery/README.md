@@ -53,7 +53,7 @@ The registered block type is `gallery`. Its factory is also exported by the comp
 
 | Field | Required | Meaning and constraints |
 | --- | --- | --- |
-| `images` | yes | Non-empty array. Every item requires a media-policy `url`; `caption` is an optional string. |
+| `images` | yes | Image array. `[]` represents an empty gallery. Every item requires a stable `id` unique within the block and a `url` allowed by the media policy. `caption` is an optional string. |
 | `layout` | yes | One of `auto`, `1`, `2`, `3a`, `3b`, `3c`, `4a`, `4b`, `4c`, `5a`, `5b`, `5c`, `6a`, `6b`, `6c`, `triptych`, `masonry`, `poly-5`, `poly-3arch`, `poly-5flat`, or `poly-3steps`. |
 | `styles` | no | String-valued map. The built-in settings UI uses `gap`, `borderRadius`, and `height`. |
 | `options.loop` | no | Wraps viewer navigation from the last image to the first. The new-block default is `true`. |
@@ -93,6 +93,8 @@ const gallery = createGalleryPlugin({
 ```
 
 Return `null` when selection is cancelled. The optional `alt` value initializes the image caption. Multiple independent sources may be added as separate `actions` entries. See [File sources and media libraries](https://shelamkoff.github.io/editor/guide/file-sources) for upload, cancellation, validation, and reusable adapter guidance.
+
+**Delete all** clears the gallery and cancels source requests already in progress. A new request in the current block can still add images. Removing the block also discards pending results.
 
 ## Capabilities
 

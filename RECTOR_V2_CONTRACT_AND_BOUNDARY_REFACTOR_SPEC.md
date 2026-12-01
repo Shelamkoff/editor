@@ -1,6 +1,8 @@
 # Rector v2 — contract and boundary refactoring specification
 
-**Readiness: complete audit acceptance in the supported Chromium scope, 2026-11-05.** The [fresh full-library recheck](RECTOR_V2_LIBRARY_RECHECK_2026-11-05.md) verifies production `d8b1c4f2` on `125b3e22` with test-only `8c975088`, retaining all 209 obligations and superior current behavior. The earlier source-specific acceptance follows. The [complete audit acceptance](docs/architecture/rector-v2/PUBLICATION_REVIEW.md#complete-audit-acceptance-2026-11-05) records immutable runtime `e88992ee`, C01–C12/R01–R20, 209/209 preservation obligations, complete native/differential coverage and measured structural/resource proof. B-HTML, B-STYLE and the settled field-local B-PRESENTATION proof are closed within that environment. Historical decision experiments and baseline failures below retain their original scope. No unexecuted engine or public release publication is implied.
+**Readiness, 2026-12-01.** The final matrix passed for Rector `e6538e60` and TOC `ebd0ba3b`, including the installed-package integration and the supported Chromium scope. See the [final verification report](RECTOR_V2_FINAL_VERIFICATION_2026-12-01.md).
+
+**Historical acceptance, 2026-11-05.** The full-library recheck verifies production `d8b1c4f2` on `125b3e22` with test-only `8c975088`, retaining all 209 obligations and superior current behavior. The source-specific acceptance records immutable runtime `e88992ee`, C01–C12/R01–R20, 209/209 preservation obligations, complete native and differential coverage and measured structural and resource proof. B-HTML, B-STYLE and the settled field-local B-PRESENTATION proof are closed within that environment. Historical decision experiments and baseline failures below retain their original scope. [Full-library recheck](RECTOR_V2_LIBRARY_RECHECK_2026-11-05.md) · [Complete audit acceptance](docs/architecture/rector-v2/PUBLICATION_REVIEW.md#complete-audit-acceptance-2026-11-05)
 
 **Specification baseline:** `Shelamkoff/editor`, branch `refactor/rector-v2-architecture`, commit `e981ff308000c1d92d7e820df95113c1e19bcee8`. The pinned v1 reference is `5e5c7f8d2d9e9a6cf2f95cfb7fd67aba227fa340`, package 1.0.5. A reference commit is not a claim that all historical v1 releases were executed.
 
@@ -259,9 +261,15 @@ DocumentRuntime owns admission; EditorHandle.destroy requests existing lifecycle
 
 Mark destroyed before external disposers; independently attempt cleanup, retire continuations and release holder lease. Repeated destroy is inert. Do not reset health, retry the edit or recreate an editor. Normal destruction removes owned resources but does not gain failed-construction's obligation to restore original holder children.
 
+The public handle enters destruction before invoking its disposers. The document runtime marks its own health destroyed before tearing down the projector. All mounted instance contexts then report `isReadOnly() === true`. Revoking a single instance also marks its scope read-only before cancelling its tasks. A task abort callback can reach still-mounted controls before their instance lifetime signals abort. Treat the lifetime signal as a cleanup notification and verify current ownership before handling retained callbacks.
+
 ### 11.4 Scoped option capture
 
 InstanceScope owns task reservation/retirement; runtime owns preparation; context adapters own conversion to command input. Public task/inline shapes remain unchanged.
+
+`beginTask()` checks active ownership, parent scope, health, generation, effective mode and phase. Unavailable authority throws `AbortError`. A protected phase of a live runtime rejects with a phase error. `isReadOnly() === false` leaves those admission checks in force.
+
+Keep request tracking with the existing owner. Retire a superseded request or remove the batch being cancelled from tracking before calling its abort listeners. Recheck the owner and the current request after application callbacks and before starting work, reading data or touching the view. A new task independently admitted by a live owner retains its slot. For attachments, validate and normalize file data first and allocate missing IDs inside the admitted producer.
 
 For DataTask.commit: inert typeof producer validation; reject closed/consumed/reserved/aborted locally before option reads; reserve the invocation before callback-capable admission; check active parent/effective mode/health/epoch/generation/phase with revalidation; capture only mergeWithPreviousField once under preparation; revalidate; dispatch through existing transaction; release reservation in finally.
 

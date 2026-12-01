@@ -42,7 +42,7 @@ The registered block type is `attaches`. Its factory is also exported by the com
 | Field | Required | Meaning and constraints |
 | --- | --- | --- |
 | `files` | yes | Array of attachments. An empty array represents the file-selection state; one file is a one-entry array. |
-| `files[].id` | yes | Non-empty stable identifier, unique within this block. Device and application-source selections receive identifiers automatically. |
+| `files[].id` | yes | Non-empty stable identifier, unique within this block. Files added from a device, a URL, or an application source receive identifiers automatically. |
 | `files[].url` | yes | Canonical URL allowed by the download policy. |
 | `files[].name`, `files[].extension` | yes | Strings used for the displayed file name and extension. |
 | `files[].size` | yes | Finite non-negative byte count. |
@@ -78,6 +78,8 @@ const attaches = createAttachesPlugin({
 ```
 
 `url` and `name` are required. `size` and `extension` are optional; the extension is inferred from `name` when omitted. Return `null` when selection is cancelled. The complete selection becomes one undo/redo step. See [File sources and media libraries](https://shelamkoff.github.io/editor/guide/file-sources) for upload, cancellation, validation, and reusable adapter guidance.
+
+**Delete all** clears the attachment list and cancels source requests already in progress. A new request in the current block can still add files. Removing the block also discards pending results.
 
 ## Capabilities
 

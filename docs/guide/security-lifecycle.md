@@ -95,6 +95,8 @@ If composition fails, Rector rolls back resources already acquired. If cleanup i
 
 A reusable `BlockPluginDefinition.setup(runtimeContext)` creates one editor's `BlockPluginRuntime`. Its `create(initial, context)` creates a separate `BlockInstance` for each mounted block. The instance owns its DOM, listeners and observers and releases them in `BlockInstance.destroy()`, which takes no arguments. Runtime `destroy()` releases resources shared by the editor's blocks. Inline plugin runtimes and individual widgets have separate cleanup. Inline tool `destroy()` releases the mounted tool's resources.
 
+When a block's scope is revoked, its `isReadOnly()` becomes true before its task abort listeners run. Those listeners can still reach mounted controls before the instance's `signal` is aborted. Once the editor runtime enters destruction, `isReadOnly()` also returns true for its other mounted controls. Use the lifetime signal to release presentation resources and check ownership before handling an event or reading data in a retained callback.
+
 Keep block state in the `create()` closure. This setup factory accepts an application observer that uses the block instance's lifecycle signal and returns a cleanup function.
 
 ```js
@@ -139,7 +141,9 @@ Use the returned function as the definition's `setup`. The same definition can s
 
 ## Asynchronous persisted updates
 
-Use the instance's `signal` for presentation work. For asynchronous updates to saved data, obtain a `DataTask` with `context.beginTask()`. Pass `task.signal` to the loader and call `task.commit(producer)` to update the current data. Replacement, destruction, document generation changes and entering read-only mode revoke the task. Revocation is permanent. A revoked task's `commit()` returns `false`.
+Start persisted asynchronous work with `context.beginTask()`. It requires an active instance and checks any parent scope in the current editable generation of a healthy, idle runtime. Catch `AbortError` around that call to handle unavailable ownership. Errors from a protected phase of a live runtime, from the loader and from `commit()` remain visible to the caller.
+
+Pass `task.signal` to the loader and use `task.commit(producer)` to update the latest data. Replacement, destruction, document generation changes and entering read-only mode permanently revoke the task. A revoked task's `commit()` returns `false` without calling the producer. When replacing a request, clear its tracking entry before cancelling it. Application abort callbacks can run synchronously, so recheck the owner and current entry after cancelling and before starting work or writing to the view.
 
 ```js
 /**
@@ -149,7 +153,13 @@ Use the instance's `signal` for presentation work. For asynchronous updates to s
  */
 async function refreshLabel(context, loadLabel) {
   if (context.signal.aborted || context.isReadOnly()) return false
-  const task = context.beginTask()
+  let task
+  try {
+    task = context.beginTask()
+  } catch (error) {
+    if (error && typeof error === 'object' && 'name' in error && error.name === 'AbortError') return false
+    throw error
+  }
   try {
     const label = await loadLabel(task.signal)
     if (task.signal.aborted) return false
@@ -160,7 +170,7 @@ async function refreshLabel(context, loadLabel) {
 }
 ```
 
-The producer preserves fields edited while the loader was pending. Release the task in `finally` and handle loader errors in the calling application.
+The producer preserves edits to other fields made while the loader was pending. Release the task in `finally` and handle loader and commit errors in the calling application. A result that changes data enters ordinary Undo and Redo history. Cancelling a task signals that its pending work should stop and leaves accepted changes in history.
 
 ## Renderer lifecycle
 
@@ -187,6 +197,7 @@ For every stateful extension, test destruction:
 3. after repeated render and save cycles;
 4. after undo and redo;
 5. with multiple blocks sharing one plugin instance;
-6. with two editor or renderer instances sharing stylesheet URLs.
+6. with two editor or renderer instances sharing stylesheet URLs;
+7. when an application abort callback triggers an event on a control still mounted during cleanup.
 
 After cleanup there should be no active global listeners, observers, timers, animation frames, requests, object URLs, detached DOM references, or unowned style links.

@@ -1,6 +1,10 @@
-# Publication review — 2026-10-21
+# Publication review
 
 This page preserves dated publication records. The [combined core continuation of 2026-10-29](#combined-core-continuation-2026-10-29) supersedes the original open B-PRESENTATION status. Earlier failed or unexecuted gates retain their original source and date; they are not results for the latest implementation.
+
+## Final library verification — 2026-12-01 {#final-library-verification-2026-12-01}
+
+The final repeat runs editor `e6538e60` and TOC `ebd0ba3` from fixed sources. All 21 jobs pass, including 6,156 native Chromium cases on 159 pages, 69 ordinary browser visits, all 100 comparison sets, and the installed package pair. The report records the locally reproduced registry error and both verified installation paths. [Final verification report](https://github.com/Shelamkoff/editor/blob/refactor/rector-v2-architecture/RECTOR_V2_FINAL_VERIFICATION_2026-12-01.md)
 
 ## Full library recheck — 2026-11-05 {#full-library-recheck-2026-11-05}
 

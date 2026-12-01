@@ -95,6 +95,8 @@ Each `create()` returns an `InlineWidgetInstance` with `element`, optional `upda
 
 `InlineWidgetContext` provides exactly `id`, `blockId`, `fieldKey`, `signal`, `getData()`, `updateData(producer)`, `commitDomMutation(operation)`, `beginTask()`, and `isReadOnly()`. Inline ID allocation remains with the host.
 
+The parent block can lose authority before the inline widget receives its own lifetime notification. Check `isReadOnly()` when handling a retained control event and again after callbacks that can retire the owner. `beginTask()` checks the parent as well as the widget. Catch `AbortError` around task acquisition only and let other errors reach the application. See [Security and lifecycle](/guide/security-lifecycle).
+
 `commitDomMutation()` synchronously edits the owning registered rich field/occurrence, then core serializes the complete block into the existing transaction. A canonical change creates one Undo step; an equal result creates none. Failure, a Promise/thenable or a throwing `then` accessor restores the committed projection and selection; failed recovery retains failed-health behavior. Revoked/read-only/unhealthy scopes do not invoke the callback; staged or protected reentry rejects before invocation. Use `updateData()` for payload changes and `beginTask()` for asynchronous work. Do not schedule later DOM work from the protected callback.
 
 ## Trigger sessions

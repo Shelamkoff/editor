@@ -2,13 +2,9 @@
 
 `EditorRenderer` converts saved Rector documents into DOM without mounting editing controls, history, selection, or toolbars. Use it for article pages, previews, exports, and any view that only needs the document result.
 
-The synchronous renderer entry contains the complete built-in preset, including Gallery and Person integrations. Their `Carousel`, `Expose`, and `Masonry` packages are declared runtime dependencies and are installed automatically with Rector:
+Follow the v2 installation steps in [Getting started](/guide/getting-started#install).
 
-```bash
-npm install @shelamkoff/rector
-```
-
-For a source checkout, run `npm ci` before starting the demo. `blockTypes` limits constructed renderers but cannot remove integrations from the synchronous entry’s ESM module graph.
+The synchronous entry imports the full built-in renderer preset and its `Carousel`, `Expose`, and `Masonry` dependencies. `blockTypes` selects which renderer instances to construct from that preset.
 
 ## Basic usage
 

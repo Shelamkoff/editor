@@ -75,6 +75,8 @@ Anything that subscribes or allocates must have a clear owner:
 - the renderer owns mounted renderer instances per output container and releases them through `destroy(container?)`;
 - the application owns the editor handle and any renderer style owner it creates.
 
+Block mutation authority ends before task cancellation calls external code. A control can still be mounted with its lifetime signal active while `isReadOnly()` already returns true. The same guard covers all mounted controls when their editor runtime enters destruction. Keep request tracking with the existing instance and recheck ownership after application abort callbacks. See [Security and lifecycle](/guide/security-lifecycle).
+
 No extension should depend on page unload for cleanup.
 
 ## Data flow

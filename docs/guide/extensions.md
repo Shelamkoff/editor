@@ -49,18 +49,20 @@ A `BlockInstance` exposes `element`, `read()`, optional `update(next, previous)`
 | Member | Use |
 | --- | --- |
 | `ownerDocument` | Create DOM and browser objects in the editor's realm. |
-| `signal` | Abort signal for this block occurrence. |
+| `signal` | Lifetime signal for releasing this block occurrence's resources. |
 | `restoring` | Captured at creation: `true` when reconstructing history or recovering failed projection. Later updates of that instance do not change the flag. Do not repeat automatic author-side metadata requests for restored snapshots; resources needed to display accepted content may still be acquired. Explicit user actions retain their current scoped authority. |
 | `getData()` | Read current canonical block data while the original block occurrence still owns its root and shell. |
 | `getFieldText(fieldKey)` | Read plain text of a canonical rich field declared by `schema.mapRichText()`, including an unmounted field. |
 | `updateData(producer)` | Commit a synchronous model-first block-data transaction. |
-| `beginTask()` | Create revocable authority for one asynchronous persisted result. |
+| `beginTask()` | Start one revocable task for a persisted result from an active, editable scope in a healthy, idle runtime. |
 | `commitDomMutation(operation)` | Commit an unavoidable plugin-owned DOM mutation through canonical history. |
 | `requestSplit()` | Ask core structural editing to split the block. |
 | `requestExit()` | Ask core to exit an empty structured block. |
-| `isReadOnly()` | Current mutation eligibility. |
+| `isReadOnly()` | Reports effective read-only mode, revocation of this scope or destruction of the editing runtime. |
 
 The inherited `createId(prefix)` allocator creates nested stable identities.
+
+`isReadOnly()` can become true before the lifetime signal aborts. Check it at UI entry and again after cancelling work that can call application code. `beginTask()` independently verifies the current phase, generation and parent scope. It throws `AbortError` when authority is unavailable and reports errors from protected phases of a live runtime. See the [task example](/guide/security-lifecycle).
 
 `getData()` validates that original block owner before reading and after capturing its immutable snapshot. Construction and update candidates may read their prospective data, and read-only blocks retain ordinary read access. A retained context cannot authorize a fresh asynchronous view update after its root or shell is adopted elsewhere. Report that failed read without retrying the same view write from the error handler.
 
@@ -205,7 +207,9 @@ export function createCalloutPlugin() {
 
 Definitions are immutable and reusable. Per-editor timers, caches and subscriptions belong to `BlockPluginRuntime`; per-block listeners, observers, requests and object URLs belong to `BlockInstance` and its `signal`.
 
-Never persist DOM as data. Synchronous explicit controls should call `updateData()`; native editable-field input is reconciled by core. For asynchronous work that later changes persisted data, use the `DataTask` contract: capture `const task = context.beginTask()`, pass `task.signal` to the external operation, and finish with `task.commit(current => next)`. The producer runs only while the same instance authority is still live and receives the latest committed data. Replacement/destroy, a generation change, or `readOnly: false → true` revokes the task; returning to editable mode never revives an older task. `cancel()` is idempotent. Presentation-only requests that do not persist document data may use the ordinary lifecycle `signal`. For an asynchronous result that completes the immediately preceding edit of the same data field, a plugin may explicitly call `task.commit(producer, { mergeWithPreviousField: 'url' })`. The task captures its starting canonical revision. Core joins the completion to that Undo step only if no other edit or history replay intervened and the preceding transaction actually changed the named field. Otherwise the result is committed as its own history step. Never use this option to merge unrelated commands or to bypass the task's usual revocation checks.
+Keep persisted data in the model. Synchronous controls call `updateData()`, and core reconciles native editable-field input. For asynchronous work that changes persisted data, acquire a task with `beginTask()`, pass `task.signal` to the external operation and finish with `task.commit(current => next)`. The producer runs only with current instance authority and receives the latest committed data. Replacement, destruction, a generation change or entry into read-only mode revokes the task permanently. Call the idempotent `cancel()` in `finally`. Presentation-only requests can use the instance's lifetime `signal`.
+
+For an asynchronous result that completes the immediately preceding edit of the same data field, a plugin may explicitly call `task.commit(producer, { mergeWithPreviousField: 'url' })`. The task captures its starting canonical revision. Core joins the completion to that Undo step only if no other edit or history replay intervened and the preceding transaction actually changed the named field. A change that does not meet these conditions creates its own history step. The task's usual revocation checks still apply.
 
 ## Renderer pairing
 

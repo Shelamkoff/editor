@@ -13,6 +13,8 @@ The [publication review](docs/architecture/rector-v2/PUBLICATION_REVIEW.md) reco
 
 ## Readiness
 
+The [final verification](RECTOR_V2_FINAL_VERIFICATION_2026-12-01.md) records editor `e6538e60` and TOC `ebd0ba3`. It covers the full browser registry, the 100 maintained comparisons, structural measurements, release gates, and both installed packages. The [local verification guide](LOCAL-VERIFICATION.md) lists the current commands.
+
 The [December stability follow-up](RECTOR_V2_STABILITY_AUDIT_2026-12-01.md) verifies editor `d11ae0d0` and TOC `ebd0ba3` across the full browser and comparison registries, structural measurements, and the installed package pair.
 
 The [December full-library audit](RECTOR_V2_LIBRARY_AUDIT_2026-12-01.md) records verification of editor `cb1fc198` and TOC `b151f3c`, including the full native browser registry, the 100 comparative corpora and the structural and release gates.

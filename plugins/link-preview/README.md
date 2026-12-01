@@ -55,6 +55,8 @@ When `fetchMeta` is configured, the submitted URL is committed immediately and o
 
 Native URL input clears metadata belonging to the previous address. Its deferred submission refreshes the visible card even when `fetchMeta` is absent, and Undo restores both the saved URL and the input value. If a metadata cancellation callback authors a newer URL, the retired submission yields to that URL and does not start another request for the superseded address.
 
+Removing the block or destroying the editor discards pending URL submissions, including submissions attempted by a metadata cancellation callback during cleanup.
+
 ## Capabilities
 
 URL paste; async metadata; template selector; safe URL assignment and cleanup. Clicking the card never navigates away while the block is editable. The card becomes a normal external link in read-only editor mode and in rendered output.

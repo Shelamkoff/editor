@@ -37,6 +37,8 @@ const editor = createEditor({
 
 В ручном режиме Rector не подключает ни core, ни definition styles. Нужные файлы импортирует host. Встроенная фабрика, поддерживающая собственный `injectStyles`, может дополнительно убрать свой URL из definition.
 
+Для внешнего плагина оглавления со стандартным оптимизатором Vite в режиме разработки задайте `injectStyles: false` у редактора и рендерера. Импортируйте `@shelamkoff/rector/styles.css` и `@shelamkoff/rector-toc-plugin/styles.css` в приложении. [Автоматическое подключение и примеры CSP](https://github.com/Shelamkoff/rector-toc-plugin#vite-styles)
+
 ## Встроенный HTML-контент
 
 Передайте `contentStyles: readonly string[]` в `createEditor()` и `EditorRenderer`, чтобы задать самостоятельный CSS-текст приложения для Raw и HTML-слайдов Carousel. Например: `contentStyles: ['body { font: 20px sans-serif; } .article-accent { color: #12549c; }']`. Эти стили применяются и при `injectStyles:false`: этот параметр управляет автоматическим подключением стилей интерфейса.

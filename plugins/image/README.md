@@ -79,6 +79,8 @@ const image = createImagePlugin({
 
 Return `null` when selection is cancelled. A valid result replaces the image in one undo/redo step; `alt` initializes an empty caption. Multiple independent sources may be added as separate `actions` entries. See [File sources and media libraries](https://shelamkoff.github.io/editor/guide/file-sources) for upload, cancellation, validation, and reusable adapter guidance.
 
+Starting a new upload or source request cancels the previous one. Submitting an image URL also cancels a pending request. Late results are discarded when the block is removed or the editor is destroyed. Undoing a block removal lets the user make a new selection in the restored block.
+
 ## Capabilities
 
 Image-file and URL paste; async paste transaction; settings; custom media actions; deterministic cleanup.

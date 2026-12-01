@@ -90,6 +90,8 @@ Word deletion and local Cut/Paste within a mention label update its saved data i
 
 Browser text replacement uses the explicit target range even when the caret is collapsed elsewhere. Label input, clipboard and composition handlers retain ownership of the mention's authoring field; unrelated native controls keep their own events.
 
+An input method editor (IME) composition belongs to the mention where it began. Removing or replacing the widget, entering read-only mode, or destroying the editor discards unfinished composition without adding a history step.
+
 A fresh commit or replacement of an existing mention is one undo/redo step. Search text, active-row movement, loading state, and opening or closing the popup are transient UI state and do not create commands.
 
 The plugin owns one popup, its document/window listeners, debounce timer, and request controller. Its `styles` declaration is owned centrally by the editor, and `editor.destroy()` releases all runtime resources and automatic style references. In bundler-managed mode, import `@shelamkoff/rector/inline-plugins/mention/styles.css` and create the editor with `injectStyles: false`. Register the mention type once per editor. A definition can be reused across editors; each editor owns a separate runtime.

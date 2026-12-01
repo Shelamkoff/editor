@@ -90,7 +90,9 @@ const carousel = createCarouselPlugin({
 })
 ```
 
-Media items use `type: 'image' | 'video'` and `src`; HTML items use `type: 'html'` and `html`. Supply stable, unique `id` values when the application needs to preserve its own slide identities. The plugin generates an id for an omitted one and replaces duplicates before saving. Unusable entries are ignored. Return `null` when selection is cancelled. The complete selection becomes one undo/redo step. See [File sources and media libraries](https://shelamkoff.github.io/editor/guide/file-sources) for upload, cancellation, validation, and reusable adapter guidance.
+Media slides use `type: 'image' | 'video'` and `src`. HTML slides use `type: 'html'` and `html`. Supply stable `id` values that are unique among the returned and existing slides. The plugin preserves these identifiers and rejects the selection if a duplicate remains after validation. For JavaScript inputs with a missing identifier, it generates one. Unusable entries are ignored. Return `null` when selection is cancelled. The complete selection becomes one undo/redo step. See [File sources and media libraries](https://shelamkoff.github.io/editor/guide/file-sources) for upload, cancellation, validation, and reusable adapter guidance.
+
+**Remove all slides** clears the carousel and cancels source requests already in progress. A new request in the current block can still add slides. Removing the block also discards pending results.
 
 ## Capabilities
 

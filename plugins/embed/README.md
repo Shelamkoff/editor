@@ -65,6 +65,8 @@ const embed = createEmbedPlugin({
 
 Return `null` when selection is cancelled. A valid result replaces the cover in one undo/redo step. Multiple independent cover sources may be added as separate `actions` entries. See [File sources and media libraries](https://shelamkoff.github.io/editor/guide/file-sources) for upload, cancellation, validation, and reusable adapter guidance.
 
+Starting a new cover upload or source request cancels the previous one. Removing the block or destroying the editor discards any late cover response.
+
 ## Capabilities
 
 YouTube/Vimeo URL paste; cover upload; cancellable preview resolution; settings and cleanup.

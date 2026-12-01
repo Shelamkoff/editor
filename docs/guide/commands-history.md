@@ -165,25 +165,48 @@ The widget DOM is a projection of canonical data. For an explicit widget command
 
 ## Asynchronous work
 
-Persist asynchronous results through a revocable `DataTask`; data producers and protected DOM operations stay synchronous.
+Persist asynchronous results through a revocable `DataTask`. Data producers and protected DOM operations stay synchronous.
 
 ```js
-button.addEventListener('click', async () => {
-  const task = context.beginTask()
+let currentUpload = null
+
+async function submitUpload() {
+  if (context.signal.aborted || context.isReadOnly()) return
+  if (currentUpload && !currentUpload.signal.aborted) return
+  let task
+  try {
+    task = context.beginTask()
+  } catch (error) {
+    if (error && typeof error === 'object' && 'name' in error && error.name === 'AbortError') return
+    throw error
+  }
+  currentUpload = task
   button.disabled = true
   try {
     const uploaded = await uploadFile(file, { signal: task.signal })
-    task.commit(current => ({ ...current, url: uploaded.url }))
+    if (currentUpload === task && !task.signal.aborted) {
+      task.commit(current => ({ ...current, url: uploaded.url }))
+    }
   } finally {
+    const ownsButton = currentUpload === task
+    if (ownsButton) currentUpload = null
     task.cancel()
-    if (!context.signal.aborted) button.disabled = context.isReadOnly()
+    if (ownsButton && !currentUpload && !context.signal.aborted && !context.isReadOnly()) {
+      button.disabled = false
+    }
   }
-}, { signal: context.signal })
+}
+
+button.addEventListener('click', () => submitUpload().catch(reportUploadError), {
+  signal: context.signal,
+})
 ```
+
+Here `reportUploadError` is the application's error handler. The instance's `setReadOnly(readOnly)` hook disables the button in read-only mode or while its current task is live. A revoked upload can finish after a new upload has started. The example checks the current task before publishing and checks button ownership again after `cancel()`, which can call application code.
 
 A failed read-only transition restores the original directed selection even when recovery recreates a block. Recursive commit of the same data task returns `false` before invoking another producer.
 
-Replacement, destruction, generation changes and entry into read-only mode revoke the task. A stale task returns `false` without invoking its producer; enabling editing never revives it.
+Replacement, destruction, generation changes and entry into read-only mode revoke the task permanently. A stale task returns `false` without invoking its producer. A committed result that changes the document can be undone and redone through ordinary history. See [the instance lifetime and task admission rules](/guide/security-lifecycle).
 
 ## Clipboard and composite selections
 
