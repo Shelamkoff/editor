@@ -479,17 +479,31 @@ test('Person can add a blank link and type its URL without invalid canonical dat
   const editor = pluginEditor({ ...fixture, data: { persons: [{ id: 'first', name: 'Alpha', role: '', bio: '', avatar: '', links: [] }] } }, { historyCoalesceMs: 60_000 })
   const before = editor.save().blocks
   await clickNative(blockElement(editor, 'a').querySelector('.oe-person__link-add'))
+  const blankLink = editor.save().blocks
   const input = blockElement(editor, 'a').querySelector('input[data-link-id]')
   assert(input, 'Add link did not create its input')
   await clickNative(input)
-  for (const text of 'https://example.com') await printable(text)
+  let advancedWithoutCommit = false
+  for (const text of 'https://example.com') {
+    const draftBefore = input.value
+    const canonicalBefore = editor.save().blocks[0].data.persons[0].links[0].url
+    await printable(text)
+    const canonicalUrl = editor.save().blocks[0].data.persons[0].links[0].url
+    advancedWithoutCommit ||= input.value !== draftBefore && canonicalUrl === canonicalBefore
+  }
+  assert(advancedWithoutCommit, 'Expected a draft input that did not change the canonical URL')
   equal(input.value, 'https://example.com', 'URL typing lost its draft')
   await dispatchKey('Enter', 'Enter', 13)
-  equal(editor.save().blocks[0].data.persons[0].links.map(link => link.url), ['https://example.com'])
+  const completed = editor.save().blocks
+  equal(completed[0].data.persons[0].links.map(link => link.url), ['https://example.com'])
   await dispatchKey('z', 'KeyZ', 90, 2)
-  equal(editor.save().blocks[0].data.persons[0].links[0].url, '')
+  equal(editor.save().blocks, blankLink)
   await dispatchKey('z', 'KeyZ', 90, 2)
   equal(editor.save().blocks, before)
+  await dispatchKey('z', 'KeyZ', 90, 2 | 8)
+  equal(editor.save().blocks, blankLink)
+  await dispatchKey('z', 'KeyZ', 90, 2 | 8)
+  equal(editor.save().blocks, completed)
 })
 
 test('LinkPreview accepts a URL typed from an empty draft and resolves metadata after input', async () => {

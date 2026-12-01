@@ -46,7 +46,9 @@ test('trusted input after an authored BR uses one existing native history commit
   assert.deepEqual(result.inserted, ['Y'])
   assert.equal(result.prevented, 1); assert.equal(result.stopped, 1); assert.equal(result.refreshed, 1)
   assert.equal(result.commits.length, 1)
-  assert.deepEqual(result.commits[0], { id: 'a', metadata: { origin: 'native-input', name: 'native-input',
+  const { observeHistorySelection, ...metadata } = result.commits[0].metadata
+  assert.equal(typeof observeHistorySelection, 'function')
+  assert.deepEqual({ ...result.commits[0], metadata }, { id: 'a', metadata: { origin: 'native-input', name: 'native-input',
     historyGroup: 'native:a:text:1', coalesce: true, preserveSourceProjection: true, selectionBefore: h.bookmark } })
   h.controller.destroy()
 })

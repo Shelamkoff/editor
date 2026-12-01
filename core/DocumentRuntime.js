@@ -1309,8 +1309,11 @@ export class DocumentRuntime {
         if (changed) updates.push([id, next])
       }
 
+      const observeHistorySelection = metadata.observeHistorySelection
+      const projectedSelection = (updates.length || observeHistorySelection) && metadata.selectionAfter === undefined
+        ? this.#captureSelection() : null
+      observeHistorySelection?.(projectedSelection)
       if (updates.length) {
-        const projectedSelection = metadata.selectionAfter === undefined ? this.#captureSelection() : null
         const selectionAfter = metadata.selectionAfter ?? (() => {
           this.#restoreSelection(projectedSelection)
           return projectedSelection

@@ -1,6 +1,7 @@
 // @ts-check
 import { editingHostForEvent } from '../shared/editableFields.js'
 import { isRichTextCaretPadding } from '../shared/richTextCaretPadding.js'
+import { equalJsonValue } from '../shared/jsonData.js'
 
 const SOURCE_PROJECTION_INPUTS = new Set([
   'insertText',
@@ -267,7 +268,7 @@ export class NativeInputController {
     range.insertNode(text)
     native.setBaseAndExtent(text, text.data.length, text, text.data.length)
     this.#endingComposition = null
-    this.#commit(owner, { group: this.#historyGroup(owner), preserveSourceProjection: true, selectionBefore })
+    this.#commit(owner, { preserveSourceProjection: true, selectionBefore, trackSelection: true })
     this.#onControlledInput?.()
     return true
   }
@@ -298,7 +299,7 @@ export class NativeInputController {
     else target.element.after(node)
     native.setBaseAndExtent(node, node.data.length, node, node.data.length)
     this.#endingComposition = null
-    this.#commit(owner, { group: this.#historyGroup(owner), preserveSourceProjection: true, selectionBefore })
+    this.#commit(owner, { preserveSourceProjection: true, selectionBefore, trackSelection: event.isTrusted === true })
     this.#onControlledInput?.()
     return true
   }
@@ -372,10 +373,10 @@ export class NativeInputController {
     const isolated = ['insertFromPaste', 'insertFromDrop', 'deleteByCut'].includes(inputType)
     if (isolated) this.#lastGroup = null
     this.#commit(owner, {
-      group: this.#historyGroup(owner),
       preserveSourceProjection: SOURCE_PROJECTION_INPUTS.has(inputType),
       completeNativeNoop: completedNativeInput,
       selectionBefore,
+      trackSelection: completedNativeInput,
     })
     if (isolated) this.#lastGroup = null
   }
@@ -447,7 +448,7 @@ export class NativeInputController {
         return
       }
       this.#commit(owner, {
-        group: this.#historyGroup(owner, ':composition'),
+        historySuffix: ':composition',
         preserveSourceProjection: true,
         selectionBefore: session.selectionBefore,
       })
@@ -463,17 +464,23 @@ export class NativeInputController {
     this.#pendingInput = null
   }
 
-  #historyGroup(owner, suffix = '') {
+  #prepareHistoryGroup(owner, suffix, selectionBefore, focusVersion) {
     const key = `${owner.blockId}:${owner.fieldKey}${suffix}`
     const now = this.#now()
     const previous = this.#lastGroup
-    if (previous && previous.key === key && now - previous.at <= this.#coalesceMs) {
-      previous.at = now
-      return previous.group
+    const sameElement = previous?.element.deref() === owner.element
+    const continues = sameElement && previous.key === key && previous.focusVersion === focusVersion
+      && now - previous.at <= this.#coalesceMs
+      && (selectionBefore === undefined || previous.selectionAfter === undefined
+        || equalJsonValue(previous.selectionAfter, selectionBefore))
+    return {
+      key,
+      at: now,
+      focusVersion,
+      element: sameElement ? previous.element : new WeakRef(owner.element),
+      group: continues ? previous.group : `native:${key}:${++this.#groupSequence}`,
+      selectionAfter: undefined,
     }
-    const group = `native:${key}:${++this.#groupSequence}`
-    this.#lastGroup = { key, group, at: now }
-    return group
   }
 
   /** Inline labels may be the actual beforeinput target even though the
@@ -519,10 +526,15 @@ export class NativeInputController {
       && this.#readNativeFocusVersion() === focusVersion
   }
 
-  #commit(owner, { group, preserveSourceProjection, completeNativeNoop = false, selectionBefore = undefined }) {
+  #commit(owner, { historySuffix = '', preserveSourceProjection, completeNativeNoop = false,
+    selectionBefore = undefined, trackSelection = false }) {
     if (this.#controller.signal.aborted) return
     const focusVersion = this.#readNativeFocusVersion()
     const generation = this.#runtime.generation, modeEpoch = this.#runtime.modeEpoch
+    const previousGroup = this.#lastGroup
+    const observeSelection = trackSelection && preserveSourceProjection && selectionBefore !== undefined
+    const nextGroup = this.#prepareHistoryGroup(owner, historySuffix,
+      observeSelection ? selectionBefore : undefined, focusVersion)
     // A trusted completed edit can replace author DOM without changing its
     // canonical value. Retain the existing descriptor across the guarded read.
     const completeField = completeNativeNoop && preserveSourceProjection && owner.mode === 'rich-text'
@@ -541,15 +553,21 @@ export class NativeInputController {
     }, {
       origin: 'native-input',
       name: 'native-input',
-      historyGroup: group,
+      historyGroup: nextGroup.group,
       coalesce: true,
       preserveSourceProjection,
       ...(completeField ? { finalizeNativeProjection: (_next, changed) => {
         if (!changed) this.#reconciler.completeFieldProjection?.(owner.blockId, field)
       } } : {}),
       ...(selectionBefore === undefined ? {} : { selectionBefore }),
+      ...(observeSelection ? { observeHistorySelection: bookmark => { nextGroup.selectionAfter = bookmark } } : {}),
       ...(selectionAfter ? { selectionAfter: () => selectionAfter } : {}),
     })
+    // Intermediate draft input can advance the caret without changing the
+    // canonical data. Preserve that continuity for the next observed input.
+    if (this.#lastGroup === previousGroup) {
+      this.#lastGroup = this.#canRestoreFocus(focusVersion, generation, modeEpoch) ? nextGroup : null
+    }
     if (selectionAfter && this.#canRestoreFocus(focusVersion, generation, modeEpoch)) {
       this.#selection.restore(selectionAfter)
     }
