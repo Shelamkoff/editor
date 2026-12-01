@@ -82,6 +82,12 @@ export function createCodeRenderer(classPrefix, /** @type {Record<string, import
             copyBtn.className = `${classPrefix}-code__copy`
             setTrustedHtml(copyBtn, ICON_CLIPBOARD)
             copyBtn.title = t('renderer.code.copy', 'Copy code')
+            const setCopyFeedback = active => {
+                copyBtn.classList.toggle(`${classPrefix}-code__copy--success`, active)
+                if (classPrefix !== 'editor' && copyBtn.classList.contains('editor-code__copy')) {
+                    copyBtn.classList.toggle('editor-code__copy--success', active)
+                }
+            }
 
             copyBtn.addEventListener('click', async () => {
                 if (!liveElements.has(wrapper)) return
@@ -89,7 +95,7 @@ export function createCodeRenderer(classPrefix, /** @type {Record<string, import
                     await (view?.navigator ?? navigator).clipboard.writeText(code)
                     if (!liveElements.has(wrapper)) return
                     setTrustedHtml(copyBtn, ICON_CHECK)
-                    copyBtn.classList.add(`${classPrefix}-code__copy--success`)
+                    setCopyFeedback(true)
 
                     const previousTimer = resetTimers.get(wrapper)
                     if (previousTimer) previousTimer.host.clearTimeout(previousTimer.id)
@@ -97,7 +103,7 @@ export function createCodeRenderer(classPrefix, /** @type {Record<string, import
                         resetTimers.delete(wrapper)
                         if (!liveElements.has(wrapper)) return
                         setTrustedHtml(copyBtn, ICON_CLIPBOARD)
-                        copyBtn.classList.remove(`${classPrefix}-code__copy--success`)
+                        setCopyFeedback(false)
                     }, 2000)
                     // The DOM may move to another document before this timer is cleared.
                     resetTimers.set(wrapper, { id, host: timerHost })
@@ -124,7 +130,8 @@ export function createCodeRenderer(classPrefix, /** @type {Record<string, import
                     // A highlighter callback may dispose this exact output.
                     if (!liveElements.has(wrapper)) return
                     langLabel.textContent = (loaded.language && loaded.language !== 'plaintext') ? loaded.language : ''
-                    codeElement.className = classPrefix + '-code__content hljs language-' + loaded.language
+                    const bundledAlias = classPrefix !== 'editor' && codeElement.classList.contains('editor-code__content')
+                    codeElement.className = `${classPrefix}-code__content hljs language-${loaded.language}${bundledAlias ? ' editor-code__content' : ''}`
                     setTrustedHtml(codeElement, loaded.value)
                 }).catch(() => {
                     // Safe escaped fallback is already rendered.

@@ -53,6 +53,9 @@ export function createSpoilerRenderer(classPrefix, /** @type {Record<string, imp
             let body = null
             toggle.addEventListener('click', () => {
                 const open = wrapper.classList.toggle(`${p}--open`)
+                if (classPrefix !== 'editor' && wrapper.classList.contains('editor-spoiler')) {
+                    wrapper.classList.toggle('editor-spoiler--open', open)
+                }
                 toggle.setAttribute('aria-expanded', String(open))
                 if (body) body.hidden = !open
             })
