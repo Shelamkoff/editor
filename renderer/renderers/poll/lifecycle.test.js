@@ -152,7 +152,15 @@ function editorPoll(config, data = { ...block.data, resultsMode: 'hidden', optio
     requestExit() {},
     isReadOnly: () => true,
   })
-  return { runtime, instance, element: instance.element }
+  return {
+    runtime,
+    instance,
+    element: instance.element,
+    update(next) {
+      data = next
+      instance.update(next)
+    },
+  }
 }
 
 const revisionResult = (revision, yes, no) => ({
@@ -225,6 +233,33 @@ test('editor Poll releases ownership before reentrant subscription disposal', ()
   f.instance.destroy()
   assert.equal(unsubscribes, 1)
   f.runtime.destroy()
+})
+
+test('editor Poll retires the subscription before its cleanup can publish to a different poll', async t => {
+  const seed = revisionResult('2', 2, 2)
+  const { pollId, ...withoutIdentity } = block.data
+  let connectionSignal, disposals = 0
+  const poll = editorPoll({
+    compareRevisions: (next, current) => Number(next) - Number(current),
+    dataSource: {
+      async load() { return seed },
+      async vote() { return emptyResults() },
+      subscribe({ signal, onUpdate }) {
+        connectionSignal = signal
+        return () => {
+          disposals++
+          onUpdate(revisionResult('3', 4, 0))
+        }
+      },
+    },
+  }, { ...block.data, initialResults: seed })
+  t.after(() => { poll.instance.destroy(); poll.runtime.destroy() })
+  await settle()
+  poll.update({ ...withoutIdentity, initialResults: seed })
+
+  assert.deepEqual(poll.element.querySelectorAll('.oe-poll__pct').map(node => node.textContent), ['50%', '50%'])
+  assert.equal(connectionSignal.aborted, true)
+  assert.equal(disposals, 1)
 })
 
 test('renderer Poll rejects asynchronous subscription acquisition and reports it', async () => {

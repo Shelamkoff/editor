@@ -169,6 +169,17 @@ export function createPollPlugin(config={}){
             runtimeViewController?.abort()
           },{once:true})
 
+          const observeError=error=>{
+            if(snapshot.onError){
+              try{
+                const observed=snapshot.onError(error)
+                Promise.resolve(observed).catch(()=>{})
+              }catch{}
+            }else{
+              console.warn('[Poll] Runtime operation failed',error)
+            }
+          }
+
           const report=(error,repaint=true)=>{
             if(!dead){
               failed=true
@@ -179,14 +190,7 @@ export function createPollPlugin(config={}){
                 }
               }
             }
-            if(snapshot.onError){
-              try{
-                const observed=snapshot.onError(error)
-                Promise.resolve(observed).catch(()=>{})
-              }catch{}
-            }else{
-              console.warn('[Poll] Runtime operation failed',error)
-            }
+            observeError(error)
           }
 
           const acceptResults=next=>{
@@ -414,31 +418,36 @@ export function createPollPlugin(config={}){
             catch(error){report(error,false);return false}
           }
 
-          const disposeSubscription=()=>{
+          const disconnect=()=>{
+            const connection=controller
+            const vote=voteController
             const dispose=unsubscribe
+            controller=null
+            voteController=null
             unsubscribe=null
+            connection?.abort()
+            vote?.abort()
             if(typeof dispose!=='function')return
-            try{synchronousResult(dispose())}catch(error){report(error)}
+            try{synchronousResult(dispose())}catch(error){observeError(error)}
           }
 
           const connect=()=>{
-            disposeSubscription()
-            controller?.abort()
-            voteController?.abort()
-            voteController=null
+            const version=++connectionVersion
+            disconnect()
+            if(dead||context.signal.aborted||version!==connectionVersion)return
             submitting=false
             loading=false
             failed=false
-            if(!snapshot.dataSource||!data.pollId||dead)return
+            if(!snapshot.dataSource||!data.pollId)return
             const Ctor=document.defaultView?.AbortController??AbortController
             const connectionController=new Ctor()
             controller=connectionController
-            const version=++connectionVersion
             const pendingLoad=++loadVersion
             const abort=()=>connectionController.abort(context.signal.reason)
             context.signal.addEventListener('abort',abort,{once:true,signal:connectionController.signal})
             loading=true
             projectRuntime()
+            if(dead||connectionController.signal.aborted||version!==connectionVersion)return
             if(snapshot.dataSource.subscribe){
               try{
                 const stop=synchronousResult(snapshot.dataSource.subscribe({
@@ -656,11 +665,7 @@ export function createPollPlugin(config={}){
               runtimeViewController?.abort()
               connectionVersion++
               loadVersion++
-              controller?.abort()
-              voteController?.abort()
-              voteController=null
-              controller=null
-              disposeSubscription()
+              disconnect()
             },
           }
         },
