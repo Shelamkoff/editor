@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  AUDIT_SOURCE: 12bbc8ac5eed50ae216f52aee4a079d619c58b21
+  AUDIT_SOURCE: 40e438909d1b0d9d7767bcb7806b9922e642478a
 
 jobs:
   corpus:
