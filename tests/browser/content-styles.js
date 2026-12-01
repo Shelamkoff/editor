@@ -1,3 +1,4 @@
+import { setHighlightRuntime, getHighlightRuntime, loadHighlightRuntime } from '../../shared/highlightRuntime.js'
 import './embedded-html-acquisition-fixture.js'
 import { createEditor } from '../../core/index.js'
 import { createParagraphPlugin } from '../../plugins/paragraph/index.js'
@@ -382,5 +383,89 @@ for (const [type, editing] of [['raw', true], ['raw', false], ['carousel', true]
     }
   })
 }
+
+
+test('built-in Spoiler keeps its styles when toggled under a custom prefix', async () => {
+  const renderer = new EditorRenderer({ classPrefix: 'article', blockTypes: ['spoiler'] })
+  const holder = document.createElement('section')
+  document.body.append(holder)
+  try {
+    renderer.renderTo({ version: '2.0.0', blocks: [{
+      id: 'details', type: 'spoiler', dataVersion: 1, data: { label: 'Details', content: 'Visible after opening' },
+    }] }, holder)
+    const button = holder.querySelector('.article-spoiler__toggle')
+    const body = holder.querySelector('.article-spoiler__content')
+    assert(button && body)
+    const deadline = performance.now() + 5000
+    // CSS, rather than the hidden attribute, must also be ready on open.
+    const expected = renderer.getStyleUrls()
+    while (!expected.every(url => [...document.styleSheets].some(sheet => sheet.href === url))) {
+      assert(performance.now() < deadline, 'Bundled Spoiler styles did not load')
+      await pause(16)
+    }
+    equal(getComputedStyle(body).display, 'none')
+    button.click()
+    equal(button.getAttribute('aria-expanded'), 'true')
+    equal(getComputedStyle(body).display, 'block')
+    button.click()
+    equal(button.getAttribute('aria-expanded'), 'false')
+    equal(getComputedStyle(body).display, 'none')
+  } finally { renderer.destroy(); holder.remove() }
+})
+
+test('built-in Code keeps its bundled class after lazy highlighting under a custom prefix', async () => {
+  const previous = getHighlightRuntime()
+  const renderer = new EditorRenderer({ classPrefix: 'article', blockTypes: ['code'] })
+  const holder = document.createElement('section')
+  document.body.append(holder)
+  try {
+    setHighlightRuntime(null)
+    renderer.renderTo({ version: '2.0.0', blocks: [{
+      id: 'example', type: 'code', dataVersion: 1, data: { code: 'const answer = 42', language: 'javascript' },
+    }] }, holder)
+    const code = holder.querySelector('.article-code__content')
+    assert(code?.classList.contains('editor-code__content'))
+    assert(!code.querySelector('.hljs-keyword'), 'Expected an initial escaped fallback')
+    const deadline = performance.now() + 5000
+    await loadHighlightRuntime()
+    while (!code.querySelector('.hljs-keyword')) {
+      assert(performance.now() < deadline, 'The code did not finish highlighting')
+      await pause(16)
+    }
+    equal(code.textContent, 'const answer = 42')
+    assert(code.classList.contains('article-code__content'))
+    assert(code.classList.contains('editor-code__content'), 'Highlighting removed the bundled style class')
+  } finally { renderer.destroy(); holder.remove(); setHighlightRuntime(previous) }
+})
+
+test('built-in Code keeps its copy feedback style under a custom prefix', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  let resolveCopy
+  const copied = new Promise(resolve => { resolveCopy = resolve })
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true, value: { async writeText(value) { resolveCopy(value) } },
+  })
+  const renderer = new EditorRenderer({ classPrefix: 'article', blockTypes: ['code'] })
+  const holder = document.createElement('section')
+  document.body.append(holder)
+  try {
+    renderer.renderTo({ version: '2.0.0', blocks: [{
+      id: 'example', type: 'code', dataVersion: 1, data: { code: 'copy this', language: 'plaintext' },
+    }] }, holder)
+    const button = holder.querySelector('.article-code__copy')
+    assert(button?.classList.contains('editor-code__copy'))
+    button.click()
+    const value = await Promise.race([copied, pause(2000).then(() => null)])
+    equal(value, 'copy this')
+    await Promise.resolve()
+    assert(button.classList.contains('article-code__copy--success'))
+    assert(button.classList.contains('editor-code__copy--success'), 'Copy feedback lost its bundled style class')
+  } finally {
+    renderer.destroy()
+    holder.remove()
+    if (descriptor) Object.defineProperty(navigator, 'clipboard', descriptor)
+    else delete navigator.clipboard
+  }
+})
 
 await run()
