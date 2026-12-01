@@ -50,9 +50,27 @@ for (const variant of ['a', 'b', 'f', 'g']) test(`Attaches ${variant}: trusted i
 
 for (const target of ['.article-attaches__row-name', '.article-attaches__download']) test(`Attaches grouped A: trusted ${target} download preserves the chosen file`, async () => {
   await mounted('a', 2, async holder => {
-    await clickNative(holder.querySelector('.article-attaches__chevron'))
+    const button = holder.querySelector('.article-attaches__chevron')
+    const body = holder.querySelector('.article-attaches__group-body')
+    const deadline = Date.now() + 5000
+    while (getComputedStyle(body).display !== 'none' && Date.now() < deadline) await pause(16)
+    equal(getComputedStyle(body).display, 'none', 'The bundled styles must hide the closed group')
+    equal(button.getAttribute('aria-expanded'), 'false')
+
+    await clickNative(button)
+    equal(button.getAttribute('aria-expanded'), 'true')
+    equal(getComputedStyle(body).display, 'block', 'The same styles must display the open group')
+    await clickNative(button)
+    equal(button.getAttribute('aria-expanded'), 'false')
+    equal(getComputedStyle(body).display, 'none')
+    await clickNative(button)
+
     const rows = holder.querySelectorAll('.article-attaches__row')
-    await clickNative(rows[1].querySelector(target))
+    const control = rows[1].querySelector(target)
+    let trusted = false
+    control.addEventListener('click', event => { trusted = event.isTrusted }, { once: true })
+    await clickNative(control)
+    equal(trusted, true)
     equal(await take(), { name: names[1], bytes: payloads[1] })
   })
 })

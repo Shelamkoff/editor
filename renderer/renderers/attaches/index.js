@@ -488,9 +488,15 @@ function buildGroupA(files, cls, t, p, ownerDocument, onDownloadArchive) {
   }
 
   const toggle = () => {
-    body.classList.toggle(`${cls}-attaches__group-body--open`)
-    chevron.classList.toggle(`${cls}-attaches__chevron--open`)
-    chevron.setAttribute('aria-expanded', String(body.classList.contains(`${cls}-attaches__group-body--open`)))
+    const open = body.classList.toggle(`${cls}-attaches__group-body--open`)
+    chevron.classList.toggle(`${cls}-attaches__chevron--open`, open)
+    if (cls !== 'editor' && body.classList.contains('editor-attaches__group-body')) {
+      body.classList.toggle('editor-attaches__group-body--open', open)
+    }
+    if (cls !== 'editor' && chevron.classList.contains('editor-attaches__chevron')) {
+      chevron.classList.toggle('editor-attaches__chevron--open', open)
+    }
+    chevron.setAttribute('aria-expanded', String(open))
   }
   header.addEventListener('click', (event) => {
     const AnchorCtor = group.ownerDocument.defaultView?.HTMLAnchorElement
