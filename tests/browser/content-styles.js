@@ -7,6 +7,7 @@ import { EditorRenderer } from '../../renderer/index.js'
 import { createRawRenderer } from '../../renderer/renderers/raw/index.js'
 import { test, assert, equal, pause, run } from './regressions/harness.js'
 import { waitForEmbeddedDocument } from './embedded-html-helpers.js'
+import pollStyles from '../../renderer/renderers/poll/styles.css?inline'
 
 test('editor and renderer reject invalid application stylesheet collections before acquisition', () => {
   for (const value of [null, {}, 'body{color:red}', [7], Array(1)]) {
@@ -79,6 +80,57 @@ test('renderer retains immutable configured content styles across output routes 
     }
   } finally { renderer.destroy(); holder.remove(); frame.remove() }
 })
+
+for (const remote of [false, true]) {
+  test(`Poll renderer keeps author styles after ${remote ? 'loading remote results' : 'local choice and vote'}`, async () => {
+    const holder = document.createElement('main')
+    const stylesheet = document.createElement('style')
+    stylesheet.textContent = pollStyles
+    document.head.append(stylesheet)
+    document.body.append(holder)
+    const css = '.poll-accent{color:rgb(12,84,156)}'
+    const remoteResults = { total: 4, options: [{ id: 'first', votes: 3 }, { id: 'second', votes: 1 }] }
+    const { promise, resolve } = Promise.withResolvers()
+    const renderer = new EditorRenderer({
+      blockTypes: ['poll'], classPrefix: 'article', injectStyles: false, contentStyles: [css],
+      ...(remote ? { blockConfigs: { poll: { dataSource: { load: () => promise, vote: async () => remoteResults } } } } : {}),
+    })
+    const data = { version: '2.0.0', blocks: [{ id: 'poll', type: 'poll', dataVersion: 1,
+      data: { pollId: 'published', type: 'single', resultsMode: 'always',
+        question: '<span class="poll-accent">Question</span>',
+        options: [{ id: 'first', text: '<span class="poll-accent">First</span>' }, { id: 'second', text: 'Second' }],
+      },
+    }] }
+    function checkStyles(stage) {
+      equal(getComputedStyle(holder.querySelector('.article-poll__options')).display, 'flex', `${stage}: bundled Poll layout`)
+      const authored = [...holder.querySelectorAll('span[*|class~="poll-accent"]')]
+      equal(authored.map(span => span.textContent), ['Question', 'First'], stage)
+      equal(authored.map(span => getComputedStyle(span).color), ['rgb(12, 84, 156)', 'rgb(12, 84, 156)'], stage)
+    }
+    const results = () => [...holder.querySelectorAll('.article-poll__pct')].map(pct => pct.textContent)
+    try {
+      renderer.renderTo(data, holder)
+      checkStyles('initial Poll projection')
+      if (remote) {
+        resolve(remoteResults)
+        const deadline = performance.now() + 3000
+        while (results()[0] !== '75%' || holder.querySelector('.article-poll__status')) {
+          assert(performance.now() < deadline, 'Remote Poll results failed to settle')
+          await pause(5)
+        }
+        equal(results(), ['75%', '25%'])
+        checkStyles('remote Poll results')
+      } else {
+        holder.querySelector('button[aria-label="Select option: First"]').click()
+        equal(holder.querySelector('button[aria-label="Select option: First"]').getAttribute('aria-pressed'), 'true')
+        checkStyles('selected Poll option')
+        holder.querySelector('.article-poll__submit').click()
+        equal(results(), ['100%', '0%'])
+        checkStyles('local Poll vote')
+      }
+    } finally { renderer.destroy(); holder.remove(); stylesheet.remove() }
+  })
+}
 
 test('omitted content style input supplies an immutable empty collection', () => {
   const holder = document.createElement('div'); document.body.append(holder)

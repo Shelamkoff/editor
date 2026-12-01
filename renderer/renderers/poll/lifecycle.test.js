@@ -65,10 +65,7 @@ function mounted(config, data = block.data) {
   const doc = ownerDocument()
   const renderer = createPollRenderer('test', {}, config)
   const element = renderer.render({ ...block, data }, value => ({ textContent: value }), { ownerDocument: doc })
-  const find = cls => {
-    const walk = node => node.className === cls ? node : node.children?.map(walk).find(Boolean)
-    return walk(element)
-  }
+  const find = cls => element.querySelector('.' + cls)
   return { renderer, element, find }
 }
 

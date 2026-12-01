@@ -9,6 +9,7 @@ import {
   shouldAcceptPollRevision,
 } from '../../../shared/pollData.js'
 import { setSafeUrlAttribute } from '../../../shared/sanitize/sanitizeUrl.js'
+import { CONTENT_STYLE_FIELD, CONTENT_STYLE_OWNER } from '../../../shared/sanitize/contentClasses.js'
 import { localeText } from '../locale.js'
 
 const styles = new URL('./styles.css', import.meta.url).href
@@ -24,6 +25,10 @@ const styles = new URL('./styles.css', import.meta.url).href
 export function createPollRenderer(classPrefix, locale, config = {}) {
   config = snapshotPollRendererConfig(config) ?? {}
   const p = `${classPrefix}-poll`
+  // Poll rebuilds its controls on updates and can also run independently of
+  // EditorRenderer. Every build supplies both its host and stylesheet classes.
+  /** @param {string} suffix */
+  const classes = suffix => classPrefix === 'editor' ? `${p}${suffix}` : `${p}${suffix} editor-poll${suffix}`
   /** @type {WeakMap<HTMLElement, {
    *   data: import('../../../shared/blockDataTypes.js').PollData,
    *   results: import('../../../shared/blockDataTypes.js').PollResults,
@@ -92,30 +97,33 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
     const isCurrent = () => states.get(wrapper) === state && state.buildVersion === buildVersion
     wrapper.replaceChildren()
     if (!isCurrent()) return
+    const contentStyleScope = wrapper.getAttribute(CONTENT_STYLE_OWNER)
 
     if (state.data.question) {
       const question = state.ownerDocument.createElement('div')
-      question.className = `${p}__question`
+      question.className = classes('__question')
       const content = state.parseInline(state.data.question)
       // Inline renderers may dispose this output or publish newer results.
       // A retired build cannot overwrite the caller's replacement DOM.
       if (!isCurrent()) return
       question.appendChild(content)
+      if (contentStyleScope && question.hasChildNodes()) question.setAttribute(CONTENT_STYLE_FIELD, contentStyleScope)
       wrapper.appendChild(question)
       if (!isCurrent()) return
     }
 
     const options = state.ownerDocument.createElement('div')
-    options.className = `${p}__options`
+    options.className = classes('__options')
     const votes = new Map(state.results.options.map(option => [option.id, option.votes]))
     for (const option of state.data.options) {
       const row = state.ownerDocument.createElement('div')
-      row.className = `${p}__option`
+      row.className = classes('__option')
       const marker = state.ownerDocument.createElement('button')
       marker.type = 'button'
-      marker.className = `${p}__marker ${p}__marker--${state.data.type}`
-      marker.setAttribute('aria-pressed', String(state.selected.has(option.id)))
-      if (state.selected.has(option.id)) marker.classList.add(`${p}__marker--selected`)
+      marker.className = `${classes('__marker')} ${classes(`__marker--${state.data.type}`)}`
+      const selected = state.selected.has(option.id)
+      marker.setAttribute('aria-pressed', String(selected))
+      if (selected) marker.className += ` ${classes('__marker--selected')}`
       marker.disabled = state.submitting
       marker.addEventListener('click', () => {
         if (states.get(wrapper) !== state || state.submitting) return
@@ -127,12 +135,13 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
       row.appendChild(marker)
 
       const content = state.ownerDocument.createElement('div')
-      content.className = `${p}__option-content`
+      content.className = classes('__option-content')
       const text = state.ownerDocument.createElement('span')
-      text.className = `${p}__option-text`
+      text.className = classes('__option-text')
       const label = state.parseInline(option.text)
       if (!isCurrent()) return
       text.appendChild(label)
+      if (contentStyleScope && text.hasChildNodes()) text.setAttribute(CONTENT_STYLE_FIELD, contentStyleScope)
       const selectLabel = t('selectOption', 'Select option')
       if (!isCurrent()) return
       marker.setAttribute('aria-label', `${selectLabel}: ${text.textContent || option.id}`)
@@ -142,13 +151,13 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
         const count = votes.get(option.id) || 0
         const pct = state.results.total > 0 ? Math.round((count / state.results.total) * 100) : 0
         const bar = state.ownerDocument.createElement('div')
-        bar.className = `${p}__bar`
+        bar.className = classes('__bar')
         const fill = state.ownerDocument.createElement('div')
-        fill.className = `${p}__bar-fill`
+        fill.className = classes('__bar-fill')
         fill.style.width = `${pct}%`
         bar.appendChild(fill)
         const label = state.ownerDocument.createElement('span')
-        label.className = `${p}__pct`
+        label.className = classes('__pct')
         label.textContent = `${pct}%`
         content.append(bar, label)
       }
@@ -161,7 +170,8 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
 
     if (state.loading || state.error || (showResults(state) && state.results.total === 0)) {
       const status = state.ownerDocument.createElement('div')
-      status.className = `${p}__status${state.error ? ` ${p}__status--error` : ''}`
+      status.className = classes('__status')
+      if (state.error) status.className += ` ${classes('__status--error')}`
       status.setAttribute('role', state.error ? 'alert' : 'status')
       const statusText = state.loading
         ? t('loading', 'Loading results…')
@@ -176,7 +186,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
 
     if (showResults(state) && state.results.voters?.length) {
       const voters = state.ownerDocument.createElement('div')
-      voters.className = `${p}__voters`
+      voters.className = classes('__voters')
       const title = state.ownerDocument.createElement('strong')
       const votersLabel = t('voters', 'Voters')
       if (!isCurrent()) return
@@ -208,7 +218,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
 
     const submit = state.ownerDocument.createElement('button')
     submit.type = 'button'
-    submit.className = `${p}__submit`
+    submit.className = classes('__submit')
     submit.disabled = state.loading || state.submitting || state.selected.size === 0
     const submitText = state.submitting ? t('submitting', 'Submitting…') : t('vote', 'Vote')
     if (!isCurrent()) return
@@ -343,7 +353,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
       const data = block.data
       const results = normalizePollResults(data.initialResults, data.options.map(option => option.id), config.maxVoters, data.type)
       const wrapper = context.ownerDocument.createElement('div')
-      wrapper.className = p
+      wrapper.className = classes('')
       const state = {
         data,
         results,

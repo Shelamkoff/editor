@@ -413,12 +413,20 @@ export class EditorRenderer {
       : baseParser
     /** @type {{first:ChildNode,last:ChildNode}[]} */
     const parsedFields = []
-    const inlineParser = this.#contentStyleScope ? html => {
+    let stagingFields = this.#contentStyleScope ? parsedFields : null
+    const inlineParser = stagingFields ? html => {
       const fragment = parse(html)
-      if (fragment.firstChild && fragment.lastChild) parsedFields.push({ first: fragment.firstChild, last: fragment.lastChild })
+      if (fragment.firstChild && fragment.lastChild) stagingFields?.push({ first: fragment.firstChild, last: fragment.lastChild })
       return fragment
     } : parse
-    const element = synchronousResult(renderer.render(renderableBlock, inlineParser, { ownerDocument, contentStyles: this.#config.contentStyles }))
+    let element
+    try {
+      element = synchronousResult(renderer.render(renderableBlock, inlineParser, { ownerDocument, contentStyles: this.#config.contentStyles }))
+    } finally {
+      // Some renderers reuse the parser for later presentation. Only fields
+      // created while staging this output belong to this provisional capture.
+      stagingFields = null
+    }
     const HTMLElementCtor = element?.ownerDocument?.defaultView?.HTMLElement
       ?? ownerDocument.defaultView?.HTMLElement
       ?? globalThis.HTMLElement
