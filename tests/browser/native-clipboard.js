@@ -956,6 +956,74 @@ test(`${path} clipboard ${operation} preserves authored line breaks in an extern
 })
 }
 
+test('Native Copy skips a hidden authored ancestor and retains display:contents labels', async () => {
+  const source = document.createElement('div')
+  source.contentEditable = 'true'
+  const hidden = document.createElement('span'), visible = document.createElement('span')
+  hidden.style.display = 'none'; hidden.textContent = '#123456'
+  visible.style.display = 'contents'; visible.textContent = '#fedcba'
+  source.append('A', hidden, visible, 'B')
+  const receiver = document.createElement('div')
+  receiver.contentEditable = 'true'
+  document.body.append(source, receiver)
+  try {
+    equal(source.innerText, 'A#fedcbaB')
+    selectNativeHostContents(source)
+    const copied = await captureNativeClipboard(source, 'copy')
+    assert(!copied.prevented, 'The independent control must use the native default Copy')
+    receiver.focus()
+    const pasted = await captureNativeClipboard(receiver, 'paste')
+    equal(pasted.text, 'A#fedcbaB', 'Native Copy did not preserve the visible labels')
+    assert(pasted.html.includes('#fedcba') && !pasted.html.includes('#123456'))
+    equal(receiver.innerText, 'A#fedcbaB')
+  } finally { source.remove(); receiver.remove() }
+})
+
+for (const path of ['local', 'cross-field', 'whole-block']) for (const operation of ['copy', 'cut']) {
+  test(`Standard clipboard ${operation} excludes a widget hidden by its authored ancestor (${path})`, async () => {
+    const editor = make([
+      { id: 'a', type: 'paragraph', dataVersion: 2,
+        data: { text: 'A<span class="copy-hidden">{{hidden}}</span><span class="copy-contents">{{visible}}</span>B' },
+        inline: {
+          hidden: { type: 'color', dataVersion: 1, data: { value: '#123456' } },
+          visible: { type: 'color', dataVersion: 1, data: { value: '#fedcba' } },
+        } },
+      para('b', 'C'),
+    ], { inlinePlugins: [createColorSwatchPlugin()],
+      contentStyles: ['.copy-hidden { display: none; } .copy-contents { display: contents; }'] })
+    const before = editor.save().blocks
+    const first = editableField(editor, 'a')
+    const [hidden, visible] = first.querySelectorAll('[data-inline-plugin="color"]')
+    assert(hidden && visible && hidden.parentElement !== first && visible.parentElement !== first,
+      'The fixture lost its authored wrappers')
+    equal(getComputedStyle(hidden.parentElement).display, 'none', 'The application stylesheet did not hide the ancestor')
+    equal(getComputedStyle(visible.parentElement).display, 'contents', 'The visible control needs a boxless ancestor')
+    assert(getComputedStyle(hidden).display !== 'none', 'The widget itself must not own display:none')
+    equal(first.innerText, 'A#fedcbaB', 'The visible author surface contains the hidden widget label')
+    if (path === 'cross-field') await selectAcross(editor, first, 0, editableField(editor, 'b'), 1)
+    else if (path === 'whole-block') { editor.blocks.focus('a'); editor.blocks.select(['a']) }
+    else selectNativeHostContents(first)
+    const copied = await captureNativeClipboard(editorRoot(editor), operation)
+    assert(copied.prevented, 'The editor did not own the clipboard gesture')
+    const fragment = JSON.parse(copied.fragment)
+    const records = fragment.parts.flatMap(part => Object.values((part.block ?? part).inline ?? {}))
+    equal(records.map(record => record.data.value).sort(), ['#123456', '#fedcba'], 'Private canonical clipboard lost a widget')
+    if (operation === 'copy') {
+      equal(editor.save().blocks, before)
+      equal([editor.canUndo, editor.canRedo], [false, false])
+    } else {
+      const after = editor.save().blocks
+      equal(texts(editor), path === 'cross-field' ? [''] : ['C'], 'Cut changed data outside its selection')
+      assert(after.every(block => !block.inline), 'Cut left an unreferenced widget behind')
+      editor.undo(); equal(editor.save().blocks, before); equal(editor.canUndo, false)
+      editor.redo(); equal(editor.save().blocks, after); equal(editor.canRedo, false)
+    }
+    equal(copied.text, path === 'cross-field' ? 'A#fedcbaBC' : 'A#fedcbaB', 'Standard clipboard exported the hidden widget label')
+    assert(copied.html.includes('#fedcba') && !copied.html.includes('#123456'),
+      'Standard HTML lost a visible widget or exported the hidden label')
+  })
+}
+
 registerCommitFocusCases('clipboard')
 
 await run()

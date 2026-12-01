@@ -94,11 +94,37 @@ function stripHiddenClipboardWidgets(sourceWidgets, container) {
     widget.getAttribute('data-id') !== sourceWidgets[index].getAttribute('data-id')
     || widget.getAttribute('data-inline-plugin') !== sourceWidgets[index].getAttribute('data-inline-plugin')
   )) throw new Error('Clipboard widget presentation changed while cloning')
+  // An authored wrapper can suppress the whole widget without changing its
+  // computed display. Cache shared ancestors for this clipboard projection.
+  const hiddenAncestors = new WeakMap()
+  /** @param {Element} source */
+  const hiddenByAncestor = source => {
+    const view = source.ownerDocument.defaultView
+    if (!view) return false
+    const inspected = []
+    let hidden = false
+    for (let ancestor = source.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      const cached = hiddenAncestors.get(ancestor)
+      if (cached !== undefined) {
+        hidden = cached
+        break
+      }
+      inspected.push(ancestor)
+      if (view.getComputedStyle(ancestor).display === 'none') {
+        hidden = true
+        break
+      }
+    }
+    for (const ancestor of inspected) hiddenAncestors.set(ancestor, hidden)
+    return hidden
+  }
   clonedWidgets.forEach((widget, index) => {
     // An outer widget walk already handles every descendant before removals
     // can change the correspondence between its source and clone children.
     if (!widget.parentElement?.closest('[data-inline-plugin]')) {
-      stripHiddenWidgetText(sourceWidgets[index], widget)
+      const source = sourceWidgets[index]
+      if (hiddenByAncestor(source)) widget.remove()
+      else stripHiddenWidgetText(source, widget)
     }
   })
 }
