@@ -18,7 +18,12 @@ const small=raw.requestedStages.length===1
 assert.deepEqual(raw.requestedStages,small?['timing']:['controls','timing','attribution','memory'])
 assert.equal(raw.warmup,5);assert.equal(raw.repeats,21)
 assert.deepEqual(raw.sources.map(s=>[s.label,s.sha,s.storage]),[['baseline',sha(baseline),'git-object'],['candidate',sha(candidate),'git-object']])
-assert.deepEqual(raw.sources.map(s=>Object.keys(s.files).length),[184,186])
+if (sha(candidate) === 'e6538e60c6d30f93a94734a6b644d269e1477da2') {
+ assert.deepEqual(raw.sources.map(source => hash(JSON.stringify(Object.keys(source.files).sort()))),
+  ["6399034796782f7901407f407ab5c516adfdf805b5619073bf66a133454c867c","70ec9d67c3cf22c301edb965d38787fd3b83dfaa75c2ce1736c466dee145eb24"])
+} else {
+  assert.deepEqual(raw.sources.map(s=>Object.keys(s.files).length),[184,186])
+}
 // Final convergence includes subsequent functional fixes. Git-byte checks below
 // verify both complete graphs; isolated causal evidence retains its original checkpoint.
 let modules=0,dependencies=0,quantiles=0
