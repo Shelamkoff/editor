@@ -30,14 +30,17 @@ export class SlashCommandController {
   #activeIndex = 0
   #itemsVersion = 0
   #isComposing
+  #readNativeFocusVersion
 
-  constructor({ root, runtime, registry, reconciler, selection, view, inlineCommands, translate, t, isComposing = () => false }) {
+  constructor({ root, runtime, registry, reconciler, selection, view, inlineCommands, translate, t,
+    isComposing = () => false, readNativeFocusVersion = () => 0 }) {
     this.#root = root
     this.#runtime = runtime
     this.#registry = registry
     this.#reconciler = reconciler
     this.#selection = selection
     this.#view = view
+    this.#readNativeFocusVersion = readNativeFocusVersion
     this.#inlineCommands = inlineCommands
     this.#isComposing = isComposing
     this.#translate = typeof translate === 'function' ? translate : (_key, fallback = '') => fallback
@@ -288,17 +291,19 @@ export class SlashCommandController {
         || this.#runtime.modeEpoch !== modeEpoch
         || this.#session !== null || this.#itemsVersion !== version + 1) return
       const point = { blockId: session.blockId, fieldKey: session.fieldKey, offset: session.start }
+      const focusVersion = this.#readNativeFocusVersion()
+      const ownsCaret = () => !this.#controller.signal.aborted && !this.#runtime.readOnly
+        && this.#runtime.modeEpoch === modeEpoch && this.#session === null
+        && this.#readNativeFocusVersion() === focusVersion
       this.#runtime.interact('slash.cancel', () => this.#runtime.replaceRichText(
         session.blockId,
         session.fieldKey,
         { start: session.start, end: session.end },
         { kind: 'text', text: '' },
       ), () => ({ anchor: point, focus: { ...point } }))
-      if (this.#controller.signal.aborted || this.#runtime.readOnly
-        || this.#runtime.modeEpoch !== modeEpoch || this.#session !== null) return
+      if (!ownsCaret()) return
       this.#view.reconcileInteraction()
-      if (this.#controller.signal.aborted || this.#runtime.readOnly
-        || this.#runtime.modeEpoch !== modeEpoch || this.#session !== null) return
+      if (!ownsCaret()) return
       this.#selection.setCaret(session.blockId, {
         fieldKey: session.fieldKey,
         offset: session.start,
@@ -443,6 +448,8 @@ export class SlashCommandController {
       return
     }
 
+    const focusVersion = this.#readNativeFocusVersion()
+    const ownsPresentation = () => ownsCommand() && this.#readNativeFocusVersion() === focusVersion
     const id = this.#runtime.interact('slash.block', () => this.#runtime.applySlashBlockCommand(
       session.blockId,
       session.fieldKey,
@@ -454,18 +461,19 @@ export class SlashCommandController {
       const point = { blockId, fieldKey: field?.key ?? '', offset: 0 }
       return { anchor: point, focus: { ...point } }
     })
-    if (!id || !ownsCommand()) return
+    if (!id || !ownsPresentation()) return
     this.#view.reconcileInteraction()
-    if (!ownsCommand()) return
+    if (!ownsPresentation()) return
     this.#view.setCurrent(id)
-    if (!ownsCommand() || this.#view.currentId !== id) return
+    if (!ownsPresentation() || this.#view.currentId !== id) return
     const generation=this.#runtime.generation,revision=this.#runtime.revision
     const mounted=this.#view.element(id)
     queueMicrotask(()=>{
       if(this.#controller.signal.aborted||this.#runtime.readOnly
         ||generation!==this.#runtime.generation||revision!==this.#runtime.revision
         ||modeEpoch!==this.#runtime.modeEpoch||!this.#runtime.has(id)
-        ||!mounted||this.#view.element(id)!==mounted||this.#view.currentId!==id)return
+        ||!mounted||this.#view.element(id)!==mounted||this.#view.currentId!==id
+        ||this.#readNativeFocusVersion()!==focusVersion)return
       this.#view.focus(id,{offset:'start'})
     })
   }

@@ -25,13 +25,15 @@ export class SelectionController {
   #generation = 0
   #navigationX = null
   #highlight = null
+  #readNativeFocusVersion
 
-  constructor({ root, runtime, reconciler, view }) {
+  constructor({ root, runtime, reconciler, view, readNativeFocusVersion = () => 0 }) {
     if (!root?.ownerDocument) throw new TypeError('SelectionController requires an editor root')
     this.#root = root
     this.#runtime = runtime
     this.#reconciler = reconciler
     this.#view = view
+    this.#readNativeFocusVersion = readNativeFocusVersion
     this.#document = root.ownerDocument
     this.#window = this.#document.defaultView
     const AbortControllerCtor = this.#window?.AbortController ?? AbortController
@@ -338,14 +340,13 @@ export class SelectionController {
    * a read-only change, or the user's move to another block.
    * @param {string} blockId
    * @param {any} target
+   * @param {number} focusVersion
    */
-  #queueOwnedFocus(blockId,target) {
+  #queueOwnedFocus(blockId,target,focusVersion) {
     const generation=this.#runtime.generation
     const revision=this.#runtime.revision
     const modeEpoch=this.#runtime.modeEpoch
-    const ownsFocus=()=>!this.#controller.signal.aborted&&!this.#runtime.readOnly
-      &&this.#runtime.health!=='destroyed'
-      &&this.#runtime.health!=='failed'
+    const ownsFocus=()=>this.#canPresentCommitted(focusVersion)
       &&generation===this.#runtime.generation
       &&revision===this.#runtime.revision
       &&modeEpoch===this.#runtime.modeEpoch
@@ -390,6 +391,7 @@ export class SelectionController {
     if (this.#controller.signal.aborted) return false
     const ids = this.wholeBlockIds
     if (!ids.length) return false
+    const focusVersion = this.#readNativeFocusVersion()
     const currentId = this.#runtime.interact('selection.remove', () => this.#runtime.removeBlocks(ids), blockId => {
       if (!blockId) return null
       const field = this.#reconciler.getEditableFields(blockId)[0]
@@ -397,13 +399,7 @@ export class SelectionController {
       return { anchor: point, focus: { ...point } }
     })
     if (!currentId) return false
-    if (!this.#canPresentCommitted()) return true
-    this.#deactivate()
-    this.#view.reconcileInteraction()
-    if(currentId){
-      this.#view.setCurrent(currentId)
-      this.#queueOwnedFocus(currentId,{offset:'start'})
-    }
+    this.#presentCommittedFocus(currentId, { offset: 'start' }, focusVersion)
     return true
   }
 
@@ -412,6 +408,7 @@ export class SelectionController {
     const bookmark = this.bookmark
     const whole = this.wholeBlockIds
     if (!bookmark && !whole.length) return false
+    const focusVersion = this.#readNativeFocusVersion()
     const result = this.#runtime.interact('selection.replace', () => whole.length
       ? this.#runtime.replaceWholeDocument(replacement, whole)
       : this.#runtime.replaceLogicalRange(bookmark, replacement), point => {
@@ -420,14 +417,10 @@ export class SelectionController {
         return { anchor: caret, focus: { ...caret } }
       })
     if (!result) return false
-    if (!this.#canPresentCommitted()) return true
-    this.#deactivate()
-    this.#view.reconcileInteraction()
-    this.#view.setCurrent(result.blockId)
-    this.#queueOwnedFocus(result.blockId,{
+    this.#presentCommittedFocus(result.blockId, {
       fieldKey: result.fieldKey,
       offset: result.offset,
-    })
+    }, focusVersion)
     return true
   }
 
@@ -531,6 +524,7 @@ export class SelectionController {
     if (this.#controller.signal.aborted) return false
     const bookmark=this.bookmark
     if(!bookmark||this.#wholeBlocks||this.#runtime.readOnly)return false
+    const focusVersion = this.#readNativeFocusVersion()
     const target=this.#runtime.interact('selection.split',()=>{
       const structured=this.#runtime.splitStructuredSelection(bookmark)
       if(structured)return structured
@@ -546,11 +540,10 @@ export class SelectionController {
       return {anchor:caret,focus:{...caret}}
     })
     if(!target)return false
-    if(!this.#canPresentCommitted())return true
-    this.#deactivate()
-    this.#view.reconcileInteraction()
-    this.#view.setCurrent(target.blockId)
-    this.#queueOwnedFocus(target.blockId,{...(target.fieldKey?{fieldKey:target.fieldKey}:{}),offset:target.offset})
+    this.#presentCommittedFocus(target.blockId, {
+      ...(target.fieldKey ? { fieldKey: target.fieldKey } : {}),
+      offset: target.offset,
+    }, focusVersion)
     return true
   }
 
@@ -689,11 +682,22 @@ export class SelectionController {
     try { this.#hideHighlight() } catch {}
   }
 
-  #canPresentCommitted() {
+  #presentCommittedFocus(blockId, target, focusVersion) {
+    if (!this.#canPresentCommitted(focusVersion)) return
+    this.#deactivate()
+    if (!this.#canPresentCommitted(focusVersion)) return
+    this.#view.reconcileInteraction()
+    if (!this.#canPresentCommitted(focusVersion)) return
+    this.#view.setCurrent(blockId)
+    this.#queueOwnedFocus(blockId, target, focusVersion)
+  }
+
+  #canPresentCommitted(focusVersion) {
     // A successful model transaction may synchronously publish to a host
     // callback that destroys this selection owner. Its canonical result
     // remains committed, but the old selection cannot touch detached DOM.
     return !this.#controller.signal.aborted
+      && this.#readNativeFocusVersion() === focusVersion
       && !this.#runtime.readOnly
       && this.#runtime.health !== 'destroyed'
       && this.#runtime.health !== 'failed'

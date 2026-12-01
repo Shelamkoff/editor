@@ -362,6 +362,13 @@ export function createEditorRuntime(input){
   }))
 
   logicalSelection=new LogicalSelection({root,reconciler})
+  // Capture native handoffs even when a host stops the bubbling focus event.
+  // The existing interaction listener still owns current-block publication.
+  let nativeFocusVersion=0
+  const readNativeFocusVersion=()=>nativeFocusVersion
+  const noteNativeFocus=()=>{nativeFocusVersion++}
+  lifecycle.register({destroy(){document.removeEventListener('focusin',noteNativeFocus,true)}})
+  document.addEventListener('focusin',noteNativeFocus,true)
   interaction=new InteractionState({
     runtime,
     reconciler,
@@ -379,7 +386,7 @@ export function createEditorRuntime(input){
     onFocus:id=>toolbar?.showFor(id),
   })
   view=new EditorViewModel({runtime,reconciler,interaction,selection:logicalSelection})
-  crossSelection=lifecycle.register(new SelectionController({root,runtime,reconciler,view}))
+  crossSelection=lifecycle.register(new SelectionController({root,runtime,reconciler,view,readNativeFocusVersion}))
   let triggerController=null
   // Native callbacks can queue after editing, then outlive a terminal
   // read-only round trip without any authored document revision.
@@ -403,6 +410,7 @@ export function createEditorRuntime(input){
   nativeInput=lifecycle.register(new NativeInputController({
     root,
     runtime,
+    readNativeFocusVersion,
     reconciler,
     crossSelection,
     selection:logicalSelection,
@@ -435,6 +443,7 @@ export function createEditorRuntime(input){
   const slashCommands=lifecycle.register(new SlashCommandController({
     root,
     runtime,
+    readNativeFocusVersion,
     registry,
     reconciler,
     selection:logicalSelection,
@@ -510,6 +519,7 @@ export function createEditorRuntime(input){
   keyboardRouter=lifecycle.register(new KeyboardRouter({
     root,
     runtime,
+    readNativeFocusVersion,
     registry,
     reconciler,
     selection:logicalSelection,

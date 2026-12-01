@@ -31,8 +31,10 @@ export class NativeInputController {
   #groupSequence = 0
   #lastGroup = null
   #pendingInput = null
+  #readNativeFocusVersion
 
-  constructor({ root, runtime, reconciler, crossSelection = null, selection = null, projection = null, inlineWidgetInput = null, onControlledInput = null, coalesceMs = 300 }) {
+  constructor({ root, runtime, reconciler, crossSelection = null, selection = null, projection = null, inlineWidgetInput = null,
+    onControlledInput = null, coalesceMs = 300, readNativeFocusVersion = () => 0 }) {
     if (!root?.addEventListener) throw new TypeError('NativeInputController requires an event root')
     if (!runtime?.syncBlockFromProjection) throw new TypeError('NativeInputController requires a DocumentRuntime')
     if (!reconciler?.resolveEditableTarget) throw new TypeError('NativeInputController requires a BlockReconciler')
@@ -49,6 +51,7 @@ export class NativeInputController {
     this.#inlineWidgetInput = inlineWidgetInput
     this.#onControlledInput = typeof onControlledInput === 'function' ? onControlledInput : null
     this.#coalesceMs = coalesceMs
+    this.#readNativeFocusVersion = readNativeFocusVersion
     const performanceNow = root.ownerDocument?.defaultView?.performance?.now?.bind(root.ownerDocument.defaultView.performance)
     this.#now = performanceNow ?? Date.now
 
@@ -170,6 +173,8 @@ export class NativeInputController {
       const bookmark = this.#selection?.capture()
       const local = point => point?.blockId === owner.blockId && point?.fieldKey === owner.fieldKey
       if (bookmark && local(bookmark.anchor) && local(bookmark.focus)) {
+        const focusVersion = this.#readNativeFocusVersion()
+        const generation = this.#runtime.generation, modeEpoch = this.#runtime.modeEpoch
         const result = this.#runtime.interact('input.line-break',
           () => this.#runtime.replaceLogicalRange(bookmark, { kind: 'html', html: '<br>' }),
           point => point ? { anchor: point, focus: { ...point } } : null,
@@ -179,7 +184,9 @@ export class NativeInputController {
           event.stopImmediatePropagation?.()
           this.#lastGroup = null
           this.#endingComposition = null
-          this.#selection.setCaret(result.blockId, { fieldKey: result.fieldKey, offset: result.offset })
+          if (this.#canRestoreFocus(focusVersion, generation, modeEpoch)) {
+            this.#selection.setCaret(result.blockId, { fieldKey: result.fieldKey, offset: result.offset })
+          }
           return
         }
       }
@@ -504,8 +511,18 @@ export class NativeInputController {
     return editingHostForEvent(this.#root, target) === owner.element ? owner : null
   }
 
+  #canRestoreFocus(focusVersion, generation, modeEpoch) {
+    // Publication may hand native focus to another editor field or control.
+    return !this.#controller.signal.aborted && !this.#runtime.readOnly
+      && this.#runtime.health !== 'destroyed' && this.#runtime.health !== 'failed'
+      && this.#runtime.generation === generation && this.#runtime.modeEpoch === modeEpoch
+      && this.#readNativeFocusVersion() === focusVersion
+  }
+
   #commit(owner, { group, preserveSourceProjection, completeNativeNoop = false, selectionBefore = undefined }) {
     if (this.#controller.signal.aborted) return
+    const focusVersion = this.#readNativeFocusVersion()
+    const generation = this.#runtime.generation, modeEpoch = this.#runtime.modeEpoch
     // A trusted completed edit can replace author DOM without changing its
     // canonical value. Retain the existing descriptor across the guarded read.
     const completeField = completeNativeNoop && preserveSourceProjection && owner.mode === 'rich-text'
@@ -533,6 +550,8 @@ export class NativeInputController {
       ...(selectionBefore === undefined ? {} : { selectionBefore }),
       ...(selectionAfter ? { selectionAfter: () => selectionAfter } : {}),
     })
-    if (selectionAfter) this.#selection.restore(selectionAfter)
+    if (selectionAfter && this.#canRestoreFocus(focusVersion, generation, modeEpoch)) {
+      this.#selection.restore(selectionAfter)
+    }
   }
 }

@@ -46,8 +46,10 @@ export class KeyboardRouter {
   #inlineCommands
   #isComposing
   #reportError
+  #readNativeFocusVersion
 
   constructor({ root, runtime, registry, reconciler, selection, view, inlineToolbar = null, inlineCommands = null, crossSelection = null, isComposing = () => false,
+    readNativeFocusVersion = () => 0,
     reportError = error => console.error('Keyboard shortcut failed', error) }) {
     if (!root?.addEventListener) throw new TypeError('KeyboardRouter requires an event root')
     if (!runtime?.splitBlock || !runtime?.mergeAdjacent) throw new TypeError('KeyboardRouter requires a DocumentRuntime')
@@ -67,6 +69,7 @@ export class KeyboardRouter {
     this.#inlineCommands = inlineCommands
     this.#isComposing = typeof isComposing === 'function' ? isComposing : () => false
     this.#reportError = reportError
+    this.#readNativeFocusVersion = readNativeFocusVersion
 
     const AbortControllerCtor = root.ownerDocument?.defaultView?.AbortController ?? AbortController
     this.#controller = new AbortControllerCtor()
@@ -391,23 +394,19 @@ export class KeyboardRouter {
             : {},
         )
     if (!bookmark || typeof fieldKey !== 'string' || !fieldKey) return false
+    const focusVersion = this.#readNativeFocusVersion()
     const nextId = this.#mutate('block.split', () => this.#runtime.splitBlock(blockId, fieldKey, bookmark), id => ({ blockId: id, offset: 'start' }))
     if (!nextId) return false
-    if (!this.#canPresent()) return true
-    this.#view.reconcileInteraction()
-    this.#view.setCurrent(nextId)
-    this.#restoreShortcutFocus({blockId:nextId,offset:'start'})
+    this.#presentStructuralResult({ blockId: nextId, offset: 'start' }, focusVersion)
     return true
   }
 
   exit(blockId, data = undefined) {
     if (this.#controller.signal.aborted || this.#runtime.readOnly) return false
+    const focusVersion = this.#readNativeFocusVersion()
     const nextId=this.#mutate('block.exit',()=>this.#runtime.exitBlock(blockId,data),id=>id?({blockId:id,offset:'start'}):null)
     if(!nextId)return false
-    if(!this.#canPresent())return true
-    this.#view.reconcileInteraction()
-    if(this.#runtime.has(nextId))this.#view.setCurrent(nextId)
-    this.#restoreShortcutFocus({blockId:nextId,offset:'start'})
+    if (this.#runtime.has(nextId)) this.#presentStructuralResult({ blockId: nextId, offset: 'start' }, focusVersion)
     return true
   }
 
@@ -433,11 +432,12 @@ export class KeyboardRouter {
     }
     // Give an initially unfocused editor a valid history restore point.
     if (!this.#selection.capture() && lastId) this.#view.focus(lastId, { offset: 'end' })
+    const focusVersion = this.#readNativeFocusVersion()
     const id = this.#mutate('block.append', () => this.#runtime.insert(this.#registry.defaultBlockType), result => ({ blockId: result, offset: 'start' }))
     if (!id) return false
-    if (!this.#canPresent()) return true
+    if (!this.#canPresent(focusVersion)) return true
     this.#view.reconcileInteraction()
-    this.#view.focus(id, { offset: 'start' })
+    if (this.#canPresent(focusVersion)) this.#view.focus(id, { offset: 'start' })
     return true
   }
 
@@ -454,6 +454,7 @@ export class KeyboardRouter {
   }
 
   #handleShortcut(owner,event,range,keys){
+    const focusVersion = this.#readNativeFocusVersion()
     let result
     try{
       result=this.#mutate('block.shortcut',tx=>{
@@ -483,12 +484,13 @@ export class KeyboardRouter {
       try{this.#reportError(error)}catch{}
       return true
     }
-    if(!this.#canPresent())return result?.handled===true
+    if(!this.#canPresent(focusVersion))return result?.handled===true
     if(result.reconcile){
       this.#view.reconcileInteraction()
+      if(!this.#canPresent(focusVersion))return result.handled
       if(result.historyTarget&&this.#runtime.has(result.historyTarget.blockId))this.#view.setCurrent(result.historyTarget.blockId)
     }
-    if(result.focus)this.#restoreShortcutFocus(result.focus)
+    if(result.focus)this.#restoreShortcutFocus(result.focus,focusVersion)
     return result.handled
   }
 
@@ -522,30 +524,41 @@ export class KeyboardRouter {
       && ownsFields() && ownsState()
   }
 
-  #canPresent() {
+  #canPresent(focusVersion = this.#readNativeFocusVersion()) {
     // A canonical transaction can publish to a host observer that destroys
     // the editor synchronously. Keep that commit, but never reconcile or
     // focus the detached DOM owned by the retired keyboard router.
     return !this.#controller.signal.aborted
+      && this.#readNativeFocusVersion() === focusVersion
       && this.#runtime.health !== 'destroyed'
       && this.#runtime.health !== 'failed'
       && !this.#runtime.readOnly
   }
 
-  #restoreShortcutFocus(target){
+  #presentStructuralResult(target, focusVersion) {
+    if (!this.#canPresent(focusVersion)) return
+    this.#view.reconcileInteraction()
+    if (!this.#canPresent(focusVersion)) return
+    this.#view.setCurrent(target.blockId)
+    this.#restoreShortcutFocus(target, focusVersion)
+  }
+
+  #restoreShortcutFocus(target,focusVersion){
+    if(!this.#canPresent(focusVersion))return
     const generation=this.#runtime.generation,revision=this.#runtime.revision
     const modeEpoch=this.#runtime.modeEpoch
     const mounted=this.#view.element?.(target.blockId)
     const authorSelection=this.#selection.capture()
     queueMicrotask(()=>{
-      if(this.#controller.signal.aborted||this.#runtime.readOnly
+      if(!this.#canPresent(focusVersion)
         ||this.#runtime.generation!==generation||this.#runtime.revision!==revision
         ||this.#runtime.modeEpoch!==modeEpoch||!this.#runtime.has(target.blockId)
         ||(mounted&&this.#view.element?.(target.blockId)!==mounted)
         ||(this.#view.currentId&&this.#view.currentId!==target.blockId)
         // A user may move the caret within the same target block without an
         // authored revision or changing the current block. Do not steal it.
-        ||(authorSelection&&!sameLogicalSelection(authorSelection,this.#selection.capture())))return
+        ||(authorSelection&&!sameLogicalSelection(authorSelection,this.#selection.capture()))
+        ||!this.#canPresent(focusVersion))return
       this.#view.focus(target.blockId,target)
     })
   }
@@ -556,20 +569,15 @@ export class KeyboardRouter {
     if(index<=0||!previousId)return false
 
     const previousField = this.#reconciler.getEditableFields(previousId).at(-1)
-    const target = { ...(previousField ? { fieldKey: previousField.key } : {}), offset: previousField ? fieldLength(previousField) : 0 }
+    const target = { blockId: previousId, ...(previousField ? { fieldKey: previousField.key } : {}), offset: previousField ? fieldLength(previousField) : 0 }
+    const focusVersion = this.#readNativeFocusVersion()
     if (this.#runtime.isEmpty(blockId)) {
-      this.#mutate('block.remove', () => this.#runtime.remove(blockId), () => ({ blockId: previousId, ...target }))
-      if (!this.#canPresent()) return true
-      this.#view.reconcileInteraction()
-      this.#view.setCurrent(previousId)
-      this.#restoreShortcutFocus({blockId:previousId,...target})
+      this.#mutate('block.remove', () => this.#runtime.remove(blockId), () => target)
+      this.#presentStructuralResult(target, focusVersion)
       return true
     }
-    if(this.#mutate('block.merge', () => this.#runtime.mergeAdjacent(previousId,blockId), () => ({ blockId: previousId, ...target }))){
-      if (!this.#canPresent()) return true
-      this.#view.reconcileInteraction()
-      this.#view.setCurrent(previousId)
-      this.#restoreShortcutFocus({blockId:previousId,...target})
+    if(this.#mutate('block.merge', () => this.#runtime.mergeAdjacent(previousId,blockId), () => target)){
+      this.#presentStructuralResult(target, focusVersion)
       return true
     }
     return false
@@ -579,20 +587,16 @@ export class KeyboardRouter {
     const index=this.#runtime.indexOf(blockId)
     const nextId=this.#runtime.idAt(index+1)
     if(index<0||!nextId)return false
+    const target = { blockId, fieldKey, offset: caretOffset }
+    const focusVersion = this.#readNativeFocusVersion()
 
     if(this.#runtime.isEmpty(nextId)){
       this.#mutate('block.remove', () => this.#runtime.remove(nextId), () => ({ blockId, offset: caretOffset }))
-      if (!this.#canPresent()) return true
-      this.#view.reconcileInteraction()
-      this.#view.setCurrent(blockId)
-      this.#restoreShortcutFocus({blockId,fieldKey,offset:caretOffset})
+      this.#presentStructuralResult(target, focusVersion)
       return true
     }
     if(this.#mutate('block.merge', () => this.#runtime.mergeAdjacent(blockId,nextId), () => ({ blockId, offset: caretOffset }))){
-      if (!this.#canPresent()) return true
-      this.#view.reconcileInteraction()
-      this.#view.setCurrent(blockId)
-      this.#restoreShortcutFocus({blockId,fieldKey,offset:caretOffset})
+      this.#presentStructuralResult(target, focusVersion)
       return true
     }
     return false
