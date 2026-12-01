@@ -5,7 +5,7 @@ import { Carousel, createSwipe, carouselStylesUrl } from '@shelamkoff/carousel'
 import { setSafeUrlAttribute } from '../../../shared/sanitize/sanitizeUrl.js'
 import { requiresTrustedHtml } from '../../../shared/sanitize/trustedHtml.js'
 import { localeText } from '../locale.js'
-import { registerBundledRendererStyle } from '../../bundledStyles.js'
+import { createDerivedRendererClassName, registerBundledRendererStyle } from '../../bundledStyles.js'
 
 const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.url).href)
 const carouselStyles = carouselStylesUrl
@@ -119,18 +119,19 @@ export function createPersonRenderer(classPrefix, /** @type {Record<string, impo
                     resources.carousel = carousel
                     list.remove()
 
+                    const className = createDerivedRendererClassName(wrapper, classPrefix, 'person')
                     const nav = ownerDocument.createElement('div')
-                    nav.className = `${p}__nav`
+                    nav.className = className('__nav')
                     const prevBtn = ownerDocument.createElement('button')
                     prevBtn.type = 'button'
-                    prevBtn.className = `${p}__nav-btn`
+                    prevBtn.className = className('__nav-btn')
                     setTrustedHtml(prevBtn, ICON_LEFT)
                     prevBtn.setAttribute('aria-label', t('renderer.person.previous', 'Previous person'))
                     prevBtn.querySelector('svg')?.setAttribute('aria-hidden', 'true')
                     prevBtn.addEventListener('click', () => carousel.prev())
                     const nextBtn = ownerDocument.createElement('button')
                     nextBtn.type = 'button'
-                    nextBtn.className = `${p}__nav-btn`
+                    nextBtn.className = className('__nav-btn')
                     setTrustedHtml(nextBtn, ICON_RIGHT)
                     nextBtn.setAttribute('aria-label', t('renderer.person.next', 'Next person'))
                     nextBtn.querySelector('svg')?.setAttribute('aria-hidden', 'true')

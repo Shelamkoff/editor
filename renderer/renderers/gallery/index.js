@@ -16,7 +16,7 @@ import { requiresTrustedHtml } from '../../../shared/sanitize/trustedHtml.js'
 import { mountGalleryMasonry } from '../../../shared/galleryMasonry.js'
 import { gallerySlotCount as getSlotsCount, autoGalleryLayout as selectAutoTemplate, galleryOrientation as detectOrientation } from '../../../shared/galleryLayout.js'
 import { localeText } from '../locale.js'
-import { registerBundledRendererStyle } from '../../bundledStyles.js'
+import { createDerivedRendererClassName, registerBundledRendererStyle } from '../../bundledStyles.js'
 
 const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.url).href)
 const exposeStyles = exposeStylesUrl
@@ -175,7 +175,7 @@ export function createGalleryRenderer(classPrefix, locale) {
         if (ownerDocument !== globalThis.document || requiresTrustedHtml(ownerDocument)) {
           let fallback = null
           fallback = openOwnedGalleryDialog(
-            ownerDocument, images, idx, classPrefix,
+            ownerDocument, images, idx, createDerivedRendererClassName(container, classPrefix, 'gallery'),
             {
               close: localeText(locale, 'renderer.gallery.close', 'Close gallery'),
               previous: localeText(locale, 'renderer.gallery.previous', 'Previous image'),
@@ -272,49 +272,49 @@ export function createGalleryRenderer(classPrefix, locale) {
  * @param {Document} ownerDocument
  * @param {Array<{ url: string; caption?: string }>} images
  * @param {number} startIndex
- * @param {string} classPrefix
+ * @param {(suffix: string) => string} className
  * @param {Record<string,string>} labels
  * @param {() => void} onClose
  * @param {import('../../../shared/blockDataTypes.js').GalleryOptions} [options]
  * @returns {{ destroy(): void }}
  */
-function openOwnedGalleryDialog(ownerDocument, images, startIndex, classPrefix, labels, onClose, options = {}) {
+function openOwnedGalleryDialog(ownerDocument, images, startIndex, className, labels, onClose, options = {}) {
   const dialog = ownerDocument.createElement('dialog')
-  dialog.className = `${classPrefix}-gallery__lightbox`
+  dialog.className = className('__lightbox')
   dialog.setAttribute('aria-label', labels.close)
   const surface = ownerDocument.createElement('div')
-  surface.className = `${classPrefix}-gallery__lightbox-surface`
+  surface.className = className('__lightbox-surface')
 
   const image = ownerDocument.createElement('img')
-  image.className = `${classPrefix}-gallery__lightbox-image`
+  image.className = className('__lightbox-image')
   const caption = ownerDocument.createElement('p')
-  caption.className = `${classPrefix}-gallery__lightbox-caption`
+  caption.className = className('__lightbox-caption')
   const close = ownerDocument.createElement('button')
   close.type = 'button'
-  close.className = `${classPrefix}-gallery__lightbox-close`
+  close.className = className('__lightbox-close')
   close.textContent = '×'
   close.setAttribute('aria-label', labels.close)
 
   const prev = ownerDocument.createElement('button')
   prev.type = 'button'
-  prev.className = `${classPrefix}-gallery__lightbox-prev`
+  prev.className = className('__lightbox-prev')
   prev.textContent = '‹'
   prev.setAttribute('aria-label', labels.previous)
   const next = ownerDocument.createElement('button')
   next.type = 'button'
-  next.className = `${classPrefix}-gallery__lightbox-next`
+  next.className = className('__lightbox-next')
   next.textContent = '›'
   next.setAttribute('aria-label', labels.next)
 
   const Controller = ownerDocument.defaultView?.AbortController ?? AbortController
   const lifetime = new Controller()
   const viewport = ownerDocument.createElement('div')
-  viewport.className = `${classPrefix}-gallery__lightbox-viewport`
+  viewport.className = className('__lightbox-viewport')
   viewport.appendChild(image)
   const toolbar = ownerDocument.createElement('div')
-  toolbar.className = `${classPrefix}-gallery__lightbox-toolbar`
+  toolbar.className = className('__lightbox-toolbar')
   const thumbnails = ownerDocument.createElement('div')
-  thumbnails.className = `${classPrefix}-gallery__lightbox-thumbnails`
+  thumbnails.className = className('__lightbox-thumbnails')
   const view = ownerDocument.defaultView
   const interval = options.autoplayInterval ?? 0
   let timer = null
@@ -372,7 +372,7 @@ function openOwnedGalleryDialog(ownerDocument, images, startIndex, classPrefix, 
   toolbar.appendChild(download)
   if (options.thumbnails && images.length > 1) images.forEach((item, itemIndex) => {
     const button = ownerDocument.createElement('button')
-    button.type = 'button'; button.className = `${classPrefix}-gallery__lightbox-thumb`
+    button.type = 'button'; button.className = className('__lightbox-thumb')
     button.setAttribute('aria-label', item.caption || String(itemIndex + 1))
     const thumbnail = ownerDocument.createElement('img')
     setSafeUrlAttribute(thumbnail, 'src', item.url, 'media'); thumbnail.alt = item.caption || ''

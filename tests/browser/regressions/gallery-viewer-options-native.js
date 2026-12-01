@@ -1,4 +1,5 @@
 import { EditorRenderer } from '../../../renderer/index.js'
+import { createGalleryRenderer } from '../../../renderer/renderers/gallery/index.js'
 import { test, assert, equal, pause } from './harness.js'
 
 const pixel = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
@@ -43,7 +44,7 @@ async function click(element, frame) {
   assert(delivered, 'Gallery action must receive trusted pointer input')
   await pause(80)
 }
-async function fixture(foreign, options) {
+async function fixture(foreign, options, classPrefix = 'editor', hostStyles = null) {
   let frame
   if (foreign) {
     frame = document.createElement('iframe'); frame.allowFullscreen = true
@@ -55,18 +56,20 @@ async function fixture(foreign, options) {
   const input = { version: '2.0.0', blocks: [{ id: 'gallery', type: 'gallery', dataVersion: 2,
     data: { images: [0, 1, 2].map(index => ({ id: `picture-${index}`, url: pixel, caption: `Picture ${index}` })),
       layout: '1', styles: {}, options } }] }
-  const original = structuredClone(input), renderer = new EditorRenderer({ blockTypes: ['gallery'] })
+  const original = structuredClone(input), renderer = new EditorRenderer({ blockTypes: hostStyles ? [] : ['gallery'], classPrefix })
+  if (hostStyles) renderer.registerRenderer({ ...createGalleryRenderer(classPrefix, {}), styles: [hostStyles] })
   renderer.renderTo(input, host)
   const deadline = Date.now() + 5000
   while ([...owner.querySelectorAll('link[rel="stylesheet"]')].some(link => !link.sheet)) {
     if (Date.now() > deadline) throw new Error('Gallery stylesheet did not load')
     await pause(20)
   }
-  await click(host.querySelector('.editor-gallery__item'), frame)
-  await until(() => owner.querySelector('.expose, .editor-gallery__lightbox'), 'Gallery viewer did not open')
+  await click(host.querySelector(`.${classPrefix}-gallery__item`), frame)
+  const viewerSelector = `.expose, .${classPrefix}-gallery__lightbox`
+  await until(() => owner.querySelector(viewerSelector), 'Gallery viewer did not open')
   await until(() => ![...owner.querySelectorAll('.expose, .expose__slide')].some(element => element.style.transition),
     'Gallery opening transition did not settle')
-  const viewer = owner.querySelector('.expose, .editor-gallery__lightbox')
+  const viewer = owner.querySelector(viewerSelector)
   const native = viewer.matches('dialog')
   const control = name => viewer.querySelector(`[data-name="${name}"], [data-gallery-control="${name}"]`)
   const image = () => native ? viewer.querySelector('.editor-gallery__lightbox-image')
@@ -82,6 +85,39 @@ async function fixture(foreign, options) {
     },
   }
 }
+
+test('A foreign Gallery viewer keeps the bundled toolbar and thumbnail styles with a custom prefix', async () => {
+  const h = await fixture(true, { zoom: true, thumbnails: true }, 'article')
+  try {
+    assert(h.native && h.viewer.open)
+    const style = element => h.owner.defaultView.getComputedStyle(element)
+    equal(style(h.viewer.querySelector('.article-gallery__lightbox-toolbar')).display, 'flex')
+    equal(style(h.viewer.querySelector('.article-gallery__lightbox-thumbnails')).display, 'flex')
+    const thumbs = h.viewer.querySelectorAll('.article-gallery__lightbox-thumb')
+    equal(thumbs.length, 3)
+    await h.click(thumbs[1])
+    equal(h.viewer.querySelector('.article-gallery__lightbox-caption').textContent, 'Picture 1')
+    equal(h.input, h.original)
+  } finally { await h.dispose() }
+})
+
+test('A foreign Gallery viewer with host styles keeps only the supplied prefix on its controls', async () => {
+  const hostStyles = URL.createObjectURL(new Blob([
+    '.article-gallery__item{display:block;width:40px;height:40px}',
+    '.article-gallery__lightbox-toolbar{display:grid}',
+  ], { type: 'text/css' }))
+  let h
+  try {
+    h = await fixture(true, { zoom: true }, 'article', hostStyles)
+    const toolbar = h.viewer.querySelector('.article-gallery__lightbox-toolbar')
+    equal(h.owner.defaultView.getComputedStyle(toolbar).display, 'grid')
+    assert(!h.viewer.classList.contains('editor-gallery__lightbox'))
+    assert(!toolbar.classList.contains('editor-gallery__lightbox-toolbar'))
+  } finally {
+    await h?.dispose()
+    URL.revokeObjectURL(hostStyles)
+  }
+})
 
 for (const foreign of [false, true]) {
   test(`Gallery viewer disabled options are honored in ${foreign ? 'foreign' : 'main'} document`, async () => {
