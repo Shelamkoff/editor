@@ -23,9 +23,9 @@ Rector не предполагает наличие сервера, опреде
 Следующий адаптер относится к приложению. `openMediaLibrary()` может показать любое модальное окно, обратиться к любому API и вернуть выбор пользователя. Rector отвечает только за контракт обработчика и изменение документа.
 
 ```js
-import { Image } from '@shelamkoff/rector/plugins/image'
-import { Gallery } from '@shelamkoff/rector/plugins/gallery'
-import { CarouselBlock } from '@shelamkoff/rector/plugins/carousel'
+import { createImagePlugin } from '@shelamkoff/rector/plugins/image'
+import { createGalleryPlugin } from '@shelamkoff/rector/plugins/gallery'
+import { createCarouselPlugin } from '@shelamkoff/rector/plugins/carousel'
 
 const mediaLibraryAction = {
   label: 'Медиатека',
@@ -40,7 +40,7 @@ const mediaLibraryAction = {
   },
 }
 
-const image = new Image({
+const image = createImagePlugin({
   actions: [{
     ...mediaLibraryAction,
     async handler(context) {
@@ -51,7 +51,7 @@ const image = new Image({
   }],
 })
 
-const gallery = new Gallery({
+const gallery = createGalleryPlugin({
   actions: [{
     ...mediaLibraryAction,
     async handler(context) {
@@ -62,7 +62,7 @@ const gallery = new Gallery({
   }],
 })
 
-const carousel = new CarouselBlock({
+const carousel = createCarouselPlugin({
   actions: [{
     ...mediaLibraryAction,
     async handler(context) {
@@ -92,7 +92,7 @@ const carousel = new CarouselBlock({
 ## Загрузка файлов с устройства
 
 ```js
-const image = new Image({
+const image = createImagePlugin({
   async uploadFile(file, { signal }) {
     const body = new FormData()
     body.append('file', file)
@@ -117,7 +117,7 @@ const image = new Image({
 ### Карусель
 
 ```js
-new CarouselBlock({
+createCarouselPlugin({
   uploadFile: persistCarouselFile,
   actions: [{
     label: 'Медиатека',
@@ -136,9 +136,9 @@ new CarouselBlock({
 ### Прикреплённые файлы
 
 ```js
-import { Attaches } from '@shelamkoff/rector/plugins/attaches'
+import { createAttachesPlugin } from '@shelamkoff/rector/plugins/attaches'
 
-new Attaches({
+createAttachesPlugin({
   uploadFile: persistDownload,
   actions: [{
     label: 'Библиотека файлов',
@@ -155,7 +155,7 @@ new Attaches({
 })
 ```
 
-Для прикреплённого файла из источника приложения поле `name` обязательно. `size` и `extension` необязательны; если расширение пропущено, оно определяется из `name`.
+Для прикреплённого файла из источника приложения поле `name` обязательно. `size` и `extension` необязательны. Если расширение пропущено, оно определяется из `name`. `Attaches` проверяет URL и нормализует сведения о файле до обновления данных, в том числе при ручном вводе URL. Недостающие идентификаторы файлов выделяются внутри разрешённой операции изменения. Отправка из отозванного элемента управления не выделяет идентификатор и не добавляет вложение.
 
 ### Обложка видео
 
@@ -164,9 +164,10 @@ new Attaches({
 ## Отмена, история и проверка
 
 - Каждый обработчик получает `AbortSignal`. Передавайте его в `fetch` и закрывайте либо игнорируйте интерфейс приложения после отмены сигнала.
-- Запоздалый результат игнорируется после уничтожения или замены блока либо после начала нового жизненного цикла представления.
+- Запоздалый результат игнорируется после отзыва задачи блока или её представления. `Image` и обложка `Embed` сохраняют последний запрос к источнику для своего элемента управления. Новый допущенный запрос заменяет и отменяет предыдущий.
+- `Gallery`, `CarouselBlock` и `Attaches` могут одновременно обрабатывать несколько групп файлов, добавляя их к текущим данным. Когда плагин отменяет ожидающие группы вместе, он снимает их с учёта до запуска обработчиков приложения. Новая группа задач, допущенная действующим владельцем, учитывается отдельно.
 - Сообщайте об ошибках источника из кода приложения, чтобы оно могло показать обратную связь или отправить диагностические данные. При ошибке отклоняйте промис, а при штатной отмене возвращайте `null`: в обоих случаях плагин не меняет документ, но приложение не должно использовать внутреннее журналирование плагина как канал обработки ошибок.
-- Один завершённый выбор становится одним шагом отмены и повтора, даже если он возвращает несколько изображений галереи, слайдов или прикреплённых файлов.
+- Принятый выбор, изменивший документ, сохраняется одним шагом отмены даже при добавлении нескольких изображений галереи, слайдов или вложений. Отменённый результат не создаёт записи в истории. После отмены ожидающей работы уже принятые изменения остаются доступны для отмены и повтора.
 - Возвращённые адреса проверяются политикой медиафайлов или скачивания соответствующего плагина. Приложение всё равно обязано проверять права доступа, тип и размер файла, вредоносное содержимое и правила доступа на своей границе доверия.
 - Если сохранённый документ будет открыт в другом сеансе или рендерере, обработчик должен возвращать постоянные адреса.
 

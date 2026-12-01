@@ -1,7 +1,10 @@
-import { createColorSwatchPlugin, createEditor } from '../../core/index.js'
-import { createMentionPlugin, createMentionWidget } from '../../inline-plugins/mention/index.js'
-import { Paragraph } from '../../plugins/paragraph/index.js'
+import { createEditor } from '../../core/index.js'
+import { createColorSwatchPlugin } from '../../inline-plugins/color.js'
+import { createMentionPlugin, createMentionRenderer } from '../../inline-plugins/mention/index.js'
+import { createParagraphPlugin } from '../../plugins/paragraph/index.js'
 import { EditorRenderer } from '../../renderer/index.js'
+import ru from '../../locale/ru.js'
+import { getTextOffset } from '../../shared/textOffset.js'
 
 const sandbox = document.querySelector('#sandbox')
 
@@ -11,25 +14,26 @@ function assert(value, message) {
 
 const delay = (ms = 10) => new Promise(resolve => setTimeout(resolve, ms))
 
-function createMentionEditor(searchFunction, onMentionSelect = undefined, mentionOptions = {}) {
+function createMentionEditor(searchFunction, onMentionSelect = undefined, mentionOptions = {}, editorOptions = {}) {
   const holder = document.createElement('section')
   sandbox.appendChild(holder)
   const editor = createEditor({
     holder,
-    plugins: [new Paragraph()],
+    plugins: [createParagraphPlugin({ injectStyles: false })],
     inlineTools: [],
     inlinePlugins: [
       createColorSwatchPlugin(),
       createMentionPlugin({ ...mentionOptions, debounceDelay: 0, searchFunction, onMentionSelect }),
     ],
-    data: { version: 'mention-browser', blocks: [{ id: 'paragraph', type: 'paragraph', data: { text: '' } }] },
-    tuning: {
-      undo: { debounceMs: 0, maxStack: 20 },
-      change: { debounceMs: 0 },
-      animations: { blockInsertMs: 0, blockMoveMs: 0, blockRemoveMs: 0 },
-    },
+    injectStyles: false,
+    changeDebounceMs: 0,
+    ...(editorOptions.locale ? { locale: editorOptions.locale } : {}),
+    data: { version: '2.0.0', blocks: [{ id: 'paragraph', type: 'paragraph', dataVersion: 2, data: { text: '' } }] },
   })
-  return { editor, holder, content: editor.blocks.getBlockByIndex(0).contentElement }
+  const root = holder.querySelector('.oe-editor')
+  const content = holder.querySelector('.oe-block[data-block-id="paragraph"] [contenteditable="true"]')
+  assert(root instanceof HTMLElement && content instanceof HTMLElement, 'mention editor did not project its paragraph')
+  return { editor, holder, root, content }
 }
 
 function ensureTextCaret(content) {
@@ -168,13 +172,56 @@ async function run() {
   foreignCaret.remove()
 
   assert(
-    main.editor.rootElement.querySelector('[data-plugin-type="mention"] .oe-toolbox__label')?.textContent === 'Mention',
+    main.root.querySelector('[data-plugin-type="mention"] .oe-toolbox__label')?.textContent === 'Mention',
     'missing default locale exposed the mention translation key',
   )
   assert(
-    main.editor.rootElement.querySelector('[data-plugin-type="color"] .oe-toolbox__label')?.textContent === 'Color',
+    main.root.querySelector('[data-plugin-type="color"] .oe-toolbox__label')?.textContent === 'Color',
     'missing default locale exposed the color translation key',
   )
+
+  const russian = createMentionEditor(
+    async () => [],
+    undefined,
+    {},
+    { locale: ru },
+  )
+  assert(
+    russian.root.querySelector('[data-plugin-type="mention"] .oe-toolbox__label')?.textContent === ru['inlinePlugin.mention.title'],
+    'Russian inline-plugin title did not use inlinePlugin namespace',
+  )
+  assert(
+    russian.root.querySelector('[data-plugin-type="color"] .oe-toolbox__label')?.textContent === ru['inlinePlugin.color.title'],
+    'Russian color title did not use inlinePlugin namespace',
+  )
+  await typeText(russian.content, '@none')
+  await delay()
+  assert(
+    document.querySelector('.oe-mention-no-results')?.textContent === ru['inlinePlugin.mention.noResults'],
+    'Russian mention no-results text fell back outside inlinePlugin namespace',
+  )
+  russian.content.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  russian.editor.destroy()
+  russian.holder.remove()
+
+  const russianLiteral = createMentionEditor(async () => [], undefined, {}, { locale: ru })
+  assert(
+    russianLiteral.root.querySelector('[data-plugin-type="mention"] .oe-toolbox__label')?.textContent === 'Упоминание',
+    'Russian inlinePlugin.mention title did not resolve through the registry namespace',
+  )
+  assert(
+    russianLiteral.root.querySelector('[data-plugin-type="color"] .oe-toolbox__label')?.textContent === 'Цвет',
+    'Russian inlinePlugin.color title did not resolve through the registry namespace',
+  )
+  await typeText(russianLiteral.content, '@нет')
+  await delay()
+  assert(
+    document.querySelector('.oe-mention-no-results')?.textContent === 'Ничего не найдено',
+    'Russian inlinePlugin.mention noResults key did not resolve',
+  )
+  russianLiteral.content.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  russianLiteral.editor.destroy()
+  russianLiteral.holder.remove()
 
   await typeText(main.content, '@ad')
   await delay()
@@ -182,7 +229,7 @@ async function run() {
   assert(document.querySelector('.oe-mention-item[data-index="0"]'), 'mention results did not open')
   const mainDropdown = document.querySelector('.oe-mention-dropdown')
   assert(mainDropdown?.getAttribute('role') === 'listbox', 'mention results are not exposed as a listbox')
-  assert(mainDropdown?.parentElement === main.editor.rootElement, 'mention dropdown does not inherit its editor theme')
+  assert(mainDropdown?.closest('.oe-editor') === main.root, 'mention dropdown escaped its editor theme scope')
   assert(
     main.content.getAttribute('aria-controls') === mainDropdown.id
       && main.content.getAttribute('aria-expanded') === 'true'
@@ -202,18 +249,18 @@ async function run() {
 
   historyShortcut(main.content)
   await delay()
-  let liveContent = main.editor.blocks.getBlockByIndex(0).contentElement
+  let liveContent = main.holder.querySelector('.oe-block[data-block-id="paragraph"] [contenteditable="true"]')
   assert(!liveContent.querySelector('[data-inline-plugin="mention"]'), 'undo did not remove the committed mention')
   historyShortcut(liveContent, true)
   await delay()
-  liveContent = main.editor.blocks.getBlockByIndex(0).contentElement
+  liveContent = main.holder.querySelector('.oe-block[data-block-id="paragraph"] [contenteditable="true"]')
   assert(liveContent.querySelector('[data-inline-plugin="mention"]'), 'redo did not restore the committed mention')
 
   const output = document.createElement('section')
   sandbox.appendChild(output)
   const renderer = new EditorRenderer({
     blockTypes: ['paragraph'],
-    inlinePlugins: [createMentionWidget()],
+    inlineRenderers: [createMentionRenderer()],
   })
   renderer.renderTo(saved, output)
   assert(output.querySelector('[data-inline-plugin="mention"]')?.textContent === '@Ada Lovelace', 'renderer did not restore mention data')
@@ -273,10 +320,10 @@ async function run() {
   assert(
     deletionSelection?.isCollapsed
       && deletion.content.contains(deletionSelection.anchorNode)
-      && deletionSelection.anchorNode?.textContent === 'Prefix '
-      && deletionSelection.anchorOffset === 'Prefix '.length,
+      && getTextOffset(deletion.content, deletionSelection.anchorNode, deletionSelection.anchorOffset) === 'Prefix '.length,
     'deleting the last mention trigger moved the caret away from the deletion point',
   )
+  assert(deletion.content.textContent.replaceAll('\u00a0', ' ') === 'Prefix  ', 'Deleting the mention removed its external separator')
   deletion.editor.destroy()
 
   const emoji = createMentionEditor(
@@ -293,7 +340,7 @@ async function run() {
   const emojiOutput = document.createElement('section')
   const emojiRenderer = new EditorRenderer({
     blockTypes: ['paragraph'],
-    inlinePlugins: [createMentionWidget('💡')],
+    inlineRenderers: [createMentionRenderer('💡')],
   })
   emojiRenderer.renderTo(emoji.editor.save(), emojiOutput)
   assert(emojiOutput.querySelector('[data-inline-plugin="mention"]')?.textContent === '💡Light', 'renderer lost the configured mention trigger')
@@ -375,7 +422,7 @@ async function run() {
   assert(!document.querySelector('.oe-mention-dropdown'), 'destroy left a mention popup in the document')
 
   return {
-    flows: ['option validation', 'search', 'search cancellation', 'failed commit', 'keyboard commit', 'click semantics', 'pagination', 'custom rows', 'serialize', 'undo', 'redo', 'renderer', 'empty', 'query reset', 'last-trigger deletion', 'unicode trigger', 'aria', 'theme inheritance', 'multi-editor', 'destroy'],
+    flows: ['option validation', 'ru/en locale namespace', 'search', 'search cancellation', 'failed commit', 'keyboard commit', 'click semantics', 'pagination', 'custom rows', 'serialize', 'undo', 'redo', 'renderer', 'empty', 'query reset', 'last-trigger deletion', 'unicode trigger', 'aria', 'theme inheritance', 'multi-editor', 'destroy'],
     queries: queries.map(([query]) => query),
   }
 }

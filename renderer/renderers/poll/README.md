@@ -7,10 +7,10 @@ The `@shelamkoff/rector/renderer` entry contains the synchronous built-in preset
 ## Usage
 
 ```js
-import { createEditorRenderer } from '@shelamkoff/rector/renderer'
+import { EditorRenderer } from '@shelamkoff/rector/renderer'
 import { createPollRenderer } from '@shelamkoff/rector/renderer/renderers/poll'
 
-const renderer = createEditorRenderer({ classPrefix: 'article', blockTypes: [] })
+const renderer = new EditorRenderer({ classPrefix: 'article', blockTypes: [] })
 renderer.registerRenderer(createPollRenderer('article', {}, {
   dataSource: {
     load: ({ pollId, signal }) => api.getPollResults(pollId, { signal }),
@@ -55,14 +55,18 @@ The third argument of `createPollRenderer(classPrefix, locale, config)` accepts 
 | Field | Meaning |
 | --- | --- |
 | `dataSource` | Optional server adapter. `load` and `vote` are required; `subscribe` is optional. Without it, voting updates renderer-local state initialized from `initialResults`. |
-| `onError` | Optional observer for load, vote, subscription, cleanup, or revision-comparator errors. The renderer still displays its localized error state. |
+| `onError` | Optional observer for load, vote, subscription, cleanup, or revision-comparator errors. It may return a Promise; throws and rejected Promises are contained. The renderer still displays its localized error state. |
 | `maxVoters` | Maximum number of voter records retained from each result. Finite values are rounded down and clamped to zero; omitted or non-finite values use `50`. |
-| `compareRevisions` | Optional `(next, current) => number` comparator for opaque server revisions. Return a positive number only when `next` is newer. Without it, unequal revisions follow arrival order. |
+| `compareRevisions` | Optional synchronous `(next, current) => number` comparator for opaque server revisions. Return a finite number, positive when `next` is newer. Without this callback, unequal revisions follow arrival order. |
 
 `dataSource` is used only when persisted data contains a non-empty `pollId`. `load` obtains the first authoritative snapshot. `vote` receives the complete current selection and the displayed revision and must return another authoritative snapshot. `subscribe` sends later snapshots through `onUpdate`; report connection errors through its `onError` callback and return an idempotent cleanup function. Every callback receives an `AbortSignal`; stop outstanding work when it is aborted. Every result must contain `total` (the ballot-count percentage denominator) and one `{ id, votes }` entry for every current option. Multiple-choice option counts may sum above `total`.
+
+An accepted subscription snapshot supersedes the initial load. An equal revision or one rejected by `compareRevisions` leaves the initial load eligible to finish. If another snapshot is accepted during comparison, that snapshot stays current. Only the current set of controls can select options or submit a vote.
 
 Question and option text use the inline parser; voter avatars use the media URL policy. Live results are runtime state and do not change the document passed to `renderTo()`. The renderer owns vote state, cancellation, subscriptions, and controls and releases them in `destroy()`. It declares one stylesheet.
 
 When styles are declared, the explicit `EditorRenderer.injectStyles()` call shown above acquires them and its returned owner releases them.
 
 The VitePress guide documents renderer ownership, inline widget reconstruction, styles, cleanup, and security boundaries.
+
+The direct factory, synchronous presets and asynchronous loader capture configuration and source methods once before construction or import. Prototype and non-enumerable service methods retain their original receiver. The caller's service state stays mutable, while later method replacement does not change the renderer. This ownership rule also applies when registering a definition directly through `registerRenderer()`.

@@ -1,33 +1,44 @@
+import { setTrustedHtml } from '../shared/sanitize/sanitizeHtml.js'
+import { editSelectedAncestors } from './selectedAncestors.js'
 import {
+  createSelectionPortBinding,
+  collectTextTargets,
   toggleTag,
   removeEmptyInlineTags,
-  saveSelectionOffsets,
-  restoreSelectionOffsets,
   createBackButton,
   getWalkRoot,
 } from './utils.js'
 
 const ICON_SUP = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7l8 10m-8 0l8 -10"/><path d="M21 11h-4l3.5 -4a1.73 1.73 0 0 0 -3.5 -1"/></svg>'
 const ICON_SUB = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7l8 10m-8 0l8 -10"/><path d="M21 20h-4l3.5 -4a1.73 1.73 0 0 0 -3.5 -1"/></svg>'
+const ELEMENT_NODE = 1
+
 const ICON_NONE = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7l8 10m-8 0l8 -10"/></svg>'
 
 /**
- * Detect which script mode the selection is in.
+ * Detect the authored script mode at the first selected text.
+ * @param {Range | null} [range]
+ * @param {Document | null} [ownerDocument]
  * @returns {'sup' | 'sub' | 'none'}
  */
-function getCurrentScript() {
-  const sel = window.getSelection()
-  if (!sel?.anchorNode) return 'none'
-  const node = sel.anchorNode.nodeType === Node.ELEMENT_NODE
-    ? /** @type {HTMLElement} */ (sel.anchorNode)
-    : sel.anchorNode.parentElement
-  if (node?.closest('sup')) return 'sup'
-  if (node?.closest('sub')) return 'sub'
+function getCurrentScript(range = null, ownerDocument = range?.startContainer?.ownerDocument ?? null) {
+  const root = range && !range.collapsed ? getWalkRoot(range) : null
+  const selectedText = root ? collectTextTargets(root, range)[0]?.node : null
+  const anchorNode = selectedText ?? range?.startContainer ?? ownerDocument?.defaultView?.getSelection?.()?.anchorNode ?? null
+  if (!anchorNode) return 'none'
+  const node = anchorNode.nodeType === ELEMENT_NODE
+    ? /** @type {HTMLElement} */ (anchorNode)
+    : anchorNode.parentElement
+  const field = node?.closest('[contenteditable]')
+  const sup = node?.closest('sup'), sub = node?.closest('sub')
+  // Application ancestors and the field root are not serialized author marks.
+  if (sup && sup !== field && field?.contains(sup)) return 'sup'
+  if (sub && sub !== field && field?.contains(sub)) return 'sub'
   return 'none'
 }
 
 /**
- * Remove all <sup> and <sub> tags that intersect the range by unwrapping them.
+ * Remove script wrappers only around the selected portion of each text node.
  * Walks up to the contenteditable to ensure we find wrapping tags.
  * @param {Range} range
  */
@@ -38,17 +49,9 @@ function removeAllScriptTags(range) {
   const root = getWalkRoot(range)
   if (!root) return
 
-  const tags = []
-  if (root.matches('sup, sub')) tags.push(root)
-  tags.push(...root.querySelectorAll('sup, sub'))
-  for (const tag of tags) {
-    if (!range.intersectsNode(tag)) continue
-    if (tag.closest('[data-inline-plugin]')) continue
-    const parent = tag.parentNode
-    if (!parent) continue
-    while (tag.firstChild) parent.insertBefore(tag.firstChild, tag)
-    tag.remove()
-  }
+  editSelectedAncestors(range, element => element.matches('sup, sub'), element => {
+    element.replaceWith(...element.childNodes)
+  })
 
   // Clean up empty inline tags and normalize
   removeEmptyInlineTags(root)
@@ -57,10 +60,14 @@ function removeAllScriptTags(range) {
 /**
  * Create combined superscript/subscript tool with a dropdown panel.
  * @param {{ sup: string, sub: string, none: string }} labels
- * @param {import('../types').ICrossBlockSelection | null} [cbs]
- * @returns {import('../types').InlineTool}
+ * @returns {import('./types').InlineTool}
  */
-export function createScriptTool(labels, cbs = null) {
+export function createScriptTool(labels) {
+  const selection = createSelectionPortBinding()
+  const cbs = selection.port
+  /** @type {Document | null} */
+  let ownerDocument = null
+
   const modes = [
     { tag: 'sup', icon: ICON_SUP, title: labels.sup, key: 'sup' },
     { tag: 'sub', icon: ICON_SUB, title: labels.sub, key: 'sub' },
@@ -69,42 +76,58 @@ export function createScriptTool(labels, cbs = null) {
 
   return {
     type: 'script',
+    bindSelectionPort: selection.bind,
     title: labels.sup,
     icon: ICON_SUP,
 
     getIcon() {
-      const c = getCurrentScript()
+      const c = getCurrentScript(cbs?.range, ownerDocument)
       return c === 'sub' ? ICON_SUB : ICON_SUP
     },
 
     getTitle() {
-      const c = getCurrentScript()
+      const c = getCurrentScript(cbs?.range, ownerDocument)
       if (c === 'sup') return labels.sup
       if (c === 'sub') return labels.sub
       return labels.sup
     },
 
-    isActive() {
-      return getCurrentScript() !== 'none'
+    isActive(selection) {
+      const range = cbs?.range || selection?.range || null
+      if (range?.startContainer?.ownerDocument) ownerDocument = range.startContainer.ownerDocument
+      return getCurrentScript(range, ownerDocument) !== 'none'
     },
 
     toggle() {
       // no-op: opens renderActions panel
     },
 
+    onMount(button) {
+      ownerDocument = button.ownerDocument
+    },
+
+    destroy() {
+      ownerDocument = null
+    },
+
     renderActions(ctx) {
-      const panel = document.createElement('div')
+      const initialRange = ctx.range
+      if (!initialRange) return null
+      const doc = initialRange.startContainer.ownerDocument
+      ownerDocument = doc
+      const panel = doc.createElement('div')
       panel.className = 'oe-inline-toolbar__panel oe-inline-toolbar__script-panel'
 
       panel.appendChild(createBackButton(ctx))
 
-      const current = getCurrentScript()
+      const current = getCurrentScript(initialRange, doc)
 
       for (const mode of modes) {
-        const btn = document.createElement('button')
+        const btn = doc.createElement('button')
         btn.type = 'button'
         btn.className = 'oe-inline-tool'
-        btn.innerHTML = mode.icon
+        btn.setAttribute('aria-label', mode.title)
+        setTrustedHtml(btn, mode.icon)
         if (current === mode.key && mode.key !== 'none') btn.classList.add('oe-inline-tool--active')
 
         btn.addEventListener('mouseenter', () => ctx.showTooltip(btn, mode.title))
@@ -113,32 +136,27 @@ export function createScriptTool(labels, cbs = null) {
         btn.addEventListener('click', (e) => {
           e.preventDefault()
           e.stopPropagation()
-          ctx.restoreSelection()
-
-          const sel = window.getSelection()
-          if (!sel || !sel.rangeCount) { ctx.close(); return }
-          // Use cross-block range if available (native range is clipped to one contenteditable)
-          const range = cbs?.range || sel.getRangeAt(0)
-
-          const saved = saveSelectionOffsets(range)
-
-          ctx.mutate(() => {
-            // Step 1: Always remove ALL existing sup/sub tags in range
+          // The action panel owns a separate selection continuation. Its
+          // mounted-button port may already be retired while the panel lives.
+          const applied = ctx.mutate(range => {
+            // Remove the old wrappers, then reconstruct this same logical
+            // author selection before potentially wrapping it with a new mode.
             removeAllScriptTags(range)
+            if (!ctx.restoreSelection()) {
+              throw new Error('Formatting selection became unavailable after removing script tags')
+            }
 
-            // Restore selection after DOM cleanup (normalize invalidates range)
-            restoreSelectionOffsets(cbs, saved)
-
-            // Step 2: If target is different from current (not toggling off), wrap with new tag
             if (mode.tag && mode.key !== current) {
-              const newRange = (saved.crossOffsets ? cbs?.range : null) || (sel.rangeCount ? sel.getRangeAt(0) : null)
-              if (newRange) {
-                toggleTag(mode.tag, newRange)
+              const resolved = ctx.range
+              if (!resolved) throw new Error('Script formatting selection is unavailable')
+              toggleTag(mode.tag, resolved)
+              if (!ctx.restoreSelection()) {
+                throw new Error('Formatting selection became unavailable after applying script')
               }
             }
+            return true
           })
-
-          ctx.close()
+          if (applied === true) ctx.close()
         })
         panel.appendChild(btn)
       }

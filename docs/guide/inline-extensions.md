@@ -1,87 +1,8 @@
 # Inline tools and inline plugins
 
-Rector has two extension mechanisms that appear inside text but solve different problems. An inline tool changes formatting already stored in a block's HTML-bearing field. An inline plugin inserts a persistent structured widget with its own serialized data.
+Rector has two separate inline extension models: formatting tools modify a selected rich-text range, while inline plugin definitions persist structured widgets in the block's canonical `inline` map.
 
-## Choose the correct mechanism
-
-| Requirement | Inline tool | Inline plugin |
-| --- | --- | --- |
-| Bold, underline, link, font size, alignment | yes | no |
-| A mention, product token, formula, or entity reference | no | yes |
-| Own record in the document | no | yes, in `block.inline` |
-| Acts on a text selection | normally | not required |
-| Can open a suggestion popup | possible, but uncommon | yes |
-| Reconstructed by a renderer widget factory | no | yes |
-
-Formatting produced by a tool becomes part of the block plugin's normal text data, for example `{ text: 'Hello <strong>world</strong>' }`. A widget is stored as a `{{widgetId}}` token in that text and a matching entry in the block-level `inline` map.
-
-For interactive extensions, call the supplied mutation boundary once for each completed user action. Two separate clicks are two actions and therefore create two commands; one click that changes several related values is still one action.
-
-## Configure inline tools
-
-When `inlineTools` is omitted, Rector creates all built-in tools. An empty array disables the common tool set. String entries select built-in tools, while object entries register custom implementations. Array order is toolbar order.
-
-```js
-createEditor({
-  holder,
-  plugins,
-  inlineTools: ['bold', 'italic', 'link'],
-})
-```
-
-The built-in names are case-sensitive:
-
-| `type` | Behavior |
-| --- | --- |
-| `bold` | bold text |
-| `italic` | italic text |
-| `strikethrough` | struck-through text |
-| `link` | create or remove a sanitized link |
-| `code` | inline code |
-| `marker` | highlighted text using `mark` |
-| `bgcolor` | background color |
-| `fontSize` | integer font size from 1 to 200 pixels; presets are 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, and 64 pixels; 16 pixels removes an explicit size |
-| `script` | superscript or subscript |
-| `align` | alignment of affected blocks |
-| `caseTransform` | toggle selected cased Unicode letters between uppercase and lowercase; digits, punctuation, and uncased scripts are unchanged |
-| `clearFormatting` | remove `b`, `i`, `s`, `code`, `mark`, `span`, `em`, `strong`, `u`, `sup`, and `sub` formatting while preserving links, inline widgets, and block alignment |
-
-`align` is grouped with inline tools because it is exposed from the selection
-toolbar, but it does not wrap the selected text in markup. It changes the whole
-affected block and persists the value as `block.tunes.textAlign`. For Paragraph
-and Heading, the plugin-owned `data.align` field remains supported; the tune is
-the cross-plugin override when both values exist.
-
-An unknown string causes `createEditor()` to throw. If the array contains the same `type` more than once, the later object replaces the earlier implementation while retaining its first toolbar position. This permits `['bold', customBold]`; use duplicate types only for an intentional replacement.
-
-## Create a tag-based tool
-
-Use the supplied factory when a tool only toggles one HTML tag. This keeps partial selections, nested formatting, selection restoration, and cleanup consistent with the built-in tools.
-
-```js
-import { createEditor } from '@shelamkoff/rector'
-import { createSimpleInlineTool } from '@shelamkoff/rector/inline-tools/utils'
-
-const underline = createSimpleInlineTool(
-  'underline',
-  'Underline',
-  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v7a6 6 0 0 0 12 0V3"/><path d="M4 21h16"/></svg>',
-  'u',
-  'Mod+U',
-)
-
-const editor = createEditor({
-  holder,
-  plugins,
-  inlineTools: ['bold', 'italic', underline],
-})
-```
-
-The icon string is assigned to trusted editor UI through `innerHTML`. Keep it as package-owned static SVG; never build it from document or user input.
-
-## Full inline tool contract
-
-Use the object contract for behavior that cannot be represented by one tag.
+## Inline tool contract
 
 ```ts
 interface InlineTool {
@@ -90,157 +11,130 @@ interface InlineTool {
   readonly icon: string
   readonly shortcut?: string
   readonly tag?: string
-
+  bindSelectionPort?(port: InlineSelectionPort | null): void
   isActive(selection: InlineSelection): boolean
   toggle(selection: InlineSelection): void
-  renderActions?(ctx: InlineToolActionContext): HTMLElement | null
+  renderActions?(context: InlineToolActionContext): HTMLElement | null
   getIcon?(active: boolean): string
   getTitle?(active: boolean): string
   onMount?(button: HTMLElement, mutations?: InlineMutationContext): void
   isDropdownOpen?(): boolean
   destroy?(): void
 }
+```
 
-interface InlineSelection {
-  blockId: string
-  range: Range
-  text: string
+`InlineSelection.textAlign` describes the current canonical alignment of the eligible selected blocks: `left`, `center`, `right`, `justify`, or `mixed`. Tools may read it to refresh their icon, title, and active state without opening an action panel.
+
+`InlineToolActionContext` contains `range`, `mutate(operation)`, `getTextAlign()`, `setTextAlign(value)`, `restoreSelection()`, `close()`, `showTooltip(anchor, label, shortcut?)`, `hideTooltip()`, and the optional localized `backLabel`. Closing an action panel restores its saved document selection. A new document selection, panel closure, document replacement, replacement of any selected block instance, read-only mode, destruction, or a failed factory revokes the context. Retained callbacks cannot invoke their producers, query successor alignment, restore selection, close a later panel, or show its tooltips.
+
+When an action panel opens, the toolbar focuses its first enabled input or button unless the panel already owns focus. `Escape` from any panel control closes it and returns the saved document selection; a control can claim `Escape` with `preventDefault()` or `stopPropagation()`. Revoked panels cannot restore focus or close a later panel.
+
+Core calls `bindSelectionPort(port)` when mounting a tool and `bindSelectionPort(null)` when destroying it. `InlineSelectionPort.range` is a fresh view of the current author range, not a durable mutation right. `capture(range?)` issues an opaque `InlineSelectionBookmark` only when the supplied endpoints match the current registered field occurrences and logical positions. Equivalent text and parent boundaries are accepted; matching text in another interval or another field is not. Each editor needs its own mutable tool instances.
+
+`InlineSelectionPort.isValid(bookmark)` is available on ports supplied by the editor. It checks a captured bookmark while leaving focus in place. Custom hosts can supply this optional method so deferred controls can detect when their captured selection changes.
+
+`InlineMutationContext` exposes `mutate(bookmark, operation)` for mounted tool controls. Capture the opaque bookmark through that mounted tool's selection port; a raw `Range` does not authorize mutation. Its optional `restoreSelection(bookmark)` restores that same current right without writing data or history and returns `false` for foreign, replaced or retired owners. `port.restore(bookmark, { endOffsetDelta })` adjusts the original DOM-order end in UTF-16 units only inside the owning formatting mutation; the adjustment is non-cumulative and preserves the original direction. An action panel instead uses its own `InlineToolActionContext.range`, `mutate(operation)` and `restoreSelection()` throughout the action, never a bookmark borrowed from the mounted button.
+
+Formatting tools do not own separate persisted payloads. One selection may span multiple registered rich-text fields in one or more blocks; a tool is eligible only when every touched block allows it. The DOM edit crosses one protected transaction boundary and is normalized back into every affected block. Registered `plain-text` fields and auxiliary native controls are never partially formatted. Alignment is model-first: `setTextAlign()` changes only block `tunes.textAlign`, never wrapper CSS or plugin `data.align`.
+
+The built-in preset exposes `bold`, `italic`, `strikethrough`, `link`, `code`, `marker`, `bgcolor`, `fontSize`, `script`, `align`, `caseTransform`, and `clearFormatting`.
+
+## Inline plugin definition
+
+```ts
+interface InlinePluginDefinition<Data> {
+  readonly type: string
+  readonly label: { key: string, fallback: string }
+  readonly icon: string
+  readonly styles?: readonly string[]
+  readonly trigger?: string
+  readonly schema: InlineWidgetSchema<Data>
+  toText?(data: Readonly<Data>): string
+  readonly paste?: InlineWidgetPasteCapability<Data>
+  readonly editing?: InlineWidgetEditCapability<Data>
+  readonly insertion?: { createInitial(): InlineFreshInsertion<Data> }
+  setup(context: InlinePluginRuntimeContext): InlinePluginRuntime<Data>
 }
 ```
 
-Rector calls `isActive()` when the selection changes. It must inspect state without changing the document. A normal toolbar click wraps `toggle()` in one range command automatically, so `toggle()` changes the supplied range directly and must not start another command.
+The widget ID is owned by the document model. Rich text stores a `{{id}}` reference; the block's `inline[id]` record stores type, data version and data. Projection DOM is reconstructed from that canonical pair.
 
-`getIcon()` and `getTitle()` may reflect the current active state. `tag` describes the principal HTML tag and is metadata for compatible tools. A shortcut uses normalized names such as `Mod+U`; `Mod` means Command on macOS and Control on Windows or Linux.
+When an inline extension is not installed, its canonical `{{id}}` reference and opaque sidecar data remain preserved. The editor presents the same token characters inside an inert, non-editable, one-caret-unit placeholder; it does not start the missing extension or reinterpret the reference as author-typed literal text. Without a matching inline sidecar entry, `{{id}}` is ordinary editable text instead. These editor placeholders are internal DOM ownership markers, not a persisted HTML tag or an extension API.
 
-### Tool with an actions panel
+An author may also type the literal characters `{{id}}` where that ID is already owned by a widget. Rector persists this *ordinary text*, without creating a second reference, as `<span class="oe-inline-literal">{{id}}</span>` in canonical rich-text HTML. The class is a reserved internal serialization marker, not an extension API or visual style. Sanitization, selection offsets, ID remapping and rendering preserve the literal text; only the unmarked owned token counts as an inline reference. Extension code must not add or remove this marker to impersonate a widget.
 
-Implement `renderActions()` when the user must enter or choose a value. Rector preserves the original range while focus is inside the panel.
+For multi-field blocks, a canonical inline reference may belong to a hidden rich-text field whose DOM is not currently mounted. Rector protects matching author-typed literals in *other* mounted fields without rewriting the hidden field's reference or opaque payload. An inline sidecar entry with **no** canonical reference is not permission to revive that widget through coincidentally matching typed text; its ID is also protected as a literal until canonical assembly can prune the unreferenced entry. Field serialization order must not affect these rules.
+
+### Canonical text without a widget instance
+
+An optional pure synchronous `toText(data)` gives block-level label consumers a widget's canonical plain text. For example, a badge definition can include:
 
 ```js
-const textColor = {
-  type: 'textColor',
-  title: 'Text color',
-  icon: '<svg viewBox="0 0 24 24" aria-hidden="true">...</svg>',
-
-  isActive({ range }) {
-    return Boolean(range.startContainer.parentElement?.closest('[data-text-color]'))
-  },
-
-  toggle() {},
-
-  renderActions(ctx) {
-    const input = document.createElement('input')
-    input.type = 'color'
-
-    input.addEventListener('change', () => {
-      ctx.restoreSelection()
-      ctx.mutate(() => applyColor(ctx.range, input.value))
-      ctx.close()
-    })
-
-    return input
-  },
+toText(data) {
+  return data.label
 }
 ```
 
-Each completed choice calls `ctx.mutate()` once. Opening the panel, changing focus, or previewing a value must not create a history entry. Returning `null` from `renderActions()` tells Rector to fall back to `toggle()` for that activation.
+The editor captures this method once with its original definition receiver. Its argument is an owned, deeply frozen payload decoded through the captured schema. Return a string synchronously; promises, callable thenables, other result types and thrown values reject the owning operation through its existing recovery path. The callback receives no runtime or DOM context and must not create widgets, make provider requests, mutate document state or acquire tasks.
 
-`InlineToolActionContext` also exposes `range`, `restoreSelection()`, `close()`, `showTooltip(anchor, label)`, and `hideTooltip()`. `range` is the cloned range that was active when the panel opened. Call `restoreSelection()` immediately before applying a DOM change, then wrap the completed change in one `mutate()` call. `close()` returns from the actions panel to the tool buttons. `showTooltip()` and `hideTooltip()` reuse Rector's accessible tooltip for controls inside the panel; they do not alter selection or history.
+Block instances request this text through [`context.getFieldText(fieldKey)`](/guide/extensions#canonical-text-for-unmounted-fields). The common parser handles real references, literal tokens and entities; the block never decodes a particular inline type. The returned string is plain text and is not parsed again. An unknown definition or one without `toText` retains its canonical token characters in this derived text. Mention includes its configured trigger and name; Color returns its canonical color value. Actual mounted presentation, including transient or mode-specific labels, remains owned by widget projection and `afterProjection`.
 
-### Mounted controls and cleanup
+## Runtime and widget instance
 
-`onMount(button, mutations)` is intended for a tool that adds a dropdown or other long-lived DOM next to its button. A later dropdown action is outside the normal button-click wrapper, so it must call `mutations.mutate(range, operation)` once with the saved range. Return `true` from `isDropdownOpen()` while the overlay is active so Rector does not hide the toolbar.
+The host sets and maintains `data-inline-plugin` and `data-id` on the instance's stable root element. Extensions do not need to write these markers. They support atomic editing coordinates: a widget occupies one parent-field unit regardless of label length. Private runtime ownership controls serialization; copying these DOM attributes does not create a widget or payload. The widget still owns its content and editable/read-only presentation.
 
-Use `destroy()` to remove document or window listeners, detached popups, observers, timers, and other resources created by the tool. One tool object belongs to one editor instance and must not be reused after `editor.destroy()`.
+After full schema normalization, canonical assembly counts owned references in text nodes across every rich field, including hidden fields. Duplicate owned occurrences reject the edit. Attribute tokens and unowned literal tokens do not count. Referenced unloaded payloads survive; only unreferenced entries are pruned during semantic edits.
 
-## Enable tools for a block type
+`InlinePluginRuntimeContext` provides `ownerDocument`, `signal`, `t(key, fallback, params?)`, and `showPopup(anchor, content, cleanup?)`. Translation parameters replace placeholders such as `{level}` through the editor's shared dictionary. `showPopup()` returns a frozen `{ close(): void }` handle for that presentation. Retain the initiating handle in callbacks; closing a stale handle cannot close a successor or another extension's popup. The host closes popups on outside click, anchor removal, read-only transition and destruction.
 
-A block plugin decides whether its editable content participates in the inline toolbar:
+Anchor/content must be HTML elements from the owning document and cleanup must be a function when supplied. Popup content must be a disconnected surface, not a node already attached anywhere in the document (including the editor root and the anchor); Rector rejects such requests rather than moving editor controls into a transient popup. Invalid arguments reject before replacement. An unavailable anchor or interaction returns an already closed handle and attempts cleanup once. Cleanup runs after retirement under observation authority; it cannot mutate the document, controls or tasks. Errors and asynchronous completion are contained. A newer popup opened by reentrant cleanup wins over the superseded outer request.
+
+`InlinePluginRuntime` provides `create(id, initial, context)`, optional `onTriggerQuery(session)`, optional `onTriggerKeydown(event, session)`, optional `onTriggerCancel()`, and `destroy()`.
+
+Each `create()` returns an `InlineWidgetInstance` with `element`, optional `update(next, previous)`, `setReadOnly(readOnly)`, optional `focus()`, and `destroy()`. Its `element` must be a fresh detached `HTMLElement` belonging to the editor's `ownerDocument`; it is exclusively owned by that occurrence until cleanup finishes. Connected, foreign-document, parented, or still-owned elements are rejected. A rejected duplicate borrow does not invoke the original owner's `destroy()`. If the definition opts into native inline deletion via `editing.reconcileNative`, a synchronous `update(next, previous)` is **required**. An instance may also supply synchronous `afterNativeEdit(notice)` for transient UI/search updates; that notice runs under observation authority and is not a command.
+
+`InlineWidgetContext` provides exactly `id`, `blockId`, `fieldKey`, `signal`, `getData()`, `updateData(producer)`, `commitDomMutation(operation)`, `beginTask()`, and `isReadOnly()`. Inline ID allocation remains with the host.
+
+The parent block can lose authority before the inline widget receives its own lifetime notification. Check `isReadOnly()` when handling a retained control event and again after callbacks that can retire the owner. `beginTask()` checks the parent as well as the widget. Catch `AbortError` around task acquisition only and let other errors reach the application. See [Security and lifecycle](/guide/security-lifecycle).
+
+`commitDomMutation()` synchronously edits the owning registered rich field/occurrence, then core serializes the complete block into the existing transaction. A canonical change creates one Undo step; an equal result creates none. Failure, a Promise/thenable or a throwing `then` accessor restores the committed projection and selection; failed recovery retains failed-health behavior. Revoked/read-only/unhealthy scopes do not invoke the callback; staged or protected reentry rejects before invocation. Use `updateData()` for payload changes and `beginTask()` for asynchronous work. Do not schedule later DOM work from the protected callback.
+
+## Trigger sessions
+
+A definition may declare one Unicode-code-point `trigger`. Core owns the trigger range and passes a transient `InlineTriggerSession` to the runtime. Search/pagination UI is transient; `session.commit(data)` is the canonical insertion boundary.
+
+A trigger session is invalidated by focus changes, document replacement, read-only transitions, destruction, or a newer session. Retained UI callbacks must become inert.
+
+## Paste and fresh insertion
+
+`paste.patterns` declares textual patterns; `fromMatch(match)` returns canonical widget data or `null`.
+
+`insertion.createInitial()` supports programmatic insertion through `editor.insertInlinePlugin(type, data?)`. It returns either a widget payload or literal text.
+
+`editing.handle(input, data)` handles model-first editing around committed widgets. It returns `null` to pass or a synchronous `update`, `remove`, or `replace-text` action. Actions may include an optional non-negative `caret` measured in local UTF-16 label units; this is a position result, not native Range authority. Its input and output are prepared under the runtime's command guard; invalid or asynchronous owned decisions are consumed without native fallback.
+
+Optionally, `editing.reconcileNative({ inputType, beforeText, text }, data)` opts a label into native `deleteContentBackward/Forward`, `deleteWordBackward/Forward`, and `deleteSoftLineBackward/Forward` reconciliation. It must be pure and synchronous and **must return an action**, not `null`. The editor owns one pending input record, captures all occurrences within the current rich field and reconciles the observed neighboring text, inline payload, and live instance in one atomic projection transaction. Removed labels retire their identity; a surviving instance receives the final normalized payload through `update()`. `afterNativeEdit({ inputType, text, labelChanged, caret })` is a post-settlement observation, with `caret` a label-local UTF-16 offset or `null`. Missing or invalid native intervals never authorize guessed word boundaries or edits in another field.
+
+## Example registration
 
 ```js
-class CodeBlock {
-  inlineTools = false
-}
-
-class Paragraph {
-  inlineTools = true
-}
-
-class Title {
-  inlineTools = ['bold', 'italic']
-}
-```
-
-Use `false` for blocks that do not expose compatible editable text. `true` or an omitted value enables the editor's configured tool set. A string array is a per-block allowlist: only tools that are both configured in the editor and named by the block are shown. An empty array disables the toolbar for that block.
-
-For a selection spanning multiple blocks, Rector shows only the intersection of their allowlists. If any selected block disables inline tools, the toolbar is hidden. Tool names that were not registered in the editor never create a button.
-
-## Configure inline plugins
-
-Register persistent widget plugins separately from formatting tools:
-
-```js
+import { createColorSwatchPlugin } from '@shelamkoff/rector/inline-plugins/color'
 import { createMentionPlugin } from '@shelamkoff/rector/inline-plugins/mention'
 
 const editor = createEditor({
   holder,
   plugins,
   inlinePlugins: [
-    createMentionPlugin({
-      searchFunction: query => searchPeople(query),
-    }),
+    createColorSwatchPlugin(),
+    createMentionPlugin({ searchFunction: searchPeople }),
   ],
 })
 ```
 
-The editor plugin and the renderer widget factory must use the same `type` and data shape. Register every inline plugin referenced by a loaded document; otherwise its token remains content that cannot be reconstructed as a widget.
+For read-only output, register separate `InlineWidgetRenderer` definitions with `EditorRenderer.inlineRenderers`. The editor runtime is never reused as a renderer persistence API.
 
-## Inline plugin contract
+## Ownership and security
 
-```ts
-interface InlinePlugin {
-  readonly type: string
-  readonly title: string
-  readonly icon: string
-  readonly styles?: readonly string[]
-  readonly trigger?: string
-  readonly pasteConfig?: { patterns: RegExp[] }
+Create DOM in `ownerDocument`, attach block/widget listeners to the supplied `signal`, and keep popup cleanup in the supplied popup host. Never derive widget data from arbitrary DOM attributes; `getData()` is the canonical source.
 
-  createWidget(data: Record<string, string>, id?: string): HTMLElement
-  mount?(rootElement: HTMLElement, ctx: InlinePluginContext): void
-  hydrate(element: HTMLElement, ctx: InlinePluginContext): void
-  getData(element: HTMLElement): Record<string, string>
-  isCommitted?(element: HTMLElement): boolean
-  onPatternMatch?(match: string): Record<string, string>
-  onEdit?(element: HTMLElement, text: string, ctx: InlinePluginContext): void
-  onCancel?(): void
-  onCommit?(element: HTMLElement, data: Record<string, string>): void
-  insertFresh?(ctx: InlinePluginContext): void
-  destroy?(): void
-}
-```
-
-`styles` declares stylesheet URLs without loading them itself. Rector combines them with base and block-plugin styles when `createEditor({ injectStyles: true })` is used; bundler-managed applications import the corresponding CSS subpath and set the flag to `false`. `createWidget()` builds the widget and must preserve a supplied id as `data-id`. `mount()` acquires editor-scoped resources after the owning root and mutation context exist. `getData()` returns JSON-compatible strings for serialization. `hydrate()` attaches behavior to restored DOM. A `trigger` must be exactly one Unicode code point. `onEdit()` receives the text between that trigger and the caret; `onCancel()` closes plugin-owned transient UI when the caret leaves the session, Escape is pressed, the trigger is removed, or the editor is destroyed. Optional paste-pattern members support automatic conversion; `insertFresh()` replaces the default programmatic insertion behavior. `destroy()` releases mounted resources and widget state when the editor is destroyed.
-
-Implement `isCommitted(element)` when a widget has a temporary state that is visible while the user is searching or editing but is not yet valid document data. Return `false` only for that temporary state. During `save()`, Rector serializes the element's visible text as ordinary text and omits its `block.inline` entry. A committed widget must return `true` (or omit the method). This prevents autosave from producing an incomplete entity while keeping the user's typed query.
-
-One plugin object can hydrate many widget elements. Store element-specific state in a `WeakMap`. Use `ctx.showPopup()` and `ctx.hidePopup()` for owned overlays, and use `ctx.mutate(target, operation)` once per completed persistent change. The target must be the widget or one of its descendants so Rector can find the owner block.
-
-`InlinePluginContext.readOnly` reports the current interaction mode. Do not mount or activate mutating controls when it is `true`. `ctx.notifyChanged(target?)` tells Rector that plugin state changed outside `ctx.mutate()` so change observers can resave it; it does not create a history snapshot and is not a replacement for `ctx.mutate()`. Prefer `ctx.mutate()` for every user action that changes persistent data. Use `notifyChanged()` only after an already committed external update or a plugin flow whose command boundary is owned elsewhere, and pass an element inside the owning block whenever possible.
-
-## Insert a widget from application code
-
-```js
-const inserted = editor.insertInlinePlugin('mention', {
-  id: 'user-42',
-  name: 'Ada Lovelace',
-})
-```
-
-The method returns `false` when the plugin is not registered or the caret is not inside a compatible text block. A plugin with `insertFresh()` may start its own interactive insertion flow instead of immediately creating a widget.
-
-## Rendering and security
-
-Formatting HTML is sanitized by Rector's inline parser. A widget is reconstructed only by a registered renderer factory; serialized data is not executed as markup. Treat plugin data, pasted strings, URLs, search results, and files as untrusted input. Escape text, sanitize URLs, and keep trusted icon SVG separate from document data.
-
-Read [Commands and history](/guide/commands-history) before implementing interactive controls, [Document format](/guide/document-format) for widget storage, and [Rendering documents](/guide/rendering) for output registration.
+Treat search results and consumer labels as text. Only package-owned icons enter trusted markup sinks.

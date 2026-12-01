@@ -10,33 +10,32 @@ npm install @shelamkoff/rector
 
 ```js
 import { createEditor } from '@shelamkoff/rector'
-import { Heading } from '@shelamkoff/rector/plugins/heading'
+import { createHeadingPlugin } from '@shelamkoff/rector/plugins/heading'
 
 const editor = createEditor({
   holder: document.querySelector('#editor'),
-  plugins: [new Heading()],
+  plugins: [createHeadingPlugin()],
 })
 ```
 
-The registered block type is `heading`. The class is also exported by the complete `@shelamkoff/rector/plugins` preset and can be loaded through `@shelamkoff/rector/plugins/async`.
+The registered block type is `heading`. Its factory is also exported by the complete `@shelamkoff/rector/plugins` preset and can be loaded through `@shelamkoff/rector/plugins/async`.
 
 The same subpath exports `HEADING_LEVELS`, a read-only array of `{ level, key, icon }` entries for H2-H6. `key` is a plugin-local localization key and `icon` is trusted built-in SVG markup. Use the array when an application-level heading control must expose exactly the levels supported by the plugin; do not mutate its entries.
 
 ## Data
 
 ```json
-{ "text": "Section", "level": 2, "align": "left" }
+{ "text": "Section", "level": 2 }
 ```
 
 ### Field reference
 
 | Field | Required | Meaning and constraints |
 | --- | --- | --- |
-| `text` | yes | Non-blank sanitized inline HTML. It may reference values from the block's `inline` map. |
+| `text` | yes | Sanitized inline HTML. The empty string is a valid editor state. It may reference values from the block's `inline` map. |
 | `level` | yes | Integer from `2` through `6`. A newly inserted heading starts at level `2`. |
-| `align` | no | `left`, `center`, `right`, or `justify`; omitted means normal text alignment. |
 
-An empty heading may exist as an editing draft, but strict document validation rejects it until `text` is non-blank.
+Alignment is not plugin-owned data in document format v2. The block envelope stores it as `tunes.textAlign`.
 
 ## Configuration
 
@@ -48,10 +47,10 @@ Inline tools and widgets; heading-tag paste; level changes; export for conversio
 
 ## Undo, lifecycle, and styles
 
-User actions exposed by the plugin enter the command pipeline through the supplied `context.mutate()` capability, so each completed action is one undo/redo step. The editor reference-counts the plugin's declared stylesheet URLs. Removing a block calls its cleanup hook; removing the editor calls `destroy()` for every remaining block and then releases shared plugin resources.
+Each mounted block receives a scoped context. Use `context.updateData(producer)` for data changes, `context.commitDomMutation(operation)` for protected rich-text edits, and `context.beginTask()` for asynchronous results. Each completed action creates one history step. The block instance and its per-editor runtime release their resources through `destroy()`; Rector releases owned styles when their final owner is removed.
 
 Do not remove the editor holder without first calling `editor.destroy()`.
 
 ## Document output
 
-Use the matching renderer from `@shelamkoff/rector/renderer/renderers/heading`. The VitePress guide documents configuration, commands and history, extension contracts, document migrations, styling, security, and lifecycle in a sequential form.
+Use the matching renderer from `@shelamkoff/rector/renderer/renderers/heading`. The VitePress guide documents configuration, commands and history, extension contracts, the current document format, styling, security, and lifecycle in a sequential form.

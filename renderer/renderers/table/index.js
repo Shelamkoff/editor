@@ -1,48 +1,49 @@
 // @ts-check
-import { mapTableTextFields as mapTextFields } from '../../../shared/mapTextFields.js'
+import { tableDataSchema } from '../../../shared/blockSchemas/table.js'
+import { registerBundledRendererStyle } from '../../bundledStyles.js'
 
-const styles = new URL('./styles.css', import.meta.url).href
+const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.url).href)
 
 /**
  * Table block renderer
  * @param {string} classPrefix
  * @param {Record<string, import('../../../shared/localeTypes').LocaleValue>} _locale
- * @returns {import('../../types').BlockRenderer<import('../../types').TableBlock>}
+ * @returns {import('../../types').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').TableBlock>}
  */
 export function createTableRenderer(classPrefix, _locale) {
   return {
     type: 'table',
+    schema: tableDataSchema,
     styles: [styles],
-    mapTextFields,
 
     /**
-     * @param {import('../../types').TableBlock} block
+     * @param {import('../../../shared/blockDataTypes.js').TableBlock} block
      * @param {import('../../types').InlineParser} parseInline
      * @returns {HTMLElement}
      */
-    render(block, parseInline) {
-      const { content, withHeadings = false } = block.data
+    render(block, parseInline, context = { ownerDocument: globalThis.document }) {
+      const { rows, withHeadings = false } = block.data
 
-      const wrapper = document.createElement('div')
+      const wrapper = context.ownerDocument.createElement('div')
       wrapper.className = `${classPrefix}-table-wrapper`
 
-      const table = document.createElement('table')
+      const table = context.ownerDocument.createElement('table')
       table.className = `${classPrefix}-table`
 
       const startIndex = withHeadings ? 1 : 0
 
       // Render header row
-      if (withHeadings && content[0]) {
-        const thead = document.createElement('thead')
+      if (withHeadings && rows[0]) {
+        const thead = context.ownerDocument.createElement('thead')
         thead.className = `${classPrefix}-table__head`
 
-        const headerRow = document.createElement('tr')
+        const headerRow = context.ownerDocument.createElement('tr')
         headerRow.className = `${classPrefix}-table__row`
 
-        for (const cell of content[0]) {
-          const th = document.createElement('th')
+        for (const cell of rows[0].cells) {
+          const th = context.ownerDocument.createElement('th')
           th.className = `${classPrefix}-table__header`
-          th.appendChild(parseInline(cell))
+          th.appendChild(parseInline(cell.text))
           headerRow.appendChild(th)
         }
 
@@ -51,20 +52,20 @@ export function createTableRenderer(classPrefix, _locale) {
       }
 
       // Render body rows
-      if (content.length > startIndex) {
-        const tbody = document.createElement('tbody')
+      if (rows.length > startIndex) {
+        const tbody = context.ownerDocument.createElement('tbody')
         tbody.className = `${classPrefix}-table__body`
 
-        for (let i = startIndex; i < content.length; i++) {
-          const cells = content[i]
-          if (!cells) continue
-          const row = document.createElement('tr')
+        for (let i = startIndex; i < rows.length; i++) {
+          const rowData = rows[i]
+          if (!rowData) continue
+          const row = context.ownerDocument.createElement('tr')
           row.className = `${classPrefix}-table__row`
 
-          for (const cell of cells) {
-            const td = document.createElement('td')
+          for (const cell of rowData.cells) {
+            const td = context.ownerDocument.createElement('td')
             td.className = `${classPrefix}-table__cell`
-            td.appendChild(parseInline(cell))
+            td.appendChild(parseInline(cell.text))
             row.appendChild(td)
           }
 

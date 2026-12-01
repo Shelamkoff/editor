@@ -2,7 +2,7 @@ import { access, readFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
-import { loadBlockPlugin } from '../plugins/async.js'
+import { loadBlockPluginDefinition } from '../plugins/async.js'
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const workspace = resolve(root, '..')
@@ -29,7 +29,7 @@ if (readmes.length !== 47) throw new Error(`Expected 47 Rector extension referen
 if (allReadmes.length !== 94) throw new Error(`Expected 94 localized Rector extension reference files, got ${allReadmes.length}`)
 
 const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
-const colorPickerManifest = JSON.parse(await readFile(join(workspace, 'color-picker', 'package.json'), 'utf8'))
+const colorPickerManifest = JSON.parse(await readFile(new URL(import.meta.resolve('@shelamkoff/color-picker/package.json')), 'utf8'))
 
 function isExportedBy(packageManifest, specifier) {
   if (specifier === packageManifest.name) return true
@@ -43,10 +43,13 @@ function isExportedBy(packageManifest, specifier) {
 
 function isExported(specifier) { return isExportedBy(manifest, specifier) }
 
+if (Object.hasOwn(manifest.exports, './core')) {
+  throw new Error('Legacy duplicate package export @shelamkoff/rector/core must not return')
+}
+
 function sourceModuleFor(specifier) {
   const subpath = specifier.slice(manifest.name.length)
   if (!subpath) return join(root, 'index.js')
-  if (subpath === '/core') return join(root, 'core', 'index.js')
   if (subpath === '/plugins') return join(root, 'plugins', 'index.js')
   if (subpath === '/plugins/async') return join(root, 'plugins', 'async.js')
   if (subpath.startsWith('/plugins/')) return join(root, subpath, 'index.js')
@@ -55,7 +58,6 @@ function sourceModuleFor(specifier) {
   if (subpath === '/inline-tools') return join(root, 'inline-tools', 'defaults.js')
   if (subpath.startsWith('/inline-tools/')) return join(root, `${subpath}.js`)
   if (subpath === '/renderer') return join(root, 'renderer', 'index.js')
-  if (subpath === '/renderer/async') return join(root, 'renderer', 'async.js')
   if (subpath === '/renderer/renderers') return join(root, 'renderer', 'renderers', 'index.js')
   if (subpath === '/renderer/renderers/async') return join(root, 'renderer', 'renderers', 'async.js')
   if (subpath.startsWith('/renderer/renderers/')) return join(root, subpath, 'index.js')
@@ -248,8 +250,7 @@ for (const file of readmes) {
 // JSON that the runtime would later reject.
 for (const directory of blockPaths) {
   const type = directory === 'link-preview' ? 'linkPreview' : directory
-  const Plugin = await loadBlockPlugin(type)
-  const plugin = new Plugin()
+  const definition = await loadBlockPluginDefinition(type)
   for (const file of [
     join(root, 'plugins', directory, 'README.md'),
     join(root, 'renderer', 'renderers', directory, 'README.md'),
@@ -258,8 +259,10 @@ for (const directory of blockPaths) {
     if (examples.length !== 1) {
       throw new Error(`${relative(root, file)}: expected exactly one document-data JSON example`)
     }
-    if (!plugin.validate(examples[0])) {
-      throw new Error(`${relative(root, file)}: documented data example fails the ${type} validator`)
+    try {
+      definition.schema.decode({ dataVersion: definition.schema.currentVersion, data: examples[0] })
+    } catch {
+      throw new Error(`${relative(root, file)}: documented data example fails the ${type} schema`)
     }
   }
 }

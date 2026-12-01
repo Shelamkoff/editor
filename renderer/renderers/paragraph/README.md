@@ -7,10 +7,10 @@ The `@shelamkoff/rector/renderer` entry contains the synchronous built-in preset
 ## Usage
 
 ```js
-import { createEditorRenderer } from '@shelamkoff/rector/renderer'
+import { EditorRenderer } from '@shelamkoff/rector/renderer'
 import { createParagraphRenderer } from '@shelamkoff/rector/renderer/renderers/paragraph'
 
-const renderer = createEditorRenderer({ classPrefix: 'article', blockTypes: [] })
+const renderer = new EditorRenderer({ classPrefix: 'article', blockTypes: [] })
 renderer.registerRenderer(createParagraphRenderer('article', {}))
 const rendererStyles = renderer.injectStyles()
 renderer.renderTo(documentData, document.querySelector('#article'))
@@ -23,7 +23,7 @@ rendererStyles.destroy()
 ## Typical data
 
 ```json
-{ "text": "Hello <strong>world</strong>", "align": "left" }
+{ "text": "Hello <strong>world</strong>" }
 ```
 
 The `text` field uses the shared inline parser, including supported inline widgets. The renderer declares one stylesheet and creates no listeners or external instances.

@@ -1,80 +1,67 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
 import { useData } from 'vitepress'
+import type { TocSource } from '@shelamkoff/rector-toc-plugin'
+import type { EditorOutputData } from '../../../../shared/documentTypes.js'
+import DemoJson from './DemoJson.vue'
+import demoData from './demo-data.json'
+import '@shelamkoff/rector-toc-plugin/styles.css'
 import '../../../../plugins/shared/sourceEditor.css'
 
 const props = defineProps<{ lang: string }>()
 const { isDark } = useData()
 
-const editorEl = ref<HTMLElement | null>(null)
-const previewEl = ref<HTMLElement | null>(null)
-const outputOpen = ref(false)
-const jsonOutput = ref('')
-const previewMode = ref(false)
-const errorMessage = ref('')
+const editorEl = useTemplateRef<HTMLElement>('editorEl')
+const previewEl = useTemplateRef<HTMLElement>('previewEl')
+const savedDocument = shallowRef<EditorOutputData | null>(null)
+const previewMode = shallowRef(false)
+const errorMessage = shallowRef('')
 
-let editor: any = null
-let renderer: any = null
-let currentLocale: Record<string, string> = {}
-let createRendererInlinePlugins: () => any[] = () => []
+type DemoEditor = ReturnType<typeof import('../../../../core/index.js').createEditor>
+type Preview = { destroy(): void }
 
-function highlightJson(obj: any, indent = 0): string {
-  const pad = '  '.repeat(indent)
-  if (obj === null) return '<span class="ld-json-null">null</span>'
-  if (typeof obj === 'boolean') return `<span class="ld-json-bool">${obj}</span>`
-  if (typeof obj === 'number') return `<span class="ld-json-num">${obj}</span>`
-  if (typeof obj === 'string') {
-    const escaped = obj.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-    return `<span class="ld-json-str">"${escaped}"</span>`
-  }
-  if (Array.isArray(obj)) {
-    if (obj.length === 0) return '[]'
-    const items = obj.map(v => pad + '  ' + highlightJson(v, indent + 1))
-    return '[\n' + items.join(',\n') + '\n' + pad + ']'
-  }
-  const keys = Object.keys(obj)
-  if (keys.length === 0) return '{}'
-  const entries = keys.map(k => {
-    const escaped = k.replace(/"/g, '&quot;')
-    return pad + '  ' + `<span class="ld-json-key">"${escaped}"</span>: ` + highlightJson(obj[k], indent + 1)
-  })
-  return '{\n' + entries.join(',\n') + '\n' + pad + '}'
-}
-
-import demoData from './demo-data.json'
+let editor: DemoEditor | null = null
+let editorSource: TocSource | null = null
+let mountPreview: ((holder: HTMLElement, data: EditorOutputData) => Preview) | null = null
+let preview: Preview | null = null
+let previewRequest = 0
+const previewAnchorPrefix = `rector-demo-${props.lang}-`
 
 async function initEditor() {
-  if (!editorEl.value) return
+  const holder = editorEl.value
+  if (!holder) return
 
   errorMessage.value = ''
 
   const [
     { createEditor },
-    { Paragraph },
-    { Heading },
-    { List },
-    { Quote },
-    { Code },
-    { Image },
-    { Embed },
-    { Gallery },
-    { CarouselBlock },
-    { Checklist },
-    { Warning },
-    { Raw },
-    { Poll },
-    { Person },
-    { Attaches },
-    { LinkPreview },
-    { Toggle },
-    { Columns },
-    { Spoiler },
-    { Delimiter },
-    { Table },
-    { createColorSwatchPlugin },
-    { createMentionPlugin, createMentionWidget },
+    { createParagraphPlugin },
+    { createHeadingPlugin },
+    { createListPlugin },
+    { createQuotePlugin },
+    { createCodePlugin },
+    { createImagePlugin },
+    { createEmbedPlugin },
+    { createGalleryPlugin },
+    { createCarouselPlugin },
+    { createChecklistPlugin },
+    { createWarningPlugin },
+    { createRawPlugin },
+    { createPollPlugin },
+    { createPersonPlugin },
+    { createAttachesPlugin },
+    { createLinkPreviewPlugin },
+    { createTogglePlugin },
+    { createColumnsPlugin },
+    { createSpoilerPlugin },
+    { createDelimiterPlugin },
+    { createTablePlugin },
+    { createColorSwatchPlugin, createColorSwatchRenderer },
+    { createMentionPlugin, createMentionRenderer },
+    { createDefaultInlineTools },
     localeModule,
     { EditorRenderer },
+    { createTocSource, createTocPlugin, createTocRenderer, renderTocDocument, tocAnchorId },
   ] = await Promise.all([
     import('../../../../core/index.js'),
     import('../../../../plugins/paragraph/index.js'),
@@ -100,14 +87,19 @@ async function initEditor() {
     import('../../../../plugins/table/index.js'),
     import('../../../../inline-plugins/color.js'),
     import('../../../../inline-plugins/mention/index.js'),
+    import('../../../../inline-tools/defaults.js'),
     props.lang === 'ru'
       ? import('../../../../locale/ru.js')
       : import('../../../../locale/en.js'),
     import('../../../../renderer/index.js'),
+    import('@shelamkoff/rector-toc-plugin'),
   ])
+  if (editorEl.value !== holder || !holder.isConnected) return
 
-  const localeDict = localeModule.default
-  currentLocale = localeDict
+  const localeDict = {
+    ...localeModule.default,
+    'plugin.toc.title': props.lang === 'ru' ? 'Оглавление' : 'Table of contents',
+  }
   const mentionItems = props.lang === 'ru'
     ? [
         { id: 'ada', name: 'Ада Лавлейс', details: 'Математик' },
@@ -127,74 +119,128 @@ async function initEditor() {
     },
   })
 
-  createRendererInlinePlugins = () => [createColorSwatchPlugin(), createMentionWidget()]
-
-  renderer = new EditorRenderer({
-    theme: isDark.value ? 'dark' : 'light',
-    throwOnUnknown: false,
-    locale: localeDict,
-    inlinePlugins: createRendererInlinePlugins(),
-  })
+  const inlinePlugins = [createColorSwatchPlugin(), mention]
+  const createRendererInlinePlugins = () => [createColorSwatchRenderer(), createMentionRenderer()]
+  const source = createTocSource({ inlinePlugins })
+  editorSource = source
   editor = createEditor({
-    holder: editorEl.value,
+    holder,
     locale: localeDict,
     theme: isDark.value ? 'dark' : 'light',
     plugins: [
-      new Paragraph({ injectStyles: false }), new Heading({ injectStyles: false }),
-      new List({ injectStyles: false }), new Quote({ injectStyles: false }),
-      new Code({ injectStyles: false }), new Image({ injectStyles: false }),
-      new Embed({ injectStyles: false }), new Gallery({ injectStyles: false }),
-      new CarouselBlock({ injectStyles: false }),
-      new Checklist({ injectStyles: false }), new Warning({ injectStyles: false }),
-      new Raw({ injectStyles: false }), new Poll({ injectStyles: false }),
-      new Person({ injectStyles: false }), new Attaches({ injectStyles: false }),
-      new LinkPreview({ injectStyles: false }), new Toggle({ injectStyles: false }),
-      new Columns({ injectStyles: false }), new Spoiler({ injectStyles: false }),
-      new Delimiter({ injectStyles: false }), new Table({ injectStyles: false }),
+      createParagraphPlugin({ injectStyles: false }), createHeadingPlugin({ injectStyles: false }),
+      createListPlugin({ injectStyles: false }), createQuotePlugin({ injectStyles: false }),
+      createCodePlugin({ injectStyles: false }), createImagePlugin({ injectStyles: false }),
+      createEmbedPlugin({ injectStyles: false }), createGalleryPlugin({ injectStyles: false }),
+      createCarouselPlugin({ injectStyles: false }),
+      createChecklistPlugin({ injectStyles: false }), createWarningPlugin({ injectStyles: false }),
+      createRawPlugin({ injectStyles: false }), createPollPlugin({ injectStyles: false }),
+      createPersonPlugin({ injectStyles: false }), createAttachesPlugin({ injectStyles: false }),
+      createLinkPreviewPlugin({ injectStyles: false }), createTogglePlugin({ injectStyles: false }),
+      createColumnsPlugin({ injectStyles: false }), createSpoilerPlugin({ injectStyles: false }),
+      createDelimiterPlugin({ injectStyles: false }), createTablePlugin({ injectStyles: false }),
+      createTocPlugin({ source, injectStyles: false }),
     ],
-    inlinePlugins: [createColorSwatchPlugin(), mention],
+    inlinePlugins,
+    inlineTools: createDefaultInlineTools({ i18n: { t: (key: string) => {
+      const value = localeDict[key as keyof typeof localeDict]
+      return typeof value === 'string' ? value : key
+    } } }),
     minHeight: 280,
-    onChange(data: any) {
-      jsonOutput.value = highlightJson(data)
+    onChange(data: EditorOutputData) {
+      savedDocument.value = data
     },
-    data: { version: '1.0.0', blocks: props.lang === 'ru' ? demoData.ru : demoData.en },
+    data: { version: '2.0.0', blocks: props.lang === 'ru' ? demoData.ru : demoData.en },
   })
+  source.bindEditor(editor)
+  savedDocument.value = editor.save()
 
-  const data = editor.save()
-  jsonOutput.value = highlightJson(data)
+  mountPreview = (container, data) => {
+    const renderer = new EditorRenderer({
+      theme: isDark.value ? 'dark' : 'light',
+      throwOnUnknown: false,
+      locale: localeDict,
+      inlineRenderers: createRendererInlinePlugins(),
+    })
+    const source = createTocSource({ inlinePlugins })
+    const destroy = () => {
+      try { renderer.destroy() }
+      finally { source.destroy() }
+    }
+    try {
+      renderer.registerRenderer(createTocRenderer({ source, anchorPrefix: previewAnchorPrefix, injectStyles: false }))
+      renderTocDocument(renderer, data, container, { source, anchorPrefix: previewAnchorPrefix })
+      return { destroy }
+    } catch (error) {
+      destroy()
+      throw error
+    }
+  }
+
+  const fragment = location.hash
+  const anchor = fragment.slice(1)
+  if (anchor.startsWith(previewAnchorPrefix)
+    && source.getHeadings().some(heading => tocAnchorId(heading.id, previewAnchorPrefix) === anchor)) {
+    await setViewMode('preview')
+    if (location.hash === fragment && previewMode.value) {
+      previewEl.value?.querySelector(`#${CSS.escape(anchor)}`)?.scrollIntoView({ block: 'start' })
+    }
+  }
 }
 
-async function renderPreview() {
-  if (!editor || !renderer || !previewEl.value) return
-  const data = editor.save()
+function closePreview() {
+  const previous = preview
+  preview = null
+  previous?.destroy()
+}
 
-  renderer.destroy(previewEl.value)
-  previewEl.value.replaceChildren()
-
-  const { EditorRenderer } = await import('../../../../renderer/index.js')
-  renderer = new EditorRenderer({
-    theme: isDark.value ? 'dark' : 'light',
-    throwOnUnknown: false,
-    locale: currentLocale,
-    inlinePlugins: createRendererInlinePlugins(),
-  })
-  renderer.renderTo(data, previewEl.value)
+function renderPreview() {
+  const holder = previewEl.value
+  if (!editor || !mountPreview || !holder) return
+  try {
+    errorMessage.value = ''
+    closePreview()
+    preview = mountPreview(holder, editor.save())
+  } catch (error) {
+    console.error('[Rector docs] Live demo preview failed', error)
+    previewMode.value = false
+    errorMessage.value = props.lang === 'ru' ? 'Не удалось открыть превью.' : 'Preview could not be opened.'
+  }
 }
 
 async function setViewMode(mode: 'editor' | 'preview') {
+  const request = ++previewRequest
   if (mode === 'editor') {
     previewMode.value = false
+    closePreview()
+    if (location.hash.startsWith(`#${previewAnchorPrefix}`)) {
+      history.replaceState(history.state, '', '#demo')
+    }
     return
   }
-
-  await renderPreview()
+  if (!editor) return
   previewMode.value = true
+  await nextTick()
+  if (request === previewRequest) renderPreview()
+}
+
+function disposeDemo() {
+  previewRequest++
+  const previousEditor = editor
+  const previousSource = editorSource
+  editor = null
+  editorSource = null
+  mountPreview = null
+  try { closePreview() } finally {
+    try { previousEditor?.destroy() } finally { previousSource?.destroy() }
+  }
 }
 
 onMounted(async () => {
   try {
     await initEditor()
   } catch (error) {
+    disposeDemo()
     console.error('[Rector docs] Live demo failed to initialize', error)
     errorMessage.value = props.lang === 'ru'
       ? 'Демо не удалось запустить. Проверьте консоль браузера.'
@@ -202,24 +248,17 @@ onMounted(async () => {
   }
 })
 
-onUnmounted(() => {
-  editor?.destroy()
-  if (renderer && previewEl.value) renderer.destroy(previewEl.value)
-})
+onBeforeUnmount(disposeDemo)
 
 // Sync theme
-watch(isDark, async (dark) => {
+watch(isDark, (dark) => {
   const root = editorEl.value?.querySelector('.oe-editor')
   if (root) {
     root.classList.toggle('oe-theme-dark', dark)
     root.classList.toggle('oe-theme-light', !dark)
   }
-  if (previewMode.value) await renderPreview()
+  if (preview) renderPreview()
 })
-
-function toggleOutput() {
-  outputOpen.value = !outputOpen.value
-}
 </script>
 
 <template>
@@ -257,19 +296,11 @@ function toggleOutput() {
           </button>
         </div>
       </div>
-      <div class="ld-editor" ref="editorEl" v-show="!previewMode"></div>
-      <div class="ld-preview" ref="previewEl" v-show="previewMode"></div>
+      <div class="ld-editor vp-raw" ref="editorEl" v-show="!previewMode"></div>
+      <div class="ld-preview vp-raw" ref="previewEl" v-show="previewMode"></div>
     </div>
 
-    <!-- JSON output -->
-    <div class="ld-output">
-      <button type="button" class="ld-output__toggle" :aria-expanded="outputOpen" @click="toggleOutput">
-        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" :class="{ 'ld-output__chevron--open': outputOpen }"><polyline points="9 18 15 12 9 6"/></svg>
-        {{ lang === 'ru' ? 'JSON на выходе' : 'Output JSON' }}
-      </button>
-      <!-- eslint-disable vue/no-v-html -->
-      <pre v-show="outputOpen" class="ld-output__pre"><code v-html="jsonOutput"></code></pre>
-    </div>
+    <DemoJson :document="savedDocument" :lang="lang" :dark="isDark" />
   </div>
 </template>
 
@@ -334,6 +365,10 @@ function toggleOutput() {
 :where(.live-demo .ld-preview .editor-content) pre,
 :where(.live-demo .ld-preview .editor-content) code { font-family: revert; background: revert; color: revert; border: revert; padding: revert; border-radius: revert; font-size: revert; }
 :where(.live-demo .ld-preview .editor-content) img { display: revert; max-width: revert; }
+
+:where(.live-demo .ld-editor, .live-demo .ld-preview) [data-block-type="heading"] {
+  scroll-margin-block-start: calc(var(--vp-nav-height, 64px) + 1rem);
+}
 </style>
 
 <style scoped>
@@ -438,8 +473,7 @@ function toggleOutput() {
   background: var(--ld-switch-active-hover-bg);
 }
 
-.ld-view-switch__btn:focus-visible,
-.ld-output__toggle:focus-visible {
+.ld-view-switch__btn:focus-visible {
   outline: 2px solid var(--vp-c-brand-1);
   outline-offset: 2px;
 }
@@ -454,62 +488,4 @@ function toggleOutput() {
   min-height: 280px;
 }
 
-/* ── JSON output ─────────────────────────────────────────────────────────── */
-
-.ld-output {
-  margin-top: 16px;
-}
-
-.ld-output__toggle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 0;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--vp-c-text-3);
-  cursor: pointer;
-  border: none;
-  background: none;
-  font-family: inherit;
-  transition: color 0.15s;
-}
-.ld-output__toggle:hover {
-  color: var(--vp-c-text-2);
-}
-.ld-output__toggle svg {
-  transition: transform 0.2s;
-}
-.ld-output__chevron--open {
-  transform: rotate(90deg);
-}
-
-/* JSON syntax colors: light by default, dark through an explicit root override. */
-.ld-json-key { color: #1c5fb8; }
-.ld-json-str { color: #1f7a3a; }
-.ld-json-num { color: #a94d08; }
-.ld-json-bool { color: #6c1fb8; }
-.ld-json-null { color: #626978; }
-
-.live-demo--dark .ld-json-key { color: #7aa2f7; }
-.live-demo--dark .ld-json-str { color: #9ece6a; }
-.live-demo--dark .ld-json-num { color: #ff9e64; }
-.live-demo--dark .ld-json-bool { color: #bb9af7; }
-.live-demo--dark .ld-json-null { color: #737aa2; }
-
-.ld-output__pre {
-  margin-top: 8px;
-  padding: 16px 20px;
-  background: var(--vp-c-bg-soft);
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 10px;
-  font-family: var(--vp-font-family-mono);
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--vp-c-text-1);
-  overflow-x: auto;
-  white-space: pre;
-  max-height: 400px;
-  overflow-y: auto;
-}
 </style>

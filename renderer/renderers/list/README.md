@@ -7,10 +7,10 @@ The `@shelamkoff/rector/renderer` entry contains the synchronous built-in preset
 ## Usage
 
 ```js
-import { createEditorRenderer } from '@shelamkoff/rector/renderer'
+import { EditorRenderer } from '@shelamkoff/rector/renderer'
 import { createListRenderer } from '@shelamkoff/rector/renderer/renderers/list'
 
-const renderer = createEditorRenderer({ classPrefix: 'article', blockTypes: [] })
+const renderer = new EditorRenderer({ classPrefix: 'article', blockTypes: [] })
 renderer.registerRenderer(createListRenderer('article', {}))
 const rendererStyles = renderer.injectStyles()
 renderer.renderTo(documentData, document.querySelector('#article'))
@@ -23,7 +23,19 @@ rendererStyles.destroy()
 ## Typical data
 
 ```json
-{ "style": "unordered", "items": ["One", "Two"] }
+{
+  "style": "unordered",
+  "items": [
+    {
+      "id": "item-1",
+      "text": "One"
+    },
+    {
+      "id": "item-2",
+      "text": "Two"
+    }
+  ]
+}
 ```
 
 Every item uses the shared inline parser. The renderer creates only ordered or unordered list markup, declares one stylesheet, and creates no listeners or external instances.

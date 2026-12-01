@@ -1,7 +1,8 @@
+import { setTrustedHtml } from './sanitize/sanitizeHtml.js'
 import { sanitizeUrl, setSafeUrlAttribute } from './sanitize/sanitizeUrl.js'
 
 /** @type {Record<string, { regex: RegExp[], embedUrl: (id: string) => string, previewUrl: ((id: string) => string) | null }>} */
-export const SERVICES = {
+export const SERVICES = Object.assign(Object.create(null), {
   youtube: {
     regex: [/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/|youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})/],
     embedUrl: (id) => `https://www.youtube.com/embed/${id}?autoplay=1&rel=0`,
@@ -12,7 +13,7 @@ export const SERVICES = {
     embedUrl: (id) => `https://player.vimeo.com/video/${id}?autoplay=1`,
     previewUrl: null,
   },
-}
+})
 
 const IFRAME_ALLOW = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture'
 const IFRAME_SANDBOX = 'allow-scripts allow-same-origin allow-presentation allow-popups'
@@ -34,17 +35,19 @@ const IFRAME_SANDBOX = 'allow-scripts allow-same-origin allow-presentation allow
  *   placeholderHtml?: string,
  *   playLabel?: string,
  *   videoLabel?: string,
+ *   ownerDocument?: Document,
  * }} opts
  * @returns {{ player: HTMLElement, play: () => void, setPreview: (src: string, alt?: string) => void }}
  */
 export function buildPlayer(opts) {
   const { service, videoId, cover, title, duration, classPrefix, playIcon, placeholderHtml } = opts
+  const ownerDocument = opts.ownerDocument ?? globalThis.document
   const playLabel = opts.playLabel || 'Play'
   const videoLabel = opts.videoLabel || 'Video'
   const svc = SERVICES[service]
   const prefix = `${classPrefix}-embed`
 
-  const player = document.createElement('div')
+  const player = ownerDocument.createElement('div')
   player.className = `${prefix}__player`
 
   // Preview: custom cover → service thumbnail → placeholder
@@ -56,7 +59,7 @@ export function buildPlayer(opts) {
   let previewEl = null
 
   if (previewUrl) {
-    const img = document.createElement('img')
+    const img = ownerDocument.createElement('img')
     img.className = `${prefix}__preview`
     const safePreview = setSafeUrlAttribute(img, 'src', previewUrl, 'media')
     img.alt = title || videoLabel
@@ -67,23 +70,23 @@ export function buildPlayer(opts) {
     }
   }
   if (!previewEl && placeholderHtml) {
-    previewEl = document.createElement('div')
+    previewEl = ownerDocument.createElement('div')
     previewEl.className = `${prefix}__placeholder`
-    previewEl.innerHTML = placeholderHtml
+    setTrustedHtml(previewEl, placeholderHtml)
     player.appendChild(previewEl)
   }
 
   // Play button
-  const playBtn = document.createElement('button')
+  const playBtn = ownerDocument.createElement('button')
   playBtn.type = 'button'
   playBtn.className = `${prefix}__play-btn`
-  playBtn.innerHTML = playIcon
+  setTrustedHtml(playBtn, playIcon)
   playBtn.setAttribute('aria-label', playLabel)
   player.appendChild(playBtn)
 
   // Title overlay (top-left)
   if (title) {
-    const titleEl = document.createElement('span')
+    const titleEl = ownerDocument.createElement('span')
     titleEl.className = `${prefix}__title`
     titleEl.textContent = title
     player.appendChild(titleEl)
@@ -91,14 +94,14 @@ export function buildPlayer(opts) {
 
   // Duration overlay (bottom-right)
   if (duration) {
-    const durEl = document.createElement('span')
+    const durEl = ownerDocument.createElement('span')
     durEl.className = `${prefix}__duration`
     durEl.textContent = duration
     player.appendChild(durEl)
   }
 
   // Iframe container (empty until play)
-  const iframeWrap = document.createElement('div')
+  const iframeWrap = ownerDocument.createElement('div')
   iframeWrap.className = `${prefix}__iframe`
   player.appendChild(iframeWrap)
 
@@ -110,7 +113,7 @@ export function buildPlayer(opts) {
 
     player.classList.add(`${prefix}__player--playing`)
 
-    const iframe = document.createElement('iframe')
+    const iframe = ownerDocument.createElement('iframe')
     setSafeUrlAttribute(iframe, 'src', embedUrl, 'external')
     iframe.style.border = '0'
     iframe.allowFullscreen = true
@@ -126,7 +129,8 @@ export function buildPlayer(opts) {
    * @param {string} [alt]
    */
   function setPreview(src, alt) {
-    const img = document.createElement('img')
+    if (previewEl && previewEl.parentNode !== player) return
+    const img = ownerDocument.createElement('img')
     img.className = `${prefix}__preview`
     const safePreview = setSafeUrlAttribute(img, 'src', src, 'media')
     if (!safePreview) return

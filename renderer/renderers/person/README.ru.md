@@ -1,17 +1,17 @@
 # Рендерер Person
 
 Преобразует сохранённый блок `person` в принадлежащий рендереру DOM.
-Рендерер Person напрямую использует `@shelamkoff/carousel` и экспорт пакета `carouselStylesUrl`.
+Рендерер Person использует `@shelamkoff/carousel` версии 2 и его экспорт `carouselStylesUrl`.
 
 Синхронная точка входа `@shelamkoff/rector/renderer` включает все встроенные рендереры, поэтому до её импорта установите `@shelamkoff/carousel` и `@shelamkoff/expose`. Значение `blockTypes: []` отключает создание встроенных рендереров, но не меняет правила разрешения модулей ESM.
 
 ## Использование
 
 ```js
-import { createEditorRenderer } from '@shelamkoff/rector/renderer'
+import { EditorRenderer } from '@shelamkoff/rector/renderer'
 import { createPersonRenderer } from '@shelamkoff/rector/renderer/renderers/person'
 
-const renderer = createEditorRenderer({ classPrefix: 'article', blockTypes: [] })
+const renderer = new EditorRenderer({ classPrefix: 'article', blockTypes: [] })
 renderer.registerRenderer(createPersonRenderer('article', {}))
 const rendererStyles = renderer.injectStyles()
 renderer.renderTo(documentData, document.querySelector('#article'))
@@ -25,17 +25,28 @@ rendererStyles.destroy()
 
 ```json
 {
-  "persons": [{
-    "avatar": "https://cdn.example/ada.jpg",
-    "name": "Ada",
-    "role": "Автор",
-    "bio": "",
-    "links": [{ "type": "website", "url": "https://example.com" }]
-  }]
+  "persons": [
+    {
+      "id": "person-1",
+      "avatar": "https://cdn.example/ada.jpg",
+      "name": "Ada",
+      "role": "Автор",
+      "bio": "",
+      "links": [
+        {
+          "id": "link-1",
+          "type": "website",
+          "url": "https://example.com"
+        }
+      ]
+    }
+  ]
 }
 ```
 
 Полный контракт сохранённых данных описан в [справочнике полей плагина Person](../../../plugins/person/README.ru.md#поля-данных).
+
+Профили доступны списком до расчёта размеров и остаются списком, если помещаются в контейнере. В узком контейнере доступны кнопки и жесты, в том числе в кадрах того же источника и документах со строгой политикой `Trusted Types`.
 
 Текст профиля проходит обработчик внутристрочной разметки, а аватары и ссылки — политики URL для медиафайлов и внешних адресов. Вывод нескольких профилей владеет Carousel и обработчиками навигации, которые освобождаются в `destroy()`. Рендерер объявляет стили профиля и Carousel.
 

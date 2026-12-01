@@ -7,10 +7,10 @@
 ## Использование
 
 ```js
-import { createEditorRenderer } from '@shelamkoff/rector/renderer'
+import { EditorRenderer } from '@shelamkoff/rector/renderer'
 import { createTableRenderer } from '@shelamkoff/rector/renderer/renderers/table'
 
-const renderer = createEditorRenderer({ classPrefix: 'article', blockTypes: [] })
+const renderer = new EditorRenderer({ classPrefix: 'article', blockTypes: [] })
 renderer.registerRenderer(createTableRenderer('article', {}))
 const rendererStyles = renderer.injectStyles()
 renderer.renderTo(documentData, document.querySelector('#article'))
@@ -23,7 +23,37 @@ rendererStyles.destroy()
 ## Типичные данные
 
 ```json
-{ "withHeadings": true, "content": [["Название", "Значение"], ["А", "1"]] }
+{
+  "withHeadings": true,
+  "rows": [
+    {
+      "id": "row-1",
+      "cells": [
+        {
+          "id": "cell-1",
+          "text": "Название"
+        },
+        {
+          "id": "cell-2",
+          "text": "Значение"
+        }
+      ]
+    },
+    {
+      "id": "row-2",
+      "cells": [
+        {
+          "id": "cell-1",
+          "text": "А"
+        },
+        {
+          "id": "cell-2",
+          "text": "1"
+        }
+      ]
+    }
+  ]
+}
 ```
 
 Каждая ячейка проходит общий обработчик внутристрочной разметки, а проверенная прямоугольная структура определяет строки и столбцы. Рендерер объявляет одну таблицу стилей и не создаёт обработчиков или сторонних экземпляров.

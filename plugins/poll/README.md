@@ -10,15 +10,15 @@ npm install @shelamkoff/rector
 
 ```js
 import { createEditor } from '@shelamkoff/rector'
-import { Poll } from '@shelamkoff/rector/plugins/poll'
+import { createPollPlugin } from '@shelamkoff/rector/plugins/poll'
 
 const editor = createEditor({
   holder: document.querySelector('#editor'),
-  plugins: [new Poll()],
+  plugins: [createPollPlugin()],
 })
 ```
 
-The registered block type is `poll`. The class is also exported by the complete `@shelamkoff/rector/plugins` preset and can be loaded through `@shelamkoff/rector/plugins/async`.
+The registered block type is `poll`. Its factory is also exported by the complete `@shelamkoff/rector/plugins` preset and can be loaded through `@shelamkoff/rector/plugins/async`.
 
 ## Data
 
@@ -54,10 +54,10 @@ The registered block type is `poll`. The class is also exported by the complete 
 
 Every built-in block plugin accepts two style ownership options: `injectStyles?: boolean` defaults to `true`; set it to `false` when the host bundles that plugin's CSS. `css?: string` adds one host-provided stylesheet URL after the plugin default, or acts as the replacement URL when default injection is disabled.
 
-`dataSource?: PollDataSource` supplies required `load` and `vote` callbacks and an optional `subscribe` callback for server-owned results. Every callback receives an `AbortSignal`; `vote` also receives the current `revision`. Every result must contain `total` and one `{ id, votes }` entry for every current option. `total` is the number of ballots and is the percentage denominator; multiple-choice percentages may add up to more than 100%. `compareRevisions?: (next, current) => number` orders opaque revision strings when the backend can deliver updates out of order; without it, unequal revisions follow arrival order. `onError?: (error) => void` observes data-source failures. `maxVoters?: number` limits retained voter details; finite values are rounded down and clamped to zero, while an omitted or non-finite value uses `50`.
+`dataSource?: PollDataSource` supplies required `load` and `vote` callbacks and an optional `subscribe` callback for server-owned results. Every callback receives an `AbortSignal`; `vote` also receives the current `revision`. Every result must contain `total` and one `{ id, votes }` entry for every current option. `total` is the number of ballots and is the percentage denominator; multiple-choice percentages may add up to more than 100%. `compareRevisions?: (next, current) => number` orders opaque revision strings when the backend can deliver updates out of order; without it, unequal revisions follow arrival order. `onError?: (error) => void | Promise<void>` observes data-source failures. Synchronous throws and rejected Promises from the observer are contained and do not alter poll state. `maxVoters?: number` limits retained voter details; finite values are rounded down and clamped to zero, while an omitted or non-finite value uses `50`.
 
 ```js
-const poll = new Poll({
+const poll = createPollPlugin({
   dataSource: {
     async load({ pollId, signal }) {
       return api.getPollResults(pollId, { signal })
@@ -78,18 +78,30 @@ const poll = new Poll({
 })
 ```
 
-`load` obtains the initial authoritative snapshot. `vote` submits the complete current selection, not a delta, and returns the new authoritative snapshot. `subscribe` sends later snapshots through `onUpdate`; call `onError` for connection errors and return an idempotent cleanup function. The plugin also aborts the supplied signal when the block or editor is disposed. Do not assume revisions are numeric unless the application supplies a numeric `compareRevisions` as in the example.
+`load` provides the initial authoritative snapshot. `vote` submits the complete current selection and returns the new authoritative snapshot. `subscribe` sends snapshots through `onUpdate`. Call `onError` for connection errors and return an idempotent cleanup function. When the block is removed or the editor is destroyed, the plugin aborts the signal and the block's editing and voting controls stop responding.
+
+An accepted subscription snapshot supersedes the initial load. An equal revision or one rejected by `compareRevisions` leaves the initial load eligible to finish. When comparing two different revision strings, return a finite number synchronously. A positive value marks the next revision as newer. If another snapshot is accepted during comparison, that snapshot stays current.
 
 ## Capabilities
 
 Question and option editing; result visibility; option ordering; local voting; cancellable load/vote; live subscriptions; revision ordering; voter summaries; duplicate-submission protection and deterministic cleanup.
 
+Question and option fields support persistent inline widgets. Result labels retain the option's allowed author formatting and show each widget's current readable label. Native option edits, widget updates and Undo/Redo refresh that presentation without adding duplicate widget instances or a separate document action. Replacing runtime results keeps the authored fields and their active selection.
+
+Deleting a visually empty Poll option with Backspace treats markup-only content (such as `<br>` or an empty formatting mark) as empty, while retaining the required minimum of two options.
+
 ## Undo, lifecycle, and styles
 
-User actions exposed by the plugin enter the command pipeline through the supplied `context.mutate()` capability, so each completed action is one undo/redo step. The editor reference-counts the plugin's declared stylesheet URLs. Removing a block calls its cleanup hook; removing the editor calls `destroy()` for every remaining block and then releases shared plugin resources.
+Native input in registered editable fields and data changes through `context.updateData()` or `context.commitDomMutation()` enter the editor's canonical transaction pipeline. One completed document edit is one undo/redo step; view-only controls do not create history. The editor reference-counts the plugin's declared stylesheet URLs. Removing a block calls its cleanup hook; removing the editor calls `destroy()` for every remaining block and then releases shared plugin resources.
 
 Do not remove the editor holder without first calling `editor.destroy()`.
 
 ## Document output
 
-Use the matching renderer from `@shelamkoff/rector/renderer/renderers/poll`. The VitePress guide documents configuration, commands and history, extension contracts, document migrations, styling, security, and lifecycle in a sequential form.
+Use the matching renderer from `@shelamkoff/rector/renderer/renderers/poll`. The VitePress guide documents configuration, commands and history, extension contracts, the current document format, styling, security, and lifecycle in a sequential form.
+
+## Runtime updates and configuration ownership
+
+The factory captures `dataSource.load`, `vote` and optional `subscribe` once, including prototype or non-enumerable accessors. Each captured method keeps its original receiver; service state remains application-owned and mutable. Later method replacement does not change the definition. The async plugin loader captures these methods before importing the plugin.
+
+Live results, selection for voting, loading and localized service errors update runtime controls without replacing the authored question and option fields. Local, backward and cross-block text ranges therefore remain available for the next edit or conversion. These remote updates do not enter author JSON or Undo history. A configured remote source requires a non-empty `pollId` for submission; missing identity reports an error instead of recording a local vote. Voting without a configured source remains one undoable author-data change.

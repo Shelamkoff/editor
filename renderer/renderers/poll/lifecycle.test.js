@@ -1,0 +1,626 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createPollRenderer } from './index.js'
+import { createPollPlugin } from '../../../plugins/poll/index.js'
+import { plainTextTemplate } from '../../../tests/helpers/plainTextTemplate.js'
+
+// Only the synchronous DOM operations needed by Poll's view builder. Network
+// and disposal assertions below use the real renderer factory, not a mock.
+function ownerDocument() {
+  const doc = { defaultView: { AbortController } }
+  doc.createElement = tag => tag === 'template' ? plainTextTemplate(doc) : ({
+    tagName: tag, ownerDocument: doc, children: [], style: {}, attributes: {}, dataset: {},
+    classList: { add() {}, remove() {}, toggle() {} }, listeners: new Map(),
+    setAttribute(name, value) { this.attributes[name] = value },
+    getAttribute(name) {
+      if (name.startsWith('data-')) return this.dataset[name.slice(5).replace(/-([a-z])/g, (_match, letter) => letter.toUpperCase())] ?? null
+      return this.attributes[name] ?? null
+    },
+    remove() {
+      const parent = this.parentNode
+      if (parent) { parent.children.splice(parent.children.indexOf(this), 1); this.parentNode = null }
+    },
+    replaceChildren(...children) {
+      for (const child of this.children) child.parentNode = null
+      this.children = []; this.append(...children)
+    },
+    append(...children) { for (const child of children) this.appendChild(child) },
+    appendChild(child) {
+      if (child.nodeType === 11) {
+        for (const node of [...child.childNodes]) this.appendChild(node)
+      } else {
+        child.remove?.(); this.children.push(child); child.parentNode = this
+      }
+      return child
+    },
+    querySelectorAll(selector) {
+      const result = []
+      const visit = node => {
+        if (node.className?.split(' ').includes(selector.slice(1))) result.push(node)
+        node.children?.forEach(visit)
+      }
+      this.children.forEach(visit)
+      return result
+    },
+    querySelector(selector) { return this.querySelectorAll(selector)[0] || null },
+    replaceWith(next) {
+      const parent = this.parentNode
+      if (parent) { parent.children[parent.children.indexOf(this)] = next; next.parentNode = parent }
+    },
+    addEventListener(name, callback) { this.listeners.set(name, callback) },
+  })
+  return doc
+}
+
+const block = {
+  id: 'a', type: 'poll', data: {
+    pollId: 'p', question: '', type: 'single', resultsMode: 'always',
+    options: [{ id: 'yes', text: 'Yes' }, { id: 'no', text: 'No' }],
+    initialResults: { total: 0, options: [{ id: 'yes', votes: 0 }, { id: 'no', votes: 0 }], currentUserVote: ['yes'] },
+  },
+}
+const emptyResults = () => ({ total: 0, options: [{ id: 'yes', votes: 0 }, { id: 'no', votes: 0 }] })
+const settle = async () => { for (let index = 0; index < 8; index++) await Promise.resolve() }
+function mounted(config, data = block.data) {
+  const doc = ownerDocument()
+  const renderer = createPollRenderer('test', {}, config)
+  const element = renderer.render({ ...block, data }, value => ({ textContent: value }), { ownerDocument: doc })
+  const find = cls => element.querySelector('.' + cls)
+  return { renderer, element, find }
+}
+
+test('Poll does not start deferred load after its result has been destroyed', async () => {
+  let loads = 0
+  const f = mounted({ dataSource: { async load() { loads++; return emptyResults() }, async vote() { return emptyResults() } } })
+  f.renderer.destroy(f.element)
+  await settle()
+  assert.equal(loads, 0)
+})
+
+test('retained Poll option and submit controls stay inert after destruction', () => {
+  const f = mounted({})
+  const marker = f.element.children[0].children[0].children[0]
+  const submit = f.find('test-poll__submit')
+  assert.ok(marker.listeners.has('click')); assert.ok(submit.listeners.has('click'))
+  f.renderer.destroy(f.element)
+  f.element.replaceChildren()
+  marker.listeners.get('click')()
+  submit.listeners.get('click')()
+  assert.deepEqual(f.element.children, [])
+})
+
+test('retained remote Poll submit does not report errors after destruction', () => {
+  let errors = 0
+  const f = mounted({
+    dataSource: { async load() { return emptyResults() }, async vote() { return emptyResults() } },
+    onError() { errors++ },
+  })
+  const submit = f.find('test-poll__submit')
+  f.renderer.destroy(f.element)
+  f.element.replaceChildren()
+  submit.listeners.get('click')()
+  assert.equal(errors, 0)
+  assert.deepEqual(f.element.children, [])
+})
+
+test('Poll releases ownership before unsubscribe calls destroy again', () => {
+  let unsubscribes = 0
+  let f
+  f = mounted({ dataSource: {
+    async load() { return emptyResults() }, async vote() { return emptyResults() },
+    subscribe() { return () => { unsubscribes++; if (unsubscribes === 1) f.renderer.destroy(f.element) } },
+  } })
+  f.renderer.destroy(f.element)
+  assert.equal(unsubscribes, 1)
+})
+
+test('a live Poll still loads once and disposes its subscription exactly once', async () => {
+  let loads = 0, unsubscribes = 0
+  const f = mounted({ dataSource: {
+    async load() { loads++; return emptyResults() }, async vote() { return emptyResults() },
+    subscribe() { return () => { unsubscribes++ } },
+  } })
+  await settle()
+  assert.equal(loads, 1)
+  f.renderer.destroy(f.element); f.renderer.destroy(f.element)
+  assert.equal(unsubscribes, 1)
+})
+
+
+function editorPoll(config, data = { ...block.data, resultsMode: 'hidden', options: [{ id: 'yes', text: '' }, { id: 'no', text: '' }] }) {
+  const doc = ownerDocument()
+  const definition = createPollPlugin(config)
+  const runtimeController = new AbortController()
+  const runtime = definition.setup({
+    ownerDocument: doc,
+    signal: runtimeController.signal,
+    isDefaultBlock: false,
+    t: (_key, fallback = '') => fallback,
+  })
+  const instanceController = new AbortController()
+  const instance = runtime.create(data, {
+    ownerDocument: doc,
+    signal: instanceController.signal,
+    createId: prefix => prefix + '-1',
+    getData: () => data,
+    updateData() {},
+    commitDomMutation(operation) { operation() },
+    requestSplit() {},
+    requestExit() {},
+    isReadOnly: () => true,
+  })
+  return {
+    runtime,
+    instance,
+    element: instance.element,
+    update(next) {
+      data = next
+      instance.update(next)
+    },
+  }
+}
+
+const revisionResult = (revision, yes, no) => ({
+  revision, total: yes + no, options: [{ id: 'yes', votes: yes }, { id: 'no', votes: no }],
+})
+
+for (const [surface, open, prefix] of [['renderer', mounted, 'test'], ['editor', editorPoll, 'oe']]) {
+  const percentages = poll => poll.element.querySelectorAll(`.${prefix}-poll__pct`).map(node => node.textContent)
+  const destroy = poll => {
+    if (poll.renderer) poll.renderer.destroy(poll.element)
+    else { poll.instance.destroy(); poll.runtime.destroy() }
+  }
+
+  test(`${surface} Poll finishes loading after stale and duplicate subscription snapshots`, async t => {
+    const poll = open({
+      compareRevisions: (next, current) => Number(next) - Number(current),
+      dataSource: {
+        async load() { return revisionResult('3', 1, 3) },
+        async vote() { return emptyResults() },
+        subscribe({ onUpdate }) {
+          onUpdate(revisionResult('1', 4, 0))
+          onUpdate(revisionResult('2', 4, 0))
+        },
+      },
+    }, { ...block.data, initialResults: revisionResult('2', 2, 2) })
+    t.after(() => destroy(poll))
+    await settle()
+    assert.deepEqual(percentages(poll), ['25%', '75%'])
+    assert.equal(poll.element.querySelector(`.${prefix}-poll__status`), null)
+  })
+
+  test(`${surface} Poll keeps a newer subscription snapshot when the initial load returns late`, async t => {
+    let finishLoad, publish
+    const poll = open({
+      compareRevisions: (next, current) => Number(next) - Number(current),
+      dataSource: {
+        load() { return new Promise(resolve => { finishLoad = resolve }) },
+        async vote() { return emptyResults() },
+        subscribe({ onUpdate }) { publish = onUpdate },
+      },
+    }, { ...block.data, initialResults: revisionResult('2', 2, 2) })
+    t.after(() => destroy(poll))
+    await settle()
+    publish(revisionResult('3', 1, 3))
+    assert.deepEqual(percentages(poll), ['25%', '75%'])
+    finishLoad(revisionResult(undefined, 4, 0))
+    await settle()
+    assert.deepEqual(percentages(poll), ['25%', '75%'])
+  })
+
+  test(`${surface} Poll keeps a newer snapshot published during revision comparison`, async t => {
+    let publish
+    const seed = revisionResult('1', 2, 2)
+    const poll = open({
+      compareRevisions(next, current) {
+        if (next === '2') publish(revisionResult('3', 1, 3))
+        return Number(next) - Number(current)
+      },
+      dataSource: {
+        async load() { return seed },
+        async vote() { return emptyResults() },
+        subscribe({ onUpdate }) { publish = onUpdate },
+      },
+    }, { ...block.data, initialResults: seed })
+    t.after(() => destroy(poll))
+    await settle()
+
+    publish(revisionResult('2', 4, 0))
+    assert.deepEqual(percentages(poll), ['25%', '75%'])
+  })
+}
+
+test('a replaced renderer Poll ballot cannot change selection or vote', async t => {
+  let publish
+  const votes = []
+  const poll = mounted({ dataSource: {
+    async load() { return { ...revisionResult('1', 2, 2), currentUserVote: ['yes'] } },
+    async vote({ optionIds }) {
+      votes.push(optionIds)
+      return { ...revisionResult('3', 2, 2), currentUserVote: optionIds }
+    },
+    subscribe({ onUpdate }) { publish = onUpdate },
+  } })
+  t.after(() => poll.renderer.destroy(poll.element))
+  await settle()
+  const oldMarker = poll.element.querySelectorAll('.test-poll__marker')[1]
+  const oldSubmit = poll.find('test-poll__submit')
+
+  publish({ ...revisionResult('2', 1, 3), currentUserVote: ['yes'] })
+  oldMarker.listeners.get('click')()
+  oldSubmit.listeners.get('click')()
+  assert.deepEqual(votes, [])
+  assert.deepEqual(poll.element.querySelectorAll('.test-poll__marker').map(option => option.getAttribute('aria-pressed')), ['true', 'false'])
+
+  poll.element.querySelectorAll('.test-poll__marker')[1].listeners.get('click')()
+  poll.find('test-poll__submit').listeners.get('click')()
+  await settle()
+  assert.deepEqual(votes, [['no']])
+})
+
+test('editor Poll does not start deferred load after destruction', async () => {
+  let loads = 0
+  const f = editorPoll({ dataSource: {
+    async load() { loads++; return emptyResults() }, async vote() { return emptyResults() },
+  } })
+  f.instance.destroy()
+  await settle()
+  assert.equal(loads, 0)
+  f.runtime.destroy()
+})
+
+test('editor Poll releases ownership before reentrant subscription disposal', () => {
+  let unsubscribes = 0
+  let f
+  f = editorPoll({ dataSource: {
+    async load() { return emptyResults() }, async vote() { return emptyResults() },
+    subscribe() { return () => { unsubscribes++; if (unsubscribes === 1) f.instance.destroy() } },
+  } })
+  f.instance.destroy()
+  assert.equal(unsubscribes, 1)
+  f.runtime.destroy()
+})
+
+test('editor Poll retires the subscription before its cleanup can publish to a different poll', async t => {
+  const seed = revisionResult('2', 2, 2)
+  const { pollId, ...withoutIdentity } = block.data
+  let connectionSignal, disposals = 0
+  const poll = editorPoll({
+    compareRevisions: (next, current) => Number(next) - Number(current),
+    dataSource: {
+      async load() { return seed },
+      async vote() { return emptyResults() },
+      subscribe({ signal, onUpdate }) {
+        connectionSignal = signal
+        return () => {
+          disposals++
+          onUpdate(revisionResult('3', 4, 0))
+        }
+      },
+    },
+  }, { ...block.data, initialResults: seed })
+  t.after(() => { poll.instance.destroy(); poll.runtime.destroy() })
+  await settle()
+  poll.update({ ...withoutIdentity, initialResults: seed })
+
+  assert.deepEqual(poll.element.querySelectorAll('.oe-poll__pct').map(node => node.textContent), ['50%', '50%'])
+  assert.equal(connectionSignal.aborted, true)
+  assert.equal(disposals, 1)
+})
+
+test('renderer Poll rejects asynchronous subscription acquisition and reports it', async () => {
+  const errors = []
+  const f = mounted({
+    dataSource: {
+      async load() { return emptyResults() },
+      async vote() { return emptyResults() },
+      subscribe() { return Promise.resolve(() => {}) },
+    },
+    onError(error) { errors.push(error) },
+  })
+  assert.equal(errors.length, 1, 'subscription must settle before the renderer proceeds')
+  assert.match(String(errors[0]), /must complete synchronously/)
+  f.renderer.destroy(f.element)
+  await settle()
+})
+
+test('renderer Poll contains an asynchronous unsubscribe result', async () => {
+  const errors = []
+  const f = mounted({
+    dataSource: {
+      async load() { return emptyResults() },
+      async vote() { return emptyResults() },
+      subscribe() { return () => Promise.resolve() },
+    },
+    onError(error) { errors.push(error) },
+  })
+  f.renderer.destroy(f.element)
+  assert.equal(errors.length, 1)
+  assert.match(String(errors[0]), /must complete synchronously/)
+  await settle()
+})
+
+test('editor Poll rejects an asynchronous subscription acquisition', async () => {
+  const errors = []
+  const f = editorPoll({
+    dataSource: {
+      async load() { return emptyResults() },
+      async vote() { return emptyResults() },
+      subscribe() { return Promise.resolve(() => {}) },
+    },
+    onError(error) { errors.push(error) },
+  })
+  assert.equal(errors.length, 1)
+  assert.match(String(errors[0]), /must complete synchronously/)
+  f.instance.destroy()
+  f.runtime.destroy()
+  await settle()
+})
+
+test('editor Poll observes invalid asynchronous unsubscribe completion', async () => {
+  const errors = []
+  const f = editorPoll({
+    dataSource: {
+      async load() { return emptyResults() },
+      async vote() { return emptyResults() },
+      subscribe() { return () => Promise.resolve() },
+    },
+    onError(error) { errors.push(error) },
+  })
+  f.instance.destroy()
+  assert.equal(errors.length, 1)
+  assert.match(String(errors[0]), /must complete synchronously/)
+  f.runtime.destroy()
+  await settle()
+})
+
+test('renderer Poll releases unsubscribe returned after reentrant destruction', () => {
+  const doc = ownerDocument()
+  const create = doc.createElement
+  let wrapper = null
+  doc.createElement = tag => {
+    const element = create(tag)
+    if (!wrapper) wrapper = element
+    return element
+  }
+  let unsubscribes = 0
+  let renderer
+  renderer = createPollRenderer('test', {}, {
+    dataSource: {
+      async load() { return emptyResults() },
+      async vote() { return emptyResults() },
+      subscribe({ onError }) {
+        onError(new Error('reentrant notification'))
+        return () => { unsubscribes++ }
+      },
+    },
+    onError() { renderer.destroy(wrapper) },
+  })
+  const element = renderer.render(block, text => ({ textContent: text }), { ownerDocument: doc })
+  assert.equal(wrapper, element)
+  renderer.destroy(element)
+  assert.equal(unsubscribes, 1, 'late disposer must be released exactly once')
+})
+
+test('editor Poll disposes subscription returned after connection abort in subscribe', () => {
+  const doc = ownerDocument()
+  const instanceController = new AbortController()
+  let unsubscribes = 0
+  const definition = createPollPlugin({
+    dataSource: {
+      async load() { return emptyResults() },
+      async vote() { return emptyResults() },
+      subscribe() {
+        instanceController.abort()
+        return () => { unsubscribes++ }
+      },
+    },
+  })
+  const runtimeController = new AbortController()
+  const runtime = definition.setup({
+    ownerDocument: doc,
+    signal: runtimeController.signal,
+    isDefaultBlock: false,
+    t: (_key, fallback = '') => fallback,
+  })
+  const data = {
+    ...block.data,
+    resultsMode: 'hidden',
+    options: [{ id: 'yes', text: '' }, { id: 'no', text: '' }],
+  }
+  const instance = runtime.create(data, {
+    ownerDocument: doc,
+    signal: instanceController.signal,
+    createId: prefix => prefix + '-new',
+    getData: () => data,
+    updateData() {},
+    commitDomMutation(operation) { operation() },
+    requestSplit() {},
+    requestExit() {},
+    isReadOnly: () => true,
+  })
+  assert.equal(unsubscribes, 1, 'returned disposer belongs to an already aborted session')
+  instance.destroy()
+  runtime.destroy()
+  assert.equal(unsubscribes, 1, 'destroy cannot repeat the retired cleanup')
+})
+
+test('renderer Poll rejects async revision comparators instead of silently dropping results', async () => {
+  let publish
+  const errors = []
+  const f = mounted({
+    dataSource: {
+      async load() { return { ...emptyResults(), revision: '1' } },
+      async vote() { return emptyResults() },
+      subscribe({ onUpdate }) { publish = onUpdate },
+    },
+    compareRevisions: () => Promise.resolve(1),
+    onError(error) { errors.push(error) },
+  })
+  await settle()
+  assert.doesNotThrow(() => publish({ ...emptyResults(), revision: '2' }))
+  assert.equal(errors.length, 1)
+  assert.match(String(errors[0]), /must complete synchronously/)
+  f.renderer.destroy(f.element)
+})
+
+test('editor Poll contains later subscription callback failures from revision comparators', async () => {
+  let publish
+  const errors = []
+  const f = editorPoll({
+    dataSource: {
+      async load() { return { ...emptyResults(), revision: '1' } },
+      async vote() { return emptyResults() },
+      subscribe({ onUpdate }) { publish = onUpdate },
+    },
+    compareRevisions: () => Promise.resolve(1),
+    onError(error) { errors.push(error) },
+  })
+  await settle()
+  assert.equal(typeof publish, 'function')
+  assert.doesNotThrow(() => publish({ ...emptyResults(), revision: '2' }),
+    'a failed comparator must not throw into an unrelated data source')
+  assert.equal(errors.length, 1)
+  assert.match(String(errors[0]), /must complete synchronously/)
+  f.instance.destroy()
+  f.runtime.destroy()
+})
+
+test('renderer Poll does not subscribe after inline rendering retires its initial output', async () => {
+  const doc = ownerDocument()
+  const create = doc.createElement
+  let element
+  doc.createElement = tag => {
+    const node = create(tag)
+    element ??= node
+    return node
+  }
+  let subscriptions = 0
+  let loads = 0
+  const renderer = createPollRenderer('test', {}, {
+    dataSource: {
+      async load() { loads++; return emptyResults() },
+      async vote() { return emptyResults() },
+      subscribe() { subscriptions++ },
+    },
+  })
+  renderer.render(block, value => {
+    renderer.destroy(element)
+    return { textContent: value }
+  }, { ownerDocument: doc })
+  await settle()
+  assert.equal(subscriptions, 0, 'an output destroyed during initial labels cannot acquire a provider connection')
+  assert.equal(loads, 0)
+})
+
+for (const retiredField of ['question', 'option']) {
+  test(`renderer Poll stops a provider projection retired by its ${retiredField} renderer`, () => {
+    const doc = ownerDocument()
+    let publish
+    let retire = false
+    let element
+    const successor = { textContent: 'Replacement output' }
+    const renderer = createPollRenderer('test', {}, {
+      dataSource: {
+        load: () => new Promise(() => {}),
+        async vote() { return emptyResults() },
+        subscribe({ onUpdate }) { publish = onUpdate },
+      },
+    })
+    element = renderer.render({ ...block, data: { ...block.data, question: 'Choose an answer' } }, value => {
+      if (retire && value === (retiredField === 'question' ? 'Choose an answer' : 'Yes')) {
+        retire = false
+        renderer.destroy(element)
+        element.replaceChildren(successor)
+      }
+      return { textContent: value }
+    }, { ownerDocument: doc })
+
+    retire = true
+    assert.doesNotThrow(() => publish(emptyResults()))
+    assert.equal(element.children.length, 1,
+      'an inline renderer retired the output; the old result must not append question, options or controls')
+    assert.equal(element.children[0], successor)
+    renderer.destroy(element)
+  })
+}
+
+test('renderer Poll keeps the newer provider projection when inline rendering publishes again', () => {
+  const doc = ownerDocument()
+  let publish
+  let publishNewer = false
+  const newer = { total: 4, options: [{ id: 'yes', votes: 1 }, { id: 'no', votes: 3 }] }
+  const renderer = createPollRenderer('test', {}, {
+    dataSource: {
+      load: () => new Promise(() => {}),
+      async vote() { return emptyResults() },
+      subscribe({ onUpdate }) { publish = onUpdate },
+    },
+  })
+  const element = renderer.render(block, value => {
+    if (publishNewer && value === 'Yes') {
+      publishNewer = false
+      publish(newer)
+    }
+    return { textContent: value }
+  }, { ownerDocument: doc })
+
+  publishNewer = true
+  publish({ total: 1, options: [{ id: 'yes', votes: 1 }, { id: 'no', votes: 0 }] })
+  assert.equal(element.querySelectorAll('.test-poll__options').length, 1,
+    'the superseded build must not append another list after the newer result')
+  assert.deepEqual(element.querySelectorAll('.test-poll__pct').map(label => label.textContent), ['25%', '75%'])
+  renderer.destroy(element)
+})
+
+for (const key of ['selectOption', 'emptyResults', 'voters', 'anonymousVoter', 'vote']) {
+  for (const continuation of ['destroy', 'newer results']) {
+    test(`renderer Poll stops ${key} locale projection after ${continuation}`, () => {
+      const doc = ownerDocument()
+      let publish
+      let element
+      let remainingReads = 0
+      let callbacks = 0
+      const successor = { textContent: 'Replacement output' }
+      const newer = { total: 4, options: [{ id: 'yes', votes: 1 }, { id: 'no', votes: 3 }] }
+      const locale = Object.defineProperty({}, `renderer.poll.${key}`, {
+        get() {
+          if (remainingReads > 0 && --remainingReads === 0) {
+            callbacks++
+            if (continuation === 'destroy') {
+              renderer.destroy(element)
+              element.replaceChildren(successor)
+            } else publish(newer)
+          }
+          return key
+        },
+      })
+      const renderer = createPollRenderer('test', locale, {
+        dataSource: {
+          load: () => new Promise(() => {}),
+          async vote() { return emptyResults() },
+          subscribe({ onUpdate }) { publish = onUpdate },
+        },
+      })
+      element = renderer.render(block, value => ({ textContent: value }), { ownerDocument: doc })
+
+      // Retire at the final option, so no later inline-parser guard can hide
+      // an unguarded locale callback before the options are published.
+      remainingReads = key === 'selectOption' ? block.data.options.length : 1
+      const results = { ...emptyResults(), voters: [{ id: 'anonymous' }] }
+      assert.doesNotThrow(() => publish(results))
+      assert.equal(callbacks, 1, 'the locale callback was not exercised')
+      if (continuation === 'destroy') {
+        assert.equal(element.children.length, 1, 'retired locale projection changed the replacement DOM')
+        assert.equal(element.children[0], successor)
+      } else {
+        assert.equal(element.querySelectorAll('.test-poll__options').length, 1)
+        assert.deepEqual(element.querySelectorAll('.test-poll__pct').map(label => label.textContent), ['25%', '75%'])
+        assert.equal(element.querySelectorAll('.test-poll__status').length, 0)
+        assert.equal(element.querySelectorAll('.test-poll__voters').length, 0)
+        assert.equal(element.querySelectorAll('.test-poll__submit').length, 1)
+      }
+      renderer.destroy(element)
+    })
+  }
+}

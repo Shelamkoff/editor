@@ -12,7 +12,7 @@ const asset = (path: string) => `${base}${path.replace(/^\/+/, '')}`
 
 const readmeGroups = [...new Set(readmeCatalog.map(item => item.group))].map(group => ({
   text: group,
-  collapsed: group !== 'Rector',
+  collapsed: true,
   items: readmeCatalog
     .filter(item => item.group === group)
     .map(item => ({ text: item.title, link: item.route })),
@@ -21,7 +21,6 @@ const readmeGroups = [...new Set(readmeCatalog.map(item => item.group))].map(gro
 const readmeGroupsRu = readmeGroups.map(group => ({
   ...group,
   text: ({
-    Rector: 'Rector',
     'Rector block plugins': 'Блочные плагины Rector',
     'Rector inline plugins': 'Инлайн-плагины Rector',
     'Rector renderers': 'Рендереры Rector',
@@ -57,6 +56,7 @@ const completeGuideSidebar = [
       { text: 'File sources and media libraries', link: '/guide/file-sources' },
       { text: 'Block plugins', link: '/reference/editor/plugins/index' },
       { text: 'Inline plugins', link: '/reference/editor/inline-plugins/index' },
+      { text: 'Table of contents', link: '/guide/table-of-contents' },
     ],
   },
   {
@@ -95,6 +95,7 @@ const completeGuideSidebarRu = [
       { text: 'Источники файлов и медиатека', link: '/ru/guide/file-sources' },
       { text: 'Блочные плагины', link: '/ru/reference/editor/plugins/index' },
       { text: 'Внутристрочные плагины', link: '/ru/reference/editor/inline-plugins/index' },
+      { text: 'Оглавление', link: '/ru/guide/table-of-contents' },
     ],
   },
   {
@@ -108,8 +109,8 @@ const completeGuideSidebarRu = [
   },
 ]
 
-const referenceSidebar = [...completeGuideSidebar, ...readmeGroups.filter(group => group.text !== 'Rector')]
-const referenceSidebarRu = [...completeGuideSidebarRu, ...readmeGroupsRu.filter(group => group.text !== 'Rector')]
+const referenceSidebar = [...completeGuideSidebar, ...readmeGroups]
+const referenceSidebarRu = [...completeGuideSidebarRu, ...readmeGroupsRu]
 
 const completeGuideNav = [
   ...completeGuideSidebar,
@@ -141,6 +142,15 @@ export default defineConfig({
   lastUpdated: true,
 
   vite: {
+    optimizeDeps: {
+      // These ESM packages resolve adjacent CSS with import.meta.url.
+      exclude: [
+        '@shelamkoff/color-picker',
+        '@shelamkoff/cropper',
+        '@shelamkoff/carousel',
+        '@shelamkoff/expose',
+      ],
+    },
     build: {
       rollupOptions: {
         output: {

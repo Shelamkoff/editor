@@ -1,4 +1,5 @@
-import { Poll } from '../../plugins/poll/index.js'
+import { createEditor } from '../../core/index.js'
+import { createPollPlugin } from '../../plugins/index.js'
 import { EditorRenderer } from '../../renderer/index.js'
 
 const sandbox = document.querySelector('#sandbox')
@@ -16,29 +17,90 @@ function assert(value, message) {
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0))
 
-async function run() {
-  let mutations = 0
-  const afterVote = new Poll()
-  const afterVoteElement = afterVote.render({ ...fixture, resultsMode: 'afterVote' }, { mutate(operation) { mutations++; return operation() } })
-  sandbox.appendChild(afterVoteElement)
-  afterVoteElement.querySelector('[data-option-id="yes"]').click()
-  assert(!afterVoteElement.querySelector('.oe-poll__result-bar'), 'afterVote exposed results before a vote was confirmed')
-  afterVoteElement.querySelector('.oe-poll__submit').click()
-  assert(afterVoteElement.querySelector('.oe-poll__result-bar'), 'afterVote did not expose results after a confirmed local vote')
-  afterVote.destroy(afterVoteElement)
-  afterVoteElement.remove()
+function makePoll(config = {}, data = fixture, options = {}) {
+  const holder = document.createElement('section')
+  sandbox.appendChild(holder)
+  const definition = createPollPlugin({ ...config, injectStyles: false })
+  const editor = createEditor({
+    holder,
+    plugins: [definition],
+    defaultBlock: 'poll',
+    injectStyles: false,
+    readOnly: options.readOnly === true,
+    changeDebounceMs: 0,
+    data: { version: '2.0.0', blocks: [{ id: options.id ?? 'poll', type: 'poll', dataVersion: definition.schema.currentVersion, data: structuredClone(data) }] },
+  })
+  const root = holder.querySelector('.oe-poll')
+  assert(root instanceof HTMLElement, 'Poll editor projection is missing')
+  return { holder, editor, root }
+}
 
-  const local = new Poll()
-  const localElement = local.render(fixture, { mutate(operation) { mutations++; return operation() } })
-  sandbox.appendChild(localElement)
-  localElement.querySelector('[data-option-id="yes"]').click()
-  localElement.querySelector('.oe-poll__submit').click()
-  const localSaved = local.save(localElement)
-  assert(mutations === 2, 'each local vote must create exactly one history mutation')
-  assert(localSaved.initialResults.currentUserVote[0] === 'yes', 'local vote was not serialized')
-  assert(localSaved.initialResults.options.find(option => option.id === 'yes').votes === 1, 'local vote count is wrong')
-  local.destroy(localElement)
-  localElement.remove()
+function marker(holder, id) {
+  const value = holder.querySelector(`.oe-poll__option-marker[data-option-id="${id}"]`)
+  assert(value instanceof HTMLButtonElement, `Poll marker ${id} is missing`)
+  return value
+}
+
+function submit(holder) {
+  const value = holder.querySelector('.oe-poll__submit')
+  assert(value instanceof HTMLButtonElement, 'Poll submit button is missing')
+  return value
+}
+
+async function run() {
+  const { pollId: _remotePollId, ...localFixture } = fixture
+  const local = makePoll({}, { ...localFixture, resultsMode: 'afterVote' }, { id: 'local' })
+  let localTransactions = 0
+  local.editor.on('transaction:committed', () => { localTransactions++ })
+
+  marker(local.holder, 'yes').click()
+  assert(!local.holder.querySelector('.oe-poll__result-bar'), 'afterVote exposed results before confirmation')
+  assert(!submit(local.holder).disabled, 'selected local vote did not enable submit')
+  assert(localTransactions === 0, 'transient Poll selection entered canonical history')
+
+  submit(local.holder).click()
+  await tick()
+  const localSaved = local.editor.save().blocks[0].data
+  assert(localTransactions === 1, `local vote created ${localTransactions} transactions instead of one`)
+  assert(localSaved.initialResults?.currentUserVote?.[0] === 'yes', 'local vote was not serialized')
+  assert(localSaved.initialResults?.options?.find(option => option.id === 'yes')?.votes === 1, 'local vote count is wrong')
+  assert(local.holder.querySelector('.oe-poll__result-bar'), 'afterVote did not reveal results after local confirmation')
+
+  assert(local.editor.undo(), 'local vote undo was unavailable')
+  assert(local.editor.save().blocks[0].data.initialResults === undefined, 'undo kept local vote snapshot')
+  assert(!local.holder.querySelector('.oe-poll__result-bar'), 'undo kept afterVote results visible')
+  assert(local.editor.redo(), 'local vote redo was unavailable')
+  assert(local.editor.save().blocks[0].data.initialResults?.currentUserVote?.[0] === 'yes', 'redo did not restore local vote')
+  local.editor.destroy()
+  local.holder.remove()
+
+  const manyVoters = Array.from({ length: 60 }, (_, index) => ({ id: `voter-${index + 1}`, name: `Voter ${index + 1}` }))
+  const initialResults = {
+    total: 0,
+    options: [{ id: 'yes', votes: 0 }, { id: 'no', votes: 0 }],
+    votersTotal: manyVoters.length,
+    voters: manyVoters,
+  }
+  const retained = makePoll({ maxVoters: 75 }, { ...fixture, initialResults }, { id: 'retained' })
+  assert(retained.holder.querySelectorAll('.oe-poll__voters li').length === 60, 'Poll truncated voters below configured maxVoters')
+  retained.editor.destroy()
+  retained.holder.remove()
+
+  const retainedRenderer = new EditorRenderer({
+    blockTypes: ['poll'],
+    blockConfigs: { poll: { maxVoters: 75 } },
+    injectStyles: false,
+  })
+  const retainedContainer = document.createElement('div')
+  sandbox.appendChild(retainedContainer)
+  retainedRenderer.renderTo({
+    version: '2.0.0',
+    blocks: [{ id: 'retained-renderer', type: 'poll', dataVersion: 1, data: { ...fixture, initialResults } }],
+  }, retainedContainer)
+  assert(retainedContainer.querySelectorAll('.editor-poll__voters li').length === 60, 'Poll renderer truncated voters below configured maxVoters')
+  retainedRenderer.destroy(retainedContainer)
+  retainedRenderer.destroy()
+  retainedContainer.remove()
 
   let voteCalls = 0
   let unsubscribeCalls = 0
@@ -62,116 +124,179 @@ async function run() {
     },
   }
   const compareRevisions = (next, current) => Number(next) - Number(current)
-  const remote = new Poll({ dataSource, compareRevisions })
-  const remoteElement = remote.render({ ...fixture, resultsMode: 'afterVote' }, { mutate(operation) { mutations++; return operation() } })
-  sandbox.appendChild(remoteElement)
+  const remote = makePoll(
+    { dataSource, compareRevisions },
+    { ...fixture, resultsMode: 'afterVote' },
+    { id: 'remote' },
+  )
+  let remoteTransactions = 0
+  remote.editor.on('transaction:committed', () => { remoteTransactions++ })
   await tick()
-  remoteElement.querySelector('[data-option-id="no"]').click()
-  remoteElement.querySelector('.oe-poll__submit').click()
+  await tick()
+
+  marker(remote.holder, 'no').click()
+  submit(remote.holder).click()
+  assert(voteCalls === 1, 'remote vote did not start exactly once')
+  assert(submit(remote.holder).disabled, 'pending remote vote did not disable submit')
+
   subscriber.onUpdate({
-    revision: '2', total: 2,
+    revision: '2',
+    total: 2,
     options: [{ id: 'yes', votes: 1 }, { id: 'no', votes: 1 }],
     votersTotal: 1,
     voters: [{ id: 'u1', name: '<b>Ada</b>', avatar: 'javascript:alert(1)', optionIds: ['no'] }],
   })
-  assert(remoteElement.querySelector('.oe-poll__submit').disabled, 'subscription update re-enabled submit while a vote was pending')
-  remoteElement.querySelector('.oe-poll__submit').click()
-  assert(voteCalls === 1, 'submitting poll accepted a duplicate vote')
+  assert(submit(remote.holder).disabled, 'subscription update re-enabled submit while vote was pending')
+  submit(remote.holder).click()
+  assert(voteCalls === 1, 'pending remote vote accepted duplicate submit')
+
   resolveVote({
-    revision: '2', total: 2,
+    revision: '2',
+    total: 2,
     options: [{ id: 'yes', votes: 1 }, { id: 'no', votes: 1 }],
     currentUserVote: ['no'],
   })
   await tick()
-  assert(remoteElement.querySelector('.oe-poll__result-bar'), 'confirmed vote with an equal revision did not reveal afterVote results')
-  assert(remoteElement.textContent.includes('<b>Ada</b>'), 'voter name must be displayed as text')
-  assert(!remoteElement.querySelector('.oe-poll__voters img'), 'unsafe voter avatar was retained')
+  await tick()
+  assert(remote.holder.querySelector('.oe-poll__result-bar'), 'confirmed remote vote did not reveal afterVote results')
+  assert(remote.holder.textContent.includes('<b>Ada</b>'), 'voter name was not preserved as literal text')
+  assert(!remote.holder.querySelector('.oe-poll__voters img'), 'unsafe voter avatar was retained')
+
   subscriber.onUpdate({
-    revision: '3', total: 3,
+    revision: '3',
+    total: 3,
     options: [{ id: 'yes', votes: 1 }, { id: 'no', votes: 2 }],
     currentUserVote: ['no'],
   })
-  const currentPercentages = [...remoteElement.querySelectorAll('.oe-poll__pct')].map(element => element.textContent).join(',')
+  const currentPercentages = [...remote.holder.querySelectorAll('.oe-poll__pct')].map(element => element.textContent).join(',')
   subscriber.onUpdate({
-    revision: '2', total: 100,
+    revision: '2',
+    total: 100,
     options: [{ id: 'yes', votes: 100 }, { id: 'no', votes: 0 }],
     currentUserVote: ['no'],
   })
-  assert([...remoteElement.querySelectorAll('.oe-poll__pct')].map(element => element.textContent).join(',') === currentPercentages, 'stale poll revision replaced newer results')
-  assert(remote.save(remoteElement).initialResults === undefined, 'remote runtime leaked into document data')
-  assert(mutations === 2, 'remote results entered editor history')
-  remote.destroy(remoteElement)
-  assert(loadSignal.aborted, 'destroy did not abort Poll data source')
-  assert(unsubscribeCalls === 1, 'destroy did not unsubscribe Poll data source')
-  remoteElement.remove()
+  assert([...remote.holder.querySelectorAll('.oe-poll__pct')].map(element => element.textContent).join(',') === currentPercentages, 'stale Poll revision replaced newer results')
+  assert(remote.editor.save().blocks[0].data.initialResults === undefined, 'remote runtime leaked into canonical Poll data')
+  assert(remoteTransactions === 0, 'remote runtime results entered editor history')
+
+  remote.editor.destroy()
+  remote.holder.remove()
+  assert(loadSignal?.aborted, 'destroy did not abort Poll data source')
+  assert(unsubscribeCalls === 1, `Poll data source unsubscribed ${unsubscribeCalls} times`)
 
   let readOnlyVoteCalls = 0
   let readOnlySubscriber
-  const readOnlySource = {
-    async load() {
-      return { revision: '1', total: 0, options: [{ id: 'yes', votes: 0 }, { id: 'no', votes: 0 }] }
+  const readOnly = makePoll({
+    dataSource: {
+      async load() {
+        return { revision: '1', total: 0, options: [{ id: 'yes', votes: 0 }, { id: 'no', votes: 0 }] }
+      },
+      async vote() {
+        readOnlyVoteCalls++
+        return { revision: '2', total: 1, options: [{ id: 'yes', votes: 1 }, { id: 'no', votes: 0 }] }
+      },
+      subscribe(context) { readOnlySubscriber = context },
     },
-    async vote() {
-      readOnlyVoteCalls++
-      return { revision: '2', total: 1, options: [{ id: 'yes', votes: 1 }, { id: 'no', votes: 0 }] }
-    },
-    subscribe(context) {
-      readOnlySubscriber = context
-    },
-  }
-  const readOnlyPoll = new Poll({ dataSource: readOnlySource })
-  const readOnlyElement = readOnlyPoll.render(fixture, {
-    readOnly: true,
-    mutate() { throw new Error('read-only poll attempted a document mutation') },
-  })
-  sandbox.appendChild(readOnlyElement)
+  }, fixture, { readOnly: true, id: 'readonly' })
   await tick()
-  readOnlySubscriber.onUpdate({
-    revision: '2', total: 1,
+  readOnlySubscriber?.onUpdate({
+    revision: '2',
+    total: 1,
     options: [{ id: 'yes', votes: 1 }, { id: 'no', votes: 0 }],
   })
-  const readOnlySubmit = readOnlyElement.querySelector('.oe-poll__submit')
-  assert(readOnlySubmit.disabled, 'asynchronous results enabled voting in read-only mode')
-  readOnlySubmit.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  assert(readOnlyVoteCalls === 0, 'read-only poll invoked the external vote callback')
-  readOnlyPoll.destroy(readOnlyElement)
-  readOnlyElement.remove()
+  assert(marker(readOnly.holder, 'yes').disabled, 'read-only Poll enabled option selection')
+  assert(submit(readOnly.holder).disabled, 'read-only Poll enabled submit')
+  marker(readOnly.holder, 'yes').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  submit(readOnly.holder).dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  assert(readOnlyVoteCalls === 0, 'read-only Poll invoked external vote callback')
+  readOnly.editor.destroy()
+  readOnly.holder.remove()
 
+  let deferredLoads = 0
+  let deferredUnsubscribes = 0
+  const lifetime = makePoll({
+    dataSource: {
+      async load() {
+        deferredLoads++
+        return { total: 0, options: [] }
+      },
+      async vote() { throw new Error('destroyed Poll cannot submit') },
+      subscribe() { return () => { deferredUnsubscribes++ } },
+    },
+  }, fixture, { id: 'lifetime' })
+  const retainedMarker = marker(lifetime.holder, 'yes')
+  const retainedSubmit = submit(lifetime.holder)
+  lifetime.editor.destroy()
+  lifetime.holder.remove()
+  retainedMarker.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  retainedSubmit.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  await tick()
+  assert(deferredLoads === 0, 'deferred Poll load started after destroy')
+  assert(deferredUnsubscribes === 1, 'Poll subscription was not disposed exactly once')
+
+  let cleanupObserverCalls = 0
+  let cleanupUnhandled = 0
+  const onUnhandled = () => { cleanupUnhandled++ }
+  window.addEventListener('unhandledrejection', onUnhandled)
+  const cleanup = makePoll({
+    dataSource: {
+      async load() { return { revision: '1', total: 0, options: [{ id: 'yes', votes: 0 }, { id: 'no', votes: 0 }] } },
+      async vote() { return { revision: '2', total: 0, options: [{ id: 'yes', votes: 0 }, { id: 'no', votes: 0 }] } },
+      subscribe() { return () => { throw new Error('cleanup failed') } },
+    },
+    async onError() {
+      cleanupObserverCalls++
+      throw new Error('observer failed')
+    },
+  }, fixture, { id: 'cleanup' })
+  await tick()
+  cleanup.editor.destroy()
+  cleanup.holder.remove()
+  await tick()
+  await tick()
+  window.removeEventListener('unhandledrejection', onUnhandled)
+  assert(cleanupObserverCalls === 1, 'Poll cleanup error did not reach onError')
+  assert(cleanupUnhandled === 0, 'async Poll error observer leaked an unhandled rejection')
+
+  const rendererSource = {
+    async load() { return { revision: '1', total: 1, options: [{ id: 'yes', votes: 1 }, { id: 'no', votes: 0 }] } },
+    async vote({ optionIds }) {
+      assert(optionIds.join(',') === 'no', 'renderer vote received wrong selection')
+      return { revision: '2', total: 2, options: [{ id: 'yes', votes: 1 }, { id: 'no', votes: 1 }], currentUserVote: ['no'] }
+    },
+  }
   const renderer = new EditorRenderer({
     blockTypes: ['poll'],
-    blockConfigs: { poll: { dataSource, compareRevisions } },
+    blockConfigs: { poll: { dataSource: rendererSource, compareRevisions } },
+    injectStyles: false,
   })
   const container = document.createElement('div')
   sandbox.appendChild(container)
-  renderer.renderTo({ blocks: [{ id: 'poll', type: 'poll', data: fixture }] }, container)
+  renderer.renderTo({ version: '2.0.0', blocks: [{ id: 'poll-renderer', type: 'poll', dataVersion: 1, data: fixture }] }, container)
   await tick()
-  assert(container.querySelector('.editor-poll__submit'), 'renderer did not create interactive poll controls')
-  container.querySelectorAll('.editor-poll__marker')[1].click()
-  container.querySelector('.editor-poll__submit').click()
-  subscriber.onUpdate({
-    revision: '2', total: 2,
-    options: [{ id: 'yes', votes: 1 }, { id: 'no', votes: 1 }],
-  })
-  assert(container.querySelector('.editor-poll__submit').disabled, 'renderer subscription update re-enabled a pending vote')
-  container.querySelector('.editor-poll__submit').click()
-  assert(voteCalls === 2, 'renderer accepted a duplicate vote after a subscription update')
-  resolveVote({
-    revision: '2', total: 2,
-    options: [{ id: 'yes', votes: 1 }, { id: 'no', votes: 1 }],
-    currentUserVote: ['no'],
-  })
+  const rendererMarkers = container.querySelectorAll('.editor-poll__marker')
+  assert(rendererMarkers.length === 2, 'renderer Poll controls are missing')
+  rendererMarkers[1].click()
+  const rendererSubmit = container.querySelector('.editor-poll__submit')
+  assert(rendererSubmit instanceof HTMLButtonElement, 'renderer Poll submit is missing')
+  rendererSubmit.click()
   await tick()
+  assert(container.querySelector('.editor-poll__bar'), 'renderer Poll did not apply vote results')
   renderer.destroy(container)
+  renderer.destroy()
+  container.remove()
 
+  sandbox.replaceChildren()
   return {
-    modes: ['local', 'load', 'vote', 'subscribe', 'renderer'],
-    guards: ['afterVote confirmation', 'single history step', 'duplicate submit', 'concurrent subscription update', 'revision ordering', 'read-only side effects', 'abort', 'unsubscribe', 'safe voters'],
+    modes: ['local', 'remote', 'read-only', 'renderer'],
+    history: ['single local transaction', 'undo', 'redo', 'remote runtime excluded'],
+    guards: ['afterVote confirmation', 'duplicate submit', 'revision ordering', 'abort', 'unsubscribe', 'safe voters', 'async observer containment'],
   }
 }
 
 try {
-  const result = await run()
-  document.querySelector('#result').textContent = JSON.stringify(result)
+  const summary = await run()
+  document.querySelector('#result').textContent = JSON.stringify(summary)
   document.body.dataset.status = 'pass'
 } catch (error) {
   document.querySelector('#result').textContent = error?.stack || String(error)

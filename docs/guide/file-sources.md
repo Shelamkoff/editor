@@ -23,9 +23,9 @@ Rector does not assume a backend, storage provider, or media-library UI. A file-
 The following adapter is application code. `openMediaLibrary()` may show any modal, query any API, and return the user's selection. Rector only owns the callback contract and the resulting document mutation.
 
 ```js
-import { Image } from '@shelamkoff/rector/plugins/image'
-import { Gallery } from '@shelamkoff/rector/plugins/gallery'
-import { CarouselBlock } from '@shelamkoff/rector/plugins/carousel'
+import { createImagePlugin } from '@shelamkoff/rector/plugins/image'
+import { createGalleryPlugin } from '@shelamkoff/rector/plugins/gallery'
+import { createCarouselPlugin } from '@shelamkoff/rector/plugins/carousel'
 
 const mediaLibraryAction = {
   label: 'Media library',
@@ -40,7 +40,7 @@ const mediaLibraryAction = {
   },
 }
 
-const image = new Image({
+const image = createImagePlugin({
   actions: [{
     ...mediaLibraryAction,
     async handler(context) {
@@ -51,7 +51,7 @@ const image = new Image({
   }],
 })
 
-const gallery = new Gallery({
+const gallery = createGalleryPlugin({
   actions: [{
     ...mediaLibraryAction,
     async handler(context) {
@@ -62,7 +62,7 @@ const gallery = new Gallery({
   }],
 })
 
-const carousel = new CarouselBlock({
+const carousel = createCarouselPlugin({
   actions: [{
     ...mediaLibraryAction,
     async handler(context) {
@@ -92,7 +92,7 @@ An action icon is optional. When supplied, pass markup from the same trusted ico
 ## Uploading device files
 
 ```js
-const image = new Image({
+const image = createImagePlugin({
   async uploadFile(file, { signal }) {
     const body = new FormData()
     body.append('file', file)
@@ -117,7 +117,7 @@ Without `uploadFile`, `Image` and `Gallery` use data URLs, while `CarouselBlock`
 ### Carousel
 
 ```js
-new CarouselBlock({
+createCarouselPlugin({
   uploadFile: persistCarouselFile,
   actions: [{
     label: 'Media library',
@@ -136,9 +136,9 @@ Each carousel slide requires a stable, unique `id`. Rector sanitizes media URLs 
 ### Attachments
 
 ```js
-import { Attaches } from '@shelamkoff/rector/plugins/attaches'
+import { createAttachesPlugin } from '@shelamkoff/rector/plugins/attaches'
 
-new Attaches({
+createAttachesPlugin({
   uploadFile: persistDownload,
   actions: [{
     label: 'File library',
@@ -155,7 +155,7 @@ new Attaches({
 })
 ```
 
-`name` is required for application-selected attachments. `size` and `extension` are optional; the extension is inferred from `name` when omitted.
+`name` is required for application-selected attachments. `size` and `extension` are optional. The extension is inferred from `name` when omitted. `Attaches` validates the URL and normalizes file details before the data update, including when a user enters a URL directly. It allocates missing file IDs inside the admitted update. A submission from a retired control allocates no ID and appends no attachment.
 
 ### Embed cover
 
@@ -164,9 +164,10 @@ new Attaches({
 ## Cancellation, history, and validation
 
 - Every callback receives an `AbortSignal`. Pass it to `fetch` and close or ignore application UI when it becomes aborted.
-- A late result is ignored after the block is destroyed, replaced, or starts a newer view lifecycle.
+- A late result is ignored when the block's task or owning view has been revoked. `Image` and the `Embed` cover keep the latest source request for their respective controls. A newly admitted request replaces and cancels the preceding one.
+- `Gallery`, `CarouselBlock`, and `Attaches` can accept parallel batches that append to the current data. When the plugin cancels pending batches together, it removes them from tracking before running application abort callbacks. Any new batch admitted by a still-live owner is tracked independently.
 - Report source failures from application code so the host can show feedback or send telemetry. Reject the callback on failure and return `null` for normal cancellation; the plugin keeps the document unchanged in both cases, but consumer code must not rely on plugin-side logging as its error-reporting channel.
-- One completed source selection is committed as one undo/redo step, even when it returns several gallery items, slides, or attachments.
+- An accepted selection that changes the document creates one ordinary Undo step, even with several gallery images, slides, or attachments. A cancelled result creates no history entry. Cancelling pending work leaves already accepted changes available to Undo or Redo.
 - Returned URLs are checked by the plugin's media or download URL policy. The application must still enforce authorization, file type, size, malware scanning, and access rules at its own trust boundary.
 - Callback results must contain durable URLs if the saved document will be opened in another session or by a renderer.
 

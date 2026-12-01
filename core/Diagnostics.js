@@ -1,3 +1,5 @@
+import { invokeObserver } from '../shared/invokeObserver.js'
+
 /**
  * Content-free, opt-in production diagnostics.
  * Consumer callbacks are isolated and can never break editor execution.
@@ -12,17 +14,18 @@ export class Diagnostics {
    */
   constructor(report, thresholds = {}) {
     this.#report = report
-    for (const [name, value] of Object.entries(thresholds)) {
+    const supplied = { ...thresholds }
+    for (const [name, value] of Object.entries(supplied)) {
       if (!['commandMs', 'saveMs', 'renderMs', 'pasteMs'].includes(name)) continue
       if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
         throw new RangeError(`diagnosticThresholds.${name} must be a finite number greater than or equal to 0`)
       }
     }
     this.#thresholds = {
-      commandMs: thresholds.commandMs ?? Infinity,
-      saveMs: thresholds.saveMs ?? Infinity,
-      renderMs: thresholds.renderMs ?? Infinity,
-      pasteMs: thresholds.pasteMs ?? Infinity,
+      commandMs: supplied.commandMs ?? Infinity,
+      saveMs: supplied.saveMs ?? Infinity,
+      renderMs: supplied.renderMs ?? Infinity,
+      pasteMs: supplied.pasteMs ?? Infinity,
     }
   }
 
@@ -43,20 +46,47 @@ export class Diagnostics {
    */
   emit(code, details = {}) {
     if (!this.#report) return
+    // A diagnostics event is deliberately content-free. Types alone cannot
+    // stop a JavaScript caller accidentally forwarding document/plugin data.
+    // Read each permitted field once, without spreading arbitrary payloads.
+    // Extensions may pass accessor-backed metadata. Only own data properties
+    // are admitted: reading a getter would execute untrusted code inside a
+    // transaction (and could throw before the observer is deferred).
+    // Inspect the descriptors one key at a time so unrelated properties,
+    // including payload accessors, are never evaluated.
+    const readField = name => {
+      try {
+        const descriptor = Object.getOwnPropertyDescriptor(details, name)
+        return descriptor && 'value' in descriptor ? descriptor.value : undefined
+      } catch {
+        // A hostile Proxy must not interrupt editor operations.
+        return undefined
+      }
+    }
+    const durationMs = readField('durationMs')
+    const operation = readField('operation')
+    const pluginType = readField('pluginType')
+    const blockType = readField('blockType')
+    const errorName = readField('errorName')
     const diagnostic = Object.freeze({
       code,
       timestamp: Date.now(),
-      ...details,
+      ...(typeof durationMs === 'number' && Number.isFinite(durationMs) ? { durationMs } : {}),
+      ...(typeof operation === 'string' ? { operation } : {}),
+      ...(typeof pluginType === 'string' ? { pluginType } : {}),
+      ...(typeof blockType === 'string' ? { blockType } : {}),
+      ...(typeof errorName === 'string' ? { errorName } : {}),
     })
-    try {
-      this.#report(diagnostic)
-    } catch {
-      // Diagnostics are observational and must never affect editor behavior.
-    }
+    queueMicrotask(() => invokeObserver(this.#report, [diagnostic]))
   }
 
   /** @param {unknown} error */
   errorName(error) {
-    return error instanceof Error && error.name ? error.name : 'UnknownError'
+    try {
+      const name = error instanceof Error ? error.name : undefined
+      return typeof name === 'string' && name ? name : 'UnknownError'
+    } catch {
+      return 'UnknownError'
+    }
   }
 }

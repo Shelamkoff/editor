@@ -1,32 +1,30 @@
 // @ts-check
-import { mapParagraphTextFields as mapTextFields } from '../../../shared/mapTextFields.js'
+import { paragraphDataSchema } from '../../../shared/blockSchemas/paragraph.js'
+import { registerBundledRendererStyle } from '../../bundledStyles.js'
 
-const styles = new URL('./styles.css', import.meta.url).href
+const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.url).href)
 
 /**
  * Paragraph block renderer for the Rector document format.
  * @param {string} classPrefix
  * @param {Record<string, import('../../../shared/localeTypes').LocaleValue>} _locale
- * @returns {import('../../types').BlockRenderer<import('../../types').ParagraphBlock>}
+ * @returns {import('../../types').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').ParagraphBlock>}
  */
 export function createParagraphRenderer(classPrefix, _locale) {
   return {
     type: 'paragraph',
+    schema: paragraphDataSchema,
     styles: [styles],
-    mapTextFields,
 
     /**
-     * @param {import('../../types').ParagraphBlock} block
+     * @param {import('../../../shared/blockDataTypes.js').ParagraphBlock} block
      * @param {import('../../types').InlineParser} parseInline
      * @returns {HTMLElement}
      */
-    render(block, parseInline) {
-      const p = document.createElement('p')
+    render(block, parseInline, context = { ownerDocument: globalThis.document }) {
+      const p = context.ownerDocument.createElement('p')
       p.className = `${classPrefix}-paragraph`
-      const { text, align } = block.data
-      if (align && align !== 'left') {
-        p.style.textAlign = align
-      }
+      const { text } = block.data
       p.appendChild(parseInline(text))
       return p
     },

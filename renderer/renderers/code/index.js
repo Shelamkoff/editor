@@ -1,12 +1,16 @@
+import { setTrustedHtml } from '../../../shared/sanitize/sanitizeHtml.js'
 // @ts-check
+import { codeDataSchema } from '../../../shared/blockSchemas/code.js'
 import {
     getHighlightRuntime,
     highlightCode as highlightWithRuntime,
     loadHighlightRuntime,
 } from '../../../shared/highlightRuntime.js'
 import { escapeHtml } from '../../../shared/sanitize/escapeHtml.js'
+import { localeText } from '../locale.js'
+import { registerBundledRendererStyle } from '../../bundledStyles.js'
 
-const styles = new URL('./styles.css', import.meta.url).href
+const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.url).href)
 
 
 /**
@@ -33,66 +37,76 @@ const ICON_CHECK = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="1
  * @see https://highlightjs.org/
  * @param {string} classPrefix
  * @param {Record<string, import('../../../shared/localeTypes').LocaleValue>} locale
- * @returns {import('../../types').BlockRenderer<import('../../types').CodeBlock>}
+ * @returns {import('../../types').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').CodeBlock>}
  */
 export function createCodeRenderer(classPrefix, /** @type {Record<string, import('../../../shared/localeTypes').LocaleValue>} */ locale) {
-    /** @type {WeakMap<HTMLElement, number>} */
+    /** @type {WeakMap<HTMLElement, { id: number, host: Window | typeof globalThis }>} */
     const resetTimers = new WeakMap()
     /** @type {WeakSet<HTMLElement>} */
     const liveElements = new WeakSet()
-    const t = (/** @type {string} */ key, /** @type {string} */ fallback) => {
-        const value = locale?.[key]
-        return typeof value === 'string' ? value : fallback
-    }
+    const t = (/** @type {string} */ key, /** @type {string} */ fallback) => localeText(locale, key, fallback)
     return {
         type: 'code',
+    schema: codeDataSchema,
         styles: [styles],
 
         /**
-         * @param {import('../../types').CodeBlock} block
+         * @param {import('../../../shared/blockDataTypes.js').CodeBlock} block
          * @param {import('../../types').InlineParser} _parseInline
+         * @param {import('../../types').RendererContext} context
          * @returns {HTMLElement}
          */
-        render(block, _parseInline) {
+        render(block, _parseInline, context = { ownerDocument: globalThis.document }) {
             const { code, language } = block.data
+            const ownerDocument = context.ownerDocument
+            const view = ownerDocument.defaultView
+            const timerHost = view ?? globalThis
 
-            const wrapper = document.createElement('div')
+            const wrapper = ownerDocument.createElement('div')
             wrapper.className = `${classPrefix}-code`
             liveElements.add(wrapper)
 
             const highlighted = highlightCode(code, language)
 
             // Top bar: language label + copy button
-            const bar = document.createElement('div')
+            const bar = ownerDocument.createElement('div')
             bar.className = `${classPrefix}-code__bar`
 
-            const langLabel = document.createElement('span')
+            const langLabel = ownerDocument.createElement('span')
             langLabel.className = `${classPrefix}-code__lang`
             langLabel.textContent = (highlighted.language && highlighted.language !== 'plaintext') ? highlighted.language : ''
             bar.appendChild(langLabel)
 
-            const copyBtn = document.createElement('button')
+            const copyBtn = ownerDocument.createElement('button')
             copyBtn.type = 'button'
             copyBtn.className = `${classPrefix}-code__copy`
-            copyBtn.innerHTML = ICON_CLIPBOARD
+            setTrustedHtml(copyBtn, ICON_CLIPBOARD)
             copyBtn.title = t('renderer.code.copy', 'Copy code')
+            const setCopyFeedback = active => {
+                copyBtn.classList.toggle(`${classPrefix}-code__copy--success`, active)
+                if (classPrefix !== 'editor' && copyBtn.classList.contains('editor-code__copy')) {
+                    copyBtn.classList.toggle('editor-code__copy--success', active)
+                }
+            }
 
             copyBtn.addEventListener('click', async () => {
+                if (!liveElements.has(wrapper)) return
                 try {
-                    await navigator.clipboard.writeText(code)
+                    await (view?.navigator ?? navigator).clipboard.writeText(code)
                     if (!liveElements.has(wrapper)) return
-                    copyBtn.innerHTML = ICON_CHECK
-                    copyBtn.classList.add(`${classPrefix}-code__copy--success`)
+                    setTrustedHtml(copyBtn, ICON_CHECK)
+                    setCopyFeedback(true)
 
                     const previousTimer = resetTimers.get(wrapper)
-                    if (previousTimer !== undefined) clearTimeout(previousTimer)
-                    const timer = window.setTimeout(() => {
+                    if (previousTimer) previousTimer.host.clearTimeout(previousTimer.id)
+                    const id = timerHost.setTimeout(() => {
                         resetTimers.delete(wrapper)
                         if (!liveElements.has(wrapper)) return
-                        copyBtn.innerHTML = ICON_CLIPBOARD
-                        copyBtn.classList.remove(`${classPrefix}-code__copy--success`)
+                        setTrustedHtml(copyBtn, ICON_CLIPBOARD)
+                        setCopyFeedback(false)
                     }, 2000)
-                    resetTimers.set(wrapper, timer)
+                    // The DOM may move to another document before this timer is cleared.
+                    resetTimers.set(wrapper, { id, host: timerHost })
                 } catch {
                     // Clipboard API unavailable (HTTP without localhost)
                 }
@@ -102,20 +116,23 @@ export function createCodeRenderer(classPrefix, /** @type {Record<string, import
             wrapper.appendChild(bar)
 
             // Code content
-            const pre = document.createElement('pre')
+            const pre = ownerDocument.createElement('pre')
             pre.className = `${classPrefix}-code__pre`
 
-            const codeElement = document.createElement('code')
+            const codeElement = ownerDocument.createElement('code')
             codeElement.className = `${classPrefix}-code__content hljs language-${highlighted.language}`
-            codeElement.innerHTML = highlighted.value
+            setTrustedHtml(codeElement, highlighted.value)
 
             if (!getHighlightRuntime()) {
                 void loadHighlightRuntime().then(() => {
                     if (!liveElements.has(wrapper)) return
                     const loaded = highlightCode(code, language)
+                    // A highlighter callback may dispose this exact output.
+                    if (!liveElements.has(wrapper)) return
                     langLabel.textContent = (loaded.language && loaded.language !== 'plaintext') ? loaded.language : ''
-                    codeElement.className = classPrefix + '-code__content hljs language-' + loaded.language
-                    codeElement.innerHTML = loaded.value
+                    const bundledAlias = classPrefix !== 'editor' && codeElement.classList.contains('editor-code__content')
+                    codeElement.className = `${classPrefix}-code__content hljs language-${loaded.language}${bundledAlias ? ' editor-code__content' : ''}`
+                    setTrustedHtml(codeElement, loaded.value)
                 }).catch(() => {
                     // Safe escaped fallback is already rendered.
                 })
@@ -129,8 +146,8 @@ export function createCodeRenderer(classPrefix, /** @type {Record<string, import
         destroy(element) {
             liveElements.delete(element)
             const timer = resetTimers.get(element)
-            if (timer !== undefined) clearTimeout(timer)
             resetTimers.delete(element)
+            if (timer) timer.host.clearTimeout(timer.id)
         },
     }
 }

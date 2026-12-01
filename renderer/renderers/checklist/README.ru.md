@@ -7,10 +7,10 @@
 ## Использование
 
 ```js
-import { createEditorRenderer } from '@shelamkoff/rector/renderer'
+import { EditorRenderer } from '@shelamkoff/rector/renderer'
 import { createChecklistRenderer } from '@shelamkoff/rector/renderer/renderers/checklist'
 
-const renderer = createEditorRenderer({ classPrefix: 'article', blockTypes: [] })
+const renderer = new EditorRenderer({ classPrefix: 'article', blockTypes: [] })
 renderer.registerRenderer(createChecklistRenderer('article', {}))
 const rendererStyles = renderer.injectStyles()
 renderer.renderTo(documentData, document.querySelector('#article'))
@@ -23,7 +23,15 @@ rendererStyles.destroy()
 ## Типичные данные
 
 ```json
-{ "items": [{ "text": "Опубликовать", "checked": false }] }
+{
+  "items": [
+    {
+      "id": "item-1",
+      "text": "Опубликовать",
+      "checked": false
+    }
+  ]
+}
 ```
 
 Текст каждого пункта проходит общий обработчик внутристрочной разметки, а состояние представлено нативным недоступным для редактирования флажком. Рендерер объявляет одну таблицу стилей и не создаёт обработчиков или сторонних экземпляров.

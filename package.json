@@ -1,6 +1,9 @@
 {
   "name": "@shelamkoff/rector",
-  "version": "1.0.5",
+  "version": "2.0.0",
+  "workspaces": [
+    "docs"
+  ],
   "description": "Extensible browser-native block editor with atomic history, versioned JSON, and document rendering",
   "type": "module",
   "sideEffects": [
@@ -10,10 +13,6 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    },
-    "./core": {
-      "types": "./dist/core/index.d.ts",
-      "import": "./dist/core/index.js"
     },
     "./types": {
       "types": "./dist/types.d.ts"
@@ -39,10 +38,6 @@
       "import": "./dist/inline-plugins/mention/index.js"
     },
     "./inline-plugins/*/styles.css": "./dist/styles/inline-plugins/*.css",
-    "./inline-tools": {
-      "types": "./dist/inline-tools/defaults.d.ts",
-      "import": "./dist/inline-tools/defaults.js"
-    },
     "./inline-tools/*": {
       "types": "./dist/inline-tools/*.d.ts",
       "import": "./dist/inline-tools/*.js"
@@ -53,10 +48,6 @@
     },
     "./renderer/types": {
       "types": "./dist/renderer/types.d.ts"
-    },
-    "./renderer/async": {
-      "types": "./dist/renderer/async.d.ts",
-      "import": "./dist/renderer/async.js"
     },
     "./renderer/renderers": {
       "types": "./dist/renderer/renderers/index.d.ts",
@@ -79,8 +70,17 @@
     "./styles/editor.css": "./dist/styles/editor.css",
     "./styles/renderer.css": "./dist/styles/renderer.css",
     "./plugins/*/styles.css": "./dist/styles/plugins/*.css",
+    "./styles/themes/*.css": "./dist/core/themes/*.css",
     "./styles/themes/*": "./dist/core/themes/*.css",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./plugin-kit": {
+      "types": "./dist/plugin-kit/index.d.ts",
+      "import": "./dist/plugin-kit/index.js"
+    },
+    "./preset": {
+      "types": "./dist/preset/index.d.ts",
+      "import": "./dist/preset/index.js"
+    }
   },
   "files": [
     "dist",
@@ -92,30 +92,33 @@
   "scripts": {
     "build": "npm run docs:validate-readmes && node scripts/build-package.mjs",
     "build:types": "node scripts/generate-declarations.mjs --out dist",
-    "typecheck": "node node_modules/typescript/bin/tsc -p jsconfig.json",
+    "typecheck": "node node_modules/typescript/bin/tsc -p jsconfig.json && node node_modules/typescript/bin/tsc -p jsconfig.runtime.json",
     "docs:validate-readmes": "node scripts/validate-extension-readmes.mjs",
     "docs:sync": "npm run docs:validate-readmes && node scripts/sync-vitepress-readmes.mjs",
     "docs:dev": "npm run docs:sync && vitepress dev docs --host 127.0.0.1",
     "docs:build": "npm run docs:sync && vitepress build docs",
     "docs:preview": "vitepress preview docs --host 127.0.0.1",
     "docs:check": "npm run docs:build && node scripts/vitepress-docs-smoke.mjs && node scripts/vitepress-browser-smoke.mjs",
-    "test": "node --test",
+    "test": "node scripts/run-node-tests.mjs",
     "test:browser": "node tests/browser/run.mjs && node tests/browser/physical-history.mjs && node tests/browser/heap-gate.mjs",
     "test:plugin-source": "node scripts/plugin-source-audit.mjs",
     "test:plugin-locales": "node scripts/plugin-locale-audit.mjs",
     "test:docs": "npm run docs:validate-readmes && npm run test:plugin-source && npm run test:plugin-locales && node scripts/documentation-contract-audit.mjs && node scripts/readme-smoke.mjs",
     "test:types": "node --test shared/declarationParity.test.js",
-    "test:package": "node scripts/package-consumer-gate.mjs",
+    "test:package": "node scripts/package-consumer-gate.mjs && node scripts/check-package-assets.mjs",
     "prepublishOnly": "npm run typecheck && npm test && npm run test:browser && npm run test:docs && npm run test:types && npm run test:package",
     "prepack": "npm run build"
   },
   "dependencies": {
-    "@shelamkoff/carousel": "^1.0.0",
-    "@shelamkoff/color-picker": "^1.0.0",
+    "@shelamkoff/carousel": "^2.0.0",
+    "@shelamkoff/color-picker": "^1.1.0",
+    "@shelamkoff/cropper": "^1.0.1",
     "@shelamkoff/event-bus": "^1.0.0",
-    "@shelamkoff/cropper": "^1.0.0",
-    "@shelamkoff/expose": "^1.0.0",
-    "@shelamkoff/masonry": "^1.0.0"
+    "@shelamkoff/expose": "^2.0.0",
+    "@shelamkoff/masonry": "^2.0.0",
+    "dompurify": "3.4.17",
+    "highlight.js": "11.11.1",
+    "jszip": "3.10.1"
   },
   "devDependencies": {
     "@tabler/icons-vue": "^3.41.1",
@@ -124,7 +127,7 @@
     "vitepress": "2.0.0-alpha.17"
   },
   "engines": {
-    "node": ">=20"
+    "node": "^20.19.0 || >=22.12.0"
   },
   "keywords": [
     "editor",

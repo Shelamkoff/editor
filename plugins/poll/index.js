@@ -1,824 +1,701 @@
-import { sanitizeHtml } from '../../core/sanitize.js'
-import { BlockPluginAbstract } from '../BlockPluginAbstract.js'
-import { uid } from '../../core/uid.js'
+import { isRichTextEmpty } from '../../shared/richTextEmpty.js'
+// @ts-check
+import { snapshotConfigMethods } from '../shared/configRecords.js'
+import { synchronousResult } from '../../shared/synchronousResult.js'
+import { pollDataSchema } from '../../shared/blockSchemas/poll.js'
+import { retainControlFocus } from '../shared/retainControlFocus.js'
+import { sanitizeHtml, setSanitizedHtml } from '../../shared/sanitize/sanitizeHtml.js'
+import { createTextSelectionSlice } from '../shared/textSelectionSlice.js'
+import { createTextClipboardSlice } from '../shared/textClipboardSlice.js'
 import {
   applyLocalPollVote,
-  normalizePollData,
   normalizePollResults,
   shouldAcceptPollRevision,
-  validatePollData,
 } from '../../shared/pollData.js'
-import { setSafeUrlAttribute } from '../../shared/sanitize/sanitizeUrl.js'
 
-const editorStyles = new URL('./poll.css', import.meta.url).href
-
-// Tabler icon: chart-bar
-const ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12m0 1a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z"/><path d="M9 8m0 1a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v10a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z"/><path d="M15 4m0 1a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z"/><path d="M4 20h14"/></svg>'
-
-// Action bar icons
-const ICON_SINGLE = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>'
-const ICON_MULTI = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 12l2 2l4 -4"/></svg>'
-const ICON_RESULTS = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4"/><path d="M3 8h10"/><path d="M3 16h7"/><path d="M3 20h14"/></svg>'
-const ICON_TRASH = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M4 7h16"/><path stroke-linecap="round" stroke-linejoin="round" d="M10 11v6"/><path stroke-linecap="round" stroke-linejoin="round" d="M14 11v6"/><path stroke-linecap="round" stroke-linejoin="round" d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12"/><path stroke-linecap="round" stroke-linejoin="round" d="M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"/></svg>'
-const ICON_PLUS = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>'
-const ICON_REMOVE = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" fill="none" viewBox="0 0 24 24" stroke-width="2.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M18 6L6 18"/><path stroke-linecap="round" stroke-linejoin="round" d="M6 6l12 12"/></svg>'
-const ICON_SORT = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M6 12h12M10 18h4"/></svg>'
+const editorStyles=new URL('./poll.css',import.meta.url).href
+const ICON='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 16v-4"/><path d="M12 16v-8"/><path d="M17 16V5"/></svg>'
 
 /**
- * @typedef {import('../../shared/pollData').PollData} PollData
  * @typedef {import('../../shared/pollData').PollResults} PollResults
  * @typedef {Object} PollDataSource
- * @property {(context: { pollId: string, signal: AbortSignal }) => Promise<PollResults>} load Loads the current counts and optional voter summaries for a persisted poll ID.
- * @property {(context: { pollId: string, optionIds: string[], revision?: string, signal: AbortSignal }) => Promise<PollResults>} vote Submits the selected option IDs and returns the authoritative results.
- * @property {(context: { pollId: string, signal: AbortSignal, onUpdate(results: PollResults): void, onError(error: unknown): void }) => void | (() => void)} [subscribe] Starts live result delivery and optionally returns an idempotent unsubscribe function.
- * @typedef {Object} PollConfig
- * @property {PollDataSource} [dataSource] Backend adapter. Without it votes update the serialized `initialResults` snapshot locally; no remote load, submission, or live subscription occurs.
- * @property {(error: unknown) => void} [onError] Receives rejected load, vote, and subscription errors after the plugin updates its error state.
- * @property {number} [maxVoters=50] Maximum number of voter summaries retained and rendered. Finite values are rounded down and clamped to zero; omitted or non-finite values use 50.
- * @property {(next: string, current: string) => number} [compareRevisions] Orders opaque backend revisions. Return a positive number when `next` is newer, zero when equal, and a negative number when stale.
- * @property {boolean} [injectStyles=true] Whether the editor should load the built-in poll stylesheet.
- * @property {string} [css] Additional stylesheet URL, or the replacement URL when `injectStyles` is `false`.
- * @typedef {{
- *   data: PollData,
- *   runtime: PollResults,
- *   selected: Set<string>,
- *   hasVoted: boolean,
- *   loading: boolean,
- *   submitting: boolean,
- *   error: boolean,
- *   connectionVersion: number,
- *   loadVersion: number,
- *   voteVersion: number,
- *   abortController: AbortController | null,
- *   unsubscribe: (() => void) | null,
- *   context: import('../../core/types').BlockMutationContext,
- * }} PollState
+ * @property {(context:{pollId:string,signal:AbortSignal})=>Promise<PollResults>} load Load the latest results for a poll.
+ * @property {(context:{pollId:string,optionIds:string[],revision?:string,signal:AbortSignal})=>Promise<PollResults>} vote Submit a vote and return the resulting poll state.
+ * @property {(context:{pollId:string,signal:AbortSignal,onUpdate(results:PollResults):void,onError(error:unknown):void})=>void|(()=>void)} [subscribe] Subscribe to live poll result updates; return an optional disposer.
  */
-/** @type {WeakMap<HTMLElement, PollState>} */
-const stateMap = new WeakMap()
-
 
 /**
- * Interactive single- or multiple-choice poll with optional remote result
- * loading, vote submission, and live result subscriptions.
- * @extends {BlockPluginAbstract<PollConfig>}
+ * Create an immutable Poll block definition with optional remote loading, voting, and live result subscription.
+ * @param {{dataSource?:PollDataSource,onError?:(error:unknown)=>void|Promise<void>,maxVoters?:number,compareRevisions?:(next:string,current:string)=>number,injectStyles?:boolean,css?:string}} [config]
+ * @returns {import('../../plugin-kit/types').BlockPluginDefinition<any>}
  */
-export class Poll extends BlockPluginAbstract {
-  static isTextBlock = false
-  static styles = [editorStyles]
-  type = 'poll'
-  icon = ICON
-  inlineTools = false
+export function createPollPlugin(config={}){
+  if(!config||typeof config!=='object'||Array.isArray(config))throw new TypeError('Poll configuration must be an object')
+  const captured={...config}
+  const snapshot=Object.freeze({...captured,dataSource:captured.dataSource
+    ? snapshotConfigMethods(captured.dataSource,['load','vote','subscribe']) : captured.dataSource})
+  const styles=[]
+  if(snapshot.injectStyles!==false)styles.push(editorStyles)
+  if(snapshot.css)styles.push(snapshot.css)
+  const maxVoters=Number.isFinite(snapshot.maxVoters)?Math.max(0,Math.floor(Number(snapshot.maxVoters))):50
 
-  /**
-   * Return the localized toolbox label for this block.
-   * @returns {string}
-   */
-  get title() {
-    return this._t('title', 'Poll')
-  }
-
-  /**
-   * Create a Poll instance with the supplied consumer configuration.
-   * @param {PollConfig} [config]
-   */
-  constructor(config) {
-    super(config)
-  }
-
-  /** Create a stable identifier for a new answer option. @returns {string} */
-  #createOptionId() {
-    return `option-${uid()}`
-  }
-
-  /** @returns {PollData} */
-  #defaultData() {
-    return /** @type {PollData} */ ({
-      question: '',
-      type: 'single',
-      options: [
-        { id: this.#createOptionId(), text: '' },
-        { id: this.#createOptionId(), text: '' },
-      ],
-      resultsMode: 'always',
-    })
-  }
-  /**
-   * Create the editable DOM owned by this block instance.
-   * @param {Record<string, unknown>} data
-   * @param {import('../../core/types').BlockMutationContext} context
-   * @returns {HTMLElement}
-   */
-  render(data, context) {
-    const d = normalizePollData(data, () => this.#createOptionId())
-    const runtime = normalizePollResults(d.initialResults, d.options.map(option => option.id), this._config.maxVoters, d.type)
-
-    const wrapper = document.createElement('div')
-    wrapper.classList.add('oe-poll')
-    wrapper.contentEditable = 'false'
-    wrapper.tabIndex = -1
-
-    stateMap.set(wrapper, {
-      data: d,
-      runtime,
-      selected: new Set(runtime.currentUserVote || []),
-      hasVoted: (runtime.currentUserVote?.length || 0) > 0,
-      loading: false,
-      submitting: false,
-      error: false,
-      connectionVersion: 0,
-      loadVersion: 0,
-      voteVersion: 0,
-      abortController: null,
-      unsubscribe: null,
-      context,
-    })
-
-    this.#build(wrapper)
-    this.#connectDataSource(wrapper)
-    return wrapper
-  }
-
-  /**
-   * Serialize the current block DOM into document data.
-   * @param {HTMLElement} element
-   * @returns {PollData}
-   */
-  save(element) {
-    this.#syncFromDom(element)
-    const s = stateMap.get(element)
-    if (!s) return { question: '', type: 'single', options: [], resultsMode: 'always' }
-    return /** @type {PollData} */ ({
-      ...(s.data.pollId ? { pollId: s.data.pollId } : {}),
-      question: s.data.question,
-      type: s.data.type,
-      options: s.data.options.map((o) => ({ ...o })),
-      resultsMode: s.data.resultsMode,
-      ...(s.data.initialResults ? { initialResults: structuredClone(s.data.initialResults) } : {}),
-    })
-  }
-
-  /**
-   * Check whether serialized data satisfies this block's schema.
-   * @param {Record<string, unknown>} data
-   * @returns {boolean}
-   */
-  validate(data) {
-    return validatePollData(data)
-  }
-
-  /**
-   * Check whether the block has no meaningful user content.
-   * @param {HTMLElement} element
-   * @returns {boolean}
-   */
-  isEmpty(element) {
-    this.#syncFromDom(element)
-    const s = stateMap.get(element)
-    if (!s) return true
-    return !s.data.question.trim() && s.data.options.every((o) => !o.text.trim())
-  }
-
-  /**
-   * Extract neutral text that can initialize another block type.
-   * @param {HTMLElement} element
-   * @returns {{ text: string }}
-   */
-  exportData(element) {
-    const s = stateMap.get(element)
-    return { text: s?.data.question || '' }
-  }
-
-  /**
-   * Release listeners and resources owned by this block element.
-   * @param {HTMLElement} element
-   * @returns {void}
-   */
-  destroy(element) {
-    const s = stateMap.get(element)
-    if (s) {
-      s.connectionVersion++
-      s.loadVersion++
-      s.voteVersion++
-      s.abortController?.abort()
-      try { s.unsubscribe?.() } catch (error) {
-        try { this._config.onError?.(error) } catch {}
-      }
-      s.abortController = null
-      s.unsubscribe = null
-    }
-    stateMap.delete(element)
-  }
-
-  // ── Private ─────────────────────────────────────────────────────────────────
-
-  /** @param {HTMLElement} wrapper @returns {void} */
-  #syncFromDom(wrapper) {
-    const s = stateMap.get(wrapper)
-    if (!s) return
-    const questionEl = wrapper.querySelector('.oe-poll__question')
-    s.data.question = sanitizeHtml(questionEl?.innerHTML?.trim() || '')
-
-    const optionEls = wrapper.querySelectorAll('.oe-poll__option-text')
-    optionEls.forEach((el, i) => {
-      const opt = s.data.options[i]
-      if (opt) {
-        opt.text = sanitizeHtml(el.innerHTML?.trim() || '')
-      }
-    })
-  }
-
-  /** @param {HTMLElement} wrapper @returns {void} */
-  #build(wrapper) {
-    const s = stateMap.get(wrapper)
-    if (!s) return
-    const w = wrapper
-    w.innerHTML = ''
-
-    // Question
-    const question = document.createElement('div')
-    question.className = 'oe-poll__question'
-    question.contentEditable = s.context.readOnly ? 'false' : 'true'
-    question.dataset.placeholder = this._t('questionPlaceholder', 'Question...')
-    if (s.data.question) question.innerHTML = sanitizeHtml(s.data.question)
-    if (!s.context.readOnly) question.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault()
-        e.stopPropagation()
-        // Focus first option
-        const first = w.querySelector('.oe-poll__option-text')
-        if (first) /** @type {HTMLElement} */ (first).focus()
-        return
-      }
-      // Let modifier combos (Ctrl+Z, Ctrl+A, etc.) bubble to ShortcutRegistry
-      if (!e.ctrlKey && !e.metaKey) e.stopPropagation()
-    })
-    w.appendChild(question)
-
-    // Options container
-    const optionsWrap = document.createElement('div')
-    optionsWrap.className = 'oe-poll__options'
-
-    s.data.options.forEach((opt, i) => {
-      optionsWrap.appendChild(this.#createOption(wrapper, s, opt, i))
-    })
-
-    // Add option button
-    if (!s.context.readOnly) {
-      const addBtn = document.createElement('button')
-      addBtn.type = 'button'
-      addBtn.className = 'oe-poll__option-add'
-      addBtn.innerHTML = `${ICON_PLUS} ${this._t('addOption', 'Add option')}`
-      addBtn.addEventListener('mousedown', (e) => e.preventDefault())
-      addBtn.addEventListener('click', () => {
-        s.context.mutate(() => {
-          this.#syncFromDom(wrapper)
-          s.data.options.push({ id: this.#createOptionId(), text: '' })
-          this.#reconcileRuntime(s)
-          this.#build(wrapper)
-          const texts = wrapper.querySelectorAll('.oe-poll__option-text')
-          if (texts.length) /** @type {HTMLElement} */ (texts[texts.length - 1]).focus()
-        })
-      })
-      optionsWrap.appendChild(addBtn)
-    }
-
-    w.appendChild(optionsWrap)
-
-    w.appendChild(this.#buildRuntime(wrapper, s))
-
-    // Action bar
-    if (!s.context.readOnly) w.appendChild(this.#buildActions(wrapper, s))
-  }
-
-  /**
-   * @param {HTMLElement} wrapper
-   * @param {PollState} s
-   * @param {{ id: string, text: string }} opt
-   * @param {number} index
-   * @returns {HTMLDivElement}
-   */
-  #createOption(wrapper, s, opt, index) {
-    const option = document.createElement('div')
-    option.className = 'oe-poll__option'
-
-    // Marker
-    const marker = document.createElement('button')
-    marker.type = 'button'
-    marker.className = `oe-poll__option-marker oe-poll__option-marker--${s.data.type}`
-    marker.dataset.optionId = opt.id
-    marker.disabled = s.context.readOnly
-    marker.setAttribute('aria-label', this._t('selectOption', 'Select option'))
-    marker.setAttribute('aria-pressed', String(s.selected.has(opt.id)))
-    if (s.selected.has(opt.id)) marker.classList.add('oe-poll__option-marker--selected')
-    if (!s.context.readOnly) marker.addEventListener('click', () => {
-      if (s.submitting) return
-      if (s.data.type === 'single') {
-        s.selected = new Set([opt.id])
-      } else if (s.selected.has(opt.id)) {
-        s.selected.delete(opt.id)
-      } else {
-        s.selected.add(opt.id)
-      }
-      this.#syncSelectionUi(wrapper, s)
-      this.#replaceRuntime(wrapper, s)
-    })
-    option.appendChild(marker)
-
-    // Text
-    const text = document.createElement('div')
-    text.className = 'oe-poll__option-text'
-    text.contentEditable = s.context.readOnly ? 'false' : 'true'
-    const placeholder = this._t('optionPlaceholder', 'Option')
-    text.dataset.placeholder = `${placeholder} ${index + 1}`
-    if (opt.text) text.innerHTML = sanitizeHtml(opt.text)
-
-    if (!s.context.readOnly) text.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault()
-        e.stopPropagation()
-        s.context.mutate(() => {
-          this.#syncFromDom(wrapper)
-          s.data.options.splice(index + 1, 0, { id: this.#createOptionId(), text: '' })
-          this.#reconcileRuntime(s)
-          this.#build(wrapper)
-          const texts = wrapper.querySelectorAll('.oe-poll__option-text')
-          if (texts[index + 1]) /** @type {HTMLElement} */ (texts[index + 1]).focus()
-        })
-      }
-      if (e.key === 'Backspace' && !text.textContent?.trim() && s.data.options.length > 2) {
-        e.preventDefault()
-        e.stopPropagation()
-        s.context.mutate(() => {
-          this.#syncFromDom(wrapper)
-          s.data.options.splice(index, 1)
-          this.#reconcileRuntime(s)
-          this.#build(wrapper)
-          const focusIdx = Math.max(0, index - 1)
-          const texts = wrapper.querySelectorAll('.oe-poll__option-text')
-          if (texts[focusIdx]) {
-            /** @type {HTMLElement} */ (texts[focusIdx]).focus()
-            const sel = window.getSelection()
-            if (sel) {
-              const range = document.createRange()
-              range.selectNodeContents(texts[focusIdx])
-              range.collapse(false)
-              sel.removeAllRanges()
-              sel.addRange(range)
+  const capabilities=Object.freeze({
+    selectionSlice:createTextSelectionSlice(pollDataSchema),
+    clipboard:createTextClipboardSlice(pollDataSchema),
+    empty:Object.freeze({
+      isEmpty:(data,context)=>isRichTextEmpty(data.question,context)&&data.options.every(option=>isRichTextEmpty(option.text,context)),
+    }),
+    shortcuts:Object.freeze(/** @type {import('../../plugin-kit/types').ShortcutCapability<any>} */ ({
+      handle(input,data,context){
+        if(input.fieldKey==='question'&&input.key==='Enter'&&!input.shiftKey){
+          return {kind:'focus',target:{fieldKey:'option:'+data.options[0].id,offset:'start'}}
+        }
+        if(input.fieldKey.startsWith('option:')&&input.key==='Enter'&&!input.shiftKey){
+          const index=data.options.findIndex(option=>'option:'+option.id===input.fieldKey)
+          if(index<0)return null
+          const option={id:context.createId('option'),text:''}
+          const options=[...data.options.slice(0,index+1),option,...data.options.slice(index+1)]
+          return {kind:'update',data:{...data,options},focus:{fieldKey:'option:'+option.id,offset:'start'}}
+        }
+        if(input.fieldKey.startsWith('option:')&&input.key==='Backspace'&&data.options.length>2){
+          const index=data.options.findIndex(option=>'option:'+option.id===input.fieldKey)
+          if(index>=0&&isRichTextEmpty(data.options[index].text,context)){
+            const previous=data.options[Math.max(0,index-1)]
+            const next=index===0?data.options[1]:previous
+            return {
+              kind:'update',data:{...data,options:data.options.filter((_,itemIndex)=>itemIndex!==index)},
+              focus:{fieldKey:'option:'+next.id,offset:context.fieldLength('option:'+next.id)},
             }
           }
-        })
-        return
-      }
-      if (!e.ctrlKey && !e.metaKey) e.stopPropagation()
-    })
-    option.appendChild(text)
+        }
+        if((input.fieldKey==='question'||input.fieldKey.startsWith('option:'))
+          &&['Enter','Backspace','Delete','ArrowUp','ArrowDown'].includes(input.key))return {kind:'native'}
+        return null
+      },
+    })),
+    conversion:Object.freeze({
+      selectionMode:'single',
+      export:data=>({kind:'rich-text',data:{text:[data.question,...data.options.map(option=>option.text)].filter(Boolean).join('<br>')}}),
+      canImport:payload=>payload?.kind==='rich-text'&&typeof payload.data?.text==='string',
+      import(payload){
+        if(payload?.kind!=='rich-text'||typeof payload.data?.text!=='string')throw new TypeError('Poll can only import rich-text payloads')
+        const data=pollDataSchema.createDefault()
+        return {...data,question:payload.data.text}
+      },
+    }),
+    settings:Object.freeze({
+      kind:/** @type {'actions'} */('actions'),
+      actions(data){
+        return [
+          Object.freeze({id:'single',label:Object.freeze({key:'single',fallback:'Single choice'}),active:data.type==='single'}),
+          Object.freeze({id:'multiple',label:Object.freeze({key:'multiple',fallback:'Multiple choice'}),active:data.type==='multiple'}),
+          Object.freeze({id:'results-always',label:Object.freeze({key:'resultsAlways',fallback:'Always show results'}),active:data.resultsMode==='always'}),
+          Object.freeze({id:'results-afterVote',label:Object.freeze({key:'resultsAfterVote',fallback:'Show after vote'}),active:data.resultsMode==='afterVote'}),
+          Object.freeze({id:'results-hidden',label:Object.freeze({key:'resultsHidden',fallback:'Hide results'}),active:data.resultsMode==='hidden'}),
+          Object.freeze({id:'sort',label:Object.freeze({key:'sort',fallback:'Sort'})}),
+        ]
+      },
+      apply(data,actionId){
+        if(actionId==='sort')return {...data,options:[...data.options].sort((a,b)=>a.text.localeCompare(b.text))}
+        if(actionId==='single'||actionId==='multiple'){
+          const next={...data,type:actionId}
+          const previous=data.initialResults?.currentUserVote??[]
+          if(actionId==='single'&&previous.length>1&&!snapshot.dataSource){
+            next.initialResults=applyLocalPollVote(data.initialResults,previous,previous.slice(0,1),data.options.map(option=>option.id))
+          }
+          return next
+        }
+        if(actionId.startsWith('results-')){
+          const mode=actionId.slice(8)
+          if(mode==='always'||mode==='afterVote'||mode==='hidden')return {...data,resultsMode:mode}
+        }
+        throw new RangeError('Unknown poll setting: '+actionId)
+      },
+    }),
+  })
 
-    // Remove button
-    if (!s.context.readOnly && s.data.options.length > 2) {
-      const removeBtn = document.createElement('button')
-      removeBtn.type = 'button'
-      removeBtn.className = 'oe-poll__option-remove'
-      removeBtn.innerHTML = ICON_REMOVE
-      removeBtn.addEventListener('mousedown', (e) => e.preventDefault())
-      removeBtn.addEventListener('click', () => {
-        s.context.mutate(() => {
-          this.#syncFromDom(wrapper)
-          s.data.options.splice(index, 1)
-          this.#reconcileRuntime(s)
-          this.#build(wrapper)
-        })
-      })
-      option.appendChild(removeBtn)
-    }
+  return Object.freeze({
+    type:'poll',
+    label:Object.freeze({key:'title',fallback:'Poll'}),
+    icon:ICON,
+    styles:Object.freeze(styles),
+    schema:pollDataSchema,
+    capabilities,
+    setup(runtimeContext){
+      let destroyed=false
+      return {
+        create(initial,context){
+          if(destroyed)throw new Error('Poll runtime is destroyed')
+          const document=context.ownerDocument
+          const wrapper=document.createElement('div')
+          wrapper.className='oe-poll'
+          wrapper.contentEditable='false'
+          wrapper.tabIndex=-1
 
-    return option
-  }
+          let data=cloneData(initial)
+          let readOnly=context.isReadOnly()
+          let dead=false
+          const canAuthor=()=>!readOnly&&!dead&&!context.isReadOnly()
+          let runtime=normalizePollResults(data.initialResults,data.options.map(option=>option.id),maxVoters,data.type)
+          let selected=new Set(runtime.currentUserVote??[])
+          let hasVoted=(runtime.currentUserVote?.length??0)>0
+          let loading=false
+          let failed=false
+          let submitting=false
+          let controller=null
+          let voteController=null
+          let unsubscribe=null
+          let connectionVersion=0
+          let loadVersion=0
+          // Authoring markers can survive a runtime-only projection, but the
+          // submit/actions surface is regenerated on every projection.
+          const ViewAbortController=document.defaultView?.AbortController??AbortController
+          let authorViewController=null
+          let runtimeViewController=null
+          /** @type {Map<string,{field:HTMLElement,row:HTMLElement,list:HTMLElement,completedHtml:string|null}>} */
+          const optionViews=new Map()
+          /** @type {Map<string,{label:HTMLElement,row:HTMLElement,results:HTMLElement}>} */
+          const resultViews=new Map()
+          const ownsOption=view=>view&&!dead&&!context.signal.aborted
+            &&view.field.parentNode===view.row&&view.row.parentNode===view.list&&view.list.parentNode===wrapper
+          const ownsResult=view=>view&&!dead&&!context.signal.aborted
+            &&view.label.parentNode===view.row&&view.row.parentNode===view.results&&view.results.parentNode===wrapper
+          const completeResult=id=>{
+            const source=optionViews.get(id),target=resultViews.get(id)
+            if(!source||source.completedHtml===null||!ownsOption(source)||!ownsResult(target))return
+            setSanitizedHtml(target.label,source.completedHtml)
+          }
+          context.signal.addEventListener('abort',()=>{
+            authorViewController?.abort()
+            runtimeViewController?.abort()
+          },{once:true})
 
-  /**
-   * @param {PollState} s
-   * @returns {HTMLDivElement}
-   */
-  #buildResults(s) {
-    const results = document.createElement('div')
-    results.className = 'oe-poll__results'
-
-    const totalVotes = s.runtime.total
-    const votesById = new Map(s.runtime.options.map(option => [option.id, option.votes]))
-
-    for (const opt of s.data.options) {
-      const row = document.createElement('div')
-      row.className = 'oe-poll__result-row'
-
-      const label = document.createElement('span')
-      label.className = 'oe-poll__result-label'
-      if (opt.text) label.innerHTML = sanitizeHtml(opt.text)
-      else label.textContent = '—'
-
-      const bar = document.createElement('div')
-      bar.className = 'oe-poll__result-bar'
-
-      const fill = document.createElement('div')
-      fill.className = 'oe-poll__result-fill'
-      const votes = votesById.get(opt.id) || 0
-      const pct = totalVotes > 0 ? Math.round((votes / totalVotes) * 100) : 0
-      fill.style.width = `${pct}%`
-      bar.appendChild(fill)
-
-      const pctLabel = document.createElement('span')
-      pctLabel.className = 'oe-poll__result-pct'
-      pctLabel.textContent = `${pct}%`
-
-      row.append(label, bar, pctLabel)
-      results.appendChild(row)
-    }
-
-    return results
-  }
-
-  /** @param {'always' | 'afterVote' | 'hidden'} mode @returns {string} */
-  #resultsModeLabel(mode) {
-    if (mode === 'afterVote') return this._t('resultsAfterVote', 'Results after vote')
-    if (mode === 'hidden') return this._t('resultsHidden', 'Results hidden')
-    return this._t('resultsAlways', 'Results always visible')
-  }
-
-  /** @param {PollState} s @returns {void} */
-  #reconcileRuntime(s) {
-    const ids = s.data.options.map(option => option.id)
-    s.runtime = normalizePollResults(s.runtime, ids, this._config.maxVoters, s.data.type)
-    s.selected = new Set([...s.selected].filter(id => ids.includes(id)))
-    if (s.data.type === 'single' && s.selected.size > 1) {
-      s.selected = new Set([[...s.selected][0]])
-    }
-    if (!this._config.dataSource && s.data.initialResults) {
-      s.data.initialResults = normalizePollResults(s.data.initialResults, ids, this._config.maxVoters, s.data.type)
-    }
-  }
-
-  /** @param {HTMLElement} wrapper @param {PollState} s @returns {void} */
-  #syncSelectionUi(wrapper, s) {
-    wrapper.querySelectorAll('.oe-poll__option-marker').forEach(element => {
-      const button = /** @type {HTMLButtonElement} */ (element)
-      const selected = !!button.dataset.optionId && s.selected.has(button.dataset.optionId)
-      button.classList.toggle('oe-poll__option-marker--selected', selected)
-      button.setAttribute('aria-pressed', String(selected))
-    })
-  }
-
-  /** @param {HTMLElement} wrapper @param {PollState} s @returns {void} */
-  #replaceRuntime(wrapper, s) {
-    wrapper.querySelector('.oe-poll__runtime')?.replaceWith(this.#buildRuntime(wrapper, s))
-  }
-
-  /** @param {HTMLElement} wrapper @param {PollState} s @returns {HTMLDivElement} */
-  #buildRuntime(wrapper, s) {
-    const runtime = document.createElement('div')
-    runtime.className = 'oe-poll__runtime'
-
-    if (s.loading) {
-      const status = document.createElement('div')
-      status.className = 'oe-poll__status'
-      status.setAttribute('role', 'status')
-      status.textContent = this._t('loading', 'Loading results…')
-      runtime.appendChild(status)
-    } else if (s.error) {
-      const status = document.createElement('div')
-      status.className = 'oe-poll__status oe-poll__status--error'
-      status.setAttribute('role', 'alert')
-      status.textContent = this._t('loadError', 'Could not load poll results')
-      runtime.appendChild(status)
-    }
-
-    const showResults = s.data.resultsMode === 'always'
-      || (s.data.resultsMode === 'afterVote' && s.hasVoted)
-    if (!s.loading && showResults) {
-      runtime.appendChild(this.#buildResults(s))
-      if (s.runtime.total === 0) {
-        const empty = document.createElement('div')
-        empty.className = 'oe-poll__status'
-        empty.textContent = this._t('emptyResults', 'No votes yet')
-        runtime.appendChild(empty)
-      }
-      if (s.runtime.voters?.length) runtime.appendChild(this.#buildVoters(s))
-    }
-
-    const submit = document.createElement('button')
-    submit.type = 'button'
-    submit.className = 'oe-poll__submit'
-    submit.disabled = s.context.readOnly || s.submitting || s.loading || s.selected.size === 0
-    submit.textContent = s.submitting ? this._t('submitting', 'Submitting…') : this._t('vote', 'Vote')
-    submit.addEventListener('click', () => this.#submitVote(wrapper, s))
-    runtime.appendChild(submit)
-    return runtime
-  }
-
-  /** @param {PollState} s @returns {HTMLDivElement} */
-  #buildVoters(s) {
-    const section = document.createElement('div')
-    section.className = 'oe-poll__voters'
-    const heading = document.createElement('div')
-    heading.className = 'oe-poll__voters-title'
-    const total = s.runtime.votersTotal ?? s.runtime.voters?.length ?? 0
-    heading.textContent = `${this._t('voters', 'Voters')}: ${total}`
-    section.appendChild(heading)
-    const list = document.createElement('ul')
-    for (const voter of s.runtime.voters || []) {
-      const item = document.createElement('li')
-      if (voter.avatar) {
-        const image = document.createElement('img')
-        setSafeUrlAttribute(image, 'src', voter.avatar, 'media')
-        image.alt = ''
-        image.width = 24
-        image.height = 24
-        item.appendChild(image)
-      }
-      const name = document.createElement('span')
-      name.textContent = voter.name || this._t('anonymousVoter', 'Anonymous voter')
-      item.appendChild(name)
-      list.appendChild(item)
-    }
-    section.appendChild(list)
-    return section
-  }
-
-  /** @param {HTMLElement} wrapper @param {PollState} s @returns {void} */
-  #submitVote(wrapper, s) {
-    if (s.context.readOnly || s.submitting || s.selected.size === 0) return
-    const optionIds = [...s.selected]
-    if (!this._config.dataSource) {
-      s.context.mutate(() => {
-        this.#syncFromDom(wrapper)
-        const previous = s.runtime.currentUserVote || []
-        s.runtime = applyLocalPollVote(s.runtime, previous, optionIds, s.data.options.map(option => option.id))
-        s.hasVoted = true
-        s.data.initialResults = structuredClone(s.runtime)
-        this.#replaceRuntime(wrapper, s)
-      })
-      return
-    }
-    if (!s.data.pollId) {
-      this.#reportDataSourceError(wrapper, s, new Error('Poll dataSource requires pollId'))
-      return
-    }
-
-    const dataSource = this._config.dataSource
-    const controller = s.abortController
-    if (!controller || controller.signal.aborted) return
-    const connectionVersion = s.connectionVersion
-    const voteVersion = ++s.voteVersion
-    s.submitting = true
-    s.error = false
-    this.#replaceRuntime(wrapper, s)
-
-    // Invoke the consumer callback synchronously with the user action. The
-    // pending flag is already set, so subscription-driven re-renders cannot
-    // admit a second submission. Wrap only the returned value as a promise;
-    // deferring the callback itself would make observable submission timing
-    // depend on an unrelated microtask.
-    let voteRequest
-    try {
-      voteRequest = dataSource.vote({
-        pollId: /** @type {string} */ (s.data.pollId),
-        optionIds,
-        revision: s.runtime.revision,
-        signal: controller.signal,
-      })
-    } catch (error) {
-      if (stateMap.get(wrapper) === s && !controller.signal.aborted
-        && connectionVersion === s.connectionVersion && voteVersion === s.voteVersion) {
-        s.submitting = false
-        this.#reportDataSourceError(wrapper, s, error)
-      }
-      return
-    }
-
-    void Promise.resolve(voteRequest).then(results => {
-      if (stateMap.get(wrapper) !== s || controller.signal.aborted
-        || connectionVersion !== s.connectionVersion || voteVersion !== s.voteVersion) return
-      this.#acceptRuntimeResults(wrapper, s, results, true)
-    }).catch(error => {
-      if (controller.signal.aborted || stateMap.get(wrapper) !== s
-        || connectionVersion !== s.connectionVersion || voteVersion !== s.voteVersion) return
-      this.#reportDataSourceError(wrapper, s, error)
-    }).finally(() => {
-      if (stateMap.get(wrapper) !== s || controller.signal.aborted
-        || connectionVersion !== s.connectionVersion || voteVersion !== s.voteVersion) return
-      s.submitting = false
-      this.#replaceRuntime(wrapper, s)
-    })
-  }
-
-  /** @param {HTMLElement} wrapper @param {PollState} s @param {PollResults} results @param {boolean} [confirmedVote] @returns {void} */
-  #acceptRuntimeResults(wrapper, s, results, confirmedVote = false) {
-    const normalized = normalizePollResults(results, s.data.options.map(option => option.id), this._config.maxVoters, s.data.type)
-    let accepted
-    try {
-      accepted = shouldAcceptPollRevision(normalized.revision, s.runtime.revision, this._config.compareRevisions)
-    } catch (error) {
-      this.#reportDataSourceError(wrapper, s, error)
-      return
-    }
-    if (confirmedVote) s.hasVoted = true
-    if (!accepted) {
-      s.error = false
-      this.#replaceRuntime(wrapper, s)
-      return
-    }
-    s.runtime = normalized
-    s.selected = new Set(normalized.currentUserVote || s.selected)
-    s.hasVoted ||= (normalized.currentUserVote?.length || 0) > 0
-    s.error = false
-    this.#syncSelectionUi(wrapper, s)
-    this.#replaceRuntime(wrapper, s)
-  }
-
-  /** @param {HTMLElement} wrapper @param {PollState} s @param {unknown} error @returns {void} */
-  #reportDataSourceError(wrapper, s, error) {
-    s.error = true
-    try { this._config.onError?.(error) } catch {}
-    this.#replaceRuntime(wrapper, s)
-  }
-
-  /** @param {HTMLElement} wrapper @returns {void} */
-  #connectDataSource(wrapper) {
-    const s = stateMap.get(wrapper)
-    const dataSource = this._config.dataSource
-    if (!s || !dataSource || !s.data.pollId) return
-
-    s.abortController?.abort()
-    try { s.unsubscribe?.() } catch (error) {
-      try { this._config.onError?.(error) } catch {}
-    }
-    const controller = new AbortController()
-    s.abortController = controller
-    const connectionVersion = ++s.connectionVersion
-    const loadVersion = ++s.loadVersion
-    s.voteVersion++
-    s.loading = true
-    s.error = false
-    this.#replaceRuntime(wrapper, s)
-
-    if (dataSource.subscribe) {
-      try {
-        const unsubscribe = dataSource.subscribe({
-          pollId: s.data.pollId,
-          signal: controller.signal,
-          onUpdate: results => {
-            if (stateMap.get(wrapper) === s && !controller.signal.aborted) {
-              s.loadVersion++
-              s.loading = false
-              this.#acceptRuntimeResults(wrapper, s, results)
+          const observeError=error=>{
+            if(snapshot.onError){
+              try{
+                const observed=snapshot.onError(error)
+                Promise.resolve(observed).catch(()=>{})
+              }catch{}
+            }else{
+              console.warn('[Poll] Runtime operation failed',error)
             }
-          },
-          onError: error => {
-            if (stateMap.get(wrapper) === s && !controller.signal.aborted) {
-              this.#reportDataSourceError(wrapper, s, error)
+          }
+
+          const report=(error,repaint=true)=>{
+            if(!dead){
+              failed=true
+              if(repaint){
+                try{projectRuntime()}
+                catch(presentationError){
+                  error=new AggregateError([error,presentationError],'Poll failure presentation failed',{cause:error})
+                }
+              }
             }
-          },
-        })
-        if (typeof unsubscribe === 'function') s.unsubscribe = unsubscribe
-      } catch (error) {
-        this.#reportDataSourceError(wrapper, s, error)
+            observeError(error)
+          }
+
+          const acceptResults=next=>{
+            const previous=runtime
+            const normalized=normalizePollResults(next,data.options.map(option=>option.id),maxVoters,data.type)
+            const accepted=shouldAcceptPollRevision(normalized.revision,previous.revision,snapshot.compareRevisions)
+            if(!accepted||runtime!==previous||dead||context.signal.aborted)return false
+            failed=false
+            runtime=normalized
+            selected=new Set(normalized.currentUserVote??selected)
+            hasVoted ||= (normalized.currentUserVote?.length??0)>0
+            return true
+          }
+
+          const resultVisible=()=>data.resultsMode==='always'||(data.resultsMode==='afterVote'&&hasVoted)
+
+          const project=(preserveFields=false)=>{
+            const question=wrapper.querySelector('.oe-poll__question')
+            const list=wrapper.querySelector('.oe-poll__options')
+            const rows=list?[...list.querySelectorAll('.oe-poll__option')]:[]
+            const keepFields=preserveFields&&question&&list&&rows.length===data.options.length
+              &&rows.every((row,index)=>row.getAttribute('data-option-id')===data.options[index].id)
+            runtimeViewController?.abort()
+            runtimeViewController=new ViewAbortController()
+            const runtimeSignal=runtimeViewController.signal
+            resultViews.clear()
+            if(keepFields){
+              for(const child of [...wrapper.children])if(child!==question&&child!==list)child.remove()
+              for(const row of rows){
+                const choice=/** @type {HTMLButtonElement} */(row.querySelector('.oe-poll__option-marker'))
+                const active=selected.has(choice.dataset.optionId)
+                choice.setAttribute('aria-pressed',String(active))
+                choice.textContent=active?'✓':'○'
+                choice.classList.toggle('oe-poll__option-marker--selected',active)
+                choice.disabled=readOnly||loading||submitting
+              }
+            }else{
+              optionViews.clear()
+              authorViewController?.abort()
+              authorViewController=new ViewAbortController()
+              const authorSignal=authorViewController.signal
+              wrapper.replaceChildren()
+
+              const question=document.createElement('div')
+              question.className='oe-poll__question'
+              question.contentEditable=readOnly?'false':'true'
+              question.dataset.placeholder=runtimeContext.t('questionPlaceholder','Ask a question...')
+              setSanitizedHtml(question,data.question)
+              question.setAttribute('data-oe-document-input','text')
+              wrapper.appendChild(question)
+
+              const list=document.createElement('div')
+              list.className='oe-poll__options'
+
+              data.options.forEach((option,index)=>{
+                const row=document.createElement('div')
+                row.className='oe-poll__option'
+                row.dataset.optionId=option.id
+
+                const choice=document.createElement('button')
+                choice.type='button'
+                choice.className='oe-poll__choice oe-poll__option-marker oe-poll__option-marker--'+data.type
+                choice.dataset.optionId=option.id
+                choice.setAttribute('aria-pressed',String(selected.has(option.id)))
+                choice.textContent=selected.has(option.id)?'✓':'○'
+                choice.classList.toggle('oe-poll__option-marker--selected',selected.has(option.id))
+                choice.disabled=readOnly||loading||submitting
+                choice.addEventListener('click',()=>toggleSelection(option.id),{signal:authorSignal})
+
+                const text=document.createElement('div')
+                text.className='oe-poll__option-text'
+                text.contentEditable=readOnly?'false':'true'
+                setSanitizedHtml(text,option.text)
+                text.dataset.optionId=option.id
+                text.setAttribute('data-oe-document-input','text')
+                row.append(choice,text)
+
+                if(!readOnly){
+                  const remove=document.createElement('button')
+                  remove.type='button'
+                  remove.className='oe-poll__remove oe-poll__option-remove'
+                  remove.textContent='×'
+                  remove.disabled=data.options.length<=2
+                  remove.addEventListener('click',()=>{
+                    if(data.options.length<=2)return
+                    retainControlFocus(wrapper,()=>context.updateData(current=>({...current,options:current.options.filter(item=>item.id!==option.id)})))
+                  },{signal:authorSignal})
+                  row.appendChild(remove)
+                }
+
+
+                list.appendChild(row)
+                optionViews.set(option.id,{field:text,row,list,completedHtml:null})
+              })
+              wrapper.appendChild(list)
+
+            }
+            const byId=new Map(runtime.options.map(option=>[option.id,option.votes]))
+            const total=Math.max(0,runtime.total||0)
+            if(resultVisible()&&!loading){
+              const results=document.createElement('div')
+              results.className='oe-poll__results'
+              for(const option of data.options){
+                const row=document.createElement('div')
+                row.className='oe-poll__result-row'
+                const label=document.createElement('span')
+                label.className='oe-poll__result-label'
+                setSanitizedHtml(label,option.text||'—')
+                const bar=document.createElement('div')
+                bar.className='oe-poll__result-bar'
+                const fill=document.createElement('div')
+                fill.className='oe-poll__result-fill'
+                const votes=byId.get(option.id)??0
+                const percent=total>0?Math.round(votes/total*100):0
+                fill.style.width=percent+'%'
+                bar.appendChild(fill)
+                const pct=document.createElement('span')
+                pct.className='oe-poll__pct oe-poll__result-pct'
+                pct.textContent=percent+'%'
+                row.append(label,bar,pct)
+                results.appendChild(row)
+                resultViews.set(option.id,{label,row,results})
+              }
+              wrapper.appendChild(results)
+              // Runtime-only result updates preserve already-completed author
+              // fields and therefore do not request another core projection.
+              if(keepFields)for(const option of data.options)completeResult(option.id)
+
+              if(runtime.voters?.length){
+                const section=document.createElement('div')
+                section.className='oe-poll__voters'
+                const heading=document.createElement('div')
+                heading.className='oe-poll__voters-title'
+                heading.textContent=runtimeContext.t('voters','Voters')+': '+(runtime.votersTotal??runtime.voters.length)
+                section.appendChild(heading)
+                const list=document.createElement('ul')
+                for(const voter of runtime.voters){
+                  const item=document.createElement('li')
+                  if(voter.avatar){
+                    try{
+                      const url=new URL(voter.avatar,document.baseURI)
+                      if(['http:','https:','data:','blob:'].includes(url.protocol)){
+                        const avatar=document.createElement('img')
+                        avatar.src=url.href
+                        avatar.alt=''
+                        item.appendChild(avatar)
+                      }
+                    }catch{}
+                  }
+                  const name=document.createElement('span')
+                  name.textContent=voter.name||runtimeContext.t('anonymousVoter','Anonymous voter')
+                  item.appendChild(name)
+                  list.appendChild(item)
+                }
+                section.appendChild(list)
+                wrapper.appendChild(section)
+              }
+            }
+
+            const submit=document.createElement('button')
+            submit.type='button'
+            submit.className='oe-poll__submit'
+            submit.disabled=readOnly||loading||submitting||selected.size===0
+            submit.textContent=submitting?runtimeContext.t('submitting','Submitting…'):runtimeContext.t('vote','Vote')
+            submit.addEventListener('click',()=>void submitVote(),{signal:runtimeSignal})
+            wrapper.appendChild(submit)
+
+            if(!readOnly){
+              const add=document.createElement('button')
+              add.type='button'
+              add.className='oe-poll__add oe-poll__option-add'
+              add.textContent=runtimeContext.t('addOption','Add option')
+              add.addEventListener('click',()=>{
+                if(!canAuthor())return
+                const id=context.createId('option')
+                retainControlFocus(wrapper,()=>context.updateData(current=>({...current,options:[...current.options,{id,text:''}]})))
+              },{signal:runtimeSignal})
+              wrapper.appendChild(add)
+
+              const actions=document.createElement('div')
+              actions.className='oe-poll__actions'
+              const actionButton=(id,label,operation)=>{
+                const button=document.createElement('button')
+                button.type='button'
+                button.className='oe-poll__action-btn'+(id==='reset'?' oe-poll__action-btn--danger':'')
+                button.dataset.pollAction=id
+                button.textContent=label
+                button.addEventListener('mousedown',event=>event.preventDefault(),{signal:runtimeSignal})
+                button.addEventListener('click',()=>{
+                  if(!canAuthor())return
+                  wrapper.focus({preventScroll:true})
+                  retainControlFocus(wrapper,()=>context.updateData(operation))
+                },{signal:runtimeSignal})
+                actions.appendChild(button)
+              }
+              actionButton('type',runtimeContext.t(data.type==='single'?'single':'multiple','Choice type'),current=>capabilities.settings.apply(current,current.type==='single'?'multiple':'single'))
+              const resultsKey=data.resultsMode==='always'?'resultsAlways':data.resultsMode==='afterVote'?'resultsAfterVote':'resultsHidden'
+              actionButton('results',runtimeContext.t(resultsKey,'Results'),current=>{
+                const modes=['always','afterVote','hidden']
+                return capabilities.settings.apply(current,'results-'+modes[(modes.indexOf(current.resultsMode)+1)%modes.length])
+              })
+              actionButton('sort',runtimeContext.t('sort','Sort'),current=>capabilities.settings.apply(current,'sort'))
+              actionButton('reset',runtimeContext.t('delete','Delete'),()=>pollDataSchema.createDefault())
+              wrapper.appendChild(actions)
+            }
+
+            if(loading||submitting||failed){
+              const status=document.createElement('div')
+              const errorVisible=failed&&!loading&&!submitting
+              status.className='oe-poll__status'+(errorVisible?' oe-poll__status--error':'')
+              status.setAttribute('role',errorVisible?'alert':'status')
+              status.textContent=loading?runtimeContext.t('loading','Loading...')
+                :submitting?runtimeContext.t('submitting','Submitting...')
+                  :runtimeContext.t('loadError','Could not load poll results')
+              wrapper.appendChild(status)
+            }
+          }
+
+          const projectRuntime=()=>{
+            // Native source projections may commit without calling update().
+            // Admit the current canonical owner before touching its view.
+            const next=cloneData(context.getData())
+            retainControlFocus(wrapper,()=>{data=next;project(true)})
+          }
+
+          const refreshRuntime=()=>{
+            try{projectRuntime();return true}
+            catch(error){report(error,false);return false}
+          }
+
+          const disconnect=()=>{
+            const connection=controller
+            const vote=voteController
+            const dispose=unsubscribe
+            controller=null
+            voteController=null
+            unsubscribe=null
+            connection?.abort()
+            vote?.abort()
+            if(typeof dispose!=='function')return
+            try{synchronousResult(dispose())}catch(error){observeError(error)}
+          }
+
+          const connect=()=>{
+            const version=++connectionVersion
+            disconnect()
+            if(dead||context.signal.aborted||version!==connectionVersion)return
+            submitting=false
+            loading=false
+            failed=false
+            if(!snapshot.dataSource||!data.pollId)return
+            const Ctor=document.defaultView?.AbortController??AbortController
+            const connectionController=new Ctor()
+            controller=connectionController
+            const pendingLoad=++loadVersion
+            const abort=()=>connectionController.abort(context.signal.reason)
+            context.signal.addEventListener('abort',abort,{once:true,signal:connectionController.signal})
+            loading=true
+            projectRuntime()
+            if(dead||connectionController.signal.aborted||version!==connectionVersion)return
+            if(snapshot.dataSource.subscribe){
+              try{
+                const stop=synchronousResult(snapshot.dataSource.subscribe({
+                  pollId:data.pollId,
+                  signal:connectionController.signal,
+                  onUpdate(results){
+                    if(dead||connectionController.signal.aborted||version!==connectionVersion)return
+                    try{
+                      if(!acceptResults(results))return
+                      loadVersion++
+                      loading=false
+                      refreshRuntime()
+                    }catch(error){report(error)}
+                  },
+                  onError:error=>{if(!dead&&!connectionController.signal.aborted&&version===connectionVersion)report(error)},
+                }))
+                if(typeof stop==='function'){
+                  if(dead||connectionController.signal.aborted||version!==connectionVersion){
+                    // A synchronous subscribe callback can retire this
+                    // instance before the unsubscribe capability is returned.
+                    try{synchronousResult(stop())}catch(error){report(error)}
+                  }else unsubscribe=stop
+                }
+              }catch(error){
+                if(!dead&&!connectionController.signal.aborted&&version===connectionVersion)report(error)
+              }
+            }
+            let loadFailure
+            void Promise.resolve().then(()=>{
+              if(dead||connectionController.signal.aborted||version!==connectionVersion||pendingLoad!==loadVersion)return undefined
+              return snapshot.dataSource.load({pollId:data.pollId,signal:connectionController.signal})
+            }).then(results=>{
+              if(results===undefined||dead||connectionController.signal.aborted||version!==connectionVersion||pendingLoad!==loadVersion)return
+              acceptResults(results)
+            }).catch(error=>{
+              if(!dead&&!connectionController.signal.aborted&&version===connectionVersion&&pendingLoad===loadVersion)loadFailure={error}
+            }).finally(()=>{
+              if(dead||connectionController.signal.aborted||version!==connectionVersion||pendingLoad!==loadVersion)return
+              loading=false
+              if(loadFailure)report(loadFailure.error)
+              else refreshRuntime()
+            })
+          }
+
+          const toggleSelection=optionId=>{
+            if(submitting||!canAuthor())return
+            const next=new Set(selected)
+            if(data.type==='single'){
+              next.clear()
+              next.add(optionId)
+            }else if(next.has(optionId)){
+              next.delete(optionId)
+            }else{
+              next.add(optionId)
+            }
+            selected=next
+            refreshRuntime()
+          }
+
+          const submitVote=async ()=>{
+            if(submitting||selected.size===0||!canAuthor())return
+            const previous=[...(runtime.currentUserVote??[])]
+            const optionIds=[...selected]
+            if(snapshot.dataSource&&!data.pollId){
+              report(new Error('Poll dataSource requires a non-empty pollId'))
+              return
+            }
+            if(!snapshot.dataSource){
+              runtime=applyLocalPollVote(runtime,previous,optionIds,data.options.map(option=>option.id))
+              selected=new Set(optionIds)
+              hasVoted=true
+              retainControlFocus(wrapper,()=>{
+                context.updateData(current=>({...current,initialResults:runtime}))
+                projectRuntime()
+              })
+              return
+            }
+            if(!controller||controller.signal.aborted)connect()
+            const Ctor=document.defaultView?.AbortController??AbortController
+            const pendingVote=new Ctor()
+            voteController=pendingVote
+            const abort=()=>pendingVote.abort(context.signal.reason)
+            context.signal.addEventListener('abort',abort,{once:true,signal:pendingVote.signal})
+            submitting=true
+            failed=false
+            if(!refreshRuntime()){
+              submitting=false
+              voteController=null
+              pendingVote.abort()
+              return
+            }
+            let voteFailure
+            try{
+              const results=await snapshot.dataSource.vote({
+                pollId:data.pollId,
+                optionIds,
+                revision:runtime.revision,
+                signal:pendingVote.signal,
+              })
+              if(!dead&&!pendingVote.signal.aborted&&voteController===pendingVote){
+                hasVoted=true
+                acceptResults(results)
+              }
+            }catch(error){
+              if(!dead&&!pendingVote.signal.aborted&&voteController===pendingVote)voteFailure={error}
+            }finally{
+              if(voteController===pendingVote){
+                voteController=null
+                submitting=false
+                if(!dead){
+                  if(voteFailure)report(voteFailure.error)
+                  else refreshRuntime()
+                }
+              }
+              pendingVote.abort()
+            }
+          }
+
+          project()
+          connect()
+
+          return {
+            element:wrapper,
+            read:()=>{
+              const question=wrapper.querySelector('.oe-poll__question')
+              const optionNodes=[...wrapper.querySelectorAll('.oe-poll__option-text')]
+              return {
+                ...cloneData(data),
+                question:question?.innerHTML??data.question,
+                options:data.options.map(option=>{
+                  const node=optionNodes.find(el=>el.dataset.optionId===option.id)
+                  return node?{...option,text:node.innerHTML}:option
+                }),
+              }
+            },
+            update(next){
+              const identityChanged=next.pollId!==data.pollId
+              const optionsChanged=next.options.length!==data.options.length
+                ||next.options.some((option,index)=>option.id!==data.options[index].id)
+              const reconnect=identityChanged||next.type!==data.type||optionsChanged
+              const initialChanged=JSON.stringify(next.initialResults??null)!==JSON.stringify(data.initialResults??null)
+              const resetResults=identityChanged||initialChanged
+              data=cloneData(next)
+              // Author edits retain acknowledged results. A changed poll identity
+              // or explicit seed replacement starts an independent result state.
+              runtime=normalizePollResults(
+                resetResults?data.initialResults:runtime,
+                data.options.map(option=>option.id),
+                maxVoters,
+                data.type,
+              )
+              // A click is pending until Vote, so author-only updates must
+              // preserve that local choice. A new poll identity or explicit
+              // initialResults replacement is authoritative and resets it.
+              const allowedOptions=new Set(data.options.map(option=>option.id))
+              const pending=[...selected].filter(id=>allowedOptions.has(id))
+              selected=new Set(resetResults
+                ? (runtime.currentUserVote??[])
+                : data.type==='single'?pending.slice(0,1):pending)
+              if(resetResults)hasVoted=(runtime.currentUserVote?.length??0)>0
+              else hasVoted=(runtime.currentUserVote?.length??0)>0||hasVoted
+              if(reconnect)connect()
+              project()
+            },
+            editableFields:()=>Object.freeze([
+              Object.freeze({key:'question',element:/** @type {HTMLElement} */(wrapper.querySelector('.oe-poll__question')),mode:/** @type {'rich-text'} */('rich-text')}),
+              ...data.options.flatMap(option=>{
+                const element=wrapper.querySelector(`.oe-poll__option-text[data-option-id="${cssEscape(option.id)}"]`)
+                return element?[Object.freeze({key:'option:'+option.id,element:/** @type {HTMLElement} */(element),mode:/** @type {'rich-text'} */('rich-text')})]:[]
+              }),
+            ]),
+            afterProjection(field){
+              if(field.mode!=='rich-text'||!field.key.startsWith('option:'))return
+              const id=field.key.slice('option:'.length),view=optionViews.get(id)
+              if(!view||view.field!==field.element||!ownsOption(view))return
+              const target=resultViews.get(id)
+              const container=document.createElement('div')
+              const append=(parent,destination)=>{
+                for(const node of parent.childNodes){
+                  if(node.nodeType===3){destination.appendChild(document.createTextNode(node.textContent??''));continue}
+                  if(node.nodeType!==1)continue
+                  const element=/** @type {Element} */(node)
+                  // Auxiliary labels retain author marks, but never acquire a
+                  // second widget occurrence or interpret its private payload.
+                  if(element.hasAttribute('data-inline-plugin')){
+                    destination.appendChild(document.createTextNode(element.textContent??''))
+                    continue
+                  }
+                  if(element.matches('button,input,textarea,select,[contenteditable],[data-oe-caret-padding]'))continue
+                  const copy=element.cloneNode(false)
+                  append(element,copy)
+                  destination.appendChild(copy)
+                }
+              }
+              append(view.field,container)
+              const html=sanitizeHtml(container.innerHTML||'—',document)
+              if(optionViews.get(id)!==view||!ownsOption(view))return
+              // Provider-only refreshes reuse this completed value; they do
+              // not admit arbitrary author DOM between core completions.
+              view.completedHtml=html
+              if(resultViews.get(id)===target&&ownsResult(target))completeResult(id)
+            },
+            setReadOnly(value){
+              readOnly=value
+              data=cloneData(context.getData())
+              project()
+            },
+            focus(){if(!dead&&!readOnly)(wrapper.querySelector('.oe-poll__question'))?.focus()},
+            destroy(){
+              if(dead)return
+              dead=true
+              optionViews.clear()
+              resultViews.clear()
+              authorViewController?.abort()
+              runtimeViewController?.abort()
+              connectionVersion++
+              loadVersion++
+              disconnect()
+            },
+          }
+        },
+        destroy(){destroyed=true},
       }
-    }
+    },
+  })
+}
 
-    void Promise.resolve().then(() => dataSource.load({
-      pollId: /** @type {string} */ (s.data.pollId),
-      signal: controller.signal,
-    })).then(results => {
-      if (stateMap.get(wrapper) !== s || controller.signal.aborted
-        || connectionVersion !== s.connectionVersion || loadVersion !== s.loadVersion) return
-      this.#acceptRuntimeResults(wrapper, s, results)
-    }).catch(error => {
-      if (stateMap.get(wrapper) !== s || controller.signal.aborted
-        || connectionVersion !== s.connectionVersion || loadVersion !== s.loadVersion) return
-      this.#reportDataSourceError(wrapper, s, error)
-    }).finally(() => {
-      if (stateMap.get(wrapper) !== s || controller.signal.aborted
-        || connectionVersion !== s.connectionVersion || loadVersion !== s.loadVersion) return
-      s.loading = false
-      this.#replaceRuntime(wrapper, s)
-    })
+function cloneData(data){
+  const copy={
+    question:data.question,
+    type:data.type,
+    options:data.options.map(option=>({...option})),
+    resultsMode:data.resultsMode,
   }
+  if(data.pollId)copy.pollId=data.pollId
+  if(data.initialResults)copy.initialResults=structuredCloneSafe(data.initialResults)
+  return copy
+}
 
-  /**
-   * @param {HTMLElement} wrapper
-   * @param {PollState} s
-   * @returns {HTMLDivElement}
-   */
-  #buildActions(wrapper, s) {
-    const actions = document.createElement('div')
-    actions.className = 'oe-poll__actions'
+function structuredCloneSafe(value){
+  return JSON.parse(JSON.stringify(value))
+}
 
-    // Type toggle
-    const isSingle = s.data.type === 'single'
-    const typeBtn = document.createElement('button')
-    typeBtn.type = 'button'
-    typeBtn.className = 'oe-poll__action-btn'
-    const typeIcon = isSingle ? ICON_SINGLE : ICON_MULTI
-    const typeLabel = isSingle
-      ? this._t('single', 'Single choice')
-      : this._t('multiple', 'Multiple choice')
-    typeBtn.innerHTML = `${typeIcon} ${typeLabel}`
-    typeBtn.addEventListener('mousedown', (e) => e.preventDefault())
-    typeBtn.addEventListener('click', () => {
-      s.context.mutate(() => {
-        this.#syncFromDom(wrapper)
-        const previousVote = s.runtime.currentUserVote || []
-        s.data.type = s.data.type === 'single' ? 'multiple' : 'single'
-        if (s.data.type === 'single' && s.selected.size > 1) {
-          s.selected = new Set([[...s.selected][0]])
-        }
-        if (!this._config.dataSource && s.data.type === 'single' && previousVote.length > 1) {
-          s.runtime = applyLocalPollVote(
-            s.runtime,
-            previousVote,
-            previousVote.slice(0, 1),
-            s.data.options.map(option => option.id),
-          )
-          s.data.initialResults = structuredClone(s.runtime)
-        }
-        this.#reconcileRuntime(s)
-        this.#build(wrapper)
-      })
-    })
-    actions.appendChild(typeBtn)
-
-    actions.appendChild(this.#makeSep())
-
-    // Results toggle
-    const resultsBtn = document.createElement('button')
-    resultsBtn.type = 'button'
-    resultsBtn.className = 'oe-poll__action-btn'
-    resultsBtn.innerHTML = `${ICON_RESULTS} ${this.#resultsModeLabel(s.data.resultsMode)}`
-    resultsBtn.addEventListener('mousedown', (e) => e.preventDefault())
-    resultsBtn.addEventListener('click', () => {
-      s.context.mutate(() => {
-        this.#syncFromDom(wrapper)
-        const modes = /** @type {const} */ (['always', 'afterVote', 'hidden'])
-        const index = modes.indexOf(s.data.resultsMode)
-        s.data.resultsMode = modes[(index + 1) % modes.length]
-        this.#build(wrapper)
-      })
-    })
-    actions.appendChild(resultsBtn)
-
-    actions.appendChild(this.#makeSep())
-
-    const sortBtn = document.createElement('button')
-    sortBtn.type = 'button'
-    sortBtn.className = 'oe-poll__action-btn'
-    sortBtn.innerHTML = `${ICON_SORT} ${this._t('sort', 'Sort')}`
-    sortBtn.addEventListener('mousedown', (e) => e.preventDefault())
-    sortBtn.addEventListener('click', () => {
-      s.context.mutate(() => {
-        this.#syncFromDom(wrapper)
-        s.data.options = s.data.options
-          .map((option, index) => ({ option, index }))
-          .sort((a, b) => a.option.text.localeCompare(b.option.text) || a.index - b.index)
-          .map(entry => entry.option)
-        this.#build(wrapper)
-      })
-    })
-    actions.appendChild(sortBtn)
-
-    actions.appendChild(this.#makeSep())
-
-    // Delete
-    const deleteBtn = document.createElement('button')
-    deleteBtn.type = 'button'
-    deleteBtn.className = 'oe-poll__action-btn oe-poll__action-btn--danger'
-    deleteBtn.innerHTML = ICON_TRASH
-    deleteBtn.title = this._t('delete', 'Delete')
-    deleteBtn.addEventListener('mousedown', (e) => e.preventDefault())
-    deleteBtn.addEventListener('click', () => {
-      s.context.mutate(() => {
-        s.connectionVersion++
-        s.loadVersion++
-        s.voteVersion++
-        s.abortController?.abort()
-        try { s.unsubscribe?.() } catch (error) {
-          try { this._config.onError?.(error) } catch {}
-        }
-        s.abortController = null
-        s.unsubscribe = null
-        s.data = this.#defaultData()
-        s.runtime = normalizePollResults(undefined, s.data.options.map(option => option.id), this._config.maxVoters, s.data.type)
-        s.selected.clear()
-        s.hasVoted = false
-        this.#build(wrapper)
-      })
-    })
-    actions.appendChild(deleteBtn)
-
-    return actions
-  }
-
-  /** @returns {HTMLDivElement} */
-  #makeSep() {
-    const sep = document.createElement('div')
-    sep.className = 'oe-poll__actions-sep'
-    return sep
-  }
+function cssEscape(value){
+  const escape=globalThis.CSS?.escape
+  return escape?escape(value):value.replace(/["\\]/g,'\\$&')
 }

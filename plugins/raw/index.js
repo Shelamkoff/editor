@@ -1,226 +1,178 @@
-import { BlockPluginAbstract } from '../BlockPluginAbstract.js'
-import { validateRawData } from '../../shared/blockDataValidators.js'
-import { normalizeTextValue } from '../../shared/textFormat.js'
-import { sanitizeRawHtml } from '../../shared/sanitize/sanitizeRawHtml.js'
+// @ts-check
+import { definitionStyles } from '../shared/definitionStyles.js'
+import { dedentTextarea } from '../shared/dedentTextarea.js'
+import { indentTextarea } from '../shared/indentTextarea.js'
+import { rawDataSchema } from '../../shared/blockSchemas/raw.js'
+import { mountEmbeddedHtml } from '../../shared/embeddedHtml.js'
 
 const editorStyles = new URL('./raw.css', import.meta.url).href
-
 const ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 16v-8l2 5l2-5v8"/><path d="M1 16v-8"/><path d="M5 8v8"/><path d="M1 12h4"/><path d="M7 8h4"/><path d="M9 8v8"/><path d="M20 8v8h3"/></svg>'
 
-
-const stateMap = new WeakMap()
 let rawSequence = 0
-/** Raw HTML source block with an optional sanitized editor preview. */
-export class Raw extends BlockPluginAbstract {
-  static isTextBlock = false
-  static styles = [editorStyles]
-  type = 'raw'
-  icon = ICON
-  inlineTools = false
 
-  /**
-   * Return the localized toolbox label for this block.
-   * @returns {string}
-   */
-  get title() {
-    return this._t('title', 'Raw HTML')
-  }
-
-  /**
-   * Create the editable DOM owned by this block instance.
-   * @param {{ html?: string }} data
-   * @param {import('../../core/types').BlockMutationContext} context
-   * @returns {HTMLElement}
-   */
-  render(data, context) {
-    const previewId = `oe-raw-preview-${++rawSequence}`
-    const wrapper = document.createElement('div')
-    wrapper.classList.add('oe-raw')
-    wrapper.contentEditable = 'false'
-    wrapper.tabIndex = -1
-
-    // Header bar
-    const bar = document.createElement('div')
-    bar.className = 'oe-raw__bar'
-
-    const label = document.createElement('span')
-    label.className = 'oe-raw__label'
-    label.textContent = 'HTML'
-
-    const toggleBtn = document.createElement('button')
-    toggleBtn.type = 'button'
-    toggleBtn.className = 'oe-raw__toggle'
-    toggleBtn.textContent = this._t('preview', 'Preview')
-    toggleBtn.setAttribute('aria-pressed', 'false')
-    toggleBtn.setAttribute('aria-controls', previewId)
-    toggleBtn.hidden = context.readOnly
-    toggleBtn.disabled = context.readOnly
-    toggleBtn.addEventListener('mousedown', (e) => e.preventDefault())
-    toggleBtn.addEventListener('click', () => {
-      const s = stateMap.get(wrapper)
-      if (s) {
-        s.showPreview = !s.showPreview
-        toggleBtn.setAttribute('aria-pressed', String(s.showPreview))
-        this.#syncPreview(wrapper)
-      }
-    })
-
-    bar.append(label, toggleBtn)
-
-    // Textarea (code input)
-    const textarea = document.createElement('textarea')
-    textarea.className = 'oe-raw__textarea'
-    textarea.placeholder = this._t('placeholder', 'Paste HTML code...')
-    textarea.value = normalizeTextValue(data?.html)
-    textarea.spellcheck = false
-    textarea.readOnly = context.readOnly
-    textarea.addEventListener('input', () => {
-      this.#autoResize(textarea)
-    })
-    textarea.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') e.stopPropagation()
-      if (e.key === 'Tab') {
-        e.preventDefault()
-        e.stopPropagation()
-        context.mutate(() => {
-          const start = textarea.selectionStart
-          const end = textarea.selectionEnd
-          const value = textarea.value
-          const lineStart = value.lastIndexOf('\n', start - 1) + 1
-          if (e.shiftKey) {
-            const selected = value.substring(lineStart, end)
-            const dedented = selected.replace(/^ {1,2}/gm, '')
-            if (selected === dedented) return
-            const firstIndent = selected.match(/^ {1,2}/)?.[0].length ?? 0
-            textarea.value = value.substring(0, lineStart) + dedented + value.substring(end)
-            textarea.selectionStart = Math.max(lineStart, start - firstIndent)
-            textarea.selectionEnd = end > start
-              ? lineStart + dedented.length
-              : textarea.selectionStart
-          } else if (start !== end && value.substring(start, end).includes('\n')) {
-            const before = value.substring(0, start)
-            const selected = value.substring(start, end)
-            const after = value.substring(end)
-            const prefix = before.substring(lineStart)
-            const indented = '  ' + (prefix + selected).replace(/\n/g, '\n  ')
-            textarea.value = before.substring(0, lineStart) + indented + after
-            textarea.selectionStart = lineStart
-            textarea.selectionEnd = lineStart + indented.length
-          } else {
-            textarea.value = value.substring(0, start) + '  ' + value.substring(end)
-            textarea.selectionStart = textarea.selectionEnd = start + 2
+/**
+ * Create the immutable Raw HTML v2 definition with instance-local preview state.
+ * @param {{injectStyles?: boolean, css?: string}} [config]
+ * @returns {import('../../plugin-kit/types').BlockPluginDefinition<{ html: string }>}
+ */
+export function createRawPlugin(config = {}) {
+  return Object.freeze({
+    type: 'raw',
+    label: Object.freeze({ key: 'title', fallback: 'Raw HTML' }),
+    icon: ICON,
+    styles: definitionStyles(config, [editorStyles]),
+    schema: rawDataSchema,
+    capabilities: Object.freeze({
+      empty: Object.freeze({ isEmpty: data => data.html.trim().length === 0 }),
+      conversion: Object.freeze({
+        selectionMode:'single',
+        export: data => ({ kind: 'plain-text', data: { text: data.html } }),
+        canImport: payload => payload?.kind === 'plain-text' && typeof payload.data?.text === 'string',
+        import(payload) {
+          if (payload?.kind !== 'plain-text' || typeof payload.data?.text !== 'string') {
+            throw new TypeError('Raw can only import plain-text payloads')
           }
-          this.#autoResize(textarea)
-        })
+          return { html: payload.data.text }
+        },
+      }),
+    }),
+    setup(runtimeContext) {
+      let destroyed = false
+      return {
+        create(initial, context) {
+          if (destroyed) throw new Error('Raw runtime is destroyed')
+          const document = context.ownerDocument
+          const wrapper = document.createElement('div')
+          wrapper.className = 'oe-raw'
+          wrapper.contentEditable = 'false'
+          wrapper.tabIndex = -1
+
+          const bar = document.createElement('div')
+          bar.className = 'oe-raw__bar'
+          const label = document.createElement('span')
+          label.className = 'oe-raw__label'
+          label.textContent = 'HTML'
+          const toggle = document.createElement('button')
+          toggle.type = 'button'
+          toggle.className = 'oe-raw__toggle'
+          toggle.textContent = runtimeContext.t('preview', 'Preview')
+
+          const textarea = document.createElement('textarea')
+          textarea.setAttribute('data-oe-document-input', '')
+          textarea.className = 'oe-raw__textarea'
+          textarea.placeholder = runtimeContext.t('placeholder', 'Paste HTML code...')
+          textarea.value = initial.html
+          textarea.spellcheck = false
+
+          const preview = document.createElement('div')
+          preview.className = 'oe-raw__preview'
+          preview.id = `oe-raw-preview-${++rawSequence}`
+          toggle.setAttribute('aria-controls', preview.id)
+
+          bar.append(label, toggle)
+          wrapper.append(bar, textarea, preview)
+
+          let readOnly = context.isReadOnly()
+          let showPreview = readOnly
+          let instanceDestroyed = false
+          let previewProjection = null
+
+          const resize = () => {
+            if (instanceDestroyed || context.signal.aborted) return
+            textarea.style.height = 'auto'
+            textarea.style.height = textarea.scrollHeight + 'px'
+          }
+
+          const renderPreview = () => {
+            if (instanceDestroyed) return
+            toggle.setAttribute('aria-pressed', String(showPreview))
+            toggle.classList.toggle('oe-raw__toggle--active', showPreview)
+            textarea.style.display = showPreview ? 'none' : ''
+            preview.style.display = showPreview ? '' : 'none'
+            previewProjection?.destroy()
+            previewProjection = null
+            if (!showPreview) {
+              runtimeContext.ownerDocument.defaultView?.requestAnimationFrame(resize)
+              return
+            }
+            previewProjection = mountEmbeddedHtml(preview, textarea.value, {
+              contentStyles: runtimeContext.contentStyles,
+              minimumHeight: 100,
+              title: runtimeContext.t('previewFrame', 'HTML preview'),
+              signal: context.signal,
+            })
+          }
+
+          toggle.addEventListener('mousedown', event => event.preventDefault(), { signal: context.signal })
+          toggle.addEventListener('click', () => {
+            if (readOnly || instanceDestroyed) return
+            showPreview = !showPreview
+            renderPreview()
+            if (!showPreview) textarea.focus()
+          }, { signal: context.signal })
+
+          textarea.addEventListener('input', resize, { signal: context.signal })
+          textarea.addEventListener('keydown', event => {
+            if (event.key === 'Enter') event.stopPropagation()
+            if (event.key !== 'Tab' || readOnly) return
+            event.preventDefault()
+            event.stopPropagation()
+            context.commitDomMutation(() => {
+              if (event.shiftKey) {
+                dedentTextarea(textarea, 2)
+              } else {
+                indentTextarea(textarea, 2)
+              }
+              resize()
+            })
+          }, { signal: context.signal })
+
+          const applyReadOnly = value => {
+            readOnly = value
+            textarea.readOnly = value
+            toggle.hidden = value
+            toggle.disabled = value
+            if (value) showPreview = true
+            renderPreview()
+          }
+
+          applyReadOnly(readOnly)
+          document.defaultView?.requestAnimationFrame(resize)
+
+          return {
+            element: wrapper,
+            read: () => ({ html: textarea.value }),
+            update(next) {
+              if (instanceDestroyed || textarea.value === next.html) return
+              textarea.value = next.html
+              resize()
+              if (showPreview) renderPreview()
+            },
+            editableFields() {
+              return Object.freeze([Object.freeze({
+                key: 'html',
+                element: textarea,
+                mode: /** @type {'plain-text'} */ ('plain-text'),
+              })])
+            },
+            setReadOnly: applyReadOnly,
+            focus() {
+              if (!instanceDestroyed && !readOnly) {
+                if (showPreview) { showPreview = false; renderPreview() }
+                textarea.focus()
+              }
+            },
+            destroy() {
+              instanceDestroyed = true
+              previewProjection?.destroy()
+              previewProjection = null
+            },
+          }
+        },
+        destroy() {
+          destroyed = true
+        },
       }
-    })
-
-    // Preview container
-    const preview = document.createElement('div')
-    preview.className = 'oe-raw__preview'
-    preview.id = previewId
-    preview.style.display = 'none'
-
-    stateMap.set(wrapper, { textarea, preview, showPreview: context.readOnly })
-
-    wrapper.append(bar, textarea, preview)
-
-    requestAnimationFrame(() => this.#autoResize(textarea))
-    if (context.readOnly) this.#syncPreview(wrapper)
-
-    return wrapper
-  }
-
-  /**
-   * Serialize the current block DOM into document data.
-   * @param {HTMLElement} element
-   * @returns {{ html: string }}
-   */
-  save(element) {
-    const s = stateMap.get(element)
-    return { html: s?.textarea?.value || '' }
-  }
-
-  /**
-   * Check whether serialized data satisfies this block's schema.
-   * @param {{ html?: string }} data
-   * @returns {boolean}
-   */
-  validate(data) {
-    return validateRawData(data)
-  }
-
-  /**
-   * Check whether the block has no meaningful user content.
-   * @param {HTMLElement} element
-   * @returns {boolean}
-   */
-  isEmpty(element) {
-    const s = stateMap.get(element)
-    return !s?.textarea?.value?.trim()
-  }
-
-  /**
-   * Extract neutral text that can initialize another block type.
-   * @param {HTMLElement} element
-   * @returns {{ text: string }}
-   */
-  exportData(element) {
-    const s = stateMap.get(element)
-    return { text: s?.textarea?.value || '' }
-  }
-
-  /**
-   * Release listeners and resources owned by this block element.
-   * @param {HTMLElement} element
-   * @returns {void}
-   */
-  destroy(element) {
-    stateMap.delete(element)
-  }
-
-  // ── Private ─────────────────────────────────────────────────────────────────
-
-  /** @param {HTMLTextAreaElement} textarea @returns {void} */
-  #autoResize(textarea) {
-    textarea.style.height = 'auto'
-    textarea.style.height = textarea.scrollHeight + 'px'
-  }
-
-  /** @param {HTMLElement} wrapper @returns {void} */
-  #syncPreview(wrapper) {
-    const s = stateMap.get(wrapper)
-    if (!s) return
-    const toggle = /** @type {HTMLButtonElement | null} */ (wrapper.querySelector('.oe-raw__toggle'))
-    toggle?.setAttribute('aria-pressed', String(s.showPreview))
-
-    if (s.showPreview) {
-      s.textarea.style.display = 'none'
-      s.preview.style.display = ''
-      s.preview.textContent = ''
-      const iframe = document.createElement('iframe')
-      iframe.sandbox = ''
-      iframe.title = this._t('previewFrame', 'HTML preview')
-      iframe.style.cssText = 'width:100%;border:none;min-height:100px'
-      iframe.srcdoc = sanitizeRawHtml(s.textarea.value)
-      s.preview.appendChild(iframe)
-      const resizeIframe = () => {
-        try {
-          const h = iframe.contentDocument?.documentElement?.scrollHeight
-          if (h) iframe.style.height = h + 'px'
-        } catch {
-          // A sandboxed srcdoc intentionally has an opaque origin in browsers
-          // that enforce it here. The minimum height remains the safe fallback.
-        }
-      }
-      iframe.addEventListener('load', resizeIframe)
-      requestAnimationFrame(resizeIframe)
-      toggle?.classList.add('oe-raw__toggle--active')
-    } else {
-      s.textarea.style.display = ''
-      s.preview.style.display = 'none'
-      toggle?.classList.remove('oe-raw__toggle--active')
-      requestAnimationFrame(() => this.#autoResize(s.textarea))
-    }
-  }
+    },
+  })
 }

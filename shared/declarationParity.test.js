@@ -4,6 +4,7 @@ import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { generateDeclarations } from '../scripts/generate-declarations.mjs'
+import { auditRuntimeDependencies } from '../scripts/plugin-source-audit.mjs'
 
 const editorRoot = new URL('../', import.meta.url)
 const declarationRoot = new URL(`.package-tmp/declaration-tests-${process.pid}/`, editorRoot)
@@ -11,13 +12,12 @@ await generateDeclarations(fileURLToPath(declarationRoot))
 const consumerRoot = new URL('consumer-tests/', declarationRoot)
 await mkdir(consumerRoot, { recursive: true })
 
-for (const file of ['core-consumer.ts', 'public-consumer.ts']) {
+for (const file of ['core-consumer.ts', 'plugin-kit-consumer.ts', 'public-consumer.ts', 'extensibility-consumer.ts']) {
   const source = await readFile(new URL(`tests/types/${file}`, editorRoot), 'utf8')
   await writeFile(
     new URL(file, consumerRoot),
     source
-      .replaceAll('../../.package-tmp/declaration-tests/', '../')
-      .replaceAll('../../../cropper/', '../../../../cropper/'),
+      .replaceAll('../../.package-tmp/declaration-tests/', '../'),
     'utf8',
   )
 }
@@ -26,9 +26,6 @@ const commonCompilerOptions = {
   target: 'ES2022',
   lib: ['ES2022', 'DOM', 'DOM.Iterable'],
   baseUrl: '.',
-  paths: {
-    '@shelamkoff/cropper': ['../../../../cropper/src/index.d.ts'],
-  },
   strict: true,
   noEmit: true,
   skipLibCheck: false,
@@ -40,7 +37,7 @@ await Promise.all([
       module: 'NodeNext',
       moduleResolution: 'NodeNext',
     },
-    include: ['core-consumer.ts', 'public-consumer.ts'],
+    include: ['core-consumer.ts', 'plugin-kit-consumer.ts', 'public-consumer.ts', 'extensibility-consumer.ts'],
   }, null, 2)),
   writeFile(new URL('tsconfig.bundler.json', consumerRoot), JSON.stringify({
     compilerOptions: {
@@ -48,20 +45,19 @@ await Promise.all([
       module: 'ESNext',
       moduleResolution: 'Bundler',
     },
-    include: ['core-consumer.ts', 'public-consumer.ts'],
+    include: ['core-consumer.ts', 'plugin-kit-consumer.ts', 'public-consumer.ts', 'extensibility-consumer.ts'],
   }, null, 2)),
 ])
 after(async () => rm(fileURLToPath(declarationRoot), { recursive: true, force: true }))
 
 const publicPairs = [
   ['core/index.js', 'core/index.d.ts'],
-  ['core/EditorFacade.js', 'core/EditorFacade.d.ts'],
+  ['plugin-kit/index.js', 'plugin-kit/index.d.ts'],
   ['plugins/index.js', 'plugins/index.d.ts'],
   ['plugins/async.js', 'plugins/async.d.ts'],
   ['inline-plugins/color.js', 'inline-plugins/color.d.ts'],
   ['inline-plugins/mention/index.js', 'inline-plugins/mention/index.d.ts'],
   ['renderer/index.js', 'renderer/index.d.ts'],
-  ['renderer/async.js', 'renderer/async.d.ts'],
   ['renderer/renderers/index.js', 'renderer/renderers/index.d.ts'],
   ['renderer/renderers/async.js', 'renderer/renderers/async.d.ts'],
   ['shared/blockTypes.js', 'shared/blockTypes.d.ts'],
@@ -158,7 +154,7 @@ test('declaration imports are valid native ESM specifiers', async () => {
 
 test('public declarations compile for NodeNext and Bundler consumers', () => {
   const compilerPath = process.env.EDITOR_TSC_PATH
-    ?? fileURLToPath(new URL('../node_modules/typescript/bin/tsc', editorRoot))
+    ?? fileURLToPath(new URL('node_modules/typescript/bin/tsc', editorRoot))
   const configs = [
     new URL('tsconfig.nodenext.json', consumerRoot),
     new URL('tsconfig.bundler.json', consumerRoot),
@@ -182,37 +178,75 @@ test('public declarations compile for NodeNext and Bundler consumers', () => {
   }
 })
 
-test('core and renderer derive document shapes from the neutral shared contract', async () => {
-  const [coreTypes, rendererTypes, sharedTypes] = await Promise.all([
-    readFile(new URL('core/types.d.ts', declarationRoot), 'utf8'),
+test('public editor and renderer derive document shapes from the neutral shared contract', async () => {
+  const [publicTypes, rendererTypes, sharedTypes, blockDataTypes, pluginLoader] = await Promise.all([
+    readFile(new URL('core/publicTypes.d.ts', declarationRoot), 'utf8'),
     readFile(new URL('renderer/types.d.ts', declarationRoot), 'utf8'),
     readFile(new URL('shared/documentTypes.d.ts', declarationRoot), 'utf8'),
+    readFile(new URL('shared/blockDataTypes.d.ts', declarationRoot), 'utf8'),
+    readFile(new URL('plugins/async.d.ts', declarationRoot), 'utf8'),
   ])
 
-  assert.doesNotMatch(coreTypes, /from ['"]\.\.\/renderer\//)
-  assert.match(coreTypes, /from ['"]\.\.\/shared\/documentTypes\.js['"]/)
+  assert.doesNotMatch(publicTypes, /from ['"]\.\.\/renderer\//)
+  assert.match(publicTypes, /from ['"]\.\.\/shared\/documentTypes\.js['"]/)
   assert.match(rendererTypes, /from ['"]\.\.\/shared\/documentTypes\.js['"]/)
   assert.match(sharedTypes, /export interface EditorOutputData/)
   assert.match(sharedTypes, /export interface EditorBlockData/)
   assert.match(sharedTypes, /export interface EditorInlineWidget/)
+  assert.match(sharedTypes, /version:\s*'2\.0\.0'/)
+  assert.match(sharedTypes, /dataVersion:\s*number/)
+  assert.doesNotMatch(blockDataTypes, /(?:from\s*|import\()['"](?:\.\.\/)+(?:core|renderer)\//)
+  assert.doesNotMatch(pluginLoader, /(?:from\s*|import\()['"][^'"]*renderer\//)
+  assert.match(pluginLoader, /shared\/blockDataTypes\.js/)
 })
 
-test('public editor declarations hide composition internals and match block insert data', async () => {
-  const [coreEntry, facadeDeclaration, coreTypes] = await Promise.all([
+test('generated declarations preserve type ownership and reject canonical or loader back-edges', async () => {
+  const declarations = new Map(await Promise.all((await collectDeclarationFiles()).map(async file => [
+    file.pathname.slice(declarationRoot.pathname.length), await readFile(file, 'utf8'),
+  ])))
+  assert.deepEqual(auditRuntimeDependencies(declarations), [])
+
+  for (const [file, owner] of [['shared/blockDataTypes.d.ts', 'shared'], ['plugins/async.d.ts', 'extension']]) {
+    const invalid = new Map(declarations)
+    invalid.set(file, invalid.get(file) + "\nimport type { RendererConfig } from '../renderer/types.js'\n")
+    const failures = auditRuntimeDependencies(invalid)
+    assert.equal(failures.length, 1, failures.join('\n'))
+    assert.match(failures[0], new RegExp(`^${file.replaceAll('.', '\\.')}:[0-9]+: forbidden ${owner} type dependency on renderer/types\\.d\\.ts$`))
+  }
+})
+
+test('async preset declarations require the current document envelope', async () => {
+  const [pluginAsync, rendererAsync] = await Promise.all([
+    readFile(new URL('plugins/async.d.ts', declarationRoot), 'utf8'),
+    readFile(new URL('renderer/renderers/async.d.ts', declarationRoot), 'utf8'),
+  ])
+  for (const source of [pluginAsync, rendererAsync]) {
+    assert.match(source, /(?:Renderer)?OutputData|version:\s*["']2\.0\.0["']/)
+    assert.match(source, /(?:Renderer)?OutputData|blocks:\s*readonly/)
+    assert.doesNotMatch(source, /blocks\?:/)
+  }
+})
+
+test('public editor declarations expose only the v2 model API', async () => {
+  const [coreEntry, publicTypes, rootTypes] = await Promise.all([
     readFile(new URL('core/index.d.ts', declarationRoot), 'utf8'),
-    readFile(new URL('core/EditorFacade.d.ts', declarationRoot), 'utf8'),
-    readFile(new URL('core/types.d.ts', declarationRoot), 'utf8'),
+    readFile(new URL('core/publicTypes.d.ts', declarationRoot), 'utf8'),
+    readFile(new URL('types.d.ts', declarationRoot), 'utf8'),
   ])
 
-  assert.doesNotMatch(coreEntry, /export\s*\{\s*EditorFacade/)
-  assert.match(coreEntry, /createEditor\([\s\S]*?\):\s*import\('\.\/types\.js'\)\.IEditor/)
-  assert.doesNotMatch(facadeDeclaration, /captureSnapshotSync/)
-  assert.match(coreTypes, /insert\([\s\S]*?inline\?:\s*Record<string,\s*EditorInlineWidget>[\s\S]*?\):\s*IBlock/)
-  assert.match(coreTypes, /readonly events:\s*EditorEventSubscriptions/)
-  assert.match(coreTypes, /readonly readOnly:\s*boolean/)
-  assert.match(coreTypes, /readonly canUndo:\s*boolean/)
-  assert.match(coreTypes, /readonly canRedo:\s*boolean/)
-  assert.match(coreTypes, /undo\(\):\s*boolean/)
-  assert.match(coreTypes, /redo\(\):\s*boolean/)
-  assert.match(coreTypes, /setReadOnly\(readOnly:\s*boolean\):\s*void/)
+  assert.doesNotMatch(coreEntry, /EditorFacade|BlockManager|UndoManager|CommandDispatcher|InlinePluginRegistry|DocumentMode|DocumentMigration/)
+  assert.match(coreEntry, /createEditor\(config:[\s\S]*EditorConfig\):[\s\S]*IEditor/)
+  assert.match(publicTypes, /readonly blocks:\s*EditorBlocksApi/)
+  assert.doesNotMatch(publicTypes, /DocumentMode|documentMode|DocumentMigration|documentVersionPolicy|validationMode|migrations/)
+  assert.match(publicTypes, /insert\(input:\s*InsertBlockInput/)
+  assert.match(publicTypes, /update\(id:\s*string,[\s\S]*BlockUpdate/)
+  assert.match(publicTypes, /insertInlinePlugin\(type:\s*string/)
+  assert.match(publicTypes, /export interface TransactionCommitted/)
+  assert.match(publicTypes, /readonly sequence:\s*number/)
+  assert.match(publicTypes, /'document:changed':\s*DeepReadonly<Pick<TransactionCommitted, 'origin' \| 'action' \| 'changes'>>/)
+  assert.match(publicTypes, /on<K extends keyof EditorEventMap>/)
+  assert.doesNotMatch(publicTypes, /record:\s*Transaction/)
+  assert.doesNotMatch(publicTypes, /rootElement|contentElement|EditorBlockView|IBlockManager|ISelectionManager/)
+  assert.match(rootTypes, /core\/publicTypes\.js/)
+  assert.match(rootTypes, /plugin-kit\/types\.js/)
 })

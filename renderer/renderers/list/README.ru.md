@@ -7,10 +7,10 @@
 ## Использование
 
 ```js
-import { createEditorRenderer } from '@shelamkoff/rector/renderer'
+import { EditorRenderer } from '@shelamkoff/rector/renderer'
 import { createListRenderer } from '@shelamkoff/rector/renderer/renderers/list'
 
-const renderer = createEditorRenderer({ classPrefix: 'article', blockTypes: [] })
+const renderer = new EditorRenderer({ classPrefix: 'article', blockTypes: [] })
 renderer.registerRenderer(createListRenderer('article', {}))
 const rendererStyles = renderer.injectStyles()
 renderer.renderTo(documentData, document.querySelector('#article'))
@@ -23,7 +23,19 @@ rendererStyles.destroy()
 ## Типичные данные
 
 ```json
-{ "style": "unordered", "items": ["Первый пункт", "Второй пункт"] }
+{
+  "style": "unordered",
+  "items": [
+    {
+      "id": "item-1",
+      "text": "Первый пункт"
+    },
+    {
+      "id": "item-2",
+      "text": "Второй пункт"
+    }
+  ]
+}
 ```
 
 Каждый пункт проходит общий обработчик внутристрочной разметки. Рендерер создаёт только нумерованный или маркированный список, объявляет одну таблицу стилей и не создаёт обработчиков или сторонних экземпляров.

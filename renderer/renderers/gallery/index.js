@@ -1,4 +1,5 @@
 // @ts-check
+import { galleryDataSchema } from '../../../shared/blockSchemas/gallery.js'
 import {
   Expose,
   createCaptions,
@@ -11,112 +12,55 @@ import {
   exposeStylesUrl,
 } from '@shelamkoff/expose'
 import { setSafeUrlAttribute } from '../../../shared/sanitize/sanitizeUrl.js'
+import { requiresTrustedHtml } from '../../../shared/sanitize/trustedHtml.js'
 import { mountGalleryMasonry } from '../../../shared/galleryMasonry.js'
+import { gallerySlotCount as getSlotsCount, autoGalleryLayout as selectAutoTemplate, galleryOrientation as detectOrientation } from '../../../shared/galleryLayout.js'
+import { localeText } from '../locale.js'
+import { createDerivedRendererClassName, registerBundledRendererStyle } from '../../bundledStyles.js'
 
-const styles = new URL('./styles.css', import.meta.url).href
+const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.url).href)
 const exposeStyles = exposeStylesUrl
 
 const MAX_VISIBLE = 6
+/** @typedef {'L' | 'P' | 'S'} Orientation */
 
 /**
- * @typedef {'L' | 'P' | 'S'} Orientation
- */
-
-/** Legacy layout values that should be treated as 'auto' */
-const LEGACY_AUTO = new Set(['grid', 'grid-2', 'grid-3', 'grid-4', 'slider'])
-
-/**
- * @param {HTMLImageElement} img
- * @returns {Orientation}
- */
-function detectOrientation(img) {
-  const r = img.naturalWidth / img.naturalHeight
-  if (r > 1.2) return 'L'
-  if (r < 1 / 1.2) return 'P'
-  return 'S'
-}
-
-/** @type {Record<string, number>} */
-const POLY_SLOTS = {
-  'poly-5': 5, 'poly-3arch': 3, 'poly-5flat': 5, 'poly-3steps': 3,
-}
-
-/**
- * @param {import('../../types').GalleryLayout} layout
- * @returns {number}
- */
-function getSlotsCount(layout) {
-  if (layout === 'auto' || layout === 'masonry') return Infinity
-  if (layout === 'triptych') return 3
-  if (layout in POLY_SLOTS) return POLY_SLOTS[layout] ?? 6
-  const m = layout.match(/^(\d)/)
-  return m && m[1] ? parseInt(m[1], 10) : 6
-}
-
-/**
- * @param {number} count
- * @param {Orientation[]} orientations
- * @returns {string}
- */
-function selectAutoTemplate(count, orientations) {
-  if (count <= 1) return '1'
-  if (count === 2) return '2'
-  const firstP = orientations[0] === 'P'
-  const lastP = orientations[orientations.length - 1] === 'P'
-  const allLS = orientations.every(o => o !== 'P')
-  const n = Math.min(count, MAX_VISIBLE)
-  switch (n) {
-    case 3:
-      if (firstP) return '3a'
-      if (lastP) return '3b'
-      return '3c'
-    case 4:
-      if (firstP) return '4b'
-      if (allLS) return '4c'
-      return '4a'
-    case 5:
-      if (firstP) return '5b'
-      if (allLS) return '5c'
-      return '5a'
-    case 6:
-    default:
-      if (firstP) return '6b'
-      if (allLS) return '6c'
-      return '6a'
-  }
-}
-
-/**
- * Create the gallery renderer and own every opened Expose instance.
+ * Create the gallery renderer and own image notifications and opened viewers.
  * @param {string} classPrefix
  * @param {Record<string, import('../../../shared/localeTypes').LocaleValue>} locale
- * @returns {import('../../types').BlockRenderer<import('../../types').GalleryBlock>}
+ * @returns {import('../../types').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').GalleryBlock>}
  */
 export function createGalleryRenderer(classPrefix, locale) {
-  /** @type {WeakMap<HTMLElement, Set<import('@shelamkoff/expose').Expose>>} */
+  /** @type {WeakMap<HTMLElement, Set<{ destroy(): void }>>} */
   const activeInstances = new WeakMap()
   /** @type {WeakMap<HTMLElement, ReturnType<typeof mountGalleryMasonry>>} */
   const masonryMounts = new WeakMap()
   return {
     type: 'gallery',
+    schema: galleryDataSchema,
     styles: [styles, exposeStyles],
 
     /**
-     * @param {import('../../types').GalleryBlock} block
-     * @param {import('../../types').InlineParser} _parseInline
+     * @param {import('../../../shared/blockDataTypes.js').GalleryBlock} block
+     * @param {import('../../types').InlineParser} parseInline
+     * @param {import('../../types').RendererContext} context
      * @returns {HTMLElement}
      */
-    render(block, _parseInline) {
-      const { images, styles, options } = block.data
-      // Normalize legacy layouts to 'auto'
-      const rawLayout = block.data.layout
-      /** @type {import('../../types').GalleryLayout} */
-      const layout = (!rawLayout || LEGACY_AUTO.has(/** @type {string} */ (rawLayout)))
-        ? 'auto'
-        : rawLayout
+    render(block, parseInline, context = { ownerDocument: globalThis.document }) {
+      const { styles, options } = block.data
+      // Grid labels and both viewer implementations consume plain text.
+      // Resolve the canonical rich field once through its owning parser so
+      // entities, literal tokens and registered inline widgets have the same
+      // readable meaning on visible and overflow images.
+      const images = block.data.images.map(image => ({
+        ...image,
+        caption: image.caption ? parseInline(image.caption).textContent || '' : '',
+      }))
+      const ownerDocument = context.ownerDocument
+      const layout = block.data.layout
 
-      const container = document.createElement('div')
-      /** @type {Set<import('@shelamkoff/expose').Expose>} */
+      const container = ownerDocument.createElement('div')
+      /** @type {Set<{ destroy(): void }>} */
       const instances = new Set()
       activeInstances.set(container, instances)
       container.className = `${classPrefix}-gallery`
@@ -125,9 +69,7 @@ export function createGalleryRenderer(classPrefix, locale) {
       const visibleCount = Math.min(images.length, layout === 'auto' ? MAX_VISIBLE : slots)
       const visibleImages = images.slice(0, visibleCount)
       const overflowCount = images.length - visibleCount
-      const openLabel = typeof locale['renderer.gallery.open'] === 'string'
-        ? locale['renderer.gallery.open']
-        : 'Open image'
+      const openLabel = localeText(locale, 'renderer.gallery.open', 'Open image')
       /** @type {HTMLElement[] | null} */
       let masonryItems = null
 
@@ -142,6 +84,7 @@ export function createGalleryRenderer(classPrefix, locale) {
         let loadedCount = 0
 
         const onAllLoaded = () => {
+          if (activeInstances.get(container) !== instances) return
           // Remove all eg-- classes
           const classes = Array.from(container.classList)
           for (const cls of classes) {
@@ -151,17 +94,26 @@ export function createGalleryRenderer(classPrefix, locale) {
         }
 
         visibleImages.forEach((image, i) => {
-          const item = createItem(image, classPrefix, openLabel)
+          const item = createItem(image, classPrefix, openLabel, ownerDocument)
           const img = item.querySelector('img')
           if (img) {
             let settled = false
+            const imageLease = {
+              destroy() {
+                img.removeEventListener('load', onImgReady)
+                img.removeEventListener('error', onImgReady)
+                instances.delete(imageLease)
+              },
+            }
             const onImgReady = () => {
-              if (settled) return
+              if (settled || activeInstances.get(container) !== instances) return
               settled = true
+              imageLease.destroy()
               orientations[i] = img.naturalWidth ? detectOrientation(img) : 'S'
               loadedCount++
               if (loadedCount >= visibleImages.length) onAllLoaded()
             }
+            instances.add(imageLease)
             img.addEventListener('load', onImgReady, { once: true })
             img.addEventListener('error', onImgReady, { once: true })
             // A cached image can become complete between assigning `src` in
@@ -170,7 +122,7 @@ export function createGalleryRenderer(classPrefix, locale) {
             if (img.complete) queueMicrotask(onImgReady)
           }
           if (overflowCount > 0 && i === visibleImages.length - 1) {
-            item.appendChild(createOverflow(overflowCount, classPrefix))
+            item.appendChild(createOverflow(overflowCount, classPrefix, ownerDocument))
           }
           container.appendChild(item)
         })
@@ -179,7 +131,7 @@ export function createGalleryRenderer(classPrefix, locale) {
         masonryItems = []
 
         images.forEach((image) => {
-          const item = createItem(image, classPrefix, openLabel)
+          const item = createItem(image, classPrefix, openLabel, ownerDocument)
           const img = item.querySelector('img')
           if (img) img.loading = 'eager'
           masonryItems?.push(item)
@@ -190,9 +142,9 @@ export function createGalleryRenderer(classPrefix, locale) {
         container.classList.add(`eg--${layout}`)
 
         visibleImages.forEach((image, i) => {
-          const item = createItem(image, classPrefix, openLabel)
+          const item = createItem(image, classPrefix, openLabel, ownerDocument)
           if (overflowCount > 0 && i === visibleImages.length - 1) {
-            item.appendChild(createOverflow(overflowCount, classPrefix))
+            item.appendChild(createOverflow(overflowCount, classPrefix, ownerDocument))
           }
           container.appendChild(item)
         })
@@ -208,12 +160,40 @@ export function createGalleryRenderer(classPrefix, locale) {
 
       // Expose lightbox on click
       container.addEventListener('click', (e) => {
+        if (activeInstances.get(container) !== instances) return
         const target = /** @type {HTMLElement} */ (e.target)
         const item = target.closest(`.${classPrefix}-gallery__item`)
         if (!item) return
 
         const idx = Array.from(container.querySelectorAll(`.${classPrefix}-gallery__item`)).indexOf(item)
         if (idx === -1) return
+
+        // Expose creates the overlay in its module's document and expects
+        // ordinary HTML strings for toolbar icons. Use a dialog in the
+        // output document for a foreign realm or enforcing Trusted Types.
+        if (ownerDocument !== globalThis.document || requiresTrustedHtml(ownerDocument)) {
+          let fallback = null
+          fallback = openOwnedGalleryDialog(
+            ownerDocument, images, idx, createDerivedRendererClassName(container, classPrefix, 'gallery'),
+            {
+              close: localeText(locale, 'renderer.gallery.close', 'Close gallery'),
+              previous: localeText(locale, 'renderer.gallery.previous', 'Previous image'),
+              next: localeText(locale, 'renderer.gallery.next', 'Next image'),
+              zoomIn: localeText(locale, 'renderer.gallery.zoomIn', 'Zoom in'),
+              zoomOut: localeText(locale, 'renderer.gallery.zoomOut', 'Zoom out'),
+              fullscreen: localeText(locale, 'renderer.gallery.fullscreen', 'Fullscreen'),
+              autoplay: localeText(locale, 'renderer.gallery.autoplay', 'Autoplay'),
+              rotate: localeText(locale, 'renderer.gallery.rotate', 'Rotate image'),
+              flip: localeText(locale, 'renderer.gallery.flip', 'Flip image'),
+              download: localeText(locale, 'renderer.gallery.download', 'Download image'),
+            },
+            () => { if (fallback) instances.delete(fallback) },
+            options,
+          )
+          if (activeInstances.get(container) !== instances) { fallback.destroy(); return }
+          instances.add(fallback)
+          return
+        }
 
         /** @type {import('@shelamkoff/expose').SlideData[]} */
         const slides = images.map(img => ({
@@ -266,46 +246,233 @@ export function createGalleryRenderer(classPrefix, locale) {
     },
 
     /**
-     * Dispose lightboxes that are still open when rendered content is replaced.
+     * Revoke pending image notifications and dispose open viewers/layouts.
      * @param {HTMLElement} element
      */
     destroy(element) {
+      const instances = activeInstances.get(element)
+      // Revoke interaction ownership before invoking resource cleanup.
+      activeInstances.delete(element)
       masonryMounts.get(element)?.destroy()
       masonryMounts.delete(element)
-      const instances = activeInstances.get(element)
       if (instances) {
-        for (const expose of instances) {
-          expose.destroy()
+        for (const resource of instances) {
+          resource.destroy()
         }
         instances.clear()
-        activeInstances.delete(element)
       }
     },
   }
 }
 
 /**
+ * Open the gallery entirely inside its owning document when Expose's ambient
+ * document or plain HTML sinks are incompatible with that document.
+ * @param {Document} ownerDocument
+ * @param {Array<{ url: string; caption?: string }>} images
+ * @param {number} startIndex
+ * @param {(suffix: string) => string} className
+ * @param {Record<string,string>} labels
+ * @param {() => void} onClose
+ * @param {import('../../../shared/blockDataTypes.js').GalleryOptions} [options]
+ * @returns {{ destroy(): void }}
+ */
+function openOwnedGalleryDialog(ownerDocument, images, startIndex, className, labels, onClose, options = {}) {
+  const dialog = ownerDocument.createElement('dialog')
+  dialog.className = className('__lightbox')
+  dialog.setAttribute('aria-label', labels.close)
+  const surface = ownerDocument.createElement('div')
+  surface.className = className('__lightbox-surface')
+
+  const image = ownerDocument.createElement('img')
+  image.className = className('__lightbox-image')
+  const caption = ownerDocument.createElement('p')
+  caption.className = className('__lightbox-caption')
+  const close = ownerDocument.createElement('button')
+  close.type = 'button'
+  close.className = className('__lightbox-close')
+  close.textContent = '×'
+  close.setAttribute('aria-label', labels.close)
+
+  const prev = ownerDocument.createElement('button')
+  prev.type = 'button'
+  prev.className = className('__lightbox-prev')
+  prev.textContent = '‹'
+  prev.setAttribute('aria-label', labels.previous)
+  const next = ownerDocument.createElement('button')
+  next.type = 'button'
+  next.className = className('__lightbox-next')
+  next.textContent = '›'
+  next.setAttribute('aria-label', labels.next)
+
+  const Controller = ownerDocument.defaultView?.AbortController ?? AbortController
+  const lifetime = new Controller()
+  const viewport = ownerDocument.createElement('div')
+  viewport.className = className('__lightbox-viewport')
+  viewport.appendChild(image)
+  const toolbar = ownerDocument.createElement('div')
+  toolbar.className = className('__lightbox-toolbar')
+  const thumbnails = ownerDocument.createElement('div')
+  thumbnails.className = className('__lightbox-thumbnails')
+  const view = ownerDocument.defaultView
+  const interval = options.autoplayInterval ?? 0
+  let timer = null
+  let index = Math.max(0, Math.min(startIndex, images.length - 1))
+  let destroyed = false
+  let scale = 1
+  let playing = Number.isFinite(interval) && interval > 0
+  const transforms = new Map()
+  const addControl = (name, text, action) => {
+    const button = ownerDocument.createElement('button')
+    button.type = 'button'; button.dataset.galleryControl = name
+    button.textContent = text; button.setAttribute('aria-label', text)
+    button.addEventListener('click', action, { signal: lifetime.signal })
+    toolbar.appendChild(button)
+    return button
+  }
+  const transform = () => {
+    const state = transforms.get(index) ?? { rotation: 0, horizontal: false, vertical: false }
+    image.style.transform = `rotate(${state.rotation}deg) scaleX(${state.horizontal ? -1 : 1}) scaleY(${state.vertical ? -1 : 1})`
+    image.style.width = scale === 1 ? '' : `${scale * 100}%`
+    image.style.maxHeight = scale === 1 ? '' : 'none'
+  }
+  if (options.zoom !== false) {
+    addControl('zoom-in', labels.zoomIn, () => { scale = Math.min(4, scale + .5); transform() })
+    addControl('zoom-out', labels.zoomOut, () => { scale = Math.max(1, scale - .5); transform() })
+  }
+  if (options.fullscreen !== false) addControl('fullscreen', labels.fullscreen, async () => {
+    if (destroyed) return
+    try {
+      if (ownerDocument.fullscreenElement && surface.contains(ownerDocument.fullscreenElement)) await ownerDocument.exitFullscreen()
+      else {
+        await surface.requestFullscreen()
+        if (destroyed && ownerDocument.fullscreenElement && surface.contains(ownerDocument.fullscreenElement)) {
+          await ownerDocument.exitFullscreen()
+        }
+      }
+    } catch { /* A host/browser denial leaves the owned viewer usable. */ }
+  })
+  const autoplay = playing ? addControl('autoplay', labels.autoplay, () => {
+    playing = !playing; autoplay.setAttribute('aria-pressed', String(playing)); schedule()
+  }) : null
+  autoplay?.setAttribute('aria-pressed', 'true')
+  for (const name of ['rotate-cw', 'rotate-ccw', 'flip-h', 'flip-v']) {
+    addControl(name, name.startsWith('rotate') ? labels.rotate : labels.flip, () => {
+      const state = transforms.get(index) ?? { rotation: 0, horizontal: false, vertical: false }
+      if (name === 'rotate-cw') state.rotation += 90
+      else if (name === 'rotate-ccw') state.rotation -= 90
+      else if (name === 'flip-h') state.horizontal = !state.horizontal
+      else state.vertical = !state.vertical
+      transforms.set(index, state); transform()
+    })
+  }
+  const download = ownerDocument.createElement('a')
+  download.dataset.galleryControl = 'download'; download.textContent = labels.download
+  toolbar.appendChild(download)
+  if (options.thumbnails && images.length > 1) images.forEach((item, itemIndex) => {
+    const button = ownerDocument.createElement('button')
+    button.type = 'button'; button.className = className('__lightbox-thumb')
+    button.setAttribute('aria-label', item.caption || String(itemIndex + 1))
+    const thumbnail = ownerDocument.createElement('img')
+    setSafeUrlAttribute(thumbnail, 'src', item.url, 'media'); thumbnail.alt = item.caption || ''
+    button.appendChild(thumbnail)
+    button.addEventListener('click', () => move(itemIndex - index), { signal: lifetime.signal })
+    thumbnails.appendChild(button)
+  })
+  const show = () => {
+    const current = images[index]
+    if (!current) return
+    setSafeUrlAttribute(image, 'src', current.url, 'media')
+    image.alt = current.caption || ''
+    caption.textContent = current.caption || ''
+    caption.hidden = options.captions === false || !current.caption
+    const multiple = images.length > 1
+    prev.hidden = !multiple || options.navigation === false || options.loop === false && index === 0
+    next.hidden = !multiple || options.navigation === false || options.loop === false && index === images.length - 1
+    setSafeUrlAttribute(download, 'href', current.url, 'download')
+    download.download = `image-${index + 1}`
+    for (const [itemIndex, button] of [...thumbnails.children].entries()) button.setAttribute('aria-current', String(itemIndex === index))
+    transform()
+  }
+  const move = (delta) => {
+    if (destroyed || images.length <= 1) return
+    const next = options.loop === false ? Math.max(0, Math.min(images.length - 1, index + delta))
+      : (index + delta + images.length) % images.length
+    if (next !== index) { index = next; scale = 1; viewport.scrollTop = viewport.scrollLeft = 0; show() }
+    schedule()
+  }
+  const schedule = () => {
+    if (timer !== null) { (view ?? globalThis).clearTimeout(timer); timer = null }
+    if (destroyed || !playing || images.length <= 1) return
+    timer = (view ?? globalThis).setTimeout(() => {
+      timer = null
+      if (destroyed) return
+      if (options.loop === false && index === images.length - 1) {
+        playing = false; autoplay?.setAttribute('aria-pressed', 'false'); return
+      }
+      move(1)
+    }, interval)
+  }
+  const onKeydown = (event) => {
+    if (event.key === 'ArrowLeft') { event.preventDefault(); move(-1) }
+    else if (event.key === 'ArrowRight') { event.preventDefault(); move(1) }
+  }
+  const destroy = () => {
+    if (destroyed) return
+    destroyed = true
+    playing = false
+    schedule()
+    lifetime.abort()
+    transforms.clear()
+    ownerDocument.removeEventListener('keydown', onKeydown)
+    if (ownerDocument.fullscreenElement && surface.contains(ownerDocument.fullscreenElement)) void ownerDocument.exitFullscreen().catch(() => {})
+    try { if (dialog.open && typeof dialog.close === 'function') dialog.close() }
+    finally { dialog.remove(); onClose() }
+  }
+
+  close.addEventListener('click', destroy, { signal: lifetime.signal })
+  prev.addEventListener('click', () => move(-1), { signal: lifetime.signal })
+  next.addEventListener('click', () => move(1), { signal: lifetime.signal })
+  dialog.addEventListener('cancel', (event) => { event.preventDefault(); destroy() }, { signal: lifetime.signal })
+  dialog.addEventListener('click', (event) => { if (event.target === dialog) destroy() }, { signal: lifetime.signal })
+  try {
+    ownerDocument.addEventListener('keydown', onKeydown)
+    surface.append(close, toolbar, prev, viewport, next, caption, thumbnails)
+    dialog.appendChild(surface)
+    ownerDocument.body.appendChild(dialog)
+    show()
+    if (typeof dialog.showModal === 'function') dialog.showModal()
+    else dialog.setAttribute('open', '')
+    schedule()
+    close.focus()
+  } catch (error) { destroy(); throw error }
+  return { destroy }
+}
+
+/**
  * @param {{ url: string; caption?: string }} image
  * @param {string} classPrefix
  * @param {string} openLabel
+ * @param {Document} ownerDocument
  * @returns {HTMLElement}
  */
-function createItem(image, classPrefix, openLabel) {
-  const figure = document.createElement('figure')
+function createItem(image, classPrefix, openLabel, ownerDocument) {
+  const caption = image.caption || ''
+  const figure = ownerDocument.createElement('figure')
   figure.className = `${classPrefix}-gallery__item`
   figure.tabIndex = 0
   figure.setAttribute('role', 'button')
-  figure.setAttribute('aria-label', image.caption ? `${openLabel}: ${image.caption}` : openLabel)
+  figure.setAttribute('aria-label', caption ? `${openLabel}: ${caption}` : openLabel)
   figure.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' && event.key !== ' ') return
     event.preventDefault()
     figure.click()
   })
 
-  const img = document.createElement('img')
+  const img = ownerDocument.createElement('img')
   img.className = `${classPrefix}-gallery__image`
   setSafeUrlAttribute(img, 'src', image.url, 'media')
-  img.alt = image.caption || ''
+  img.alt = caption
   img.loading = 'lazy'
   figure.appendChild(img)
 
@@ -315,10 +482,11 @@ function createItem(image, classPrefix, openLabel) {
 /**
  * @param {number} count
  * @param {string} classPrefix
+ * @param {Document} ownerDocument
  * @returns {HTMLElement}
  */
-function createOverflow(count, classPrefix) {
-  const overlay = document.createElement('div')
+function createOverflow(count, classPrefix, ownerDocument) {
+  const overlay = ownerDocument.createElement('div')
   overlay.className = `${classPrefix}-gallery__overflow`
   overlay.textContent = `+${count}`
   return overlay
@@ -326,7 +494,7 @@ function createOverflow(count, classPrefix) {
 
 /**
  * @param {HTMLElement} container
- * @param {import('../../types').GalleryStyles} styles
+ * @param {import('../../../shared/blockDataTypes.js').GalleryStyles} styles
  * @param {string} classPrefix
  * @returns {void}
  */

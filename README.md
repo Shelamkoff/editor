@@ -1,31 +1,98 @@
-# @shelamkoff/rector
+# Rector
 
-Rector is an extensible browser-native block editor with atomic undo and redo, versioned JSON documents, inline formatting, block plugins, and document rendering.
-![Editor demo](https://github.com/Shelamkoff/editor/blob/master/docs/public/editor.png)
+Rector is a browser-native block editor for structured content. It saves versioned JSON, supports undo and redo for document edits, and renders saved documents without mounting an editor. Register the block plugins, inline widgets, and renderers your application needs.
 
-## Documentation
+[Live demo](https://shelamkoff.github.io/editor/#demo) · [Documentation](https://shelamkoff.github.io/editor/) · [Демо](https://shelamkoff.github.io/editor/ru/#demo) · [Документация](https://shelamkoff.github.io/editor/ru/)
 
-The complete guides, API reference, extension contracts, plugin catalog, and live demo are published with VitePress:
+![Rector editor with blocks and inline formatting](https://shelamkoff.github.io/editor/editor.png)
 
-- [English documentation](https://shelamkoff.github.io/editor/)
-- [Документация на русском](https://shelamkoff.github.io/editor/ru/)
-- [Live demo](https://shelamkoff.github.io/editor/#demo)
+## Install
 
-## Installation
+Rector is an ESM package. Use Node.js `^20.19.0 || >=22.12.0` for tooling. The editing runtime is tested in Chrome and Chromium.
 
 ```bash
-npm install @shelamkoff/rector
+npm install @shelamkoff/rector@2
 ```
 
-See the [getting started guide](https://shelamkoff.github.io/editor/guide/getting-started) for setup, required styles, plugin registration, document persistence, and lifecycle management.
+## Edit and save a document
+
+Add a container to your page.
+
+```html
+<div id="editor"></div>
+```
+
+Register the plugins and pass the container element to `createEditor()`.
+
+```js
+import { createEditor } from '@shelamkoff/rector'
+import { createHeadingPlugin, createParagraphPlugin } from '@shelamkoff/rector/plugins'
+
+const holder = document.querySelector('#editor')
+const data = {
+  version: '2.0.0',
+  blocks: [
+    {
+      id: 'intro',
+      type: 'heading',
+      dataVersion: 2,
+      data: { text: 'Start here', level: 2 },
+    },
+  ],
+}
+const editor = createEditor({
+  holder,
+  plugins: [createParagraphPlugin(), createHeadingPlugin()],
+  data,
+})
+
+const documentData = editor.save()
+// Call editor.destroy() when removing the editor.
+```
+
+Persist `documentData` using your application’s storage and pass it to the editor or `EditorRenderer` later. [Getting started](https://shelamkoff.github.io/editor/guide/getting-started) · [Rendering documents](https://shelamkoff.github.io/editor/guide/rendering)
+
+## Table of contents
+
+The TOC plugin creates a nested outline and updates it as headings change. Install it alongside Rector 2.
+
+```bash
+npm install @shelamkoff/rector-toc-plugin
+```
+
+Add these imports and replace the editor initialization above to include the TOC block.
+
+```js
+import { createTocPlugin, createTocSource } from '@shelamkoff/rector-toc-plugin'
+
+const tocSource = createTocSource()
+const editor = createEditor({
+  holder,
+  plugins: [
+    createParagraphPlugin(),
+    createHeadingPlugin(),
+    createTocPlugin({ source: tocSource }),
+  ],
+  data,
+})
+tocSource.bindEditor(editor)
+editor.blocks.insert({ type: 'toc' })
+
+// When removing the editor, call editor.destroy() and tocSource.destroy().
+```
+
+Use the same inline definitions in Rector and the TOC source when headings contain inline widgets. The integration guide covers the read-only renderer, stable anchors, and styles. [TOC guide](https://shelamkoff.github.io/editor/guide/table-of-contents) · [npm package](https://www.npmjs.com/package/@shelamkoff/rector-toc-plugin)
 
 ## Styles
 
-`createEditor()` and `createEditorRenderer()` use `injectStyles: true` by default. They load only the styles declared by the registered extensions and release their reference-counted `<link>` elements on full destruction.
+Rector loads styles for the registered extensions by default and releases them on destruction. With a CSS-aware bundler, set `injectStyles: false` on the editor and renderer and import `@shelamkoff/rector/styles.css`. The styling guide lists individual CSS entry points and dark-mode setup. [Styling](https://shelamkoff.github.io/editor/guide/styling)
 
-Bundler-based applications can instead set `injectStyles: false` and import CSS explicitly. Use `@shelamkoff/rector/styles.css` for every built-in style, or combine `styles/editor.css` / `styles/renderer.css` with selected subpaths such as `plugins/image/styles.css`, `inline-plugins/color/styles.css`, and `renderer/renderers/carousel/styles.css`.
+## Development
 
-## Project
+```bash
+npm ci --ignore-scripts
+npm test
+npm run docs:dev
+```
 
-- [Source code and issues](https://github.com/Shelamkoff/editor)
-- [MIT License](./LICENSE)
+[Local verification](https://github.com/Shelamkoff/editor/blob/master/LOCAL-VERIFICATION.md) · [Issues](https://github.com/Shelamkoff/editor/issues) · [MIT License](./LICENSE)

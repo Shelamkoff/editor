@@ -18,3 +18,557 @@ test('destroy suppresses an onChange callback whose save is already in flight', 
 
   assert.equal(calls, 0)
 })
+
+test('a newer scheduled save suppresses an older result that settles later', async () => {
+  const resolvers = []
+  const seen = []
+  const notifier = new ChangeNotifier(
+    () => new Promise(resolve => { resolvers.push(resolve) }),
+    data => seen.push(data.version),
+    0,
+  )
+
+  notifier.schedule()
+  await new Promise(resolve => setTimeout(resolve, 5))
+  notifier.schedule()
+  await new Promise(resolve => setTimeout(resolve, 5))
+
+  assert.equal(resolvers.length, 2)
+  resolvers[1]({ version: 'new', blocks: [] })
+  await Promise.resolve()
+  await Promise.resolve()
+  resolvers[0]({ version: 'old', blocks: [] })
+  await Promise.resolve()
+  await Promise.resolve()
+
+  assert.deepEqual(seen, ['new'])
+  notifier.destroy()
+})
+
+
+test('change debounce uses the supplied timer host instead of ambient timers', async () => {
+  const callbacks = []
+  const timerHost = {
+    setTimeout(callback) { callbacks.push(callback); return 1 },
+    clearTimeout() {},
+  }
+  const originalSetTimeout = globalThis.setTimeout
+  globalThis.setTimeout = () => { throw new Error('ambient setTimeout must not be used') }
+  const seen = []
+  const notifier = new ChangeNotifier(
+    () => ({ version: 'owned', blocks: [] }),
+    data => seen.push(data.version),
+    0,
+    timerHost,
+  )
+  try {
+    notifier.schedule()
+  } finally {
+    globalThis.setTimeout = originalSetTimeout
+  }
+  assert.equal(callbacks.length, 1)
+  await callbacks[0]()
+  assert.deepEqual(seen, ['owned'])
+  notifier.destroy()
+})
+
+
+test('change observer failures are routed through the configured error sink', async () => {
+  const callbacks = []
+  const timerHost = {
+    setTimeout(callback) { callbacks.push(callback); return 1 },
+    clearTimeout() {},
+  }
+  const errors = []
+  const notifier = new ChangeNotifier(
+    () => ({ version: 'test', blocks: [] }),
+    async () => { throw new TypeError('observer failed') },
+    0,
+    timerHost,
+    error => errors.push(error),
+  )
+
+  notifier.schedule()
+  await callbacks[0]()
+  await Promise.resolve()
+
+  assert.equal(errors.length, 1)
+  assert.equal(errors[0]?.name, 'TypeError')
+  assert.equal(errors[0]?.message, 'observer failed')
+  notifier.destroy()
+})
+
+test('async onChange rejection is contained by the notifier', async () => {
+  const callbacks = []
+  const timerHost = {
+    setTimeout(callback) { callbacks.push(callback); return 1 },
+    clearTimeout() {},
+  }
+  let warnings = 0
+  const previousWarn = console.warn
+  console.warn = () => { warnings++ }
+  const notifier = new ChangeNotifier(
+    () => ({ version: 'test', blocks: [] }),
+    async () => { throw new Error('async callback failed') },
+    0,
+    timerHost,
+  )
+
+  try {
+    notifier.schedule()
+    await callbacks[0]()
+    await Promise.resolve()
+  } finally {
+    notifier.destroy()
+    console.warn = previousWarn
+  }
+
+  assert.equal(warnings, 1)
+})
+
+test('superseded and destroyed debounce callbacks cannot save or cancel the next timer lease', async () => {
+  const callbacks = []
+  const cleared = []
+  const timerHost = {
+    setTimeout(callback) { callbacks.push(callback); return callbacks.length },
+    clearTimeout(handle) { cleared.push(handle) },
+  }
+  let saves = 0
+  const notifier = new ChangeNotifier(
+    () => { saves++; return { version: 'test', blocks: [] } },
+    () => {},
+    0,
+    timerHost,
+  )
+
+  notifier.schedule()
+  notifier.schedule()
+  // Model a timer callback already queued when the host receives clearTimeout.
+  await callbacks[0]()
+  notifier.destroy()
+  await callbacks[1]()
+
+  assert.equal(saves, 0, 'neither retired callback can invoke the persistence source')
+  assert.deepEqual(cleared, [1, 2], 'a stale callback must not erase the current timer handle')
+})
+
+test('rejected superseded save does not report stale errors after a newer change', async () => {
+  const callbacks = []
+  const outstanding = []
+  const errors = []
+  const versions = []
+  const timerHost = {
+    setTimeout(callback) { callbacks.push(callback); return callbacks.length },
+    clearTimeout() {},
+  }
+  const notifier = new ChangeNotifier(
+    () => new Promise((resolve, reject) => outstanding.push({ resolve, reject })),
+    data => versions.push(data.version),
+    0,
+    timerHost,
+    error => errors.push(error),
+  )
+
+  notifier.schedule()
+  const older = callbacks[0]()
+  notifier.schedule()
+  const newer = callbacks[1]()
+  outstanding[1].resolve({ version: 'new', blocks: [] })
+  await newer
+  outstanding[0].reject(new Error('retired save'))
+  await older
+
+  assert.deepEqual(versions, ['new'])
+  assert.deepEqual(errors, [])
+  notifier.destroy()
+})
+
+test('destroy suppresses late save and observer rejections but still reports active failures', async () => {
+  const callbacks = []
+  const errors = []
+  const timerHost = {
+    setTimeout(callback) { callbacks.push(callback); return callbacks.length },
+    clearTimeout() {},
+  }
+  let rejectSave
+  const savePromise = new Promise((_resolve, reject) => { rejectSave = reject })
+  const notifier = new ChangeNotifier(
+    () => savePromise,
+    () => {},
+    0,
+    timerHost,
+    error => errors.push(error),
+  )
+
+  notifier.schedule()
+  const pending = callbacks[0]()
+  notifier.destroy()
+  rejectSave(new Error('retired save'))
+  await pending
+  assert.deepEqual(errors, [])
+
+  let rejectObserver
+  const observerPromise = new Promise((_resolve, reject) => { rejectObserver = reject })
+  const observerNotifier = new ChangeNotifier(
+    () => ({ version: 'test', blocks: [] }),
+    () => observerPromise,
+    0,
+    timerHost,
+    error => errors.push(error),
+  )
+  observerNotifier.schedule()
+  const observing = callbacks[1]()
+  // Let save settle and let onChange start before destruction.
+  await Promise.resolve()
+  observerNotifier.destroy()
+  rejectObserver(new Error('retired observer'))
+  await observing
+  assert.deepEqual(errors, [])
+})
+
+test('throwing error sink cannot reject a scheduled notification task', async () => {
+  const callbacks = []
+  const timerHost = {
+    setTimeout(callback) { callbacks.push(callback); return callbacks.length },
+    clearTimeout() {},
+  }
+  const warnings = []
+  const previousWarn = console.warn
+  const notifier = new ChangeNotifier(
+    () => { throw new Error('save failed') },
+    () => {},
+    0,
+    timerHost,
+    () => { throw new Error('sink failed') },
+  )
+  try {
+    console.warn = (...args) => warnings.push(args)
+    notifier.schedule()
+    await assert.doesNotReject(callbacks[0]())
+    assert.equal(warnings.length, 1)
+    assert.match(warnings[0][0], /Error sink failed/)
+  } finally {
+    notifier.destroy()
+    console.warn = previousWarn
+  }
+})
+
+test('rejected asynchronous error sink is observed without rejecting timer task', async () => {
+  const callbacks = []
+  const timerHost = {
+    setTimeout(callback) { callbacks.push(callback); return callbacks.length },
+    clearTimeout() {},
+  }
+  const warnings = []
+  const previousWarn = console.warn
+  const notifier = new ChangeNotifier(
+    () => { throw new Error('save failed') },
+    () => {},
+    0,
+    timerHost,
+    async () => { throw new Error('async error sink failed') },
+  )
+  try {
+    console.warn = (...args) => warnings.push(args)
+    notifier.schedule()
+    await assert.doesNotReject(callbacks[0]())
+    for (let index = 0; index < 4; index++) await Promise.resolve()
+    assert.equal(warnings.length, 1)
+    assert.match(warnings[0][0], /Error sink failed/)
+  } finally {
+    notifier.destroy()
+    console.warn = previousWarn
+  }
+})
+test('reentrant timer registration cannot orphan the newer debounce', () => {
+  const liveTimers = new Map()
+  const cleared = []
+  let issued = 0
+  let notifier
+  const host = {
+    setTimeout(callback) {
+      const id = ++issued
+      liveTimers.set(id, callback)
+      if (id === 1) notifier.schedule()
+      return id
+    },
+    clearTimeout(id) {
+      cleared.push(id)
+      liveTimers.delete(id)
+    },
+  }
+  notifier = new ChangeNotifier(
+    () => ({ version: 'test', blocks: [] }), () => {}, 100, host,
+  )
+  notifier.schedule()
+  assert.deepEqual([...liveTimers.keys()], [2],
+    'outer timer registration retained an obsolete timer after a newer schedule')
+  notifier.destroy()
+  assert.deepEqual([...liveTimers.keys()], [],
+    'destroy must release the latest timer even after synchronous reentry')
+  assert.deepEqual(cleared, [1, 2],
+    'stale outer timer and current inner timer must each be released once')
+})
+
+test('destroy during timer registration releases the returned unowned timer', () => {
+  const liveTimers = new Set()
+  let notifier
+  const host = {
+    setTimeout() {
+      liveTimers.add(1)
+      notifier.destroy()
+      return 1
+    },
+    clearTimeout(id) { liveTimers.delete(id) },
+  }
+  notifier = new ChangeNotifier(
+    () => ({ version: 'test', blocks: [] }), () => {}, 100, host,
+  )
+  notifier.schedule()
+  assert.deepEqual([...liveTimers], [],
+    'destroy invoked during registration left a timer holding a retired editor')
+})
+test('reentrant timer cancellation does not clear the same lease twice', () => {
+  const pending = new Set()
+  const cancelled = []
+  let created = 0
+  let nested = false
+  let notifier
+  const host = {
+    setTimeout() {
+      const id = ++created
+      pending.add(id)
+      return id
+    },
+    clearTimeout(id) {
+      cancelled.push(id)
+      pending.delete(id)
+      if (!nested) {
+        nested = true
+        notifier.schedule()
+      }
+    },
+  }
+  notifier = new ChangeNotifier(
+    () => ({ version: 'test', blocks: [] }), () => {}, 100, host,
+  )
+  notifier.schedule()
+  notifier.schedule()
+  assert.equal(created, 2, 'superseded scheduler allocated a stale extra timer')
+  assert.deepEqual(cancelled, [1], 'the old timer was canceled more than once')
+  assert.deepEqual([...pending], [2])
+  notifier.destroy()
+  assert.deepEqual(cancelled, [1, 2])
+  assert.deepEqual([...pending], [])
+})
+test('an already-fired synchronous timer does not remain pending', async () => {
+  const cleared = []
+  const timerHost = {
+    setTimeout(callback) {
+      callback()
+      return 1
+    },
+    clearTimeout(id) { cleared.push(id) },
+  }
+  let notifications = 0
+  const notifier = new ChangeNotifier(
+    () => ({ version: 'test', blocks: [] }),
+    () => { notifications++ },
+    0,
+    timerHost,
+  )
+  notifier.schedule()
+  for (let index = 0; index < 3; index++) await Promise.resolve()
+  assert.equal(notifications, 1)
+  notifier.destroy()
+  assert.deepEqual(cleared, [],
+    'an already-completed callback must not leave a cancellable timer lease')
+})
+test('reentrant destruction through timer cancellation is idempotent', () => {
+  const cleared = []
+  let notifier
+  const host = {
+    setTimeout() { return 1 },
+    clearTimeout(id) {
+      cleared.push(id)
+      if (cleared.length === 1) notifier.destroy()
+    },
+  }
+  notifier = new ChangeNotifier(
+    () => ({ version: 'test', blocks: [] }), () => {}, 100, host,
+  )
+  notifier.schedule()
+  notifier.destroy()
+  notifier.destroy()
+  assert.deepEqual(cleared, [1],
+    'the reentrant destructor canceled the same timer more than once')
+})
+
+
+test('throwing console diagnostics cannot reject notification timers', async () => {
+  const callbacks = []
+  const host = {
+    setTimeout(callback) { callbacks.push(callback); return callbacks.length },
+    clearTimeout() {},
+  }
+  const oldWarn = console.warn
+  let warnings = 0
+  console.warn = () => {
+    warnings++
+    throw new Error('diagnostic console is unavailable')
+  }
+  const notifier = new ChangeNotifier(
+    () => { throw new Error('save failed') },
+    () => {},
+    0,
+    host,
+  )
+  const observerNotifier = new ChangeNotifier(
+    () => ({ version: 'current', blocks: [] }),
+    () => { throw new Error('change observer failed') },
+    0,
+    host,
+  )
+
+  try {
+    notifier.schedule()
+    observerNotifier.schedule()
+    await assert.doesNotReject(callbacks[0](),
+      'a thrown warning replaced the original save failure')
+    await assert.doesNotReject(callbacks[1](),
+      'a thrown warning escaped the asynchronous observer boundary')
+    assert.equal(warnings, 2)
+  } finally {
+    notifier.destroy()
+    observerNotifier.destroy()
+    console.warn = oldWarn
+  }
+})
+
+
+test('a throwing timer cancellation does not block a newer saved notification', async () => {
+  const callbacks = []
+  const cleared = []
+  const host = {
+    setTimeout(callback) { callbacks.push(callback); return callbacks.length },
+    clearTimeout(id) {
+      cleared.push(id)
+      throw new Error('owner window timer cleanup failed')
+    },
+  }
+  const seen = []
+  let saves = 0
+  const notifier = new ChangeNotifier(
+    () => { saves++; return { version: 'current', blocks: [] } },
+    data => seen.push(data.version),
+    0,
+    host,
+  )
+  try {
+    notifier.schedule()
+    assert.doesNotThrow(() => notifier.schedule(),
+      'a failing clearTimeout prevented the successor notification')
+    await callbacks[0]()
+    assert.equal(saves, 0, 'a canceled but still queued timer saved stale data')
+    assert.equal(callbacks.length, 2)
+    await callbacks[1]()
+    assert.deepEqual(seen, ['current'])
+    assert.deepEqual(cleared, [1])
+  } finally {
+    notifier.destroy()
+  }
+})
+
+test('destroying a notifier is safe when host clearTimeout itself throws', async () => {
+  const callbacks = []
+  let cancellations = 0
+  let saves = 0
+  const host = {
+    setTimeout(callback) { callbacks.push(callback); return 1 },
+    clearTimeout() {
+      cancellations++
+      throw new Error('dead timer realm')
+    },
+  }
+  const notifier = new ChangeNotifier(
+    () => { saves++; return { version: 'test', blocks: [] } },
+    () => {},
+    0,
+    host,
+  )
+  notifier.schedule()
+  assert.doesNotThrow(() => notifier.destroy())
+  assert.doesNotThrow(() => notifier.destroy())
+  await callbacks[0]()
+  assert.equal(cancellations, 1)
+  assert.equal(saves, 0, 'retired timer callback saved after failed cancellation')
+})
+
+
+test('failed timer registration cannot publish an unowned notification callback', async () => {
+  const errors = []
+  let registration = 0
+  let abandoned
+  let successor
+  let saves = 0
+  const host = {
+    setTimeout(callback) {
+      registration++
+      if (registration === 1) {
+        // An owner adapter can enqueue work before discovering that timer
+        // installation failed. This callback has no cancellable handle.
+        abandoned = callback
+        throw new Error('timer registration failed')
+      }
+      successor = callback
+      return registration
+    },
+    clearTimeout() {},
+  }
+  const seen = []
+  const notifier = new ChangeNotifier(
+    () => { saves++; return { version: 'current', blocks: [] } },
+    data => seen.push(data.version),
+    0,
+    host,
+    error => errors.push(error),
+  )
+  try {
+    assert.doesNotThrow(() => notifier.schedule())
+    assert.equal(errors.length, 1)
+    assert.match(errors[0].message, /timer registration failed/)
+    await abandoned()
+    assert.equal(saves, 0, 'unowned timer wrote a snapshot after registration failure')
+    notifier.schedule()
+    await successor()
+    assert.equal(saves, 1)
+    assert.deepEqual(seen, ['current'])
+  } finally {
+    notifier.destroy()
+  }
+})
+
+test('a throwing timer host and throwing diagnostics do not escape schedule', () => {
+  const originalWarn = console.warn
+  let attempts = 0
+  console.warn = () => {
+    attempts++
+    throw new Error('diagnostic console is unavailable')
+  }
+  const notifier = new ChangeNotifier(
+    () => ({ version: 'current', blocks: [] }),
+    () => {},
+    0,
+    {
+      setTimeout() { throw new Error('timers are unavailable') },
+      clearTimeout() {},
+    },
+  )
+  try {
+    assert.doesNotThrow(() => notifier.schedule())
+    assert.equal(attempts, 1)
+  } finally {
+    notifier.destroy()
+    console.warn = originalWarn
+  }
+})

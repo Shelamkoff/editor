@@ -1,0 +1,14 @@
+{
+  "extends": "./jsconfig.json",
+  "include": [
+    "index.js",
+    "core/**/*.js",
+    "inline-plugins/**/*.js",
+    "inline-tools/**/*.js",
+    "locale/**/*.js",
+    "plugins/**/*.js",
+    "preset/**/*.js",
+    "renderer/**/*.js",
+    "shared/**/*.js"
+  ]
+}

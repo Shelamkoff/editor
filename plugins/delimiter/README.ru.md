@@ -10,15 +10,15 @@ npm install @shelamkoff/rector
 
 ```js
 import { createEditor } from '@shelamkoff/rector'
-import { Delimiter } from '@shelamkoff/rector/plugins/delimiter'
+import { createDelimiterPlugin } from '@shelamkoff/rector/plugins/delimiter'
 
 const editor = createEditor({
   holder: document.querySelector('#editor'),
-  plugins: [new Delimiter()],
+  plugins: [createDelimiterPlugin()],
 })
 ```
 
-Тип блока — `delimiter`. Класс также экспортируется общей точкой входа `@shelamkoff/rector/plugins` и может загружаться по типу документа через `@shelamkoff/rector/plugins/async`.
+Тип блока — `delimiter`. Фабричная функция также экспортируется общей точкой входа `@shelamkoff/rector/plugins` и может загружаться по типу документа через `@shelamkoff/rector/plugins/async`.
 
 ## Данные
 
@@ -39,10 +39,10 @@ const editor = createEditor({
 
 ## История, жизненный цикл и стили
 
-Действия плагина входят в конвейер команд через предоставленный контекст `mutate()`, поэтому одно завершённое действие создаёт один шаг отмены и повтора. Редактор подсчитывает владельцев объявленных URL стилей. Удаление блока вызывает его метод освобождения ресурсов; `editor.destroy()` освобождает оставшиеся блоки и общие ресурсы.
+Экземпляр блока получает ограниченный контекст: `context.updateData(producer)` изменяет данные, `context.commitDomMutation(operation)` защищает изменения форматированного текста, а `context.beginTask()` позволяет сохранить асинхронный результат. Завершённое действие создаёт один шаг истории. Экземпляр блока и среда плагина освобождают ресурсы через `destroy()`; Rector удаляет подключённые стили после освобождения последнего владельца.
 
 Не удаляйте контейнер редактора до вызова `editor.destroy()`.
 
 ## Вывод документа
 
-Используйте фабричную функцию из `@shelamkoff/rector/renderer/renderers/delimiter`. Последовательное руководство VitePress описывает проверку данных, миграции, разработку расширений, диагностику, безопасность и стили.
+Используйте фабричную функцию из `@shelamkoff/rector/renderer/renderers/delimiter`. Последовательное руководство VitePress описывает проверку данных, текущий формат документа, разработку расширений, диагностику, безопасность и стили.

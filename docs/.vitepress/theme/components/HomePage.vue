@@ -212,7 +212,7 @@ const heroLogoUrl = withBase('/logo.svg')
         <h2 class="sec__title">{{ texts.demoTitle || 'Try it' }}</h2>
         <p v-if="texts.demoSub" class="sec__sub">{{ texts.demoSub }}</p>
         <ClientOnly>
-          <LiveDemo :lang="lang" />
+          <LiveDemo :key="lang" :lang="lang" />
         </ClientOnly>
       </div>
     </section>

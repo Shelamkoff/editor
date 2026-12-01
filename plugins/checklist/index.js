@@ -1,406 +1,250 @@
-import { sanitizeHtml } from '../../core/sanitize.js'
-import { BlockPluginAbstract } from '../BlockPluginAbstract.js'
-import { validateChecklistData } from '../../shared/blockDataValidators.js'
-import { mapTextFields } from './mapTextFields.js'
-import { normalizeTextValue } from '../../shared/textFormat.js'
+import { isRichTextEmpty } from '../../shared/richTextEmpty.js'
+// @ts-check
+import { definitionStyles } from '../shared/definitionStyles.js'
+import { setSanitizedHtml } from '../../plugin-kit/index.js'
+import { setTrustedHtml } from '../../shared/sanitize/sanitizeHtml.js'
+import { checklistDataSchema } from '../../shared/blockSchemas/checklist.js'
+import { acceptsTextPayload, richTextFromPayload } from '../shared/textConversion.js'
+import { createItemSelectionSlice } from '../shared/itemSelectionSlice.js'
 
-const editorStyles = new URL('./checklist.css', import.meta.url).href
+const editorStyles=new URL('./checklist.css',import.meta.url).href
+const ICON='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5.5l1.5 1.5l2.5-2.5"/><path d="M3.5 11.5l1.5 1.5l2.5-2.5"/><path d="M3.5 17.5l1.5 1.5l2.5-2.5"/><path d="M11 6h9"/><path d="M11 12h9"/><path d="M11 18h9"/></svg>'
+const CHECK_SVG='<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>'
 
-// Tabler icon: list-check
-const ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5.5l1.5 1.5l2.5-2.5"/><path d="M3.5 11.5l1.5 1.5l2.5-2.5"/><path d="M3.5 17.5l1.5 1.5l2.5-2.5"/><path d="M11 6h9"/><path d="M11 12h9"/><path d="M11 18h9"/></svg>'
+function fragmentHtml(range,root){
+  const container=root.ownerDocument.createElement('div')
+  container.appendChild(range.cloneContents())
+  return container.innerHTML
+}
 
-// Check icon inside checkbox
-const CHECK_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>'
+function splitAtCaret(field,range){
+  const document=field.ownerDocument
+  const before=document.createRange()
+  before.selectNodeContents(field)
+  before.setEnd(range.startContainer,range.startOffset)
+  const after=document.createRange()
+  after.selectNodeContents(field)
+  after.setStart(range.startContainer,range.startOffset)
+  return {before:fragmentHtml(before,field),after:fragmentHtml(after,field)}
+}
 
+function caretAtStart(field,range){
+  const before=field.ownerDocument.createRange()
+  before.selectNodeContents(field)
+  before.setEnd(range.startContainer,range.startOffset)
+  return before.toString().length===0&&before.cloneContents().childNodes.length===0
+}
 
-const mutationContexts = new WeakMap()
-/** Editable checklist block with independently toggleable rich-text items. */
-export class Checklist extends BlockPluginAbstract {
-  static isTextBlock = true
-  static styles = [editorStyles]
-  type = 'checklist'
-  icon = ICON
-  inlineTools = true
-  mapTextFields = mapTextFields
-
-  /**
-   * Return the localized toolbox label for this block.
-   * @returns {string}
-   */
-  get title() {
-    return this._t('title', 'Checklist')
-  }
-
-  /**
-   * Create the editable DOM owned by this block instance.
-   * @param {{ items?: Array<{ text: string, checked: boolean } | string>, text?: string }} data
-   * @param {import('../../core/types').BlockMutationContext} context
-   * @returns {HTMLElement}
-   */
-  render(data, context) {
-    const wrapper = document.createElement('div')
-    wrapper.classList.add('oe-checklist')
-    mutationContexts.set(wrapper, context)
-
-    const serializedItems = Array.isArray(data?.items)
-      ? data.items.flatMap(item => {
-        if (typeof item === 'string') return [{ text: item, checked: false }]
-        if (item && typeof item === 'object' && !Array.isArray(item)) {
-          return [{
-            text: typeof item.text === 'string' ? item.text : '',
-            checked: item.checked === true,
-          }]
-        }
-        return []
-      })
-      : []
-    const transferredText = normalizeTextValue(data?.text)
-    const items = serializedItems.length > 0
-      ? serializedItems
-      : [{ text: transferredText, checked: false }]
-
-    for (const item of items) {
-      this.#addItem(wrapper, typeof item.text === 'string' ? item.text : '', item.checked === true)
-    }
-
-    wrapper.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey) {
-        if (this.#handleEnter(wrapper)) {
-          e.preventDefault()
-          e.stopPropagation()
-        }
-      }
-      if (e.key === 'Backspace') {
-        this.#handleBackspace(wrapper, e)
-      }
-    })
-
-    return wrapper
-  }
-
-  /**
-   * Serialize the current block DOM into document data.
-   * @param {HTMLElement} element
-   * @returns {{ items: Array<{ text: string, checked: boolean }> }}
-   */
-  save(element) {
-    const items = []
-    for (const item of element.querySelectorAll('.oe-checklist__item')) {
-      const text = item.querySelector('.oe-checklist__text')
-      const checked = item.classList.contains('oe-checklist__item--checked')
-      items.push({
-        text: sanitizeHtml(text?.innerHTML?.trim() || ''),
-        checked,
-      })
-    }
-    return { items }
-  }
-
-  /**
-   * Check whether serialized data satisfies this block's schema.
-   * @param {{ items?: Array<{ text: string, checked: boolean }> }} data
-   * @returns {boolean}
-   */
-  validate(data) {
-    return validateChecklistData(data)
-  }
-
-  /**
-   * Check whether the block has no meaningful user content.
-   * @param {HTMLElement} element
-   * @returns {boolean}
-   */
-  isEmpty(element) {
-    const items = element.querySelectorAll('.oe-checklist__item')
-    if (items.length === 0) return true
-    if (items.length === 1) {
-      const text = items[0]?.querySelector('.oe-checklist__text')
-      return !text?.textContent?.trim()
-    }
-    return false
-  }
-
-  /**
-   * Extract neutral text that can initialize another block type.
-   * @param {HTMLElement} element
-   * @returns {{ text: string }}
-   */
-  exportData(element) {
-    const texts = []
-    for (const item of element.querySelectorAll('.oe-checklist__text')) {
-      const t = sanitizeHtml(item.innerHTML?.trim() || '')
-      if (t) texts.push(t)
-    }
-    return { text: texts.join('<br>') }
-  }
-
-  /**
-   * Merge incoming text into the current block.
-   * @param {HTMLElement} element
-   * @param {Record<string, unknown>} data
-   * @returns {void}
-   */
-  merge(element, data) {
-    if (Array.isArray(data?.items)) {
-      for (const item of data.items) {
-        if (!item || typeof item !== 'object' || Array.isArray(item)) continue
-        this.#addItem(element, typeof item.text === 'string' ? item.text : '', item.checked === true)
-      }
-    } else {
-      const text = normalizeTextValue(data?.text)
-      if (text) this.#addItem(element, text, false)
-    }
-    const lastText = /** @type {HTMLElement | null} */ (element.querySelector('.oe-checklist__item:last-child .oe-checklist__text'))
-    if (lastText) {
-      lastText.focus()
-      const sel = window.getSelection()
-      if (sel) {
-        const range = document.createRange()
-        range.selectNodeContents(lastText)
-        range.collapse(false)
-        sel.removeAllRanges()
-        sel.addRange(range)
-      }
-    }
-  }
-
-  // ── Private ─────────────────────────────────────────────────────────────────
-
-  /**
-   * @param {HTMLElement} wrapper
-   * @param {string} text
-   * @param {boolean} checked
-   * @returns {void}
-   */
-  #addItem(wrapper, text, checked) {
-    const item = document.createElement('div')
-    item.className = `oe-checklist__item${checked ? ' oe-checklist__item--checked' : ''}`
-
-    const checkbox = this.#createCheckbox(wrapper, item, checked)
-
-    const content = document.createElement('div')
-    content.className = 'oe-checklist__text'
-    content.contentEditable = 'true'
-    if (text) content.innerHTML = sanitizeHtml(text)
-
-    item.append(checkbox, content)
-    wrapper.appendChild(item)
-  }
-
-  /** @param {HTMLElement} wrapper @returns {boolean} Whether the key press was handled by this checklist. */
-  #handleEnter(wrapper) {
-    const sel = window.getSelection()
-    if (!sel?.rangeCount) return false
-
-    const range = sel.getRangeAt(0)
-    const currentText = range.startContainer.nodeType === Node.TEXT_NODE
-      ? range.startContainer.parentElement?.closest('.oe-checklist__text')
-      : /** @type {HTMLElement} */ (range.startContainer).closest('.oe-checklist__text')
-    const endText = range.endContainer.nodeType === Node.TEXT_NODE
-      ? range.endContainer.parentElement?.closest('.oe-checklist__text')
-      : /** @type {HTMLElement} */ (range.endContainer).closest('.oe-checklist__text')
-    if (!currentText || !endText || !wrapper.contains(currentText) || !wrapper.contains(endText)) return false
-
-    const currentItem = currentText.closest('.oe-checklist__item')
-    const endItem = endText.closest('.oe-checklist__item')
-    if (!currentItem || !endItem || currentItem.parentElement !== wrapper || endItem.parentElement !== wrapper) return false
-
-    const context = mutationContexts.get(wrapper)
-    if (!context) return false
-
-    const itemCount = wrapper.querySelectorAll('.oe-checklist__item').length
-    if (!currentText.textContent?.trim()) {
-      if (itemCount <= 1) {
-        context.exitEmptyBlock()
-        return true
-      }
-
-      context.mutate(() => {
-        const isLast = currentItem === wrapper.lastElementChild
-        const nextItem = currentItem.nextElementSibling
-        currentItem.remove()
-
-        if (isLast) {
-          const lastText = /** @type {HTMLElement | null} */ (
-            wrapper.querySelector('.oe-checklist__item:last-child .oe-checklist__text')
-          )
-          if (lastText) {
-            lastText.focus()
-            const end = document.createRange()
-            end.selectNodeContents(lastText)
-            end.collapse(false)
-            sel.removeAllRanges()
-            sel.addRange(end)
+/**
+ * Create the immutable Checklist v2 definition with stable item identities.
+ * @param {{injectStyles?: boolean, css?: string}} [config]
+ * @returns {import('../../plugin-kit/types').BlockPluginDefinition<{items:Array<{id:string,text:string,checked:boolean}>}>}
+ */
+export function createChecklistPlugin(config = {}) {
+  /** @type {import('../../plugin-kit/types').BlockCapabilities<{items:Array<{id:string,text:string,checked:boolean}>}>} */
+  const capabilities=Object.freeze({
+    selectionSlice:createItemSelectionSlice(),
+    formatting:Object.freeze({inlineTools:true}),
+    empty:Object.freeze({isEmpty:(data,context)=>data.items.every(item=>isRichTextEmpty(item.text,context))}),
+    merge:Object.freeze({
+      merge(target,source){
+        const occupied=new Set(target.items.map(item=>item.id))
+        const extra=source.items.map((item,index)=>{
+          let id=item.id
+          let suffix=0
+          while(occupied.has(id))id=`merged-${index}-${suffix++}-${item.id}`
+          occupied.add(id)
+          return {...item,id}
+        })
+        return {items:[...target.items,...extra]}
+      },
+    }),
+    shortcuts:Object.freeze(/** @type {import('../../plugin-kit/types').ShortcutCapability<any>} */ ({
+      handle(input,data,context){
+        const id=input.fieldKey.startsWith('item:')?input.fieldKey.slice(5):''
+        const index=data.items.findIndex(item=>item.id===id)
+        if(index<0)return null
+        if(input.key==='Enter'&&!input.shiftKey){
+          const current=data.items[index]
+          if(isRichTextEmpty(current.text,context)){
+            if(data.items.length===1)return {kind:'exit'}
+            const remaining={items:data.items.filter(item=>item.id!==id)}
+            if(index===data.items.length-1)return {kind:'exit',data:remaining}
+            const next=data.items[index+1]
+            return {
+              kind:'update',
+              data:remaining,
+              focus:{fieldKey:`item:${next.id}`,offset:'start'},
+            }
           }
-          context.splitBlock()
-          return
+          const parts=context.splitField(input.fieldKey,input.selection)
+          if(!parts)return null
+          const newId=context.createId('item')
+          const items=data.items.map(item=>item.id===id?{...item,text:parts.before}:item)
+          items.splice(index+1,0,{id:newId,text:parts.after,checked:false})
+          return {kind:'update',data:{items},focus:{fieldKey:`item:${newId}`,offset:'start'}}
         }
-
-        const nextText = /** @type {HTMLElement | null} */ (nextItem?.querySelector('.oe-checklist__text'))
-        if (nextText) {
-          nextText.focus()
-          const start = document.createRange()
-          start.setStart(nextText, 0)
-          start.collapse(true)
-          sel.removeAllRanges()
-          sel.addRange(start)
+        if(input.key==='Backspace'&&input.selection.start===0&&input.selection.end===0&&index>0){
+          const previous=data.items[index-1]
+          const items=data.items.map(item=>({...item}))
+          items[index-1].text+=items[index].text
+          items.splice(index,1)
+          return {kind:'update',data:{items},focus:{fieldKey:`item:${previous.id}`,offset:context.fieldLength(`item:${previous.id}`)}}
         }
-      })
-      return true
-    }
-
-    context.mutate(() => {
-      const selectionEnd = document.createRange()
-      selectionEnd.setStart(range.endContainer, range.endOffset)
-      selectionEnd.setEnd(endText, endText.childNodes.length)
-      const afterFrag = selectionEnd.extractContents()
-
-      if (currentItem === endItem) {
-        range.deleteContents()
-      } else {
-        const selectedStart = document.createRange()
-        selectedStart.setStart(range.startContainer, range.startOffset)
-        selectedStart.setEnd(currentText, currentText.childNodes.length)
-        selectedStart.deleteContents()
-
-        let item = currentItem.nextElementSibling
-        while (item) {
-          const next = item.nextElementSibling
-          const reachedEnd = item === endItem
-          item.remove()
-          if (reachedEnd) break
-          item = next
+        return null
+      },
+    })),
+    clipboard:Object.freeze({
+      slice(data,context){
+        const selected=[]
+        const remaining=[]
+        for(const item of data.items){
+          const field=context.field(`item:${item.id}`)
+          if(!field){
+            remaining.push({...item})
+            continue
+          }
+          if(field.whole||field.selected){
+            selected.push({...item,text:field.selected})
+          }
+          const text=field.before+field.after
+          if(!field.whole&&text)remaining.push({...item,text})
         }
+        if(!selected.length)throw new Error('Checklist clipboard selection is empty')
+        if(!remaining.length)remaining.push({id:context.createId('item'),text:'',checked:false})
+        return {
+          parts:[{kind:/** @type {'local-block'} */ ('local-block'),data:{items:selected}}],
+          remaining:{items:remaining},
+          focus:null,
+        }
+      },
+    }),
+    conversion:Object.freeze({
+      selectionMode:'per-block',
+      export(data){
+        return {kind:'rich-text',data:{text:data.items.map(item=>item.text).join('<br>')}}
+      },
+      canImport(payload){
+        return acceptsTextPayload(payload)
+      },
+      import(payload){
+        return {items:[{id:'item-0',text:richTextFromPayload(payload),checked:false}]}
+      },
+    }),
+  })
+
+  return Object.freeze({
+    type:'checklist',
+    label:Object.freeze({key:'title',fallback:'Checklist'}),
+    icon:ICON,
+    styles: definitionStyles(config, [editorStyles]),
+    schema:checklistDataSchema,
+    capabilities,
+    setup(runtimeContext){
+      let destroyed=false
+      return {
+        create(initial,context){
+          if(destroyed)throw new Error('Checklist runtime is destroyed')
+          const document=context.ownerDocument
+          const wrapper=document.createElement('div')
+          wrapper.className='oe-checklist'
+          let data={items:initial.items.map(item=>({...item}))}
+          let readOnly=context.isReadOnly()
+          let instanceDestroyed=false
+          const rows=new Map()
+
+          const createRow=item=>{
+            const row=document.createElement('div')
+            row.className='oe-checklist__item'
+            row.dataset.itemId=item.id
+            const checkbox=document.createElement('button')
+            checkbox.type='button'
+            checkbox.className='oe-checklist__checkbox'
+            checkbox.setAttribute('aria-label',runtimeContext.t('toggle','Toggle checklist item'))
+            setTrustedHtml(checkbox,CHECK_SVG)
+            const text=document.createElement('div')
+            text.className='oe-checklist__text'
+            text.contentEditable=readOnly?'false':'true'
+            if(item.text)setSanitizedHtml(text,item.text)
+            row.append(checkbox,text)
+
+            checkbox.addEventListener('mousedown',event=>event.preventDefault(),{signal:context.signal})
+            checkbox.addEventListener('click',event=>{
+              event.stopPropagation()
+              if(readOnly||instanceDestroyed)return
+              context.updateData(current=>({
+                items:current.items.map(entry=>entry.id===item.id?{...entry,checked:!entry.checked}:entry),
+              }))
+            },{signal:context.signal})
+
+            const record={row,checkbox,text}
+            rows.set(item.id,record)
+            return record
+          }
+
+          const projectRow=(record,item,previousText)=>{
+            record.row.classList.toggle('oe-checklist__item--checked',item.checked)
+            record.checkbox.setAttribute('aria-pressed',String(item.checked))
+            record.checkbox.disabled=readOnly
+            record.text.contentEditable=readOnly?'false':'true'
+            if(previousText!==item.text&&record.text.innerHTML!==item.text){
+              if(item.text)setSanitizedHtml(record.text,item.text)
+              else record.text.textContent=''
+            }
+          }
+
+          const reconcile=(next,previousCanonical)=>{
+            const previousText=new Map((previousCanonical?.items??[]).map(item=>[item.id,item.text]))
+            const live=new Set()
+            for(const [index,item] of next.items.entries()){
+              live.add(item.id)
+              const record=rows.get(item.id)??createRow(item)
+              // Checked-state and sibling edits keep hydrated author fields.
+              projectRow(record,item,previousText.get(item.id))
+              const at=wrapper.children[index]
+              if(at!==record.row)wrapper.insertBefore(record.row,at??null)
+            }
+            for(const [id,record] of rows){
+              if(live.has(id))continue
+              record.row.remove()
+              rows.delete(id)
+            }
+            data={items:next.items.map(item=>({...item}))}
+          }
+
+          reconcile(data)
+          return {
+            element:wrapper,
+            read:()=>({
+              items:data.items.map(item=>({
+                id:item.id,
+                text:rows.get(item.id)?.text.innerHTML.trim()??item.text,
+                checked:item.checked,
+              })),
+            }),
+            update(next,previousCanonical){if(!instanceDestroyed)reconcile(next,previousCanonical)},
+            editableFields:()=>Object.freeze(data.items.flatMap(item=>{
+              const element=rows.get(item.id)?.text
+              return element?[Object.freeze({key:`item:${item.id}`,element,mode:/** @type {'rich-text'} */('rich-text')})]:[]
+            })),
+            setReadOnly(value){
+              readOnly=value
+              for(const record of rows.values()){
+                record.checkbox.disabled=value
+                record.text.contentEditable=value?'false':'true'
+              }
+            },
+            focus(target){
+              if(instanceDestroyed||readOnly)return
+              const key=target?.fieldKey
+              const id=key?.startsWith('item:')?key.slice(5):data.items[0]?.id
+              rows.get(id)?.text.focus()
+            },
+            destroy(){instanceDestroyed=true;rows.clear()},
+          }
+        },
+        destroy(){destroyed=true},
       }
-
-      const afterText = document.createElement('div')
-      afterText.appendChild(afterFrag)
-      const newText = afterText.innerHTML.trim()
-
-      // Create new item after current
-      const newItem = document.createElement('div')
-      newItem.className = 'oe-checklist__item'
-
-      const checkbox = this.#createCheckbox(wrapper, newItem, false)
-
-      const content = document.createElement('div')
-      content.className = 'oe-checklist__text'
-      content.contentEditable = 'true'
-      if (newText) content.innerHTML = newText
-
-      newItem.append(checkbox, content)
-      currentItem.after(newItem)
-
-      // Focus new item
-      content.focus()
-      const newRange = document.createRange()
-      newRange.setStart(content, 0)
-      newRange.collapse(true)
-      sel.removeAllRanges()
-      sel.addRange(newRange)
-    })
-    return true
-  }
-
-  /**
-   * @param {HTMLElement} wrapper
-   * @param {HTMLElement} item
-   * @param {boolean} checked
-   * @returns {HTMLButtonElement}
-   */
-  #createCheckbox(wrapper, item, checked) {
-    const checkbox = document.createElement('button')
-    checkbox.type = 'button'
-    checkbox.className = 'oe-checklist__checkbox'
-    checkbox.innerHTML = CHECK_SVG
-    checkbox.setAttribute('aria-label', this._t('toggle', 'Toggle checklist item'))
-    checkbox.setAttribute('aria-pressed', String(checked))
-    checkbox.addEventListener('mousedown', (event) => event.preventDefault())
-    checkbox.addEventListener('click', (event) => {
-      event.stopPropagation()
-      mutationContexts.get(wrapper)?.mutate(() => {
-        const next = !item.classList.contains('oe-checklist__item--checked')
-        item.classList.toggle('oe-checklist__item--checked', next)
-        checkbox.setAttribute('aria-pressed', String(next))
-      })
-    })
-    return checkbox
-  }
-
-  /**
-   * @param {HTMLElement} wrapper
-   * @param {KeyboardEvent} e
-   * @returns {void}
-   */
-  #handleBackspace(wrapper, e) {
-    const items = wrapper.querySelectorAll('.oe-checklist__item')
-    if (items.length <= 1) return
-
-    const sel = window.getSelection()
-    if (!sel?.rangeCount) return
-    const range = sel.getRangeAt(0)
-    if (!range.collapsed) return
-
-    const currentText = range.startContainer.nodeType === Node.TEXT_NODE
-      ? range.startContainer.parentElement?.closest('.oe-checklist__text')
-      : /** @type {HTMLElement} */ (range.startContainer).closest('.oe-checklist__text')
-    if (!(currentText instanceof HTMLElement) || !wrapper.contains(currentText)) return
-
-    if (!this.#isCaretAtStart(currentText, range)) return
-
-    const currentItem = currentText.closest('.oe-checklist__item')
-    if (!currentItem || currentItem.parentElement !== wrapper) return
-    const prevItem = currentItem?.previousElementSibling
-    if (!prevItem) return
-
-    e.preventDefault()
-    e.stopPropagation()
-
-    const prevText = /** @type {HTMLElement | null} */ (prevItem.querySelector('.oe-checklist__text'))
-    if (!prevText) return
-
-    const context = mutationContexts.get(wrapper)
-    if (!context) return
-
-    context.mutate(() => {
-      // Merge into previous
-      const mergePoint = prevText.childNodes.length
-      while (currentText.firstChild) {
-        prevText.appendChild(currentText.firstChild)
-      }
-      currentItem.remove()
-
-      // Set caret at merge point
-      prevText.focus()
-      const newRange = document.createRange()
-      if (prevText.childNodes[mergePoint]) {
-        newRange.setStartBefore(prevText.childNodes[mergePoint])
-      } else {
-        newRange.setStart(prevText, prevText.childNodes.length)
-      }
-      newRange.collapse(true)
-      sel.removeAllRanges()
-      sel.addRange(newRange)
-    })
-  }
-
-  /**
-   * @param {HTMLElement} text
-   * @param {Range} range
-   * @returns {boolean}
-   */
-  #isCaretAtStart(text, range) {
-    const { startContainer, startOffset } = range
-    if (startContainer === text && startOffset === 0) return true
-    if (startContainer.nodeType !== Node.TEXT_NODE || startOffset !== 0) return false
-
-    /** @type {Node | null} */
-    let node = startContainer
-    while (node && node !== text) {
-      if (node.previousSibling) return false
-      node = node.parentNode
-    }
-    return node === text
-  }
-
+    },
+  })
 }

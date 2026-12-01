@@ -1,3 +1,4 @@
+import { untranslatedGuideTerms } from './russian-guide-prose.mjs'
 import { access, readFile, readdir } from 'node:fs/promises'
 import { dirname, extname, join, normalize, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -98,61 +99,31 @@ for (const name of guideFiles) {
   assert(englishHeadings === russianHeadings, `${name}: English and Russian chapter structures diverge (${englishHeadings} vs ${russianHeadings})`)
 }
 
-const allowedRussianGuideLatin = new Set([
-  'rector', 'vitepress', 'json', 'html', 'css', 'dom', 'esm', 'api', 'url',
-  'mime', 'npm', 'node.js', 'github', 'youtube', 'vimeo', 'http', 'https',
-  'command', 'control', 'macos', 'windows', 'linux', 'weakmap', 'abortsignal',
-  'documentfragment', 'typeerror', 'htmlelement',
-  'attaches', 'checklist', 'code', 'columns', 'delimiter', 'embed', 'gallery',
-  'heading', 'image', 'linkpreview', 'list', 'paragraph', 'person', 'poll', 'carousel', 'carouselblock',
-  'quote', 'raw', 'spoiler', 'table', 'toggle', 'warning', 'color', 'mention',
-  'highlight.js', 'mit',
-  'id', 'svg', 'es', 'raw', 'gallery', 'person',
-])
 
 for (const file of (await walk(join(docsRoot, 'ru'))).filter(path => extname(path) === '.md')) {
   const markdown = await readFile(file, 'utf8')
-  const prose = markdown
-    .replace(/^---[\s\S]*?---\s*/m, '')
-    .replace(/<script\b[\s\S]*?<\/script>/gi, '')
-    .replace(/```[\s\S]*?```/g, '')
-    .replace(/`[^`\n]+`/g, '')
-    .replace(/\[[^\]]*\]\([^)]+\)/g, '')
-    .replace(/https?:\/\/\S+/g, '')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&(?:#\d+|[A-Za-z]+);/g, '')
-  const latinWords = [...new Set(
-    [...prose.matchAll(/[A-Za-z][A-Za-z0-9+]*(?:\.[A-Za-z]+)?/g)]
-      .map(match => match[0].toLowerCase())
-      .filter(word => !allowedRussianGuideLatin.has(word)),
-  )]
+  const latinWords = untranslatedGuideTerms(markdown)
   assert(latinWords.length === 0, `${relative(docsRoot, file)}: untranslated prose terms: ${latinWords.join(', ')}`)
 }
 
 const configurationGuide = await readFile(join(docsRoot, 'guide', 'configuration.md'), 'utf8')
 const configurationGuideRu = await readFile(join(docsRoot, 'ru', 'guide', 'configuration.md'), 'utf8')
 for (const option of [
-  'holder', 'plugins', 'inlineTools', 'inlinePlugins', 'data', 'migrations',
-  'documentVersionPolicy', 'readOnly', 'placeholder', 'autofocus', 'minHeight',
-  'defaultBlock', 'locale', 'tuning', 'onChange', 'onReady', 'validationMode',
-  'onValidationError', 'onDiagnostic', 'diagnosticThresholds', 'theme',
+  'holder', 'plugins', 'inlineTools', 'inlinePlugins', 'data',
+  'readOnly', 'placeholder', 'autofocus', 'minHeight',
+  'defaultBlock', 'locale', 'onChange', 'onReady',
+  'changeDebounceMs', 'historyMaxStack', 'historyCoalesceMs', 'dragThreshold',
+  'toolboxFilterThreshold', 'mobileBreakpoint', 'blockInsertAnimationMs',
+  'blockMoveAnimationMs', 'blockRemoveAnimationMs', 'onValidationError', 'onDiagnostic',
+  'diagnosticThresholds', 'theme',
 ]) {
   assert(configurationGuide.includes(option), `Configuration guide does not document EditorConfig.${option}`)
   assert(configurationGuideRu.includes(option), `Russian configuration guide does not document EditorConfig.${option}`)
 }
-for (const leaf of [
-  'drag.threshold', 'undo.maxStack', 'undo.debounceMs', 'change.debounceMs',
-  'toolbar.filterThreshold', 'animations.blockInsertMs', 'animations.blockMoveMs',
-  'animations.blockRemoveMs', 'mobileBreakpoint',
-]) {
-  assert(configurationGuide.includes(leaf), `Configuration guide does not explain tuning.${leaf}`)
-  assert(configurationGuideRu.includes(leaf), `Russian configuration guide does not explain tuning.${leaf}`)
+for (const removed of ['validationMode', 'documentVersionPolicy', 'migrations']) {
+  assert(!configurationGuide.includes(`| \`${removed}\` |`), `Configuration guide still documents removed EditorConfig.${removed}`)
+  assert(!configurationGuideRu.includes(`| \`${removed}\` |`), `Russian configuration guide still documents removed EditorConfig.${removed}`)
 }
-for (const threshold of ['commandMs', 'saveMs', 'renderMs', 'pasteMs']) {
-  assert(configurationGuide.includes(threshold), `Configuration guide does not explain diagnosticThresholds.${threshold}`)
-  assert(configurationGuideRu.includes(threshold), `Russian configuration guide does not explain diagnosticThresholds.${threshold}`)
-}
-
 const fileSourcesGuide = await readFile(join(docsRoot, 'guide', 'file-sources.md'), 'utf8')
 const fileSourcesGuideRu = await readFile(join(docsRoot, 'ru', 'guide', 'file-sources.md'), 'utf8')
 for (const plugin of ['Image', 'Gallery', 'CarouselBlock', 'Embed', 'Attaches']) {
@@ -174,13 +145,14 @@ for (const plugin of ['image', 'gallery', 'carousel', 'embed', 'attaches']) {
 
 const editorApiGuide = await readFile(join(docsRoot, 'guide', 'editor-api.md'), 'utf8')
 for (const member of [
-  'save()', 'render(data)', 'clear()', 'focus()',
-  'insertInlinePlugin(type, data?)', 'destroy()', 'isReady', 'blocks', 'events',
-  'rootElement', 'uid()', 'sanitizeHtml', 'escapeHtml', 'DocumentSchema',
-  'InlinePluginRegistry', 'createDefaultInlineTools', 'createColorSwatchPlugin',
-  'createMentionPlugin',
+  'save()', 'render(document', 'clear()', 'undo()', 'redo()', 'focus()',
+  'setReadOnly(', 'insertInlinePlugin(', 'on(', 'destroy()', 'blocks', 'isReady',
 ]) {
   assert(editorApiGuide.includes(member), `Editor API guide does not document IEditor.${member}`)
+}
+
+for (const eventName of ['currentBlock:changed', 'selection:changed']) {
+  assert(editorApiGuide.includes(eventName), `Editor API guide does not document ${eventName}`)
 }
 
 const renderingGuide = await readFile(join(docsRoot, 'guide', 'rendering.md'), 'utf8')
@@ -219,15 +191,14 @@ for (const type of [
 for (const member of [
   'isActive(selection', 'toggle(selection', 'renderActions?', 'getIcon?',
   'getTitle?', 'onMount?', 'isDropdownOpen?', 'destroy?',
-  'createWidget(', 'hydrate(', 'getData(', 'onPatternMatch?', 'onEdit?',
-  'onCommit?', 'insertFresh?',
+  'InlineWidgetSchema', 'create(id', 'onTriggerQuery(session)', 'onTriggerKeydown(event',
+  'onTriggerCancel()', 'paste?', 'editing?', 'insertion?',
 ]) {
   assert(inlineGuide.includes(member), `Inline guide does not document ${member}`)
   assert(inlineGuideRu.includes(member), `Russian inline guide does not document ${member}`)
 }
-assert(inlineGuide.includes('for each completed user action') && inlineGuideRu.includes('для каждого завершённого действия'), 'The per-action mutate boundary is not explained consistently')
-assert(inlineGuide.includes("inlineTools = ['bold', 'italic']") && inlineGuideRu.includes("inlineTools = ['bold', 'italic']"), 'Per-block inline tool allowlists are not documented')
-assert(configurationGuide.includes('not called for the initial document') && configurationGuide.includes('250 ms'), 'onChange lifecycle is not documented precisely')
+assert(inlineGuide.includes('canonical insertion boundary') && inlineGuideRu.includes('создаёт каноническую вставку'), 'The inline insertion boundary is not explained consistently')
+assert(configurationGuide.includes('onChange') && configurationGuide.includes('committed'), 'onChange lifecycle is not documented precisely')
 
 const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 const publishedFiles = manifest.files ?? []
@@ -281,8 +252,8 @@ assert(ruHomeHtml.includes(withSiteBase('/ru/#demo')), 'Russian header does not 
 assert(ruHomeHtml.includes('id="demo"'), 'Russian homepage editor anchor is missing')
 const commandGuide = await readFile(join(docsRoot, 'guide', 'commands-history.md'), 'utf8')
 const commandGuideRu = await readFile(join(docsRoot, 'ru', 'guide', 'commands-history.md'), 'utf8')
-assert(commandGuide.includes('What a command means') && commandGuide.includes('context.mutate()'), 'English command documentation is incomplete')
-assert(commandGuideRu.includes('Что такое команда') && commandGuideRu.includes('context.mutate()'), 'Russian command documentation is incomplete')
+assert(commandGuide.includes('What a command means') && commandGuide.includes('context.updateData('), 'English command documentation is incomplete')
+assert(commandGuideRu.includes('Что такое команда') && commandGuideRu.includes('context.updateData('), 'Russian command documentation is incomplete')
 assert(!builtPaths.has('/reference/rector.html') && !builtPaths.has('/ru/reference/rector.html'), 'Obsolete root README pages are still built')
 await access(join(distRoot, 'logo.svg'))
 await access(join(distRoot, 'favicon.ico'))
@@ -301,15 +272,21 @@ assert(
   liveDemo.includes("plugins/shared/sourceEditor.css"),
   'Homepage demo does not load the shared URL/HTML editor styles with its component',
 )
-for (const plugin of [
-  'Paragraph', 'Heading', 'List', 'Quote', 'Code', 'Image', 'Embed', 'Gallery',
-  'CarouselBlock', 'Checklist', 'Warning', 'Raw', 'Poll', 'Person', 'Attaches',
-  'LinkPreview', 'Toggle', 'Columns', 'Spoiler', 'Delimiter', 'Table',
+for (const factory of [
+  'createParagraphPlugin', 'createHeadingPlugin', 'createListPlugin', 'createQuotePlugin',
+  'createCodePlugin', 'createImagePlugin', 'createEmbedPlugin', 'createGalleryPlugin',
+  'createCarouselPlugin', 'createChecklistPlugin', 'createWarningPlugin', 'createRawPlugin',
+  'createPollPlugin', 'createPersonPlugin', 'createAttachesPlugin', 'createLinkPreviewPlugin',
+  'createTogglePlugin', 'createColumnsPlugin', 'createSpoilerPlugin', 'createDelimiterPlugin',
+  'createTablePlugin',
 ]) {
-  assert(liveDemo.includes(`new ${plugin}(`), `Homepage demo does not register the current ${plugin} block plugin`)
+  assert(liveDemo.includes(`${factory}(`), `Homepage demo does not register the current ${factory} block definition`)
 }
-for (const inlinePlugin of ['createColorSwatchPlugin()', 'createMentionPlugin(', 'createMentionWidget()']) {
-  assert(liveDemo.includes(inlinePlugin), `Homepage demo does not use ${inlinePlugin}`)
+for (const inlineFactory of [
+  'createColorSwatchPlugin()', 'createMentionPlugin(', 'createColorSwatchRenderer()', 'createMentionRenderer()',
+]) {
+  assert(liveDemo.includes(inlineFactory), `Homepage demo does not use ${inlineFactory}`)
 }
+assert(liveDemo.includes('inlineRenderers: createRendererInlinePlugins()'), 'Homepage renderer still uses the editor inline-plugin API')
 
 console.log(JSON.stringify({ readmes: catalog.length, htmlPages: htmlFiles.length, brokenLinks: 0, npmSiteLeak: false }))

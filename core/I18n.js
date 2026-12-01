@@ -14,14 +14,53 @@ import en from './locale/en.js'
  * @type {Record<string, (n: number) => 'zero' | 'one' | 'two' | 'few' | 'many' | 'other'>}
  */
 const PLURAL_RULES = {
-  en: (n) => (n === 1 ? 'one' : 'other'),
+  en: (n) => (Math.abs(n) === 1 ? 'one' : 'other'),
   ru: (n) => {
+    if (!Number.isInteger(n)) return 'other'
+    n = Math.abs(n)
     const mod10 = n % 10
     const mod100 = n % 100
     if (mod10 === 1 && mod100 !== 11) return 'one'
     if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return 'few'
     return 'many'
   },
+}
+
+/**
+ * Copy locale entries into a dictionary without an inherited prototype.
+ * This keeps reserved object names ordinary translation keys and prevents
+ * `__proto__` assignments from changing lookup semantics.
+ * @param {Partial<I18nMessages>} [messages]
+ * @returns {Record<string, LocaleValue>}
+ */
+function createDictionary(messages = {}) {
+  /** @type {Record<string, LocaleValue>} */
+  const dictionary = Object.create(null)
+  assignDictionary(dictionary, messages)
+  return dictionary
+}
+
+/**
+ * Copy only own locale entries and isolate plural-form objects from their
+ * caller-owned prototype and subsequent mutation.
+ * @param {Record<string, LocaleValue>} target
+ * @param {Partial<I18nMessages>} messages
+ */
+function assignDictionary(target, messages) {
+  for (const key of Object.keys(messages)) {
+    const value = messages[key]
+    target[key] = value && typeof value === 'object' && !Array.isArray(value)
+      ? /** @type {LocaleValue} */ (Object.assign(Object.create(null), value))
+      : /** @type {LocaleValue} */ (value)
+  }
+}
+
+/** @param {Record<string, LocaleValue>} dictionary */
+function freezeDictionary(dictionary) {
+  for (const value of Object.values(dictionary)) {
+    if (value && typeof value === 'object') Object.freeze(value)
+  }
+  Object.freeze(dictionary)
 }
 
 /**
@@ -32,11 +71,10 @@ const PLURAL_RULES = {
  */
 function interpolate(msg, params) {
   if (!params) return msg
-  let result = msg
-  for (const [k, v] of Object.entries(params)) {
-    result = result.replaceAll(`{${k}}`, String(v))
-  }
-  return result
+  const values = new Map(Object.entries(params).map(([key, value]) => [key, String(value)]))
+  // A replacement callback preserves literal dollar signs. Scan only the
+  // original message: parameter text is data, never another template.
+  return msg.replace(/\{([^{}]*)\}/g, (placeholder, key) => values.get(key) ?? placeholder)
 }
 
 /**
@@ -44,14 +82,12 @@ function interpolate(msg, params) {
  *  - fallback chain (primary → fallback language → key)
  *  - explicit `has()` for missing-key detection
  *  - plural rules per language (CLDR categories)
- *  - scoped sub-instances for plugin namespacing
  *  - immutable freeze after init
  *  - dev-mode warnings on missing keys
  *
  * Architecturally: ONE instance per editor, shared by core and all plugins.
- * Plugins receive a `ScopedI18n` wrapper that auto-prefixes keys with their
- * type (e.g. `plugin.heading.*`), so plugin code uses short local keys
- * without worrying about cross-plugin collisions.
+ * Extension namespace resolution is owned by the registry, which calls this
+ * dictionary with fully resolved `plugin.*` or `inlinePlugin.*` keys.
  */
 export class I18n {
   /** @type {Record<string, LocaleValue>} */
@@ -72,8 +108,8 @@ export class I18n {
    * @param {string} [lang]                       language code for plural rules ('en', 'ru', ...)
    */
   constructor(messages, fallback, lang = 'en') {
-    this.#messages = /** @type {Record<string, LocaleValue>} */ ({ ...(messages || en) })
-    this.#fallback = fallback ? /** @type {Record<string, LocaleValue>} */ ({ ...fallback }) : null
+    this.#messages = createDictionary(messages || en)
+    this.#fallback = fallback ? createDictionary(fallback) : null
     this.#lang = lang
   }
 
@@ -86,7 +122,7 @@ export class I18n {
    */
   merge(messages) {
     if (this.#frozen) throw new Error('[I18n] Dictionary is frozen — cannot merge after init')
-    Object.assign(this.#messages, messages)
+    assignDictionary(this.#messages, messages)
   }
 
   /**
@@ -98,8 +134,8 @@ export class I18n {
    */
   mergeFallback(messages) {
     if (this.#frozen) throw new Error('[I18n] Dictionary is frozen — cannot merge after init')
-    if (!this.#fallback) this.#fallback = {}
-    Object.assign(this.#fallback, messages)
+    if (!this.#fallback) this.#fallback = createDictionary()
+    assignDictionary(this.#fallback, messages)
   }
 
   /**
@@ -110,8 +146,8 @@ export class I18n {
   freeze() {
     if (this.#frozen) return
     this.#frozen = true
-    Object.freeze(this.#messages)
-    if (this.#fallback) Object.freeze(this.#fallback)
+    freezeDictionary(this.#messages)
+    if (this.#fallback) freezeDictionary(this.#fallback)
   }
 
   /**
@@ -129,8 +165,8 @@ export class I18n {
    * @returns {boolean}
    */
   has(key) {
-    if (key in this.#messages) return true
-    return !!(this.#fallback && key in this.#fallback);
+    if (Object.hasOwn(this.#messages, key)) return true
+    return !!(this.#fallback && Object.hasOwn(this.#fallback, key))
   }
 
   /**
@@ -184,25 +220,15 @@ export class I18n {
     const merged = { ...params, count }
     if (typeof value === 'string') return interpolate(value, merged)
 
-    const rule = PLURAL_RULES[this.#lang] ?? PLURAL_RULES.en
+    // The production fallback dictionary contains English translations.
+    // An English fallback key must use English grammar even when the primary
+    // editor locale is Russian (21 -> "other" in English, "one" in Russian).
+    const sourceLang = Object.hasOwn(this.#messages, key) ? this.#lang : 'en'
+    const language = sourceLang.split(/[-_]/, 1)[0].toLowerCase()
+    const rule = Object.hasOwn(PLURAL_RULES, language) ? PLURAL_RULES[language] : PLURAL_RULES.en
     const category = /** @type {(n: number) => keyof PluralForms} */ (rule)(count)
     const form = value[category] ?? value.other ?? Object.values(value)[0] ?? ''
     return interpolate(form, merged)
-  }
-
-  /**
-   * Create a scoped wrapper that auto-prefixes every key with `prefix.`
-   * (e.g. `i18n.scope('plugin.heading')` makes `t('title')` resolve `plugin.heading.title`).
-   *
-   * Backward-compat: keys that already start with `prefix.` are passed through
-   * untouched, so legacy plugin code using full keys keeps working alongside
-   * new code using short keys.
-   *
-   * @param {string} prefix
-   * @returns {ScopedI18n}
-   */
-  scope(prefix) {
-    return new ScopedI18n(this, prefix)
   }
 
   // ── private ────────────────────────────────────────────────────────────────
@@ -212,8 +238,8 @@ export class I18n {
    * @returns {LocaleValue | undefined}
    */
   #resolve(key) {
-    if (key in this.#messages) return this.#messages[key]
-    if (this.#fallback && key in this.#fallback) return this.#fallback[key]
+    if (Object.hasOwn(this.#messages, key)) return this.#messages[key]
+    if (this.#fallback && Object.hasOwn(this.#fallback, key)) return this.#fallback[key]
     return undefined
   }
 
@@ -225,72 +251,5 @@ export class I18n {
     if (typeof console !== 'undefined' && console.warn) {
       console.warn(`[I18n] Missing translation key: "${key}"`)
     }
-  }
-}
-
-/**
- * Plugin-facing i18n wrapper. Auto-prefixes every key with the plugin's
- * namespace, so plugin code can write `_t('title')` instead of
- * `_t('plugin.heading.title')`.
- *
- * Backward-compat: if a caller passes a key that already starts with the
- * prefix, it's left untouched. This lets old code coexist with new code
- * during incremental migration.
- */
-export class ScopedI18n {
-  /** @type {I18n} */
-  #parent
-
-  /** @type {string} */
-  #prefix
-
-  /**
-   * @param {I18n} parent
-   * @param {string} prefix
-   */
-  constructor(parent, prefix) {
-    this.#parent = parent
-    this.#prefix = prefix
-  }
-
-  /** @param {string} key */
-  #fullKey(key) {
-    return key.startsWith(this.#prefix + '.') ? key : `${this.#prefix}.${key}`
-  }
-
-  /**
-   * @param {string} key
-   * @param {Record<string, string | number>} [params]
-   * @returns {string}
-   */
-  t(key, params) {
-    return this.#parent.t(this.#fullKey(key), params)
-  }
-
-  /**
-   * @param {string} key
-   * @returns {boolean}
-   */
-  has(key) {
-    return this.#parent.has(this.#fullKey(key))
-  }
-
-  /**
-   * @param {string} key
-   * @param {number} count
-   * @param {Record<string, string | number>} [params]
-   * @returns {string}
-   */
-  plural(key, count, params) {
-    return this.#parent.plural(this.#fullKey(key), count, params)
-  }
-
-  /**
-   * Create a sub-scope under the current prefix.
-   * @param {string} sub
-   * @returns {ScopedI18n}
-   */
-  scope(sub) {
-    return new ScopedI18n(this.#parent, `${this.#prefix}.${sub}`)
   }
 }

@@ -1,11 +1,12 @@
 import { sanitizeUrl } from './sanitize/sanitizeUrl.js'
+import { synchronousResult } from './synchronousResult.js'
 
 /**
- * @typedef {{ id: string, text: string }} PollOption Author-owned option with a stable document id and inline-text label.
- * @typedef {{ id: string, votes: number }} PollOptionResult Vote count for one author-owned option id.
- * @typedef {{ id: string, name?: string, avatar?: string, optionIds?: string[] }} PollVoter Optional application-owned voter summary.
- * @typedef {{ revision?: string, total: number, options: PollOptionResult[], voters?: PollVoter[], votersTotal?: number, currentUserVote?: string[] }} PollResults Runtime result snapshot. `total` is the ballot-count denominator used for percentages; multiple-choice option percentages may therefore sum above 100%.
- * @typedef {{ pollId?: string, question: string, type: 'single' | 'multiple', options: PollOption[], resultsMode: 'always' | 'afterVote' | 'hidden', initialResults?: PollResults }} PollData Persisted poll authoring data plus an optional initial/local result snapshot.
+ * @typedef {import('./blockDataTypes.js').PollOption} PollOption
+ * @typedef {import('./blockDataTypes.js').PollOptionResult} PollOptionResult
+ * @typedef {import('./blockDataTypes.js').PollVoter} PollVoter
+ * @typedef {import('./blockDataTypes.js').PollResults} PollResults
+ * @typedef {import('./blockDataTypes.js').PollData} PollData
  */
 
 export const POLL_RESULTS_MODES = Object.freeze(['always', 'afterVote', 'hidden'])
@@ -13,6 +14,29 @@ export const POLL_RESULTS_MODES = Object.freeze(['always', 'afterVote', 'hidden'
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
 function isRecord(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** Convert primitive runtime counts without invoking caller-owned coercion hooks.
+ * Preserve Number() semantics for primitive count values, while treating
+ * objects, symbols and functions as invalid untrusted result data.
+ * @param {unknown} value
+ * @returns {number}
+ */
+function pollResultNumber(value) {
+  if (value !== null && (typeof value === 'object'
+    || typeof value === 'function' || typeof value === 'symbol')) return Number.NaN
+  return Number(value)
+}
+
+/**
+ * Preserve the voter details already present in a persisted/runtime snapshot.
+ * The configured runtime cap is applied by the plugin/renderer after document
+ * normalization; normalization itself must not silently lower that cap to 50.
+ * @param {unknown} input
+ * @returns {number}
+ */
+function retainedVoterLimit(input) {
+  return isRecord(input) && Array.isArray(input.voters) ? input.voters.length : 50
 }
 
 /**
@@ -27,6 +51,11 @@ function isRecord(value) {
 export function normalizePollResults(input, optionIds, maxVoters = 50, selectionType = 'multiple') {
   const source = isRecord(input) ? /** @type {Record<string, unknown>} */ (input) : {}
   const allowed = new Set(optionIds)
+  /** @param {string[]} ids */
+  const retainSelection = ids => {
+    const selected = [...new Set(ids.filter(id => typeof id === 'string' && allowed.has(id)))]
+    return selectionType === 'single' ? selected.slice(0, 1) : selected
+  }
   const voterLimit = Number.isFinite(maxVoters)
     ? Math.max(0, Math.floor(maxVoters))
     : 50
@@ -34,13 +63,13 @@ export function normalizePollResults(input, optionIds, maxVoters = 50, selection
   if (Array.isArray(source.options)) {
     for (const option of source.options) {
       if (!isRecord(option) || typeof option.id !== 'string' || !allowed.has(option.id)) continue
-      const votes = Number(option.votes)
+      const votes = pollResultNumber(option.votes)
       byId.set(option.id, Number.isFinite(votes) && votes >= 0 ? Math.floor(votes) : 0)
     }
   }
   const options = optionIds.map(id => ({ id, votes: byId.get(id) ?? 0 }))
   const calculatedTotal = options.reduce((sum, option) => sum + option.votes, 0)
-  const declaredTotal = Number(source.total)
+  const declaredTotal = pollResultNumber(source.total)
   const total = Number.isFinite(declaredTotal) && declaredTotal >= 0
     ? Math.floor(declaredTotal)
     : calculatedTotal
@@ -49,83 +78,37 @@ export function normalizePollResults(input, optionIds, maxVoters = 50, selection
   const result = { total, options }
   if (typeof source.revision === 'string' && source.revision) result.revision = source.revision
   if (Array.isArray(source.currentUserVote)) {
-    const selected = [...new Set(source.currentUserVote.filter(id => typeof id === 'string' && allowed.has(id)))]
-    result.currentUserVote = selectionType === 'single' ? selected.slice(0, 1) : selected
+    result.currentUserVote = retainSelection(source.currentUserVote)
   }
   if (typeof source.votersTotal === 'number'
     && Number.isFinite(source.votersTotal)
     && source.votersTotal >= 0) {
     result.votersTotal = Math.floor(source.votersTotal)
   }
-  if (Array.isArray(source.voters)) {
+  const voters = source.voters
+  if (Array.isArray(voters)) {
     const voterIds = new Set()
-    result.voters = source.voters.flatMap(voter => {
-      if (!isRecord(voter) || typeof voter.id !== 'string' || !voter.id) return []
-      if (voterIds.has(voter.id) || voterIds.size >= voterLimit) return []
-      voterIds.add(voter.id)
+    result.voters = []
+    for (let index = 0, length = voters.length; index < length && voterIds.size < voterLimit; index++) {
+      const voter = voters[index]
+      if (!isRecord(voter)) continue
+      const id = voter.id
+      if (typeof id !== 'string' || !id || voterIds.has(id)) continue
+      voterIds.add(id)
       /** @type {PollVoter} */
-      const safe = { id: voter.id }
+      const safe = { id }
       if (typeof voter.name === 'string') safe.name = voter.name
       const avatar = sanitizeUrl(typeof voter.avatar === 'string' ? voter.avatar : '', { policy: 'media', fallback: '' })
       if (avatar) safe.avatar = avatar
       if (Array.isArray(voter.optionIds)) {
-        const selected = [...new Set(voter.optionIds.filter(id => typeof id === 'string' && allowed.has(id)))]
-        safe.optionIds = selectionType === 'single' ? selected.slice(0, 1) : selected
+        safe.optionIds = retainSelection(voter.optionIds)
       }
-      return [safe]
-    })
+      result.voters.push(safe)
+    }
   }
   return result
 }
 
-/**
- * @param {unknown} input
- * @param {() => string} createId
- * @returns {PollData}
- */
-export function normalizePollData(input, createId) {
-  const source = isRecord(input) ? /** @type {Record<string, unknown>} */ (input) : {}
-  const used = new Set()
-  const rawOptions = Array.isArray(source.options) ? source.options : []
-  const options = rawOptions.map(option => {
-    const record = isRecord(option) ? option : {}
-    let id = typeof record.id === 'string' && record.id ? record.id : createId()
-    while (used.has(id)) id = createId()
-    used.add(id)
-    return { id, text: typeof record.text === 'string' ? record.text : '' }
-  })
-  while (options.length < 2) {
-    let id = createId()
-    while (used.has(id)) id = createId()
-    used.add(id)
-    options.push({ id, text: '' })
-  }
-
-  const data = {
-    question: typeof source.question === 'string' ? source.question : '',
-    type: source.type === 'multiple' ? /** @type {'multiple'} */ ('multiple') : /** @type {'single'} */ ('single'),
-    options,
-    resultsMode: POLL_RESULTS_MODES.includes(/** @type {any} */ (source.resultsMode))
-      ? /** @type {'always' | 'afterVote' | 'hidden'} */ (source.resultsMode)
-      : /** @type {'always'} */ ('always'),
-  }
-  if (typeof source.pollId === 'string' && source.pollId) data.pollId = source.pollId
-
-  let initial = source.initialResults
-  // One-way normalization for documents produced by the old editor: votes
-  // become an initial runtime snapshot instead of remaining on author options.
-  if (!initial && rawOptions.some(option => isRecord(option) && Number(option.votes) > 0)) {
-    initial = {
-      total: rawOptions.reduce((sum, option) => sum + Math.max(0, Number(isRecord(option) ? option.votes : 0) || 0), 0),
-      options: options.map((option, index) => ({
-        id: option.id,
-        votes: Math.max(0, Number(isRecord(rawOptions[index]) ? rawOptions[index].votes : 0) || 0),
-      })),
-    }
-  }
-  if (initial) data.initialResults = normalizePollResults(initial, options.map(option => option.id), 50, data.type)
-  return data
-}
 
 /** @param {unknown} data */
 export function validatePollData(data) {
@@ -200,9 +183,13 @@ export function validatePollData(data) {
  * @returns {PollResults}
  */
 export function applyLocalPollVote(current, previousIds, nextIds, optionIds) {
-  const result = normalizePollResults(current, optionIds)
-  const previous = new Set(previousIds)
-  const next = new Set(nextIds)
+  const result = normalizePollResults(current, optionIds, retainedVoterLimit(current))
+  // A queued local vote may settle after options were edited or removed.
+  // It must not create a currentUserVote outside the canonical option set,
+  // or manufacture a ballot that belongs to no active option.
+  const allowed = new Set(optionIds)
+  const previous = new Set(previousIds.filter(id => typeof id === 'string' && allowed.has(id)))
+  const next = new Set(nextIds.filter(id => typeof id === 'string' && allowed.has(id)))
   result.options = result.options.map(option => ({
     id: option.id,
     votes: Math.max(0, option.votes - (previous.has(option.id) ? 1 : 0) + (next.has(option.id) ? 1 : 0)),
@@ -227,5 +214,10 @@ export function applyLocalPollVote(current, previousIds, nextIds, optionIds) {
 export function shouldAcceptPollRevision(next, current, compare) {
   if (!next || !current) return true
   if (next === current) return false
-  return compare ? compare(next, current) > 0 : true
+  if (!compare) return true
+  const order = synchronousResult(compare(next, current))
+  if (typeof order !== 'number' || !Number.isFinite(order)) {
+    throw new TypeError('Poll compareRevisions() must return a finite number')
+  }
+  return order > 0
 }

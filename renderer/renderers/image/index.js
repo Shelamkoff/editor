@@ -1,14 +1,16 @@
 // @ts-check
+import { imageDataSchema } from '../../../shared/blockSchemas/image.js'
 import { setSafeUrlAttribute } from '../../../shared/sanitize/sanitizeUrl.js'
+import { registerBundledRendererStyle } from '../../bundledStyles.js'
 
-const styles = new URL('./styles.css', import.meta.url).href
+const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.url).href)
 
 /**
  * Apply user-configured inline styles to the image and figure.
  * Width-related styles are skipped when expanded mode is active.
  * @param {HTMLImageElement} img
  * @param {HTMLElement} figure
- * @param {import('../../types').ImageStyles} styles
+ * @param {import('../../../shared/blockDataTypes.js').ImageStyles} styles
  * @param {boolean} [expanded]
  * @param {boolean} [withBackground]
  * @returns {void}
@@ -40,35 +42,36 @@ function applyInlineStyles(img, figure, styles, expanded, withBackground) {
  * Image block renderer
  * @param {string} classPrefix
  * @param {Record<string, import('../../../shared/localeTypes').LocaleValue>} _locale
- * @returns {import('../../types').BlockRenderer<import('../../types').ImageBlock>}
+ * @returns {import('../../types').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').ImageBlock>}
  */
 export function createImageRenderer(classPrefix, _locale) {
   return {
     type: 'image',
+    schema: imageDataSchema,
     styles: [styles],
 
     /**
-     * @param {import('../../types').ImageBlock} block
+     * @param {import('../../../shared/blockDataTypes.js').ImageBlock} block
      * @param {import('../../types').InlineParser} parseInline
      * @returns {HTMLElement}
      */
-    render(block, parseInline) {
+    render(block, parseInline, context = { ownerDocument: globalThis.document }) {
       const { file, caption, withBorder, expanded, withBackground, styles } = block.data
 
-      const figure = document.createElement('figure')
+      const figure = context.ownerDocument.createElement('figure')
       figure.className = `${classPrefix}-image`
 
       if (withBorder) figure.classList.add(`${classPrefix}-image--bordered`)
       if (expanded) figure.classList.add(`${classPrefix}-image--expanded`)
       if (withBackground) figure.classList.add(`${classPrefix}-image--background`)
 
-      const img = document.createElement('img')
+      const img = context.ownerDocument.createElement('img')
       img.className = `${classPrefix}-image__picture`
       setSafeUrlAttribute(img, 'src', file.url, 'media')
 
       let figcaption = null
       if (caption) {
-        figcaption = document.createElement('figcaption')
+        figcaption = context.ownerDocument.createElement('figcaption')
         figcaption.className = `${classPrefix}-image__caption`
         figcaption.appendChild(parseInline(caption))
       }

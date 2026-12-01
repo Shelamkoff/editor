@@ -1,457 +1,255 @@
 // @ts-check
-import { InvalidBlockDataError, UnknownBlockTypeError } from './errors.js'
-import { createInlineParser } from './inline.js'
-import { createDefaultRenderers, getSupportedBlockTypes } from './renderers/index.js'
-import { deserializeInlineHtml } from '../shared/inlineMarshal.js'
-import { cloneEditorData } from '../shared/cloneEditorData.js'
-import defaultLocale from './locale/en.js'
-import { acquireStyleUrls } from '../shared/styleRegistry.js'
-import { validateKnownBlockData } from '../shared/blockDataValidators.js'
-import { normalizeKnownBlockData } from '../shared/blockDataNormalizers.js'
-import { normalizeTextAlign } from '../shared/textFormat.js'
+import { EditorRenderer as EditorRendererImpl, getSupportedBlockTypes } from './EditorRenderer.js'
+import { snapshotCurrentBlockEnvelope, snapshotCurrentDocumentEnvelope } from '../shared/DocumentSchema.js'
+import { snapshotPollRendererConfig } from './pollConfigSnapshot.js'
+import { snapshotCarouselRendererConfig } from './carouselConfigSnapshot.js'
+import { snapshotDataSchema } from '../shared/snapshotDataSchema.js'
+import { snapshotContentStyles } from '../shared/contentStyles.js'
 
-const baseCssUrl = new URL('./styles/base.css', import.meta.url).href
+const validationSourceKey = Symbol.for('@shelamkoff/rector/renderer-validation-source')
 
-/**
- * Renders Rector document blocks to DOM elements.
- */
-export class EditorRenderer {
-  /** @type {{ injectStyles: boolean, classPrefix: string, throwOnUnknown: boolean, theme: 'dark' | 'light', validationMode: 'preserve' | 'strict', onValidationError?: (issue: { blockId?: string, type: string }) => void }} */
-  #config
-  /** @type {Map<string, import('./types').BlockRenderer>} */
-  #renderers
-  /** @type {Map<string, import('./types').InlinePluginLike>} */
-  #inlinePlugins
-  /** @type {Map<HTMLElement, { wrapper: HTMLElement, blocks: Map<string, { element: HTMLElement, type: string, signature: string, renderer?: import('./types').BlockRenderer }> }>} */
-  #mountedContainers = new Map()
-
-  /** Results returned by render(); keyed by their document wrapper. */
-  /** @type {Map<HTMLElement, Array<{ element: HTMLElement, type: string, renderer?: import('./types').BlockRenderer }>>} */
-  #detachedDocuments = new Map()
-
-  /** Results returned directly by renderBlock(). */
-  /** @type {Map<HTMLElement, { element: HTMLElement, type: string, renderer?: import('./types').BlockRenderer }>} */
-  #detachedBlocks = new Map()
-
-  /** @type {Map<string, number>} */
-  #rendererRevisions = new Map()
-
-  /** Built-in types use the same neutral validators as their editor plugins. */
-  #defaultRendererTypes = new Set()
-
-  /** @type {import('./types').InlineParser} */
-  #parseInline
-
-  /** @type {{ destroy(): void } | null} */
-  #styleOwner = null
-
-  /** @type {string} */
-  #styleKey = ''
-
-  /** @param {import('./types').RendererConfig} [config] */
-  constructor(config = {}) {
-    if (config.injectStyles !== undefined && typeof config.injectStyles !== 'boolean') {
-      throw new TypeError('EditorRenderer injectStyles must be a boolean')
-    }
-    this.#config = {
-      injectStyles: config.injectStyles ?? true,
-      classPrefix: config.classPrefix ?? 'editor',
-      throwOnUnknown: config.throwOnUnknown ?? true,
-      theme: config.theme ?? 'dark',
-      validationMode: config.validationMode ?? 'preserve',
-      onValidationError: config.onValidationError,
-    }
-    const locale = { ...defaultLocale, ...config.locale }
-    this.#renderers = createDefaultRenderers(
-      this.#config.classPrefix,
-      locale,
-      config.blockTypes,
-      config.blockConfigs,
-    )
-    this.#defaultRendererTypes = new Set(this.#renderers.keys())
-    this.#parseInline = createInlineParser(this.#config.classPrefix)
-
-    // Inline plugin registry (for rehydrating `{{<id>}}` placeholder
-    // tokens into real widget DOM). Caller supplies lightweight widget
-    // factories — see `createMentionWidget()` for the canonical
-    // renderer-only variant.
-    this.#inlinePlugins = new Map()
-    if (config.inlinePlugins) {
-      for (const p of config.inlinePlugins) this.#inlinePlugins.set(p.type, p)
-    }
-  }
-
-  /**
-   * Register a custom block renderer
-   * @param {import('./types').BlockRenderer} renderer
-   * @returns {this}
-   */
-  registerRenderer(renderer) {
-    this.#rendererRevisions.set(renderer.type, (this.#rendererRevisions.get(renderer.type) ?? 0) + 1)
-    this.#renderers.set(renderer.type, renderer)
-    this.#defaultRendererTypes.delete(renderer.type)
-    return this
-  }
-
-  /**
-   * Unregister a block renderer
-   * @param {string} type
-   * @returns {this}
-   */
-  unregisterRenderer(type) {
-    this.#rendererRevisions.set(type, (this.#rendererRevisions.get(type) ?? 0) + 1)
-    this.#renderers.delete(type)
-    this.#defaultRendererTypes.delete(type)
-    return this
-  }
-
-  /**
-   * Check if a block type is supported
-   * @param {string} type
-   * @returns {boolean}
-   */
-  hasRenderer(type) {
-    return this.#renderers.has(type)
-  }
-
-  /**
-   * Get list of all registered block types
-   * @returns {string[]}
-   */
-  getRegisteredTypes() {
-    return Array.from(this.#renderers.keys())
-  }
-
-  /**
-   * Render a single block to HTMLElement
-   * @param {import('./types').OutputBlockData} block
-   * @returns {HTMLElement}
-   */
-  renderBlock(block) {
-    this.#ensureStyles()
-    try {
-      const entry = this.#createRenderedBlock(block)
-      this.#detachedBlocks.set(entry.element, entry)
-      return entry.element
-    } catch (error) {
-      this.#releaseAutomaticStylesIfIdle()
-      throw error
-    }
-  }
-
-  /**
-   * Create a block together with the exact renderer that owns its resources.
-   * Internal aggregate rendering uses this method so ownership is registered
-   * exactly once by the public operation that returns or mounts the result.
-   * @param {import('./types').OutputBlockData} block
-   * @returns {{ element: HTMLElement, type: string, renderer?: import('./types').BlockRenderer }}
-   */
-  #createRenderedBlock(block) {
-    const renderer = this.#renderers.get(block.type)
-
-    if (!renderer) {
-      if (this.#config.throwOnUnknown) {
-        throw new UnknownBlockTypeError(block.type, block.id)
-      }
-
-      // Return empty div for unknown blocks when not throwing
-      const placeholder = document.createElement('div')
-      placeholder.className = `${this.#config.classPrefix}-unknown`
-      placeholder.dataset.blockType = block.type
-      return { element: placeholder, type: block.type }
-    }
-
-    let renderableBlock = block
-    if (this.#defaultRendererTypes.has(block.type) && !validateKnownBlockData(block.type, block.data)) {
-      const issue = { blockId: block.id, type: block.type }
-      try {
-        this.#config.onValidationError?.(issue)
-      } catch {
-        // Consumer diagnostics must not break rendering or alter validation.
-      }
-      if (this.#config.validationMode === 'strict') {
-        throw new InvalidBlockDataError(block.type, 'Block data does not match its schema', block.id)
-      }
-      renderableBlock = { ...block, data: normalizeKnownBlockData(block.type, block.data) }
-    }
-
-    // Rehydrate inline widget placeholders before calling the block
-    // renderer — mirrors editor-side `BlockManager.insert` behavior.
-    // Only text renderers that opted in (`mapTextFields`) participate.
-    if (renderableBlock.inline && typeof renderer.mapTextFields === 'function' && this.#inlinePlugins.size > 0) {
-      const inline = renderableBlock.inline
-      const registry = this.#inlinePlugins
-      // Clone `data` so we don't mutate the caller's object with hydrated HTML.
-      const hydratedData = cloneEditorData(renderableBlock.data)
-      renderer.mapTextFields(
-        /** @type {Record<string, unknown>} */ (hydratedData),
-        (html) => deserializeInlineHtml(html, inline, registry),
-      )
-      renderableBlock = { ...renderableBlock, data: hydratedData }
-    }
-
-    const element = renderer.render(renderableBlock, this.#parseInline)
-    if (!(element instanceof HTMLElement)) {
-      throw new TypeError(`Block renderer "${block.type}" render() must return an HTMLElement`)
-    }
-
-    const textAlign = normalizeTextAlign(block.tunes?.textAlign)
-    if (textAlign) element.style.textAlign = textAlign
-
-    // Add block id as data attribute if present
-    if (block.id) {
-      element.dataset.blockId = block.id
-    }
-
-    element.dataset.blockType = block.type
-    return { element, type: block.type, renderer }
-  }
-
-  /**
-   * Render all blocks into a wrapper element with CSS variable scope.
-   * @param {import('./types').OutputData} data
-   * @returns {HTMLElement}
-   */
-  render(data) {
-    this.#ensureStyles()
-    const wrapper = document.createElement('div')
-    const theme = this.#config.theme
-    wrapper.className = `${this.#config.classPrefix}-content`
-      + (theme === 'light' ? ` ${this.#config.classPrefix}-content--light` : '')
-
-    /** @type {Array<{ element: HTMLElement, type: string, renderer?: import('./types').BlockRenderer }>} */
-    const created = []
-    try {
-      if (data.blocks?.length) {
-        for (const block of data.blocks) {
-          const entry = this.#createRenderedBlock(block)
-          created.push(entry)
-          wrapper.appendChild(entry.element)
-        }
-      }
-    } catch (error) {
-      for (const entry of created) this.#disposeRenderedElement(entry)
-      this.#releaseAutomaticStylesIfIdle()
-      throw error
-    }
-
-    this.#detachedDocuments.set(wrapper, created)
-    return wrapper
-  }
-
-  /**
-   * Release resources owned by one rendered block.
-   * @param {{ element: HTMLElement, type: string, renderer?: import('./types').BlockRenderer }} entry
-   */
-  #disposeRenderedElement(entry) {
-    try {
-      entry.renderer?.destroy?.(entry.element)
-    } catch (err) {
-      console.warn('[EditorRenderer] Failed to destroy renderer "' + entry.type + '":', err)
-    }
-  }
-
-  /**
-   * Prefer a producer-owned O(1) content revision. Plain JSON documents keep
-   * the deep signature fallback and therefore retain in-place mutation
-   * detection without requiring a new contract.
-   * @param {import('./types').OutputBlockData} block
-   * @param {number} rendererRevision
-   */
-  #blockSignature(block, rendererRevision) {
-    if (typeof block.revision === 'string' || typeof block.revision === 'number') {
-      return JSON.stringify([rendererRevision, block.type, block.revision])
-    }
-    return JSON.stringify([
-      rendererRevision,
-      block.type,
-      block.data,
-      block.tunes ?? null,
-      block.inline ?? null,
-    ])
-  }
-
-  /**
-   * Incrementally render blocks to a container. Stable block ids reuse their
-   * DOM and renderer resources; changed blocks alone are replaced.
-   * @param {import('./types').OutputData} data
-   * @param {HTMLElement} container
-   * @returns {void}
-   */
-  renderTo(data, container) {
-    this.#ensureStyles()
-    const mounted = this.#mountedContainers.get(container)
-    const wrapper = mounted?.wrapper ?? document.createElement('div')
-    if (!mounted) {
-      const theme = this.#config.theme
-      wrapper.className = this.#config.classPrefix + '-content'
-        + (theme === 'light' ? ' ' + this.#config.classPrefix + '-content--light' : '')
-    }
-
-    const previous = mounted?.blocks ?? new Map()
-    /** @type {Map<string, { element: HTMLElement, type: string, signature: string, renderer?: import('./types').BlockRenderer }>} */
-    const next = new Map()
-    /** @type {HTMLElement[]} */
-    const ordered = []
-    /** @type {Array<{ element: HTMLElement, type: string, renderer?: import('./types').BlockRenderer }>} */
-    const created = []
-    /** @type {Map<string, number>} */
-    const occurrences = new Map()
-
-    try {
-      const blocks = data.blocks ?? []
-      for (let index = 0; index < blocks.length; index++) {
-        const block = blocks[index]
-        const baseKey = block.id ? 'id:' + block.id : 'index:' + index
-        const occurrence = occurrences.get(baseKey) ?? 0
-        occurrences.set(baseKey, occurrence + 1)
-        const key = baseKey + '#' + occurrence
-        const revision = this.#rendererRevisions.get(block.type) ?? 0
-        const signature = this.#blockSignature(block, revision)
-        const existing = previous.get(key)
-
-        let element
-        let owner
-        if (existing && existing.type === block.type && existing.signature === signature) {
-          element = existing.element
-          owner = existing.renderer
-        } else {
-          const entry = this.#createRenderedBlock(block)
-          owner = entry.renderer
-          element = entry.element
-          created.push(entry)
-        }
-
-        next.set(key, { element, type: block.type, signature, renderer: owner })
-        ordered.push(element)
-      }
-    } catch (error) {
-      for (const entry of created) this.#disposeRenderedElement(entry)
-      this.#releaseAutomaticStylesIfIdle()
-      throw error
-    }
-
-    for (const [key, entry] of previous) {
-      if (next.get(key)?.element !== entry.element) {
-        this.#disposeRenderedElement(entry)
-      }
-    }
-
-    wrapper.replaceChildren(...ordered)
-    if (wrapper.parentNode !== container || container.childNodes.length !== 1) {
-      container.replaceChildren(wrapper)
-    }
-    this.#mountedContainers.set(container, { wrapper, blocks: next })
-  }
-
-  /**
-   * Dispose one result returned by renderBlock()/render(), one renderTo()
-   * container, or every resource owned by this renderer instance.
-   * @param {HTMLElement} [target]
-   */
-  destroy(target) {
-    const containers = target
-      ? (this.#mountedContainers.has(target) ? [target] : [])
-      : [...this.#mountedContainers.keys()]
-    for (const target of containers) {
-      const mounted = this.#mountedContainers.get(target)
-      if (mounted) {
-        for (const entry of mounted.blocks.values()) {
-          this.#disposeRenderedElement(entry)
-        }
-      }
-      this.#mountedContainers.delete(target)
-      target.replaceChildren()
-    }
-
-    const documents = target
-      ? (this.#detachedDocuments.has(target) ? [target] : [])
-      : [...this.#detachedDocuments.keys()]
-    for (const wrapper of documents) {
-      for (const entry of this.#detachedDocuments.get(wrapper) ?? []) {
-        this.#disposeRenderedElement(entry)
-      }
-      this.#detachedDocuments.delete(wrapper)
-      wrapper.replaceChildren()
-    }
-
-    const blocks = target
-      ? (this.#detachedBlocks.has(target) ? [target] : [])
-      : [...this.#detachedBlocks.keys()]
-    for (const element of blocks) {
-      const entry = this.#detachedBlocks.get(element)
-      if (entry) this.#disposeRenderedElement(entry)
-      this.#detachedBlocks.delete(element)
-      element.replaceChildren()
-    }
-
-    this.#releaseAutomaticStylesIfIdle(!target)
-  }
-
-  /**
-   * Get the class prefix used by this renderer
-   * @returns {string}
-   */
-  getClassPrefix() {
-    return this.#config.classPrefix
-  }
-
-  /**
-   * Collect all CSS URLs from base styles and registered renderers
-   * @returns {string[]}
-   */
-  getStyleUrls() {
-    /** @type {Set<string>} */
-    const urls = new Set([baseCssUrl])
-
-    for (const renderer of this.#renderers.values()) {
-      if (renderer.styles) {
-        for (const url of renderer.styles) urls.add(url)
-      }
-    }
-
-    return [...urls]
-  }
-
-  #ensureStyles() {
-    if (!this.#config.injectStyles) return
-    const urls = this.getStyleUrls()
-    const key = urls.join('\n')
-    if (this.#styleOwner && this.#styleKey === key) return
-    const nextOwner = acquireStyleUrls(urls)
-    this.#styleOwner?.destroy()
-    this.#styleOwner = nextOwner
-    this.#styleKey = key
-  }
-
-  /** Release automatic styles after the last rendered result, or unconditionally. */
-  #releaseAutomaticStylesIfIdle(force = false) {
-    if (!force && (
-      this.#mountedContainers.size > 0
-      || this.#detachedDocuments.size > 0
-      || this.#detachedBlocks.size > 0
-    )) return
-    this.#styleOwner?.destroy()
-    this.#styleOwner = null
-    this.#styleKey = ''
-  }
-
-  /**
-   * Inject <link> tags for all collected CSS URLs
-   * @returns {{ destroy(): void }}
-   */
-  injectStyles() {
-    return acquireStyleUrls(this.getStyleUrls())
+/** @param {unknown} value @param {string} label */
+function assertOptionalRecord(value, label) {
+  if (value !== undefined && (!value || typeof value !== 'object' || Array.isArray(value))) {
+    throw new TypeError(`EditorRenderer ${label} must be an object`)
   }
 }
 
+/** @template T @template U
+ * @param {readonly T[]} value @param {string} label @param {(entry: T) => U} read
+ * @returns {U[]} */
+function snapshotDenseArray(value, label, read) {
+  const length = value.length
+  const error = `EditorRenderer ${label} must be a dense array`
+  for (let index = 0; index < length; index++) {
+    if (!Object.hasOwn(value, index)) throw new TypeError(error)
+  }
+  const entries = []
+  for (let index = 0; index < length; index++) {
+    if (!Object.hasOwn(value, index)) throw new TypeError(error)
+    entries.push(read(value[index]))
+  }
+  return entries
+}
+
+/** @param {unknown} input @param {string} label */
+function snapshotStyles(input, label) {
+  if (!Array.isArray(input)) throw new TypeError(`EditorRenderer ${label} must be an array of strings`)
+  return snapshotDenseArray(input, label, url => {
+    if (typeof url !== 'string') throw new TypeError(`EditorRenderer ${label} must be an array of strings`)
+    return url
+  })
+}
+
+/** @param {import('./types').RendererConfig} config @returns {void} */
+function validateRendererConfig(config) {
+  config.contentStyles = snapshotContentStyles(config.contentStyles, 'EditorRenderer contentStyles')
+  if(Object.hasOwn(config,'validationMode')){
+    throw new TypeError('EditorRenderer validationMode is no longer supported')
+  }
+  if (config.injectStyles !== undefined && typeof config.injectStyles !== 'boolean') {
+    throw new TypeError('EditorRenderer injectStyles must be a boolean')
+  }
+  if (config.classPrefix !== undefined && typeof config.classPrefix !== 'string') {
+    throw new TypeError('EditorRenderer classPrefix must be a string')
+  }
+  if (config.throwOnUnknown !== undefined && typeof config.throwOnUnknown !== 'boolean') {
+    throw new TypeError('EditorRenderer throwOnUnknown must be a boolean')
+  }
+  if (config.theme !== undefined && config.theme !== 'dark' && config.theme !== 'light') {
+    throw new TypeError('EditorRenderer theme must be "dark" or "light"')
+  }
+  if (config.onValidationError !== undefined && typeof config.onValidationError !== 'function') {
+    throw new TypeError('EditorRenderer onValidationError must be a function')
+  }
+  assertOptionalRecord(config.locale, 'locale')
+  if (config.blockTypes !== undefined) {
+    if (!Array.isArray(config.blockTypes)) {
+      throw new TypeError('EditorRenderer blockTypes must be an array')
+    }
+    const supported = new Set(getSupportedBlockTypes())
+    config.blockTypes = snapshotDenseArray(config.blockTypes, 'blockTypes', type => {
+      if (typeof type !== 'string' || !supported.has(type)) {
+        throw new TypeError(`EditorRenderer unknown block type: ${String(type)}`)
+      }
+      return type
+    })
+  }
+  config.blockConfigs = snapshotBlockConfigs(config.blockConfigs, config.blockTypes)
+  if (config.inlineRenderers !== undefined) {
+    if (!Array.isArray(config.inlineRenderers)) {
+      throw new TypeError('EditorRenderer inlineRenderers must be an array')
+    }
+    const types = new Set()
+    config.inlineRenderers = snapshotDenseArray(config.inlineRenderers, 'inlineRenderers', source => {
+      if (!source || typeof source !== 'object' || Array.isArray(source)) {
+        throw new TypeError('EditorRenderer inline renderer must have a non-empty string type')
+      }
+      const type = source.type
+      if (typeof type !== 'string' || !type) {
+        throw new TypeError('EditorRenderer inline renderer must have a non-empty string type')
+      }
+      let schema
+      try {
+        schema = snapshotDataSchema(source.schema, `EditorRenderer inline renderer "${type}"`)
+      } catch (error) {
+        if (!(error instanceof TypeError)) throw error
+        throw new TypeError(`EditorRenderer inline renderer "${type}" must provide a current exact-version schema: ${error.message}`, { cause: error })
+      }
+      const render = source.render
+      if (typeof render !== 'function') {
+        throw new TypeError(`EditorRenderer inline renderer "${type}" must implement render()`)
+      }
+      let styles
+      const inputStyles = source.styles
+      if (inputStyles !== undefined) {
+        styles = snapshotStyles(inputStyles, `inline renderer "${type}" styles`)
+      }
+      if (types.has(type)) throw new Error(`Duplicate renderer inline renderer type: "${type}"`)
+      types.add(type)
+      return Object.freeze({
+        type,
+        schema,
+        render: Reflect.apply(Function.prototype.bind, render, [source]),
+        ...(styles ? { styles: Object.freeze(styles) } : {}),
+      })
+    })
+  }
+
+}
+
 /**
- * Factory function for quick instance creation
- * @param {import('./types').RendererConfig} [config]
- * @returns {EditorRenderer}
+ * Snapshot one public block envelope before validation. Object spread reads
+ * each own enumerable property once, so accessor-backed API inputs cannot
+ * change between validation and ownership transfer. Deep payloads remain
+ * opaque here; producer revisions may therefore still skip deep traversal.
+ * @param {unknown} block
+ * @returns {import('../shared/documentTypes').EditorBlockData}
  */
-export function createEditorRenderer(config) {
-  return new EditorRenderer(config)
+function snapshotOutputBlockEnvelope(block) {
+  const snapshot = snapshotCurrentBlockEnvelope(block, 'EditorRenderer block')
+  Object.defineProperty(snapshot, validationSourceKey, {
+    value: block,
+    enumerable: false,
+    configurable: false,
+    writable: false,
+  })
+  return snapshot
+}
+
+/**
+ * Capture one shallow, exact-version document envelope with original input
+ * identities. The implementation validates all registered versions first,
+ * then deep-owns every unrevisioned block before invoking a renderer callback.
+ * Producer-revision reuse must never inspect unchanged deep payloads.
+ * @param {unknown} data
+ * @returns {import('../shared/documentTypes.js').EditorOutputData}
+ */
+function prepareOutputData(data) {
+  return /** @type {import('../shared/documentTypes.js').EditorOutputData} */ (snapshotCurrentDocumentEnvelope(data, {
+    snapshotBlock: snapshotOutputBlockEnvelope,
+  }))
+}
+
+/**
+ * Snapshot only configs for renderers that will actually be constructed.
+ * Unused accessor-backed config members must remain completely unobserved.
+ * @param {unknown} input
+ * @param {import('../shared/blockDataTypes.js').BlockType[] | undefined} blockTypes
+ * @returns {Record<string, unknown> | undefined}
+ */
+function snapshotBlockConfigs(input, blockTypes) {
+  if (input === undefined) return undefined
+  assertOptionalRecord(input, 'blockConfigs')
+  const source = /** @type {Record<string, unknown>} */ (input)
+  const requested = blockTypes ?? getSupportedBlockTypes()
+  /** @type {Record<string, unknown>} */
+  const snapshot = {}
+  for (const type of new Set(requested)) {
+    if (!Object.hasOwn(source, type)) continue
+    const value = source[type]
+    if (type === 'poll') snapshot[type] = snapshotPollRendererConfig(value)
+    else if (type === 'carousel') snapshot[type] = snapshotCarouselRendererConfig(value)
+    else snapshot[type] = value
+  }
+  return snapshot
+}
+
+/** @param {unknown} renderer @returns {import('./types').BlockRendererDefinition} */
+function snapshotCustomRenderer(renderer) {
+  if (!renderer || typeof renderer !== 'object' || Array.isArray(renderer)) {
+    throw new TypeError('EditorRenderer custom renderer must be an object')
+  }
+  const candidate = /** @type {Record<string, unknown>} */ (renderer)
+  const type = candidate.type
+  if (typeof type !== 'string' || !type) {
+    throw new TypeError('EditorRenderer custom renderer must have a non-empty string type')
+  }
+  const schemaValue = candidate.schema
+  if (!schemaValue || typeof schemaValue !== 'object' || Array.isArray(schemaValue)) {
+    throw new TypeError(`EditorRenderer custom renderer "${type}" must provide a block data schema`)
+  }
+  let schema
+  try {
+    schema = snapshotDataSchema(schemaValue, `EditorRenderer custom renderer "${type}"`, { validateDefault: false })
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error
+    throw new TypeError(`EditorRenderer custom renderer "${type}" must provide a block data schema: ${error.message}`, { cause: error })
+  }
+  const render = candidate.render
+  if (typeof render !== 'function') {
+    throw new TypeError(`EditorRenderer custom renderer "${type}" must implement render()`)
+  }
+
+  const inputStyles = candidate.styles
+  const styles = inputStyles === undefined ? undefined : snapshotStyles(inputStyles, `custom renderer "${type}" styles`)
+
+  const destroy = candidate.destroy
+  if (destroy !== undefined && typeof destroy !== 'function') {
+    throw new TypeError(`EditorRenderer custom renderer "${type}" destroy must be a function`)
+  }
+  return {
+    type,
+    schema: /** @type {any} */ (schema),
+    render: Reflect.apply(Function.prototype.bind, render, [renderer]),
+    ...(styles ? { styles } : {}),
+    ...(typeof destroy === 'function' ? { destroy: Reflect.apply(Function.prototype.bind, destroy, [renderer]) } : {}),
+  }
+}
+
+/** Public renderer with runtime validation matching RendererConfig declarations. */
+export class EditorRenderer extends EditorRendererImpl {
+  /** @param {import('./types').RendererConfig} [config] */
+  constructor(config = {}) {
+    if (!config || typeof config !== 'object' || Array.isArray(config)) {
+      throw new TypeError('EditorRenderer config must be an object')
+    }
+    const ownConfig = /** @type {import('./types').RendererConfig} */ ({ ...config })
+    validateRendererConfig(ownConfig)
+    super(ownConfig)
+  }
+
+  /** @param {import('./types').BlockRendererDefinition} renderer @returns {this} */
+  registerRenderer(renderer) {
+    const stable = snapshotCustomRenderer(renderer)
+    return super.registerRenderer(stable, stable.type)
+  }
+
+  /** @param {import('../shared/documentTypes.js').EditorBlockData} block */
+  renderBlock(block) {
+    const source = snapshotOutputBlockEnvelope(block)
+    return super.renderBlock(source)
+  }
+
+  /** @param {import('../shared/documentTypes.js').EditorOutputData} data */
+  render(data) {
+    return super.render(prepareOutputData(data))
+  }
+
+  /** @param {import('../shared/documentTypes.js').EditorOutputData} data @param {HTMLElement} container */
+  renderTo(data, container) {
+    return super.renderTo(prepareOutputData(data), container)
+  }
 }
 
 export { getSupportedBlockTypes }

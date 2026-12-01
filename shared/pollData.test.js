@@ -3,30 +3,11 @@ import assert from 'node:assert/strict'
 
 import {
   applyLocalPollVote,
-  normalizePollData,
   normalizePollResults,
   shouldAcceptPollRevision,
   validatePollData,
 } from './pollData.js'
 
-test('poll normalization creates stable unique option identities and migrates legacy votes', () => {
-  let next = 0
-  const data = normalizePollData({
-    question: 'Choose',
-    type: 'single',
-    options: [{ text: 'A', votes: 2 }, { id: 'b', text: 'B', votes: 1 }],
-  }, () => `generated-${++next}`)
-
-  assert.deepEqual(data.options, [
-    { id: 'generated-1', text: 'A' },
-    { id: 'b', text: 'B' },
-  ])
-  assert.deepEqual(data.initialResults, {
-    total: 3,
-    options: [{ id: 'generated-1', votes: 2 }, { id: 'b', votes: 1 }],
-  })
-  assert.equal(validatePollData(data), true)
-})
 
 test('poll schema rejects duplicate options, incomplete choices and mismatched results', () => {
   const base = {
@@ -109,6 +90,19 @@ test('runtime voter limit is a non-negative integer with a stable fallback', () 
   assert.equal(normalizePollResults(input, [], Number.NaN).voters.length, 3)
 })
 
+test('runtime voter normalization stops once it has retained the configured number of unique voters', () => {
+  const voters = [null, { id: 'first' }, { id: 'first' }, { id: 'second', optionIds: ['b', 'a'] }]
+  let tailReads = 0
+  Object.defineProperty(voters, voters.length, {
+    get() { tailReads++; return { id: 'third' } },
+  })
+
+  const result = normalizePollResults({ voters, votersTotal: 100 }, ['a', 'b'], 2, 'single')
+  assert.deepEqual(result.voters, [{ id: 'first' }, { id: 'second', optionIds: ['b'] }])
+  assert.equal(result.votersTotal, 100)
+  assert.equal(tailReads, 0)
+})
+
 test('local voting replaces the previous user vote without double-counting', () => {
   const first = applyLocalPollVote(undefined, [], ['a'], ['a', 'b'])
   assert.deepEqual(first.options, [{ id: 'a', votes: 1 }, { id: 'b', votes: 0 }])
@@ -135,4 +129,71 @@ test('poll revisions use host ordering only when it is explicitly provided', () 
   const numeric = (next, current) => Number(next) - Number(current)
   assert.equal(shouldAcceptPollRevision('4', '5', numeric), false)
   assert.equal(shouldAcceptPollRevision('6', '5', numeric), true)
+})
+
+test('Poll revision ordering rejects async and malformed comparator results', async () => {
+  assert.throws(
+    () => shouldAcceptPollRevision('new', 'old', () => Promise.resolve(1)),
+    /must complete synchronously/,
+  )
+  await Promise.resolve()
+  for (const invalid of [Number.NaN, Infinity, -Infinity, '1', null, false]) {
+    assert.throws(
+      () => shouldAcceptPollRevision('new', 'old', () => invalid),
+      /must return a finite number/,
+    )
+  }
+  const ordered = (next, current) => Number(next) - Number(current)
+  assert.equal(shouldAcceptPollRevision('2', '1', ordered), true)
+  assert.equal(shouldAcceptPollRevision('1', '2', ordered), false)
+})
+
+test('Poll comparator then getter is observed exactly once and its failure propagates', () => {
+  let reads = 0
+  assert.throws(() => shouldAcceptPollRevision('2', '1', () => Object.defineProperty({}, 'then', {
+    get() {
+      reads++
+      throw new Error('comparator then getter failed')
+    },
+  })), /comparator then getter failed/)
+  assert.equal(reads, 1)
+})
+
+
+test('runtime poll count normalization never invokes object coercion hooks', () => {
+  const reads = []
+  const hostileVotes = { toString() { reads.push('votes'); throw new Error('hostile votes coercion') } }
+  const hostileTotal = { valueOf() { reads.push('total'); throw new Error('hostile total coercion') } }
+  const result = normalizePollResults({
+    options: [{ id: 'first', votes: hostileVotes }, { id: 'second', votes: 3 }],
+    total: hostileTotal,
+  }, ['first', 'second'])
+  assert.deepEqual(result.options, [{ id: 'first', votes: 0 }, { id: 'second', votes: 3 }])
+  assert.equal(result.total, 3, 'invalid total should use the accepted option counts')
+  assert.deepEqual(reads, [], 'invalid runtime count objects executed extension code')
+})
+
+test('runtime poll counts retain supported primitive numeric strings', () => {
+  const result = normalizePollResults({
+    options: [{ id: 'first', votes: '2.9' }, { id: 'second', votes: 1 }],
+    total: '4',
+  }, ['first', 'second'])
+  assert.deepEqual(result.options, [{ id: 'first', votes: 2 }, { id: 'second', votes: 1 }])
+  assert.equal(result.total, 4)
+})
+
+
+test('local poll vote ignores stale option identifiers after options change', () => {
+  const result = applyLocalPollVote(undefined, [], ['removed-option'], ['a', 'b'])
+  assert.deepEqual(result.options, [{ id: 'a', votes: 0 }, { id: 'b', votes: 0 }])
+  assert.equal(result.total, 0, 'an unavailable option must not count as a ballot')
+  assert.deepEqual(result.currentUserVote, [])
+})
+
+test('replacing a valid poll vote with a removed option clears the ballot', () => {
+  const current = { total: 1, options: [{ id: 'a', votes: 1 }], currentUserVote: ['a'] }
+  const result = applyLocalPollVote(current, ['a'], ['old-removed-id'], ['a'])
+  assert.deepEqual(result.options, [{ id: 'a', votes: 0 }])
+  assert.equal(result.total, 0)
+  assert.deepEqual(result.currentUserVote, [])
 })

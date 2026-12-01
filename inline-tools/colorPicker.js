@@ -1,26 +1,37 @@
+import { editSelectedAncestors } from './selectedAncestors.js'
 import {
+  createSelectionPortBinding,
   getContentEditable,
   getWalkRoot,
   collectTextTargets,
   normalizeAfterEdit,
-  saveSelectionOffsets,
-  restoreSelectionOffsets,
 } from './utils.js'
-import { ColorPicker, parseRgbCss } from '@shelamkoff/color-picker'
+import { parseColorInput } from '@shelamkoff/color-picker'
+import { createOwnedColorPicker } from '../shared/colorPickerRealm.js'
+
+const ELEMENT_NODE = 1
 
 /**
  * Find the closest <span> with inline background-color on the selection anchor.
+ * @param {Range | null} [rangeHint]
+ * @param {Document | null} [ownerDocument]
  * @returns {HTMLElement | null}
  */
-function findBgSpan() {
-  const sel = window.getSelection()
-  if (!sel || !sel.anchorNode) return null
-  let node = sel.anchorNode.nodeType === Node.ELEMENT_NODE
-    ? /** @type {HTMLElement} */ (sel.anchorNode)
-    : sel.anchorNode.parentElement
+function findBgSpan(rangeHint = null, ownerDocument = rangeHint?.startContainer?.ownerDocument ?? null) {
+  let anchorNode
+  if (rangeHint) {
+    anchorNode = rangeHint.startContainer
+  } else {
+    const sel = ownerDocument?.defaultView?.getSelection?.()
+    if (!sel || !sel.anchorNode) return null
+    anchorNode = sel.anchorNode
+  }
+  let node = anchorNode.nodeType === ELEMENT_NODE
+    ? /** @type {HTMLElement} */ (anchorNode)
+    : anchorNode.parentElement
   while (node) {
+    if (node.hasAttribute('contenteditable')) break
     if (node.tagName === 'SPAN' && node.style.backgroundColor) return node
-    if (node.classList && node.classList.contains('oe-paragraph')) break
     node = node.parentElement
   }
   return null
@@ -29,125 +40,74 @@ function findBgSpan() {
 /**
  * Create the background color inline tool with a custom color picker dropdown.
  * @param {string} label
- * @param {import('../types').ICrossBlockSelection | null} [cbs]
- * @returns {import('../types').InlineTool}
+ * @returns {import('./types').InlineTool}
  */
-export function createBgColorTool(label, cbs = null) {
+export function createBgColorTool(label) {
+  const selection = createSelectionPortBinding()
+  const cbs = selection.port
   let lastColor = '#ffffff'
 
   /** @type {HTMLElement | null} */
   let dotEl = null
   /** @type {HTMLElement | null} */
   let btnEl = null
-  /** @type {Range | null} */
-  let savedRange = null
+  /** @type {import('./types').InlineSelectionBookmark | null} */
+  let savedBookmark = null
+  /** @type {Document | null} */
+  let ownerDocument = null
   let pickerOpen = false
 
-  /** @type {ColorPicker | null} */
+  /** @type {ReturnType<typeof createOwnedColorPicker> | null} */
   let picker = null
-  /** @type {import('../core/types').InlineMutationContext | null} */
+  /** @type {import('./types').InlineMutationContext | null} */
   let mutations = null
 
-  /**
-   * @template T
-   * @param {Range} range
-   * @param {() => T} operation
-   * @returns {T}
+  /** @param {Range | null} [range] @returns {Document | null} */
+  function documentFor(range = null) {
+    return range?.startContainer?.ownerDocument ?? ownerDocument
+  }
+
+  /** Apply only through the active mounted owner, never by mutating an
+   * orphaned Range captured before the auxiliary picker gained focus.
+   * @param {(range:Range)=>void} operation
    */
-  function mutate(range, operation) {
-    return mutations ? mutations.mutate(range, operation) : operation()
+  function mutate(operation) {
+    if (!mutations || !savedBookmark) return false
+    let ran = false
+    mutations.mutate(savedBookmark, range => {
+      operation(range)
+      ran = true
+    })
+    return ran
   }
 
   function openPicker() {
     if (!picker) return
-    savedRange = null
-    // Use cross-block range if available (native is clipped).
-    // Clone to avoid mutation when addRange clips cross-block ranges.
-    const crossRange = cbs?.range
-    if (crossRange) {
-      savedRange = crossRange.cloneRange()
-    } else {
-      const sel = window.getSelection()
-      if (sel && sel.rangeCount > 0) {
-        savedRange = sel.getRangeAt(0).cloneRange()
-      }
-    }
-    if (!savedRange) return
+    const range = cbs.range
+    savedBookmark = range ? cbs.capture(range) : null
+    if (!savedBookmark || !range) return
 
-    const existing = findBgSpan()
-    let hex = '#ffffff'
-    let alpha = 1
-    if (existing) {
-      const parsed = parseRgbCss(existing.style.backgroundColor)
-      hex = parsed.hex
-      alpha = parsed.alpha
-    }
-
+    const background = findBgSpan(range, documentFor(range))?.style.backgroundColor
     pickerOpen = true
-    picker.open(hex, alpha)
+    picker.open(background && parseColorInput(background) ? background : '#ffffff')
   }
 
   function closePicker() {
     pickerOpen = false
+    savedBookmark = null
     picker?.close()
-  }
-
-  function restoreRange() {
-    if (!savedRange) return
-    const sel = window.getSelection()
-    if (sel) {
-      try {
-        sel.removeAllRanges()
-        sel.addRange(savedRange)
-      } catch { /* range may be detached */ }
-    }
-  }
-
-  /**
-   * Prepare selection context for DOM mutation.
-   * @returns {{ range: Range, saved: import('./utils.js').SavedOffsets, singleCe: HTMLElement | null, walkRoot: HTMLElement | null } | null}
-   */
-  function prepareSelectionContext() {
-    if (!savedRange) return null
-    const range = cbs?.range?.cloneRange() || savedRange
-    const saved = saveSelectionOffsets(range)
-    restoreRange()
-
-    return {
-      range,
-      saved,
-      singleCe: getContentEditable(range),
-      walkRoot: getWalkRoot(range),
-    }
-  }
-
-  /**
-   * Restore selection after DOM mutation using saved offsets.
-   * @param {{ saved: import('./utils.js').SavedOffsets, singleCe: HTMLElement | null }} ctx
-   */
-  function finalizeSelection(ctx) {
-    ctx.singleCe?.focus({ preventScroll: true })
-    restoreSelectionOffsets(cbs, ctx.saved)
-    // Update savedRange from restored selection
-    if (!ctx.saved.crossOffsets) {
-      const sel = window.getSelection()
-      if (sel && sel.rangeCount > 0) {
-        savedRange = sel.getRangeAt(0).cloneRange()
-      }
-    }
-    closePicker()
   }
 
   /** @param {string} color */
   function applyColor(color) {
-    lastColor = color
-    const ctx = prepareSelectionContext()
-    if (!ctx) { closePicker(); return }
-
-    mutate(ctx.range, () => {
-      if (ctx.walkRoot) {
-        const targets = collectTextTargets(ctx.walkRoot, ctx.range)
-
+    const bookmark = savedBookmark
+    if (!bookmark) { closePicker(); return }
+    let applied = false
+    try {
+      applied = mutate(range => {
+        const walkRoot = getWalkRoot(range)
+        if (!walkRoot) return
+        const targets = collectTextTargets(walkRoot, range)
         for (let i = targets.length - 1; i >= 0; i--) {
           const t = targets[i]
           if (!t) continue
@@ -155,52 +115,69 @@ export function createBgColorTool(label, cbs = null) {
           let targetNode = node
           if (endOffset < node.length) node.splitText(endOffset)
           if (startOffset > 0) targetNode = /** @type {Text} */ (node.splitText(startOffset))
-
           const parentEl = targetNode.parentElement
-          if (parentEl?.tagName === 'SPAN' && parentEl.style.backgroundColor) {
+          if (parentEl?.tagName === 'SPAN' && !parentEl.hasAttribute('contenteditable') && parentEl.style.backgroundColor
+              && parentEl.childNodes.length === 1 && parentEl.firstChild === targetNode) {
             parentEl.style.backgroundColor = color
           } else {
-            const wrapper = document.createElement('span')
+            const wrapper = targetNode.ownerDocument.createElement('span')
             wrapper.style.backgroundColor = color
             targetNode.parentNode?.insertBefore(wrapper, targetNode)
             wrapper.appendChild(targetNode)
           }
         }
-
-        normalizeAfterEdit(ctx.singleCe, ctx.walkRoot)
-      }
-    })
-
-    if (dotEl) dotEl.style.backgroundColor = color
-    finalizeSelection(ctx)
+        normalizeAfterEdit(getContentEditable(range), walkRoot)
+        if (!cbs.restore(bookmark)) {
+          throw new Error('Formatting selection became unavailable after changing background color')
+        }
+      })
+    } finally {
+      closePicker()
+    }
+    if (applied) {
+      lastColor = color
+      if (dotEl) dotEl.style.backgroundColor = color
+    }
   }
 
   function removeColor() {
-    const ctx = prepareSelectionContext()
-    if (!ctx) { closePicker(); return }
-
-    mutate(ctx.range, () => {
-      if (ctx.walkRoot) {
-        const spans = Array.from(ctx.walkRoot.querySelectorAll('span'))
-        for (const span of spans) {
-          if (!span.style.backgroundColor || !ctx.range.intersectsNode(span)) continue
-          if (span.style.length > 1) {
+    const bookmark = savedBookmark
+    if (!bookmark) { closePicker(); return }
+    let applied = false
+    try {
+      applied = mutate(range => {
+        const walkRoot = getWalkRoot(range)
+        if (!walkRoot) return
+        editSelectedAncestors(range,
+          span => span.tagName === 'SPAN' && !!span.style.backgroundColor,
+          span => {
             span.style.removeProperty('background-color')
-            if (!span.getAttribute('style') && !span.getAttribute('class')) {
-              while (span.firstChild) span.parentNode?.insertBefore(span.firstChild, span)
-              span.remove()
-            }
-          } else {
-            while (span.firstChild) span.parentNode?.insertBefore(span.firstChild, span)
-            span.remove()
-          }
+            if (span.style.length === 0) span.removeAttribute('style')
+            if (span.attributes.length === 0) span.replaceWith(...span.childNodes)
+          },
+        )
+        normalizeAfterEdit(getContentEditable(range), walkRoot)
+        if (!cbs.restore(bookmark)) {
+          throw new Error('Formatting selection became unavailable after removing background color')
         }
-        normalizeAfterEdit(ctx.singleCe, ctx.walkRoot)
-      }
-    })
-    if (dotEl) dotEl.style.backgroundColor = '#ffffff'
-    lastColor = '#ffffff'
-    finalizeSelection(ctx)
+      })
+    } finally {
+      closePicker()
+    }
+    if (applied) {
+      lastColor = '#ffffff'
+      if (dotEl) dotEl.style.backgroundColor = lastColor
+    }
+  }
+
+  /** @param {KeyboardEvent} event */
+  function onPickerKeyDown(event) {
+    if (event.key !== 'Escape' || !pickerOpen) return
+    event.preventDefault()
+    event.stopPropagation()
+    const bookmark = savedBookmark
+    closePicker()
+    if (bookmark) mutations?.restoreSelection?.(bookmark)
   }
 
   /** @param {MouseEvent} e */
@@ -214,6 +191,7 @@ export function createBgColorTool(label, cbs = null) {
 
   return {
     type: 'bgcolor',
+    bindSelectionPort: selection.bind,
     title: label,
     icon: '<span class="oe-inline-tool__color-dot"></span>',
     tag: 'span',
@@ -227,7 +205,8 @@ export function createBgColorTool(label, cbs = null) {
         pickerOpen = false
         picker.close()
       }
-      const span = findBgSpan()
+      const range = cbs.range
+      const span = findBgSpan(range, documentFor(range))
       if (span && dotEl) {
         dotEl.style.backgroundColor = span.style.backgroundColor
       }
@@ -245,27 +224,32 @@ export function createBgColorTool(label, cbs = null) {
     onMount(button, mutationContext) {
       mutations = mutationContext ?? null
       btnEl = button
+      ownerDocument = button.ownerDocument
       dotEl = button.querySelector('.oe-inline-tool__color-dot')
       if (dotEl) dotEl.style.backgroundColor = lastColor
 
       const toolbar = /** @type {HTMLElement | null} */ (button.closest('.oe-inline-toolbar'))
       if (toolbar) {
-        picker = new ColorPicker({
+        picker = createOwnedColorPicker(ownerDocument ?? button.ownerDocument, {
           onApply: applyColor,
           onRemove: removeColor,
           showRemove: true,
         })
+        picker.element.addEventListener('keydown', onPickerKeyDown, true)
         toolbar.appendChild(picker.element)
       }
 
-      document.addEventListener('mousedown', onDocMouseDown, true)
+      ownerDocument.addEventListener('mousedown', onDocMouseDown, true)
     },
 
     destroy() {
-      document.removeEventListener('mousedown', onDocMouseDown, true)
+      ownerDocument?.removeEventListener('mousedown', onDocMouseDown, true)
+      picker?.element.removeEventListener('keydown', onPickerKeyDown, true)
       picker?.destroy()
       picker = null
+      savedBookmark = null
       mutations = null
+      ownerDocument = null
     },
   }
 }

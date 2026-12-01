@@ -1,6 +1,7 @@
 // @ts-check
 import { highlightCode, loadHighlightRuntime } from '../shared/highlightRuntime.js'
 import { parseInline } from '../shared/sanitize/parseInline.js'
+import { setTrustedHtml } from '../shared/sanitize/sanitizeHtml.js'
 
 /**
  * Apply highlighting immediately when available, otherwise enhance the
@@ -8,20 +9,26 @@ import { parseInline } from '../shared/sanitize/parseInline.js'
  * @param {HTMLElement} element
  * @param {string} text
  * @param {string} language
+ * @param {(element:HTMLElement)=>boolean} ownsElement
  */
-function highlightElement(element, text, language) {
-  const apply = () => {
+function highlightElement(element, text, language, ownsElement) {
+  const apply = (isCurrent = () => true) => {
+    // The lazy highlighter may settle after another render or author action
+    // has repurposed this node. Never rewrite newer code with an old snapshot.
+    if (!isCurrent() || element.textContent !== text) return false
     const result = highlightCode(text, language)
-    if (!result) return false
-    element.innerHTML = result.value
+    if (!result || element.textContent !== text || !isCurrent()) return false
+    // highlight.js escapes source text and returns library-owned markup.
+    setTrustedHtml(element, result.value)
     return true
   }
 
   if (apply()) return
+  if (element.textContent !== text) return
   element.textContent = text
-  void loadHighlightRuntime().then(apply).catch(() => {
-    element.textContent = text
-  })
+  // Plain source text is already available. Failed loading must not restore
+  // this obsolete snapshot over a newer owner of the same DOM node.
+  void loadHighlightRuntime().then(() => apply(() => ownsElement(element))).catch(() => {})
 }
 
 /**
@@ -32,8 +39,9 @@ function highlightElement(element, text, language) {
  * parseInline and keeps its class/lang attributes.
  *
  * @param {DocumentFragment | HTMLElement} root
+ * @param {(element:HTMLElement)=>boolean} ownsElement
  */
-function upgradeCodeBlocks(root) {
+function upgradeCodeBlocks(root, ownsElement) {
   const codeEls = root.querySelectorAll('code')
   for (const el of codeEls) {
     const text = el.textContent || ''
@@ -41,7 +49,7 @@ function upgradeCodeBlocks(root) {
 
     const lang = el.getAttribute('lang')
     if (lang) {
-      highlightElement(el, text, lang)
+      highlightElement(el, text, lang, ownsElement)
     } else {
       el.textContent = text
     }
@@ -50,12 +58,13 @@ function upgradeCodeBlocks(root) {
 
 /**
  * Create inline parser function.
- * @returns {import('./types').InlineParser}
+ * @param {Document} [ownerDocument]
+ * @returns {(text:string, ownsElement?:(element:HTMLElement)=>boolean)=>DocumentFragment}
  */
-export function createInlineParser(_classPrefix) {
-  return (/** @type {string} */ text) => {
-    const fragment = parseInline(text)
-    upgradeCodeBlocks(fragment)
+export function createInlineParser(_classPrefix, ownerDocument = globalThis.document) {
+  return (/** @type {string} */ text, ownsElement = () => true) => {
+    const fragment = parseInline(text, ownerDocument)
+    upgradeCodeBlocks(fragment, ownsElement)
     return fragment
   }
 }

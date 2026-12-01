@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { copyFile, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,7 +13,8 @@ const tscCli = resolve(editorRoot, 'node_modules/typescript/bin/tsc')
 const viteCli = resolve(editorRoot, 'node_modules/vite/bin/vite.js')
 
 function run(executable, args, cwd, options = {}) {
-  return execFileSync(executable, args, { cwd, encoding: 'utf8', stdio: options.capture ? 'pipe' : 'inherit' })
+  return execFileSync(executable, args, { cwd, encoding: 'utf8', stdio: options.capture ? 'pipe' : 'inherit',
+    windowsHide: true, env: options.env ?? process.env })
 }
 
 async function writeJson(path, value) {
@@ -45,6 +47,9 @@ try {
   await assertExportTargets(editorRoot)
 
   const packageFiles = await readdir(resolve(editorRoot, 'dist'), { recursive: true })
+  for (const removed of ['renderer/async.js', 'renderer/async.d.ts']) {
+    if (packageFiles.includes(removed)) throw new Error(`Removed renderer forwarder remains in dist/${removed}`)
+  }
   for (const relativePath of packageFiles.filter(path => /\.(?:js|d\.ts)$/.test(path))) {
     const content = await readFile(join(editorRoot, 'dist', relativePath), 'utf8')
     if (/\.\.\/\.\.\/(?:event-bus|infinite-scroll|masonry|color-picker|cropper|carousel|expose)\//.test(content)) {
@@ -94,49 +99,12 @@ try {
   const forbiddenEntry = tarEntries.find(entry => /(?:^|\/)(?:node_modules|tests|benchmarks|docs|\.vitepress)(?:\/|$)|\.(?:html|vue)$/.test(entry))
   if (forbiddenEntry) throw new Error(`Tarball contains a development-only file: ${forbiddenEntry}`)
 
-  const dependencyPackRoot = join(temporaryRoot, 'dependencies')
-  await mkdir(dependencyPackRoot, { recursive: true })
-  const dependencyPackages = [
-    ...['event-bus', 'color-picker', 'cropper', 'carousel', 'expose'].map(directory => ({
-      directory,
-      packageRoot: resolve(editorRoot, '..', directory),
-      ignoreScripts: false,
-    })),
-    ...['infinite-scroll', 'masonry'].map(directory => ({
-      directory,
-      packageRoot: resolve(editorRoot, 'node_modules', '@shelamkoff', directory),
-      ignoreScripts: true,
-    })),
-  ]
-  const dependencyReadmes = {
-    carousel: ['arrows', 'dots', 'thumbnails', 'keyboard', 'swipe', 'autoplay', 'lazyload', 'parallax'],
-    expose: ['captions', 'zoom', 'thumbnails', 'autoplay', 'transform', 'download', 'fullscreen'],
-  }
-  const dependencyTarballs = []
-  for (const { directory, packageRoot, ignoreScripts } of dependencyPackages) {
-    const args = [
-      npmCli,
-      'pack',
-      '--pack-destination', dependencyPackRoot,
-      '--cache', npmCache,
-    ]
-    if (ignoreScripts) args.push('--ignore-scripts')
-    const output = run(node, args, packageRoot, { capture: true }).trim()
-    const dependencyTarball = join(dependencyPackRoot, basename(output.split(/\r?\n/).at(-1)))
-    dependencyTarballs.push(dependencyTarball)
-    const entries = run('tar', ['-tf', dependencyTarball], packageRoot, { capture: true }).split(/\r?\n/).filter(Boolean)
-    const required = ['package/README.md', 'package/README.ru.md', 'package/LICENSE', 'package/package.json']
-    for (const plugin of dependencyReadmes[directory] ?? []) {
-      required.push(`package/dist/src/plugins/${plugin}/README.md`)
-      required.push(`package/dist/src/plugins/${plugin}/README.ru.md`)
-    }
-    const missing = required.filter(entry => !entries.includes(entry))
-    if (missing.length) throw new Error(`${directory} tarball misses: ${missing.join(', ')}`)
-  }
-
+  const publishedManifest = JSON.parse(run('tar', ['-xOf', tarball, 'package/package.json'], editorRoot, { capture: true }))
+  const projectLock = JSON.parse(await readFile(join(editorRoot, 'package-lock.json'), 'utf8'))
   const consumerRoot = join(temporaryRoot, 'consumer')
   await mkdir(join(consumerRoot, 'src'), { recursive: true })
   await writeJson(join(consumerRoot, 'package.json'), { private: true, type: 'module' })
+  // Resolve the dependencies of the published archive through npm in a fresh consumer.
   run(node, [
     npmCli,
     'install',
@@ -145,16 +113,69 @@ try {
     '--no-fund',
     '--cache', npmCache,
     tarball,
-    ...dependencyTarballs,
   ], consumerRoot)
 
+  const consumerLock = JSON.parse(await readFile(join(consumerRoot, 'package-lock.json'), 'utf8'))
+  const consumerEditor = consumerLock.packages[`node_modules/${publishedManifest.name}`]
+  for (const [name, spec] of Object.entries(publishedManifest.dependencies)) {
+    if (consumerEditor?.dependencies?.[name] !== spec) {
+      throw new Error(`The archive consumer is missing the declared dependency ${name}@${spec}`)
+    }
+  }
+  const dependencyReadmes = {
+    'event-bus': [],
+    'color-picker': [],
+    cropper: [],
+    carousel: ['arrows', 'dots', 'thumbnails', 'keyboard', 'swipe', 'autoplay', 'lazyload', 'parallax'],
+    expose: ['captions', 'zoom', 'thumbnails', 'autoplay', 'transform', 'download', 'fullscreen'],
+    'infinite-scroll': [],
+    masonry: [],
+  }
+  const registryDependencies = []
+  for (const [directory, plugins] of Object.entries(dependencyReadmes)) {
+    const name = `@shelamkoff/${directory}`
+    const path = `node_modules/${name}`
+    const installed = consumerLock.packages[path]
+    const locked = projectLock.packages[path]
+    if (!installed?.resolved?.startsWith('https://') || !installed.integrity) {
+      throw new Error(`The archive consumer did not resolve ${name} to an npm archive with an integrity hash`)
+    }
+    if (installed.version === locked?.version && installed.integrity !== locked.integrity) {
+      throw new Error(`${name}@${installed.version} does not match the project lock integrity`)
+    }
+    const packageRoot = join(consumerRoot, path)
+    await assertExportTargets(packageRoot)
+    const required = ['README.md', 'README.ru.md', 'LICENSE']
+    for (const plugin of plugins) {
+      required.push(`dist/src/plugins/${plugin}/README.md`, `dist/src/plugins/${plugin}/README.ru.md`)
+    }
+    for (const entry of required) {
+      await readFile(join(packageRoot, entry), 'utf8')
+    }
+    const { version, resolved, integrity } = installed
+    registryDependencies.push({ name, version, resolved, integrity })
+  }
+  console.log(JSON.stringify({ registryDependencies }))
+
   const consumerSource = `
-import { createEditor, DocumentSchema } from '@shelamkoff/rector'
-import { Attaches, CarouselBlock, Embed, LinkPreview, Paragraph, Person, Poll } from '@shelamkoff/rector/plugins'
+import { createEditor } from '@shelamkoff/rector'
+import * as rectorRoot from '@shelamkoff/rector'
+import { normalizeRichText, sanitizeHtml as sanitizePluginHtml } from '@shelamkoff/rector/plugin-kit'
+import * as pluginKit from '@shelamkoff/rector/plugin-kit'
+import {
+  createAttachesPlugin,
+  createCarouselPlugin,
+  createEmbedPlugin,
+  createLinkPreviewPlugin,
+  createParagraphPlugin,
+  createPersonPlugin,
+  createPollPlugin,
+} from '@shelamkoff/rector/plugins'
 import { createBlockPluginsAsync } from '@shelamkoff/rector/plugins/async'
 import { createMentionPlugin } from '@shelamkoff/rector/inline-plugins/mention'
 import { createBoldTool } from '@shelamkoff/rector/inline-tools/bold'
-import { createEditorRenderer } from '@shelamkoff/rector/renderer'
+import { createDefaultInlineTools } from '@shelamkoff/rector/preset'
+import { EditorRenderer } from '@shelamkoff/rector/renderer'
 import { createDefaultRenderersAsync } from '@shelamkoff/rector/renderer/renderers/async'
 import { EventBus } from '@shelamkoff/event-bus'
 import { ColorPicker, colorPickerStylesUrl, parseColorInput } from '@shelamkoff/color-picker'
@@ -166,64 +187,98 @@ import '@shelamkoff/rector/styles/editor.css'
 import '@shelamkoff/rector/plugins/person/styles.css'
 import '@shelamkoff/rector/inline-plugins/color/styles.css'
 import '@shelamkoff/rector/renderer/renderers/carousel/styles.css'
+
 const configuredPlugins = [
-  new CarouselBlock({
+  createCarouselPlugin({
     uploadFile: async (file, { signal }) => ({ url: signal.aborted ? '' : URL.createObjectURL(file) }),
     actions: [{ label: 'Library', handler: async ({ signal }) => signal.aborted ? null : [{ id: 'slide-1', type: 'image', src: 'https://example.com/slide.jpg' }] }],
   }),
-  new Attaches({
+  createAttachesPlugin({
     uploadFile: async (file, { signal }) => ({ url: signal.aborted ? '' : URL.createObjectURL(file), size: file.size }),
     actions: [{ label: 'Library', handler: async ({ signal }) => signal.aborted ? null : [{ url: 'https://example.com/file.pdf', name: 'file.pdf', extension: 'pdf' }] }],
   }),
-  new Embed({
+  createEmbedPlugin({
     actions: [{ icon: '', label: 'Library', handler: async ({ signal }) => signal.aborted ? null : ({ url: 'https://example.com/cover.jpg' }) }],
     resolvePreview: async ({ signal }) => signal.aborted ? null : ({ thumbnailUrl: 'https://example.com/thumb.jpg' }),
   }),
-  new LinkPreview({ fetchMeta: async (url, { signal }) => signal.aborted ? {} : ({ title: url, domain: 'example.com' }) }),
-  new Person({
+  createLinkPreviewPlugin({ fetchMeta: async (url, { signal }) => signal.aborted ? {} : ({ title: url, domain: 'example.com' }) }),
+  createPersonPlugin({
     uploadFile: async (file, { signal }) => ({ url: signal.aborted ? '' : URL.createObjectURL(file) }),
     socialResolvers: [{ test: url => url.includes('example.com'), type: 'website' }],
   }),
-  new Poll({
+  createPollPlugin({
     dataSource: {
       load: async () => ({ revision: '1', total: 0, options: [] }),
       vote: async ({ optionIds }) => ({ revision: '2', total: optionIds.length, options: optionIds.map(id => ({ id, votes: 1 })) }),
     },
   }),
 ]
+
 const mentionPlugin = createMentionPlugin({
   searchFunction: async (_query, _nextPageUrl, { signal }) => signal.aborted ? [] : [{ id: '1', name: 'Ada' }],
 })
+
 function usePublicEditorApi(editor = createEditor({
   holder: document.createElement('div'),
-  plugins: [new Paragraph()],
-  inlineTools: [],
+  plugins: [createParagraphPlugin()],
+  inlinePlugins: [mentionPlugin],
   injectStyles: false,
 })) {
-  const available = [editor.readOnly, editor.canUndo, editor.canRedo]
+  const available = [editor.isReady, editor.readOnly, editor.canUndo, editor.canRedo]
   editor.undo()
   editor.redo()
-  void editor.setReadOnly(!editor.readOnly)
+  editor.setReadOnly(!editor.readOnly)
   return available
 }
-void [createEditor, DocumentSchema, Paragraph, Person, configuredPlugins, createBlockPluginsAsync, mentionPlugin, createBoldTool, createEditorRenderer, createDefaultRenderersAsync, EventBus, ColorPicker, parseColorInput, Carousel, Cropper, Expose, colorPickerStylesUrl, carouselStylesUrl, cropperStylesUrl, exposeStylesUrl, usePublicEditorApi]
+
+if ('DocumentSchema' in rectorRoot || 'DocumentMigration' in rectorRoot || 'uid' in rectorRoot || 'sanitizeHtml' in rectorRoot || 'escapeHtml' in rectorRoot) {
+  throw new Error('root package leaked extension/internal utility exports')
+}
+
+if ('setTrustedHtml' in pluginKit || 'insertTrustedHtml' in pluginKit) {
+  throw new Error('plugin-kit leaked an unsanitized trusted HTML sink')
+}
+
+void [createEditor, normalizeRichText, sanitizePluginHtml, createParagraphPlugin, createPersonPlugin, configuredPlugins, createBlockPluginsAsync, mentionPlugin, createBoldTool, createDefaultInlineTools, EditorRenderer, createDefaultRenderersAsync, EventBus, ColorPicker, parseColorInput, Carousel, Cropper, Expose, colorPickerStylesUrl, carouselStylesUrl, cropperStylesUrl, exposeStylesUrl, usePublicEditorApi]
 `
   await writeFile(join(consumerRoot, 'src/main.js'), consumerSource, 'utf8')
   const consumerTypeSource = `${consumerSource}
-import type { EditorConfig, IEditor } from '@shelamkoff/rector'
-import type { EditorTuning, InlinePlugin } from '@shelamkoff/rector/types'
-import type { OutputData, ParagraphBlock, RendererConfig } from '@shelamkoff/rector/renderer/types'
+import type { BlockPluginDefinition, EditorConfig, EditorOutputData, IEditor, InlinePluginDefinition, ParagraphBlock } from '@shelamkoff/rector/types'
+import type { RendererConfig } from '@shelamkoff/rector/renderer/types'
 declare const publicEditor: IEditor
 declare const editorConfig: EditorConfig
-declare const tuning: EditorTuning
-declare const inlinePlugin: InlinePlugin
-declare const output: OutputData
+declare const blockPlugin: BlockPluginDefinition
+declare const inlinePlugin: InlinePluginDefinition
+declare const output: EditorOutputData
 declare const paragraph: ParagraphBlock
 declare const rendererConfig: RendererConfig
-void [publicEditor, editorConfig, tuning, inlinePlugin, output, paragraph, rendererConfig]
+void [publicEditor, editorConfig, blockPlugin, inlinePlugin, output, paragraph, rendererConfig]
 `
   await writeFile(join(consumerRoot, 'src/main.ts'), consumerTypeSource, 'utf8')
+  const extensionConsumer = (await readFile(join(editorRoot, 'tests/types/extensibility-consumer.ts'), 'utf8'))
+    .replaceAll('../../.package-tmp/declaration-tests/core/index.js', '@shelamkoff/rector')
+    .replaceAll('../../.package-tmp/declaration-tests/renderer/index.js', '@shelamkoff/rector/renderer')
+    .replaceAll('../../.package-tmp/declaration-tests/renderer/types.js', '@shelamkoff/rector/renderer/types')
+    .replaceAll('../../.package-tmp/declaration-tests/plugin-kit/index.js', '@shelamkoff/rector/plugin-kit')
+    .replaceAll('../../.package-tmp/declaration-tests/types.js', '@shelamkoff/rector/types')
+  await writeFile(join(consumerRoot, 'src/extensibility.ts'), extensionConsumer, 'utf8')
   await writeFile(join(consumerRoot, 'index.html'), '<script type="module" src="/src/main.js"></script>\n', 'utf8')
+
+  await copyFile(join(editorRoot, 'scripts/package-public-exports.mjs'), join(consumerRoot, 'src/public-exports.mjs'))
+  const exportReport = JSON.parse(run(node, ['src/public-exports.mjs'], consumerRoot, { capture: true }))
+  const tarballBytes = await readFile(tarball)
+  const packageProof = {
+    ...exportReport,
+    tarball: basename(tarball),
+    tarballSha256: createHash('sha256').update(tarballBytes).digest('hex'),
+    tarballBytes: tarballBytes.length,
+    contractSha256: createHash('sha256').update(await readFile(join(consumerRoot, 'src/public-exports.mjs'))).digest('hex'),
+  }
+  if (process.env.EDITOR_RESULTS_DIR) {
+    await copyFile(tarball, join(process.env.EDITOR_RESULTS_DIR, 'package-consumer.tgz'))
+    await writeJson(join(process.env.EDITOR_RESULTS_DIR, 'package-public-exports.json'), packageProof)
+  }
+  console.log(JSON.stringify({ publicExportContract: packageProof }))
 
   for (const moduleResolution of ['Bundler', 'NodeNext']) {
     await writeJson(join(consumerRoot, `tsconfig.${moduleResolution.toLowerCase()}.json`), {
@@ -235,14 +290,41 @@ void [publicEditor, editorConfig, tuning, inlinePlugin, output, paragraph, rende
         noEmit: true,
         skipLibCheck: false,
       },
-      include: ['src/main.ts'],
+      include: ['src/main.ts', 'src/extensibility.ts', 'src/public-exports.ts'],
     })
     run(node, [tscCli, '-p', `tsconfig.${moduleResolution.toLowerCase()}.json`], consumerRoot)
   }
 
   run(node, [viteCli, 'build'], consumerRoot)
   run(node, ['--input-type=module', '-e', "import('@shelamkoff/rector').then(m => { if (typeof m.createEditor !== 'function') process.exit(1) })"], consumerRoot)
-  console.log(JSON.stringify({ tarball: basename(tarball), typeModes: ['Bundler', 'NodeNext'], vite: 'passed', import: 'passed' }))
+  run(node, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict'
+    const renderer = await import('@shelamkoff/rector/renderer')
+    assert.equal(typeof renderer.EditorRenderer, 'function')
+    assert.equal(Object.hasOwn(renderer, 'createEditorRenderer'), false)
+    await assert.rejects(import('@shelamkoff/rector/renderer/async'), {
+      code: 'ERR_PACKAGE_PATH_NOT_EXPORTED',
+    })
+    const factories = await import('@shelamkoff/rector/renderer/renderers/async')
+    assert.equal(typeof factories.createDefaultRenderersAsync, 'function')
+  `], consumerRoot)
+  run(node, ['--input-type=module', '-e', "Promise.all([import('highlight.js'), import('jszip')]).then(([h,z]) => { if (!h.default || !z.default) process.exit(1) })"], consumerRoot)
+  // Execute the same external definitions against the installed tarball. The
+  // browser fixture has no private editor imports and no built-in plugin owner.
+  const browserRoot = join(consumerRoot, 'tests/browser')
+  await mkdir(browserRoot, { recursive: true })
+  for (const name of ['public-extension-contracts.html', 'public-extension-contracts.js', 'public-extension-conformance.js']) {
+    let source = await readFile(join(editorRoot, 'tests/browser', name), 'utf8')
+    if (name === 'public-extension-contracts.js') source = source
+      .replaceAll('../../index.js', '@shelamkoff/rector')
+      .replaceAll('../../plugin-kit/index.js', '@shelamkoff/rector/plugin-kit')
+      .replaceAll('../../renderer/index.js', '@shelamkoff/rector/renderer')
+    await writeFile(join(browserRoot, name), source, 'utf8')
+  }
+  run(node, [join(editorRoot, 'tests/browser/run.mjs')], consumerRoot, { env: {
+    ...process.env, EDITOR_BROWSER_ROOT: consumerRoot, EDITOR_BROWSER_PAGE: 'public-extension-contracts.html',
+  } })
+  console.log(JSON.stringify({ tarball: basename(tarball), typeModes: ['Bundler', 'NodeNext'], vite: 'passed', import: 'passed', externalBrowser: 'passed' }))
 } finally {
   await rm(temporaryRoot, { recursive: true, force: true })
 }

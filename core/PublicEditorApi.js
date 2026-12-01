@@ -1,158 +1,246 @@
-import { EditorEvent } from './editorEvents.js'
+// @ts-check
+import { cloneEditorData } from '../shared/cloneEditorData.js'
 
-/**
- * Safe view over an internal Block. It deliberately omits manager-integrity
- * methods such as destroy(), markDirty(), merge() and replaceContentElement().
- */
-class PublicBlockView {
-  /** @type {import('./types').IBlock} */
-  #block
-
-  /** @param {import('./types').IBlock} block */
-  constructor(block) {
-    this.#block = block
-  }
-
-  get id() { return this.#block.id }
-  get type() { return this.#block.type }
-  get element() { return this.#block.element }
-  get contentElement() { return this.#block.contentElement }
-  get focused() { return this.#block.focused }
-  get selected() { return this.#block.selected }
-  get hasInlineTools() { return this.#block.hasInlineTools }
-  get canMerge() { return this.#block.canMerge }
-  get version() { return this.#block.version }
-  focus() { this.#block.focus() }
-  isEmpty() { return this.#block.isEmpty() }
+// Runtime reads/update inputs and view conversion results already transfer a
+// detached owned record. Freeze the public envelope, keeping its data mutable
+// for this caller without recapturing the same payload at the adapter boundary.
+function snapshot(runtime, value, knownStatus = undefined) {
+  if (!value) return undefined
+  return Object.freeze({
+    id: value.id,
+    type: value.type,
+    dataVersion: value.dataVersion,
+    data: value.data,
+    tunes: value.tunes,
+    inline: value.inline,
+    revision: value.revision,
+    status: knownStatus ?? (runtime.activation(value.id)?.kind === 'active' ? 'active' : 'unregistered'),
+  })
 }
 
-/**
- * Intentional public block surface. Structural commands delegate to the
- * manager, while returned objects never expose manager-invariant mutators.
- */
 export class EditorBlocksApi {
-  /** @type {import('./types').IBlockManager} */
-  #blocks
+  #runtime
+  #view
+  #selection
+  #isDestroyed
 
-  /** @type {import('./types').IEventBus} */
-  #events
-
-  /** @type {WeakMap<import('./types').IBlock, PublicBlockView>} */
-  #views = new WeakMap()
-
-  /**
-   * @param {import('./types').IBlockManager} blocks
-   * @param {import('./types').IEventBus} events
-   */
-  constructor(blocks, events) {
-    this.#blocks = blocks
-    this.#events = events
+  constructor({ runtime, view, selection = null, isDestroyed = () => false }) {
+    this.#runtime = runtime
+    this.#view = view
+    this.#selection = selection
+    this.#isDestroyed = isDestroyed
   }
 
-  /** @returns {string[]} */
-  #selectedBlockIds() {
-    return this.#blocks.getSelectedBlocks().map(block => block.id)
+  #assertLive() {
+    if (this.#isDestroyed()) throw new Error('Editor is destroyed')
   }
 
-  /** @param {string[]} previousBlockIds */
-  #emitSelectionChanged(previousBlockIds) {
-    const blockIds = this.#selectedBlockIds()
-    const unchanged = blockIds.length === previousBlockIds.length
-      && blockIds.every((id, index) => id === previousBlockIds[index])
-    if (!unchanged) this.#events.emit(EditorEvent.BLOCK_SELECTED, { blockIds })
+  get count() { this.#assertLive(); return this.#runtime.size }
+  get currentId() { this.#assertLive(); return this.#view.currentId }
+
+  get(id) { this.#assertLive(); return snapshot(this.#runtime, this.#runtime.get(id)) }
+  at(index) { this.#assertLive(); const id=this.#runtime.idAt(index); return snapshot(this.#runtime, id?this.#runtime.get(id):undefined) }
+  list() { this.#assertLive(); return Object.freeze(this.#runtime.list().map(record => snapshot(this.#runtime, record))) }
+  indexOf(id) { this.#assertLive(); return this.#runtime.indexOf(id) }
+  selectedIds() { this.#assertLive(); return Object.freeze([...this.#view.selectedIds]) }
+
+  setCurrent(id) { this.#assertLive(); this.#runtime.assertControlAuthority(); this.#view.setCurrent(id) }
+  select(ids) {
+    this.#assertLive()
+    this.#runtime.assertControlAuthority()
+    // Iterable input is caller-owned code: its iterator/getters may attempt
+    // render, read-only changes or even editor destruction. Capture it under
+    // the same protected preparation boundary as other public inputs, and
+    // do not dispatch a selection from a revoked control owner.
+    const selected = this.#runtime.prepareExtensionValue(() => [...ids])
+    this.#assertLive()
+    this.#runtime.assertControlAuthority()
+    if (this.#selection) this.#selection.selectBlocks(selected)
+    else this.#view.select(selected)
   }
-
-  /** @param {import('./types').IBlock | undefined} block */
-  #view(block) {
-    if (!block) return undefined
-    let view = this.#views.get(block)
-    if (!view) {
-      view = new PublicBlockView(block)
-      this.#views.set(block, view)
-    }
-    return view
-  }
-
-  getBlockByIndex(index) { return this.#view(this.#blocks.getBlockByIndex(index)) }
-  getBlockById(id) { return this.#view(this.#blocks.getBlockById(id)) }
-  getCurrentBlock() { return this.#view(this.#blocks.getCurrentBlock()) }
-  getCurrentIndex() { return this.#blocks.getCurrentIndex() }
-  getBlockCount() { return this.#blocks.getBlockCount() }
-  getBlockIndex(id) { return this.#blocks.getBlockIndex(id) }
-  getSelectedBlocks() { return this.#blocks.getSelectedBlocks().map(block => this.#view(block)) }
-  hasSelectedBlocks() { return this.#blocks.hasSelectedBlocks() }
-
-  /** Focus/navigation state is safe to expose as an explicit command. */
-  setCurrentIndex(index) { this.#blocks.setCurrentIndex(index) }
-
-  /** @param {string[]} blockIds */
-  selectBlocks(blockIds) {
-    const previousBlockIds = this.#selectedBlockIds()
-    const selected = new Set(blockIds)
-    for (const block of this.#blocks) block.selected = selected.has(block.id)
-    this.#emitSelectionChanged(previousBlockIds)
-  }
-
   clearSelection() {
-    const previousBlockIds = this.#selectedBlockIds()
-    this.#blocks.clearSelection()
-    this.#emitSelectionChanged(previousBlockIds)
+    this.#assertLive()
+    this.#runtime.assertControlAuthority()
+    if (this.#selection) this.#selection.clear()
+    else this.#view.clearSelection()
   }
 
-  insert(type, data, index, id, inline) {
-    return this.#view(this.#blocks.insert(type, data, index, id, inline))
+  insert(input, index) {
+    this.#assertLive()
+    this.#runtime.assertCommandAuthority('host')
+    const captured = this.#runtime.prepareExtensionValue(() => {
+      if (!input || typeof input !== 'object' || Array.isArray(input)) {
+        throw new TypeError('blocks.insert() requires { type, data?, tunes?, inline? }')
+      }
+      const type = input.type
+      if (typeof type !== 'string') throw new TypeError('blocks.insert() requires { type, data?, tunes?, inline? }')
+      const data = input.data
+      const tunes = input.tunes
+      const inline = input.inline
+      return {
+        type,
+        data: data === undefined ? undefined : cloneEditorData(data),
+        tunes: tunes === undefined ? undefined : cloneEditorData(tunes),
+        inline: inline === undefined ? undefined : cloneEditorData(inline),
+      }
+    })
+    // Share the same current-block ownership lease as user-driven inserts.
+    // A synchronous commit observer may publish a newer explicit selection;
+    // the public API must not reclaim it after the transaction returns.
+    return this.#view.insert(captured.type, captured.data, index, 'host', {
+      tunes: captured.tunes,
+      inline: captured.inline,
+    })
   }
 
-  remove(index) { this.#blocks.remove(index) }
-  move(fromIndex, toIndex) { this.#blocks.move(fromIndex, toIndex) }
-  convert(index, type, data) { return this.#view(this.#blocks.convert(index, type, data)) }
+  update(id, producer) {
+    this.#assertLive()
+    if (typeof producer !== 'function') throw new TypeError('blocks.update() requires a producer')
+    this.#runtime.update(id, current => {
+      const currentSnapshot = snapshot(this.#runtime, current, 'active')
+      const patch = producer(currentSnapshot)
+      if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+        throw new TypeError('blocks.update() producer must return an object')
+      }
+      return patch
+    }, 'host')
+  }
+
+  remove(id) { this.#assertLive(); this.#view.remove(id, 'host') }
+  move(id, to) { this.#assertLive(); this.#view.move(id, to, 'host') }
+  convert(id, target) {
+    this.#assertLive()
+    this.#runtime.assertCommandAuthority('host')
+    // Conversion target accessors run before entering the canonical draft.
+    // Otherwise a type/toolbox getter can reenter host mutations while the
+    // transaction is building, or destroy the owner before commit.
+    const captured = target && typeof target === 'object'
+      ? this.#runtime.prepareExtensionValue(() => ({
+        type: target.type,
+        toolboxItemId: target.toolboxItemId,
+      }))
+      : target
+    this.#assertLive()
+    this.#runtime.assertCommandAuthority('host')
+    return snapshot(this.#runtime, this.#view.convert(id, captured, 'host'), 'active')
+  }
+  focus(id, target) {
+    this.#assertLive()
+    this.#runtime.assertControlAuthority()
+    // A custom fieldKey/offset getter must not change between plug-in focus
+    // and LogicalSelection.setCaret. Snapshot the public option fields inside
+    // a protected input-read phase before allowing presentation side effects.
+    // Keep optional undefined fields intact; focus targets are not persisted
+    // document payloads and need no JSON format conversion.
+    const captured = target && typeof target === 'object'
+      ? this.#runtime.prepareExtensionValue(() => ({
+        fieldKey: target.fieldKey,
+        offset: target.offset,
+      }))
+      : target
+    this.#assertLive()
+    this.#runtime.assertControlAuthority()
+    return this.#view.focus(id, captured)
+  }
 
   *[Symbol.iterator]() {
-    for (const block of this.#blocks) yield this.#view(block)
+    this.#assertLive()
+    // Iterators can be retained and resumed after editor.destroy(). Recheck
+    // ownership before every yielded snapshot and at normal exhaustion.
+    // Capture activation with the detached data. Later document changes must
+    // not relabel a payload retained by this already-started iterator.
+    const records = this.#runtime.list().map(record => snapshot(this.#runtime, record))
+    for (const record of records) {
+      this.#assertLive()
+      yield record
+    }
+    this.#assertLive()
   }
 }
 
-/** Public subscription-only facade over the internal mutable event bus. */
-export class EditorEventSubscriptions {
-  /** @type {import('./types').IEventBus} */
-  #events
-
-  /** @param {import('./types').IEventBus} events */
-  constructor(events) {
-    this.#events = events
-  }
-
-  on(event, handler) { return this.#events.on(event, handler) }
-  off(event, handler) { this.#events.off(event, handler) }
-  once(event, handler) { return this.#events.once(event, handler) }
-}
-
-/** Minimal consumer handle; the composition facade remains core-internal. */
 export class EditorHandle {
-  /** @type {import('./EditorFacade').EditorFacade} */
-  #facade
+  #runtime
+  #view
+  #blocks
+  #destroyEditor
+  #setReadOnly
+  #inlineCommands
+  #subscribe
+  #isReady
+  #isDestroyed
 
-  /** @param {import('./EditorFacade').EditorFacade} facade */
-  constructor(facade) { this.#facade = facade }
-
-  #assertActive() {
-    if (!this.#facade.isReady) throw new Error('Editor instance is destroyed')
+  constructor({ runtime, view, blocks, destroy, setReadOnly, inlineCommands, subscribe, isReady = () => true, isDestroyed = () => false }) {
+    this.#runtime = runtime
+    this.#view = view
+    this.#blocks = blocks
+    this.#destroyEditor = destroy
+    this.#setReadOnly = setReadOnly
+    this.#inlineCommands = inlineCommands
+    this.#subscribe = subscribe
+    this.#isReady = isReady
+    this.#isDestroyed = isDestroyed
   }
 
-  get isReady() { return this.#facade.isReady }
-  get blocks() { this.#assertActive(); return this.#facade.blocks }
-  get events() { this.#assertActive(); return this.#facade.events }
-  get rootElement() { this.#assertActive(); return this.#facade.rootElement }
-  get readOnly() { this.#assertActive(); return this.#facade.readOnly }
-  get canUndo() { this.#assertActive(); return this.#facade.canUndo }
-  get canRedo() { this.#assertActive(); return this.#facade.canRedo }
-  save() { this.#assertActive(); return this.#facade.save() }
-  render(data) { this.#assertActive(); this.#facade.render(data) }
-  clear() { this.#assertActive(); this.#facade.clear() }
-  focus() { this.#assertActive(); this.#facade.focus() }
-  undo() { this.#assertActive(); return this.#facade.undo() }
-  redo() { this.#assertActive(); return this.#facade.redo() }
-  setReadOnly(readOnly) { this.#assertActive(); this.#facade.setReadOnly(readOnly) }
-  insertInlinePlugin(type, data) { this.#assertActive(); return this.#facade.insertInlinePlugin(type, data) }
-  destroy() { if (this.#facade.isReady) this.#facade.destroy() }
+  #assertLive() {
+    if (this.#isDestroyed()) throw new Error('Editor is destroyed')
+  }
+
+  get blocks() { this.#assertLive(); return this.#blocks }
+  get isReady() { return !this.#isDestroyed() && this.#isReady() }
+  get canUndo() { this.#assertLive(); return this.#runtime.canUndo }
+  get canRedo() { this.#assertLive(); return this.#runtime.canRedo }
+  get readOnly() { this.#assertLive(); return this.#runtime.readOnly }
+
+  save() {
+    this.#assertLive()
+    return this.#runtime.save()
+  }
+  render(document) {
+    this.#assertLive()
+    this.#runtime.render(document)
+    this.#view.reconcileInteraction()
+  }
+  clear() {
+    this.#assertLive()
+    this.#runtime.clear()
+    this.#view.reconcileInteraction()
+  }
+  undo() {
+    this.#assertLive()
+    const changed = this.#runtime.undo()
+    if (changed) this.#view.reconcileInteraction()
+    return changed
+  }
+  redo() {
+    this.#assertLive()
+    const changed = this.#runtime.redo()
+    if (changed) this.#view.reconcileInteraction()
+    return changed
+  }
+  focus() {
+    this.#assertLive()
+    this.#runtime.assertControlAuthority()
+    return this.#view.focus()
+  }
+  setReadOnly(value) {
+    this.#assertLive()
+    return this.#setReadOnly(value)
+  }
+
+  insertInlinePlugin(type, data) {
+    this.#assertLive()
+    return this.#inlineCommands?.insert?.(type, data) ?? false
+  }
+
+  on(type, listener) {
+    this.#assertLive()
+    if (!this.#subscribe) throw new Error('Editor event subscription is unavailable')
+    return this.#subscribe(type, listener)
+  }
+
+  destroy() {
+    if (this.#isDestroyed()) return
+    this.#runtime.assertControlAuthority({ allowFailed: true })
+    this.#destroyEditor()
+  }
 }

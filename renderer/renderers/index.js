@@ -23,11 +23,11 @@ import { createPersonRenderer } from './person/index.js'
 import { BLOCK_TYPES } from '../../shared/blockTypes.js'
 
 /**
- * @typedef {(prefix: string, locale: Record<string, import('../../shared/localeTypes').LocaleValue>, config?: unknown) => import('../types').BlockRenderer} RendererFactory
+ * @typedef {(prefix: string, locale: Record<string, import('../../shared/localeTypes').LocaleValue>, config?: unknown) => import('../types').BlockRendererDefinition} RendererFactory
  */
 
 // Factory functions map for Rector document block types.
-/** @type {Record<import('../types').BlockType, RendererFactory>} */
+/** @type {Record<import('../../shared/blockDataTypes.js').BlockType, RendererFactory>} */
 const rendererFactories = {
   paragraph: createParagraphRenderer,
   heading: createHeaderRenderer,
@@ -54,7 +54,7 @@ const rendererFactories = {
 
 /**
  * Get all supported block types
- * @returns {import('../types').BlockType[]}
+ * @returns {import('../../shared/blockDataTypes.js').BlockType[]}
  */
 export function getSupportedBlockTypes() {
   return [...BLOCK_TYPES]
@@ -64,18 +64,25 @@ export function getSupportedBlockTypes() {
  * Create all default renderers
  * @param {string} classPrefix
  * @param {Record<string, import('../../shared/localeTypes').LocaleValue>} locale
- * @param {import('../types').BlockType[]} [types]
+ * @param {import('../../shared/blockDataTypes.js').BlockType[]} [types]
  * @param {Record<string, unknown>} [configs]
- * @returns {Map<string, import('../types').BlockRenderer>}
+ * @returns {Map<string, import('../types').BlockRendererDefinition>}
  */
 export function createDefaultRenderers(classPrefix, locale, types = getSupportedBlockTypes(), configs = {}) {
-  /** @type {Map<string, import('../types').BlockRenderer>} */
+  /** @type {Map<string, import('../types').BlockRendererDefinition>} */
   const renderers = new Map()
 
-  for (const type of new Set(types)) {
+  const requestedTypes = []
+  const length = types.length
+  for (let index = 0; index < length; index++) {
+    if (Object.hasOwn(types, index)) requestedTypes.push(types[index])
+  }
+
+  for (const type of new Set(requestedTypes)) {
+    if (typeof type !== 'string' || !Object.hasOwn(rendererFactories, type)) continue
     const factory = rendererFactories[type]
     if (!factory) continue
-    renderers.set(type, factory(classPrefix, locale, configs[type]))
+    renderers.set(type, factory(classPrefix, locale, Object.hasOwn(configs, type) ? configs[type] : undefined))
   }
 
   return renderers
@@ -83,21 +90,22 @@ export function createDefaultRenderers(classPrefix, locale, types = getSupported
 
 /**
  * Create a single renderer by type
- * @template {import('../types').OutputBlockData} T
+ * @template {import('../../shared/documentTypes.js').EditorBlockData} T
  * @param {T['type']} type
  * @param {string} classPrefix
  * @param {Record<string, import('../../shared/localeTypes').LocaleValue>} [locale]
  * @param {unknown} [config]
- * @returns {import('../types').BlockRenderer<T> | null}
+ * @returns {import('../types').BlockRendererDefinition<T> | null}
  */
 export function createRenderer(type, classPrefix, locale, config) {
-  const factory = rendererFactories[/** @type {import('../types').BlockType} */ (type)]
+  if (typeof type !== 'string' || !Object.hasOwn(rendererFactories, type)) return null
+  const factory = rendererFactories[/** @type {import('../../shared/blockDataTypes.js').BlockType} */ (type)]
 
   if (!factory) {
     return null
   }
 
-  return /** @type {import('../types').BlockRenderer<T>} */ (factory(classPrefix, locale || {}, config))
+  return /** @type {import('../types').BlockRendererDefinition<T>} */ (factory(classPrefix, locale || {}, config))
 }
 
 export {

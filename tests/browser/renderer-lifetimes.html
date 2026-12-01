@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Renderer registration and disposal lifetimes</title></head>
+<body data-status="running"><pre id="result">running</pre>
+<script type="module">
+import { EditorRenderer } from '../../renderer/index.js'
+import { runRendererLifetimeParity } from './renderer-lifetime-parity-fixture.js'
+import { runRendererErrorParity } from './renderer-error-parity-fixture.js'
+import { runRendererPublicationOwnership } from './renderer-publication-ownership.js'
+import { runRendererSuccessorDisposal } from './renderer-successor-disposal.js'
+import { runAttachesArchiveOwnership } from './attaches-archive-ownership.js'
+try {
+  const cases = [
+    ...runRendererLifetimeParity({ EditorRenderer }),
+    ...await runRendererErrorParity({ EditorRenderer }),
+    ...runRendererPublicationOwnership({ EditorRenderer }),
+    ...runRendererSuccessorDisposal({ EditorRenderer }),
+    ...await runAttachesArchiveOwnership(),
+  ].map(entry => {
+    const failures = entry.observations.filter(item => item.status !== 'PASS')
+    const passed = entry.complete && !entry.errors.length && !failures.length
+    return { ...entry, name: entry.id, status: passed ? 'PASS' : 'FAIL',
+      error: passed ? undefined : [...entry.errors, ...failures.map(item => JSON.stringify(item))].join('\n') }
+  })
+  document.querySelector('#result').textContent = JSON.stringify(cases, null, 2)
+  document.body.dataset.status = cases.every(entry => entry.status === 'PASS') ? 'pass' : 'fail'
+} catch (error) {
+  document.querySelector('#result').textContent = error.stack ?? String(error)
+  document.body.dataset.status = 'fail'
+}
+</script>
+</body></html>

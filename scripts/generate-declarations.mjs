@@ -5,7 +5,7 @@ import ts from 'typescript'
 
 const editorRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const workRoot = resolve(editorRoot, '..')
-const sourceRoots = ['core', 'inline-plugins', 'inline-tools', 'locale', 'plugins', 'renderer', 'shared']
+const sourceRoots = ['core', 'inline-plugins', 'inline-tools', 'locale', 'plugin-kit', 'plugins', 'preset', 'renderer', 'shared']
 const excludedSegments = new Set(['tests', 'benchmarks', 'runtime', 'node_modules'])
 const handwrittenRuntimeDeclarations = new Set([
   'index.d.ts',
@@ -166,7 +166,7 @@ export async function generateDeclarations(outputDirectory) {
       throw new Error(`Declaration generation failed:\n${errors.map(formatDiagnostic).join('\n')}`)
     }
 
-    const emittedEditorRoot = join(temporaryRoot, 'editor')
+    const emittedEditorRoot = join(temporaryRoot, relative(workRoot, editorRoot))
     const emitted = await walk(emittedEditorRoot, path => path.endsWith('.d.ts'))
     for (const declaration of emitted) {
       const destination = join(outputRoot, relative(emittedEditorRoot, declaration))

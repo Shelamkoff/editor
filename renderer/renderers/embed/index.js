@@ -1,7 +1,10 @@
 // @ts-check
+import { embedDataSchema } from '../../../shared/blockSchemas/embed.js'
 import { buildPlayer } from '../../../shared/embedPlayer.js'
+import { localeText } from '../locale.js'
+import { registerBundledRendererStyle } from '../../bundledStyles.js'
 
-const styles = new URL('./styles.css', import.meta.url).href
+const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.url).href)
 
 const ICON_PLAY = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M6 4v16a1 1 0 0 0 1.524 .852l13 -8a1 1 0 0 0 0 -1.704l-13 -8a1 1 0 0 0 -1.524 .852z" stroke-width="0" fill="currentColor"/></svg>`
 
@@ -10,29 +13,33 @@ const ICON_PLAY = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24
  * Data: { service, videoId, caption?, cover?, title?, duration? }
  * @param {string} classPrefix
  * @param {Record<string, import('../../../shared/localeTypes').LocaleValue>} locale
- * @returns {import('../../types').BlockRenderer<import('../../types').EmbedBlock>}
+ * @returns {import('../../types').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').EmbedBlock>}
  */
 export function createEmbedRenderer(classPrefix, locale) {
+  /** @type {WeakMap<HTMLElement, () => void>} */
+  const cleanups = new WeakMap()
   /** @param {string} key @param {string} fallback */
-  const t = (key, fallback) => typeof locale?.[key] === 'string' ? locale[key] : fallback
+  const t = (key, fallback) => localeText(locale, key, fallback)
   return {
     type: 'embed',
+    schema: embedDataSchema,
     styles: [styles],
 
     /**
-     * @param {import('../../types').EmbedBlock} block
+     * @param {import('../../../shared/blockDataTypes.js').EmbedBlock} block
      * @param {import('../../types').InlineParser} parseInline
      * @returns {HTMLElement}
      */
-    render(block, parseInline) {
+    render(block, parseInline, context = { ownerDocument: globalThis.document }) {
       const { service, videoId, caption, cover, title, duration } = block.data
 
-      const figure = document.createElement('figure')
+      const figure = context.ownerDocument.createElement('figure')
       figure.className = `${classPrefix}-embed`
       if (!videoId) return figure
 
       // Build player using shared module (same DOM as editor plugin)
       const result = buildPlayer({
+        ownerDocument: context.ownerDocument,
         service,
         videoId,
         cover,
@@ -47,19 +54,35 @@ export function createEmbedRenderer(classPrefix, locale) {
       // Wire play button
       /** @type {HTMLElement | null} */
       const playBtn = result.player.querySelector(`.${classPrefix}-embed__play-btn`)
-      playBtn?.addEventListener('click', () => result.play())
+      let disposed = false
+      const play = () => { if (!disposed) result.play() }
+      playBtn?.addEventListener('click', play)
+      cleanups.set(figure, () => {
+        // Retire the event before releasing the embedded browsing context.
+        // A retained button must not recreate network activity after disposal.
+        disposed = true
+        playBtn?.removeEventListener('click', play)
+        for (const frame of result.player.querySelectorAll('iframe')) frame.remove()
+      })
 
       figure.appendChild(result.player)
 
       // Caption
       if (caption) {
-        const figcaption = document.createElement('figcaption')
+        const figcaption = context.ownerDocument.createElement('figcaption')
         figcaption.className = `${classPrefix}-embed__caption`
         figcaption.appendChild(parseInline(caption))
         figure.appendChild(figcaption)
       }
 
       return figure
+    },
+
+    /** @param {HTMLElement} element */
+    destroy(element) {
+      const cleanup = cleanups.get(element)
+      cleanups.delete(element)
+      cleanup?.()
     },
   }
 }

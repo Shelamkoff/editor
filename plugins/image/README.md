@@ -2,6 +2,8 @@
 
 Uploadable image with caption, sizing, border, background, and object-fit controls.
 
+The editor derives the image's alternative text from its completed visible caption, including inline widget labels. Initial hydration, widget data updates, mode changes and Undo/Redo refresh this derived attribute without adding a separate history action or persisted `alt` field. A retired Image occurrence or an image moved outside its captured view container is not updated.
+
 ## Install and register
 
 ```bash
@@ -10,15 +12,15 @@ npm install @shelamkoff/rector
 
 ```js
 import { createEditor } from '@shelamkoff/rector'
-import { Image } from '@shelamkoff/rector/plugins/image'
+import { createImagePlugin } from '@shelamkoff/rector/plugins/image'
 
 const editor = createEditor({
   holder: document.querySelector('#editor'),
-  plugins: [new Image()],
+  plugins: [createImagePlugin()],
 })
 ```
 
-The registered block type is `image`. The class is also exported by the complete `@shelamkoff/rector/plugins` preset and can be loaded through `@shelamkoff/rector/plugins/async`.
+The registered block type is `image`. Its factory is also exported by the complete `@shelamkoff/rector/plugins` preset and can be loaded through `@shelamkoff/rector/plugins/async`.
 
 ## Data
 
@@ -60,7 +62,7 @@ Use `uploadFile` when the user selects a browser `File`. Use `actions` to add ap
 `openMediaLibrary` in this example belongs to the consuming application; Rector does not prescribe its UI or transport:
 
 ```js
-const image = new Image({
+const image = createImagePlugin({
   actions: [{
     label: 'Media library',
     async handler({ signal }) {
@@ -77,16 +79,20 @@ const image = new Image({
 
 Return `null` when selection is cancelled. A valid result replaces the image in one undo/redo step; `alt` initializes an empty caption. Multiple independent sources may be added as separate `actions` entries. See [File sources and media libraries](https://shelamkoff.github.io/editor/guide/file-sources) for upload, cancellation, validation, and reusable adapter guidance.
 
+Starting a new upload or source request cancels the previous one. Submitting an image URL also cancels a pending request. Late results are discarded when the block is removed or the editor is destroyed. Undoing a block removal lets the user make a new selection in the restored block.
+
 ## Capabilities
 
 Image-file and URL paste; async paste transaction; settings; custom media actions; deterministic cleanup.
 
+A populated image has its own Settings button. Dimensions and appearance stay in that panel; the block tune menu contains block actions. Expanded mode disables Width, Min width and Max width without removing their saved values.
+
 ## Undo, lifecycle, and styles
 
-User actions exposed by the plugin enter the command pipeline through the supplied `context.mutate()` capability, so each completed action is one undo/redo step. The editor reference-counts the plugin's declared stylesheet URLs. Removing a block calls its cleanup hook; removing the editor calls `destroy()` for every remaining block and then releases shared plugin resources.
+Each mounted block receives a scoped context. Use `context.updateData(producer)` for data changes, `context.commitDomMutation(operation)` for protected rich-text edits, and `context.beginTask()` for asynchronous results. Each completed action creates one history step. The block instance and its per-editor runtime release their resources through `destroy()`; Rector releases owned styles when their final owner is removed.
 
 Do not remove the editor holder without first calling `editor.destroy()`.
 
 ## Document output
 
-Use the matching renderer from `@shelamkoff/rector/renderer/renderers/image`. The VitePress guide documents configuration, commands and history, extension contracts, document migrations, styling, security, and lifecycle in a sequential form.
+Use the matching renderer from `@shelamkoff/rector/renderer/renderers/image`. The VitePress guide documents configuration, commands and history, extension contracts, the current document format, styling, security, and lifecycle in a sequential form.

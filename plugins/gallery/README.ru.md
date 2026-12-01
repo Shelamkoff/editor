@@ -10,24 +10,42 @@ npm install @shelamkoff/rector
 
 ```js
 import { createEditor } from '@shelamkoff/rector'
-import { Gallery } from '@shelamkoff/rector/plugins/gallery'
+import { createGalleryPlugin } from '@shelamkoff/rector/plugins/gallery'
 
 const editor = createEditor({
   holder: document.querySelector('#editor'),
-  plugins: [new Gallery()],
+  plugins: [createGalleryPlugin()],
 })
 ```
 
-Тип блока — `gallery`. Класс также экспортируется общей точкой входа `@shelamkoff/rector/plugins` и может загружаться по типу документа через `@shelamkoff/rector/plugins/async`.
+Тип блока — `gallery`. Фабричная функция также экспортируется общей точкой входа `@shelamkoff/rector/plugins` и может загружаться по типу документа через `@shelamkoff/rector/plugins/async`.
 
 ## Данные
 
 ```json
 {
-  "images": [{ "url": "https://cdn.example/a.jpg", "caption": "A" }],
+  "images": [
+    {
+      "id": "image-1",
+      "url": "https://cdn.example/a.jpg",
+      "caption": "A"
+    }
+  ],
   "layout": "auto",
-  "styles": { "gap": "8px", "borderRadius": "8px", "height": "420px" },
-  "options": { "loop": true, "zoom": true, "navigation": true, "captions": true, "thumbnails": true, "fullscreen": true, "autoplayInterval": 3000 }
+  "styles": {
+    "gap": "8px",
+    "borderRadius": "8px",
+    "height": "420px"
+  },
+  "options": {
+    "loop": true,
+    "zoom": true,
+    "navigation": true,
+    "captions": true,
+    "thumbnails": true,
+    "fullscreen": true,
+    "autoplayInterval": 3000
+  }
 }
 ```
 
@@ -35,7 +53,7 @@ const editor = createEditor({
 
 | Поле | Обязательное | Назначение и ограничения |
 | --- | --- | --- |
-| `images` | да | Непустой массив. Каждому элементу нужен разрешённый политикой медиафайлов `url`; `caption` — необязательная строка. |
+| `images` | да | Массив изображений. `[]` соответствует пустой галерее. У каждой записи должен быть стабильный `id`, уникальный в пределах блока, и разрешённый политикой медиафайлов `url`. `caption` — необязательная строка. |
 | `layout` | да | Одно из значений `auto`, `1`, `2`, `3a`, `3b`, `3c`, `4a`, `4b`, `4c`, `5a`, `5b`, `5c`, `6a`, `6b`, `6c`, `triptych`, `masonry`, `poly-5`, `poly-3arch`, `poly-5flat` или `poly-3steps`. |
 | `styles` | нет | Карта строковых значений. Встроенная панель настроек использует `gap`, `borderRadius` и `height`. |
 | `options.loop` | нет | После последнего изображения переходит к первому; для нового блока по умолчанию `true`. |
@@ -43,7 +61,7 @@ const editor = createEditor({
 | `options.thumbnails` | нет | Показывает миниатюры; для нового блока по умолчанию `false`. |
 | `options.autoplayInterval` | нет | Положительный конечный интервал в миллисекундах. Отсутствие поля отключает автовоспроизведение. Значение `0` недопустимо в сохранённых данных. |
 
-Без `uploadFile` файлы сохраняются как URL со встроенными данными. Для полноэкранного просмотра нужен `@shelamkoff/expose`. Раскладка `masonry` измеряется и позиционируется библиотекой `@shelamkoff/masonry`, а не имитацией через CSS columns.
+Без `uploadFile` файлы сохраняются как URL со встроенными данными. Результаты обработчиков принимаются, когда `url` проходит общую политику медиафайлов. Раскладка `masonry` измеряется и позиционируется библиотекой `@shelamkoff/masonry`. Полноэкранный просмотр открывается в [рендерере Gallery](../../renderer/renderers/gallery/README.ru.md).
 
 ## Конфигурация
 
@@ -56,7 +74,7 @@ const editor = createEditor({
 Используйте `uploadFile` для браузерных объектов `File`, а `actions` — для материалов из медиатеки, облачного диска или другого каталога приложения. Одно действие может вернуть несколько изображений; весь выбор становится одним шагом отмены и повтора.
 
 ```js
-const gallery = new Gallery({
+const gallery = createGalleryPlugin({
   actions: [{
     label: 'Медиатека',
     async handler({ signal }) {
@@ -76,6 +94,7 @@ const gallery = new Gallery({
 
 При отмене выбора верните `null`. Необязательное поле `alt` заполняет подпись изображения. Для нескольких независимых источников добавьте несколько элементов в `actions`. Загрузка, отмена, проверка данных и общий адаптер описаны в разделе [«Источники файлов и медиатека»](https://shelamkoff.github.io/editor/ru/guide/file-sources).
 
+**Удалить всё** очищает галерею и отменяет уже начатые запросы. Новый запрос в текущем блоке может добавить изображения. При удалении блока запоздалые ответы также отбрасываются.
 
 ## Возможности
 
@@ -83,10 +102,10 @@ const gallery = new Gallery({
 
 ## История, жизненный цикл и стили
 
-Действия плагина входят в конвейер команд через предоставленный контекст `mutate()`, поэтому одно завершённое действие создаёт один шаг отмены и повтора. Редактор подсчитывает владельцев объявленных URL стилей. Удаление блока вызывает его метод освобождения ресурсов; `editor.destroy()` освобождает оставшиеся блоки и общие ресурсы.
+Экземпляр блока получает ограниченный контекст: `context.updateData(producer)` изменяет данные, `context.commitDomMutation(operation)` защищает изменения форматированного текста, а `context.beginTask()` позволяет сохранить асинхронный результат. Завершённое действие создаёт один шаг истории. Экземпляр блока и среда плагина освобождают ресурсы через `destroy()`; Rector удаляет подключённые стили после освобождения последнего владельца.
 
 Не удаляйте контейнер редактора до вызова `editor.destroy()`.
 
 ## Вывод документа
 
-Используйте фабричную функцию из `@shelamkoff/rector/renderer/renderers/gallery`. Последовательное руководство VitePress описывает проверку данных, миграции, разработку расширений, диагностику, безопасность и стили.
+Используйте фабричную функцию из `@shelamkoff/rector/renderer/renderers/gallery`. Последовательное руководство VitePress описывает проверку данных, текущий формат документа, разработку расширений, диагностику, безопасность и стили.

@@ -7,10 +7,10 @@
 ## Использование
 
 ```js
-import { createEditorRenderer } from '@shelamkoff/rector/renderer'
+import { EditorRenderer } from '@shelamkoff/rector/renderer'
 import { createAttachesRenderer } from '@shelamkoff/rector/renderer/renderers/attaches'
 
-const renderer = createEditorRenderer({ classPrefix: 'article', blockTypes: [] })
+const renderer = new EditorRenderer({ classPrefix: 'article', blockTypes: [] })
 renderer.registerRenderer(createAttachesRenderer('article', {}))
 const rendererStyles = renderer.injectStyles()
 renderer.renderTo(documentData, document.querySelector('#article'))
@@ -24,7 +24,15 @@ rendererStyles.destroy()
 
 ```json
 {
-  "files": [{ "url": "https://cdn.example/a.pdf", "name": "a.pdf", "size": 1024, "extension": "pdf" }],
+  "files": [
+    {
+      "id": "file-1",
+      "url": "https://cdn.example/a.pdf",
+      "name": "a.pdf",
+      "size": 1024,
+      "extension": "pdf"
+    }
+  ],
   "variant": "f"
 }
 ```
@@ -38,10 +46,12 @@ rendererStyles.destroy()
 Точка входа рендерера также экспортирует средства, которые использует кнопка загрузки всех вложений:
 
 - `ARCHIVE_LIMITS` — неизменяемый объект с полями `files` (50), `fileBytes` (25 МиБ), `totalBytes` (100 МиБ) и `concurrency` (4). Это жёсткие ограничения, а не параметры настройки.
-- `sanitizeArchiveFilename(value, index?)` возвращает плоское переносимое имя элемента архива `.zip`. Функция удаляет разделители пути и управляющие символы, не допускает имена, зарезервированные операционной системой `Windows`, убирает небезопасные символы в конце, ограничивает результат 128 символами и при необходимости возвращает `file-${index + 1}`.
+- `sanitizeArchiveFilename(value, index?)` возвращает плоское переносимое имя элемента архива `.zip`. Функция заменяет непарные суррогаты `UTF-16`, удаляет разделители пути и управляющие символы, не допускает имена, зарезервированные `Windows`, убирает небезопасные символы в конце, ограничивает результат 128 кодовыми единицами `UTF-16` и 255 байтами `UTF-8` и при необходимости возвращает `file-${index + 1}`.
 - `downloadArchive(files, { signal })` получает файлы только по разрешённым адресам, пропускает отдельные сетевые ошибки, создаёт `files.zip`, запускает загрузку в браузере и завершается без возвращаемого значения. Функция отклоняет промис при отмене, превышении жёсткого ограничения размера или количества, а также когда в архив не удалось добавить ни одного файла. Передавайте `AbortSignal`; необходимы браузерные API `document`, `fetch`, `Blob` и объектных URL.
 
 Файлы с запрещённой схемой адреса исключаются, а совпадающие имена делаются уникальными внутри архива. Функция не возвращает созданный `Blob`, ничего не загружает на сервер и не сохраняет данные приложения.
+
+Отмена закрывает полученный поток чтения, не ожидая следующего фрагмента или завершения очистки источника. Блокировка потока освобождается после успешного чтения и при ошибке. Имена элементов `ZIP` повторно проверяются на небезопасные символы в конце и зарезервированные имена после обрезки и добавления суффикса при совпадении. Сохраняемые имена вложений остаются в авторском виде.
 
 Если рендерер объявляет стили, показанный выше явный вызов `EditorRenderer.injectStyles()` подключает их, а возвращённый владелец освобождает.
 

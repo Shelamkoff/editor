@@ -7,10 +7,10 @@
 ## Использование
 
 ```js
-import { createEditorRenderer } from '@shelamkoff/rector/renderer'
+import { EditorRenderer } from '@shelamkoff/rector/renderer'
 import { createParagraphRenderer } from '@shelamkoff/rector/renderer/renderers/paragraph'
 
-const renderer = createEditorRenderer({ classPrefix: 'article', blockTypes: [] })
+const renderer = new EditorRenderer({ classPrefix: 'article', blockTypes: [] })
 renderer.registerRenderer(createParagraphRenderer('article', {}))
 const rendererStyles = renderer.injectStyles()
 renderer.renderTo(documentData, document.querySelector('#article'))
@@ -23,10 +23,10 @@ rendererStyles.destroy()
 ## Типичные данные
 
 ```json
-{ "text": "Привет, <strong>мир</strong>", "align": "left" }
+{ "text": "Привет, <strong>мир</strong>" }
 ```
 
-Поле `text` проходит общий обработчик внутристрочной разметки, включая поддерживаемые внутристрочные виджеты. Рендерер объявляет одну таблицу стилей и не создаёт обработчиков или сторонних экземпляров.
+Выравнивание блока хранится в `block.tunes.textAlign`, а не в данных абзаца. Поле `text` проходит общий обработчик внутристрочной разметки, включая поддерживаемые внутристрочные виджеты. Рендерер объявляет одну таблицу стилей и не создаёт обработчиков или сторонних экземпляров.
 
 Если рендерер объявляет стили, показанный выше явный вызов `EditorRenderer.injectStyles()` подключает их, а возвращённый владелец освобождает.
 

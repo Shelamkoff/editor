@@ -1,7 +1,10 @@
+import { setTrustedHtml } from '../../../shared/sanitize/sanitizeHtml.js'
 // @ts-check
+import { linkPreviewDataSchema } from '../../../shared/blockSchemas/linkPreview.js'
 import { sanitizeUrl, setSafeUrlAttribute } from '../../../shared/sanitize/sanitizeUrl.js'
+import { registerBundledRendererStyle } from '../../bundledStyles.js'
 
-const styles = new URL('./styles.css', import.meta.url).href
+const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.url).href)
 
 // Tabler icon: external-link
 const ICON_EXTERNAL = `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6h-6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/><path d="M11 13l9-9"/><path d="M15 4h5v5"/></svg>`
@@ -14,26 +17,27 @@ const TEMPLATES = ['horizontal', 'compact', 'large-top', 'minimal', 'twitter', '
  *
  * @param {string} classPrefix
  * @param {Record<string, import('../../../shared/localeTypes').LocaleValue>} _locale
- * @returns {import('../../types').BlockRenderer<import('../../types').LinkPreviewBlock>}
+ * @returns {import('../../types').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').LinkPreviewBlock>}
  */
 export function createLinkPreviewRenderer(classPrefix, _locale) {
     const p = `${classPrefix}-link-preview`
 
     return {
         type: 'linkPreview',
+    schema: linkPreviewDataSchema,
         styles: [styles],
 
         /**
-         * @param {import('../../types').LinkPreviewBlock} block
+         * @param {import('../../../shared/blockDataTypes.js').LinkPreviewBlock} block
          * @param {import('../../types').InlineParser} _parseInline
          * @returns {HTMLElement}
          */
-        render(block, _parseInline) {
+        render(block, _parseInline, context = { ownerDocument: globalThis.document }) {
             const { url, title, description, image, favicon, domain } = block.data
             const requestedTpl = block.data.template
             const tpl = (requestedTpl && TEMPLATES.includes(requestedTpl)) ? requestedTpl : 'notion'
 
-            const card = document.createElement('a')
+            const card = context.ownerDocument.createElement('a')
             card.className = `${p} ${p}--${tpl}`
             const href = sanitizeUrl(url, {
                 policy: 'external', allowRelative: false, fallback: '',
@@ -44,7 +48,7 @@ export function createLinkPreviewRenderer(classPrefix, _locale) {
 
             // Notion: large favicon before content
             if (tpl === 'notion' && favicon) {
-                const bigFav = document.createElement('img')
+                const bigFav = context.ownerDocument.createElement('img')
                 bigFav.className = `${p}__favicon-large`
                 setSafeUrlAttribute(bigFav, 'src', favicon || '', 'media')
                 bigFav.width = 32
@@ -55,29 +59,29 @@ export function createLinkPreviewRenderer(classPrefix, _locale) {
             }
 
             // Content
-            const content = document.createElement('div')
+            const content = context.ownerDocument.createElement('div')
             content.className = `${p}__content`
 
             const titleText = title || url
-            const titleEl = document.createElement('div')
+            const titleEl = context.ownerDocument.createElement('div')
             titleEl.className = `${p}__title`
             titleEl.textContent = titleText
             content.appendChild(titleEl)
 
             if (description) {
-                const descEl = document.createElement('div')
+                const descEl = context.ownerDocument.createElement('div')
                 descEl.className = `${p}__desc`
                 descEl.textContent = description
                 content.appendChild(descEl)
             }
 
             // Domain line
-            const domainLine = document.createElement('div')
+            const domainLine = context.ownerDocument.createElement('div')
             domainLine.className = `${p}__domain`
 
             // Favicon (not for notion — it has large favicon instead)
             if (favicon && tpl !== 'notion') {
-                const fav = document.createElement('img')
+                const fav = context.ownerDocument.createElement('img')
                 fav.className = `${p}__favicon`
                 setSafeUrlAttribute(fav, 'src', favicon, 'media')
                 fav.width = 14
@@ -87,13 +91,13 @@ export function createLinkPreviewRenderer(classPrefix, _locale) {
                 domainLine.appendChild(fav)
             }
 
-            const domainText = document.createElement('span')
+            const domainText = context.ownerDocument.createElement('span')
             domainText.textContent = domain || url
             domainLine.appendChild(domainText)
 
-            const ext = document.createElement('span')
+            const ext = context.ownerDocument.createElement('span')
             ext.className = `${p}__external`
-            ext.innerHTML = ICON_EXTERNAL
+            setTrustedHtml(ext, ICON_EXTERNAL)
             domainLine.appendChild(ext)
 
             content.appendChild(domainLine)
@@ -101,9 +105,9 @@ export function createLinkPreviewRenderer(classPrefix, _locale) {
 
             // Image (not for minimal/notion templates)
             if (image && tpl !== 'minimal' && tpl !== 'notion') {
-                const imgWrap = document.createElement('div')
+                const imgWrap = context.ownerDocument.createElement('div')
                 imgWrap.className = `${p}__image`
-                const img = document.createElement('img')
+                const img = context.ownerDocument.createElement('img')
                 setSafeUrlAttribute(img, 'src', image, 'media')
                 img.alt = title || ''
                 img.loading = 'lazy'

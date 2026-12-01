@@ -1,229 +1,108 @@
-# Стили и темы
+# Стили
 
-Rector предоставляет устойчивые корневые классы и пользовательские свойства CSS. Один флаг управляет двумя способами доставки стилей: автоматическими `<link>` с подсчётом владельцев для browser-native использования или явными CSS-импортами для сборщика.
+Rector v2 рассматривает стили как ресурсы с явным владельцем. CSS ядра и стили расширений объявляются URL и подключаются reference-counted реестром в документе, которому принадлежит редактор.
 
-## Автоматические стили (по умолчанию)
+## Автоматические стили
+
+При стандартном `injectStyles: true` `createEditor()` подключает:
+
+- переменные ядра и выбранную light/dark тему;
+- URL из `styles` каждого block definition;
+- URL из `styles` каждого inline definition.
+
+Несколько редакторов в одном документе используют одну ссылку на URL. Она удаляется только после уничтожения последнего владельца.
 
 ```js
+import { createEditor } from '@shelamkoff/rector'
+import { createParagraphPlugin } from '@shelamkoff/rector/plugins/paragraph'
+
 const editor = createEditor({
   holder,
-  plugins,
-  inlinePlugins,
-  injectStyles: true,
+  plugins: [createParagraphPlugin()],
+  theme: 'dark',
 })
 ```
 
-`injectStyles` по умолчанию равен `true`. Rector загружает базовые стили и темы редактора, таблицы каждого зарегистрированного блочного и inline-плагина, а также объявленные ими стили зависимостей. Одинаковые URL учитываются совместно между экземплярами редактора и удаляются после уничтожения последнего владельца.
+## Ручной режим стилей
 
-Рендерер использует тот же параметр и автоматически загружает базовые стили и стили зарегистрированных рендереров при первом рендеринге:
-
-```js
-const renderer = createEditorRenderer({ injectStyles: true })
-renderer.renderTo(documentData, article)
-renderer.destroy()
-```
-
-## Стили под управлением сборщика
-
-Для Vite, Nuxt или другого сборщика с поддержкой CSS отключите runtime-ссылки и импортируйте только используемые стили:
+Используйте `injectStyles: false` уровня редактора, если CSS собирает host:
 
 ```js
-import '@shelamkoff/rector/styles/editor.css'
-import '@shelamkoff/rector/plugins/image/styles.css'
-import '@shelamkoff/rector/inline-plugins/color/styles.css'
-
 const editor = createEditor({
   holder,
-  plugins,
-  inlinePlugins,
+  plugins: [createParagraphPlugin({ injectStyles: false })],
   injectStyles: false,
 })
 ```
 
-Для рендереров предусмотрены аналогичные точки входа:
+В ручном режиме Rector не подключает ни core, ни definition styles. Нужные файлы импортирует host. Встроенная фабрика, поддерживающая собственный `injectStyles`, может дополнительно убрать свой URL из definition.
+
+Для внешнего плагина оглавления со стандартным оптимизатором Vite в режиме разработки задайте `injectStyles: false` у редактора и рендерера. Импортируйте `@shelamkoff/rector/styles.css` и `@shelamkoff/rector-toc-plugin/styles.css` в приложении. [Автоматическое подключение и примеры CSP](https://github.com/Shelamkoff/rector-toc-plugin#vite-styles)
+
+## Встроенный HTML-контент
+
+Передайте `contentStyles: readonly string[]` в `createEditor()` и `EditorRenderer`, чтобы задать самостоятельный CSS-текст приложения для Raw и HTML-слайдов Carousel. Например: `contentStyles: ['body { font: 20px sans-serif; } .article-accent { color: #12549c; }']`. Эти стили применяются и при `injectStyles:false`: этот параметр управляет автоматическим подключением стилей интерфейса.
+
+Контент использует собственный документ без выполнения сценариев, занимает доступную ширину и растёт по содержимому. Таблицы стилей и классы страницы автоматически не копируются. При переносе темы передайте нужные правила контента через `contentStyles`. Единицы размеров области просмотра считаются от окна страницы; явно заданные области прокрутки содержимого остаются рабочими. Исходный HTML в авторской записи сохраняется.
+
+## Классы inline-контента
+
+Тот же `contentStyles` задаёт оформление rich text и завершённых производных представлений авторского текста. `:scope` обозначает отдельное поле контента. Например: `contentStyles: [':scope { font-size:20px; } :scope span.article-accent, :scope code.article-accent { color:#12549c; font-size:1.5em; }']`. Сохраняются обычные специфичность и каскад CSS. Переносите правила страницы с эквивалентной специфичностью, иначе стандартные стили библиотеки могут иметь приоритет. Этот доверенный CSS задаёт приложение; допустимые свойства авторского атрибута `style` по-прежнему ограничены.
+
+Классы авторских элементов `span` и `code` сохраняют исходную HTML-запись в данных. В живом DOM их атрибут использует приватное пространство имён, поэтому обычные классовые селекторы страницы не включают правила интерфейса. Для наблюдения за DOM используйте `span[*|class~="article-accent"]` и `getAttribute('class')`; `classList` и обычный запрос `.article-accent` относятся к пространству классов интерфейса. Поля редактора остаются плоским DOM с нативным выделением; CSS контента не оборачивает и не обрезает глифы.
+
+Стили принадлежат фактическому документу и освобождаются вместе с владельцем. `renderTo(data, foreignContainer)` использует документ контейнера. При переносе отдельного результата `renderBlock()` в другой документ получите там существующий дескриптор `renderer.injectStyles(targetDocument)` и освободите его после использования. Стили страницы автоматически не копируются.
+
+Для живого DOM используйте `setSanitizedHtml()`, `insertSanitizedHtml()` или предоставленный парсер. `sanitizeHtml()` и `normalizeRichText()` остаются строковыми API канонического HTML: строка не переносит пространство имён живого атрибута. Повторный разбор через собственный `innerHTML` возвращает обычные классы; такое представление должно самостоятельно обеспечивать выбранную границу контента.
+
+## Стили расширения
+
+Пользовательское block definition публикует неизменяемые URL:
 
 ```js
-import '@shelamkoff/rector/styles/renderer.css'
-import '@shelamkoff/rector/renderer/renderers/carousel/styles.css'
-
-const renderer = createEditorRenderer({ injectStyles: false })
-```
-
-`@shelamkoff/rector/styles.css` — единая альтернатива со стилями редактора, inline-плагинов и всех встроенных рендереров. Импортируйте CSS пакета до переопределений приложения и ограничивайте свои правила контейнером.
-
-## Выбор темы
-
-```js
-const editor = createEditor({
-  holder,
-  plugins,
-  theme: 'light',
-})
-```
-
-Корневой элемент получает `.oe-theme-light` или `.oe-theme-dark`. По умолчанию используется `dark`. Для переключения во время работы замените эти классы на `editor.rootElement`; конфигурация `theme` читается только при создании.
-
-```js
-function setTheme(editor, theme) {
-  editor.rootElement.classList.toggle('oe-theme-light', theme === 'light')
-  editor.rootElement.classList.toggle('oe-theme-dark', theme === 'dark')
+export function createCalloutPlugin() {
+  return Object.freeze({
+    type: 'callout',
+    label: Object.freeze({ key: 'title', fallback: 'Callout' }),
+    icon: '<svg viewBox="0 0 24 24">...</svg>',
+    styles: Object.freeze([
+      new URL('./callout.css', import.meta.url).href,
+    ]),
+    schema,
+    capabilities,
+    setup,
+  })
 }
 ```
 
-## Основные переменные оформления
+Стили интерфейса расширения задаются опубликованными URL определения; ядро не читает приватное состояние фабрики. Отдельный параметр `contentStyles` выше задаёт доверенный CSS контента и не берётся из сохранённого HTML или флагов атрибута `sandbox`.
 
-Задавайте переопределения на `.oe-editor` или классе темы внутри области приложения.
+## Стабильные селекторы
 
-```css
-.article-editor .oe-editor {
-  --oe-font: Inter, system-ui, sans-serif;
-  --oe-font-mono: 'JetBrains Mono', monospace;
-  --oe-font-size: 16px;
-  --oe-line-height: 1.7;
-  --oe-block-gap: 0px;
-  --oe-block-spacing: 1.25rem;
-  --oe-radius: 10px;
-  --oe-radius-sm: 5px;
-  --oe-transition: 0.15s ease;
-}
+Оболочками редактора и блоков владеет ядро. К стабильным верхнеуровневым селекторам относятся:
 
-.article-editor .oe-theme-light {
-  --oe-bg: #ffffff;
-  --oe-surface: #f8fafc;
-  --oe-card: #ffffff;
-  --oe-card-hover: #eef2f7;
-  --oe-border: #d8dee8;
-  --oe-border-hover: #b9c3d1;
-  --oe-text-1: #151a22;
-  --oe-text-2: #465160;
-  --oe-text-3: #758195;
-  --oe-accent: #6d4de6;
-  --oe-accent-alpha: rgb(109 77 230 / 12%);
-  --oe-border-focus: #6d4de6;
-  --oe-selection-bg: rgb(109 77 230 / 20%);
-}
-```
+- `.oe-editor`
+- `.oe-blocks`
+- `.oe-block`
+- `.oe-toolbar`
+- `.oe-toolbox`
+- `.oe-settings-menu`
+- `.oe-inline-toolbar`
 
-К общим переменным интерфейса также относятся `--oe-surface-2`, `--oe-surface-elevated`, `--oe-surface-hover`, `--oe-input-bg`, `--oe-input-bg-hover`, `--oe-success`, `--oe-danger`, `--oe-text-on-accent`, `--oe-toolbar-bg`, `--oe-toolbar-border`, `--oe-toolbar-shadow`, `--oe-mark-bg` и `--oe-overlay`.
+Встроенные плагины документируют собственные корни, например `.oe-carousel-block`, `.oe-gallery`, `.oe-image` и `.oe-poll`.
 
-Переопределяйте смысловые переменные, а не цвета отдельных кнопок или всплывающих элементов. Тогда панели, настройки, диалоги, выделение и плагины останутся согласованными.
+Нельзя использовать DOM блока как состояние приложения. Host работает со снимками и ID из `editor.blocks`; проекция DOM может быть заменена после render, conversion, history replay, read-only перехода или schema-driven update.
 
-## Устойчивые селекторы редактора
+## Темы
 
-| Назначение | Селектор |
-| --- | --- |
-| Корень редактора | `.oe-editor` |
-| Контейнер блоков | `.oe-blocks` |
-| Оболочка блока | `.oe-block` |
-| Блок с фокусом | `.oe-block--focused` |
-| Панель блока | `.oe-toolbar` |
-| Выбор типа блока | `.oe-toolbox` |
-| Меню настроек | `.oe-settings-menu` |
-| Внутристрочная панель | `.oe-inline-toolbar` |
-| Меню быстрой вставки | `.oe-slash-menu` |
-| Всплывающая подсказка | `.oe-tooltip` |
+Корень редактора получает `.oe-theme-light` либо `.oe-theme-dark`. Переменные объявлены в `core/themes/variables.css`, а light/dark файлы задают значения.
 
-Для клавиатурного фокуса используйте `:focus-visible`. Не удаляйте видимый фокус без равноценной замены.
+CSS расширения должен использовать переменные `--oe-*`, а не дублировать цвета темы.
 
-## Селекторы встроенных блоков
+## Стили renderer
 
-| Блок | Корневой селектор |
-| --- | --- |
-| Абзац | `.oe-paragraph` |
-| Заголовок | `.oe-heading` |
-| Список | `.oe-list` |
-| Цитата | `.oe-quote` |
-| Код | `.oe-code-wrap` |
-| Изображение | `.oe-image` |
-| Галерея | `.oe-gallery` |
-| Карусель | `.oe-carousel-block` |
-| Встраиваемый материал | `.oe-embed` |
-| Таблица | `.oe-table-wrapper` |
-| Вложения | `.oe-attaches` |
-| Контрольный список | `.oe-checklist` |
-| Сворачиваемый блок | `.oe-toggle` |
-| Колонки | `.oe-columns` |
-| Скрытое содержимое | `.oe-spoiler` |
-| Предупреждение | `.oe-warning` |
-| Разделитель | `.oe-delimiter` |
-| Опрос | `.oe-poll` |
-| Персона | `.oe-person` |
-| Предварительный просмотр ссылки | `.oe-lp` |
-| Произвольный HTML | `.oe-raw` |
+Владение стилями editor и renderer независимо. `EditorRenderer` подключает URL `styles` зарегистрированных block/inline renderers, пока его собственный `injectStyles` не отключён. Уничтожение renderer или owner освобождает ссылки.
 
-```css
-.article-editor .oe-paragraph {
-  max-width: 72ch;
-}
+## Безопасность CSS
 
-.article-editor .oe-heading--h2 {
-  margin-block-start: 2.5rem;
-  font-size: 2rem;
-}
-```
-
-Не опирайтесь на сгенерированные идентификаторы, глубину DOM, временное положение панели и недокументированные классы. Это детали реализации.
-
-## Владение стилями плагина
-
-Пользовательский плагин объявляет URL своих таблиц на конструкторе:
-
-```js
-export class Callout {
-  static styles = [new URL('./callout.css', import.meta.url).href]
-  type = 'callout'
-}
-```
-
-Rector собирает `static styles` блочных плагинов и `styles` inline-плагинов в одного владельца с подсчётом ссылок. Экземпляр рендерера собирает массивы `styles` зарегистрированных рендереров. Не удаляйте подключённые `<link>` вручную.
-
-Конструкторы встроенных плагинов принимают `injectStyles: false`, если приложение собирает CSS самостоятельно. Необязательная строка `css` добавляет один URL таблицы стилей приложения после стандартной или задаёт URL замены, когда стандартная инъекция отключена.
-
-```js
-import { Paragraph } from '@shelamkoff/rector/plugins/paragraph'
-
-new Paragraph({
-  injectStyles: false,
-  css: new URL('./paragraph.application.css', import.meta.url).href,
-})
-```
-
-Пользовательский плагин, принимающий те же параметры, должен возвращать конфигурацию конструктора через `getPluginConfig()`. Наследование от `BlockPluginAbstract` предоставляет такое поведение.
-
-В этом режиме приложение отвечает за подключение всех необходимых таблиц стилей и за жизненный цикл принадлежащих ему ссылок или пакета стилей.
-
-## CSS пользовательского плагина
-
-Ограничивайте расширение одним устойчивым корневым классом и используйте переменные Rector для общих смыслов:
-
-```css
-.callout {
-  padding: 1rem;
-  color: var(--oe-text-1);
-  background: var(--oe-card);
-  border: 1px solid var(--oe-border);
-  border-left: 3px solid var(--oe-accent);
-  border-radius: var(--oe-radius);
-}
-
-.callout:focus-visible {
-  outline: 2px solid var(--oe-border-focus);
-  outline-offset: 2px;
-}
-```
-
-Для необязательной анимации учитывайте настройку уменьшения движения и сохраняйте читаемый контраст текста в обеих встроенных темах.
-
-## Стили рендерера
-
-У итогового отображения отдельный жизненный цикл стилей. Не связывайте опубликованное содержимое с классами интерфейса редактора. При автоматическом режиме рендеринг лениво получает необходимые URL; уничтожение последнего результата или полный `renderer.destroy()` освобождает их.
-
-```js
-import { createEditorRenderer } from '@shelamkoff/rector/renderer'
-
-const renderer = createEditorRenderer({ classPrefix: 'article' })
-renderer.renderTo(documentData, article)
-renderer.destroy()
-```
-
-`classPrefix` меняет пространство имён результата. `renderer.injectStyles()` остаётся доступным, если стили нужно получить до первого рендеринга; он возвращает независимого владельца, который требуется уничтожить. В режиме сборщика импортируйте `@shelamkoff/rector/styles/renderer.css` и subpath каждого выбранного рендерера, затем создайте рендерер с `injectStyles: false`.
+Ограничивайте CSS расширения его корневым классом. Не применяйте селекторы к произвольному DOM приложения и не используйте CSS-состояние как сериализованные данные. Единственным persistence source остаётся канонический документ.

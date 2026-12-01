@@ -1,371 +1,216 @@
 # Creating extensions
 
-Rector supports block plugins, inline formatting tools, persistent inline plugins, and block renderers. Choose the smallest role that owns the feature; combining unrelated roles makes serialization, history, and cleanup harder to verify.
+Rector v2 uses immutable definitions. A definition is reusable configuration plus schemas and pure capabilities; mutable editor state is created by `setup()`, and mutable block state is created by `runtime.create()`.
 
-## Choose an extension type
-
-| Need | Extension |
-| --- | --- |
-| Add an ordered document unit with its own data | Block plugin |
-| Format a text selection without separate payload data | Inline tool |
-| Embed a persistent structured widget inside text | Inline plugin |
-| Display a block outside the editor | Block renderer |
-
-Every published block type should have both an editor plugin and a renderer with the same `type` and compatible data contract.
-
-## Block plugin contract
-
-The required surface is small:
+## Block definition
 
 ```ts
-interface BlockPlugin<Data> {
+interface BlockPluginDefinition<Data> {
   readonly type: string
-  readonly title: string
+  readonly label: { key: string, fallback: string }
   readonly icon: string
-  render(data: Data, context: BlockMutationContext): HTMLElement
-  save(element: HTMLElement): Data
+  readonly styles?: readonly string[]
+  readonly toolbox?: readonly ToolboxItemDefinition<Data>[]
+  readonly schema: BlockDataSchema<Data>
+  readonly capabilities?: BlockCapabilities<Data>
+  setup(context: BlockPluginRuntimeContext): BlockPluginRuntime<Data>
 }
 ```
 
-`type` is a stable machine identifier stored in documents. Never localize or silently rename it. `title` is the default visible label. `icon` is trusted extension markup and should be a fixed SVG owned by the package.
+| Member | Meaning |
+| --- | --- |
+| `type` | Stable machine identifier persisted in documents. |
+| `label` | Localizable UI label key and fallback. |
+| `icon` | Trusted extension-owned icon markup. |
+| `styles` | Style URLs owned by the definition. |
+| `toolbox` | Optional insertion variants. |
+| `schema` | Versioned canonical data contract. |
+| `capabilities` | Pure optional behavior contracts. |
+| `setup` | Creates one per-editor runtime. |
 
-`render()` builds one block's content element. `save()` must read the same element and return JSON-compatible data. Both methods must be deterministic for equivalent input.
+## Translations
 
-### Minimal text plugin
+Block and inline `setup()` contexts expose `t(key, fallback, params)`. Keys resolve under `plugin.<type>.*` or `inlinePlugin.<type>.*`. Pass an own enumerable numeric `params.count` to select a plural form, for example `context.t('filesCount', 'files', { count: files.length })`. English and Russian primary locales, including their regional tags, select their own grammar; other language codes use the existing English rule. English fallback entries retain English grammar. A string `count` and calls without a numeric count retain ordinary translation behavior.
 
-```js
-import { sanitizeHtml } from '@shelamkoff/rector'
+Own enumerable interpolation values are captured once. Inherited values are ignored, and missing keys return the fallback without reading parameter getters. Empty translations and translations equal to their key are preserved; inserted parameter text is not interpreted as another template.
 
-export class Callout {
-  static isTextBlock = true
-  static styles = [new URL('./callout.css', import.meta.url).href]
+## Runtime and block instance
 
-  type = 'callout'
-  icon = '<svg viewBox="0 0 24 24" aria-hidden="true">...</svg>'
-  inlineTools = true
-  i18n = null
+`BlockPluginRuntime` has `create(initial, context)` and `destroy()`. Each `create()` returns one `BlockInstance`.
 
-  setI18n(i18n) {
-    this.i18n = i18n
-  }
+`read()` supplies current collection membership/order and control values. `editableFields()` lists only mounted fields; `mapRichText()` must enumerate every rich field, including hidden fields, under unique nonempty stable keys. Every returned editable field must be an `HTMLElement` inside that block instance's own root and in the editor's `ownerDocument`; text, comment, SVG and other non-HTML nodes cannot act as editable hosts. Referencing another block's field or an application's external DOM node rejects before any field address is registered. Mounted keys must be unique across modes, elements cannot be shared between keys, and every mounted rich field must exist in the candidate data. Invalid addressing rejects synchronization and restores the committed projection.
 
-  get title() {
-    return this.i18n?.t('title') ?? 'Callout'
-  }
+During DOM synchronization, mounted rich fields come from their DOM, hidden existing fields retain their committed canonical value (including empty strings), and new hidden fields retain their candidate value. Removed fields stay removed. Model-first `updateData()` can deliberately change hidden values. Flush pending DOM input with `commitDomMutation(() => {})` before presentation controls unmount its field; never copy rendered widget labels into a canonical rich-text cache.
 
-  render(data, context) {
-    const root = document.createElement('aside')
-    root.className = 'callout'
-    root.contentEditable = 'true'
-    root.innerHTML = sanitizeHtml(String(data.text ?? ''))
+A `BlockInstance` exposes `element`, `read()`, optional `update(next, previous)`, optional `editableFields()`, optional `afterProjection(field)`, `setReadOnly(readOnly)`, optional `focus(target)`, and `destroy()`. The `element` must belong to the context's `ownerDocument` and be detached, with no parent, when returned by `create()`. It must be an `HTMLElement` in that document's realm; other node types (including comments, text nodes and SVG elements) are not valid block roots. Each simultaneously live block instance owns a different DOM root; returning an existing application node or a root still owned by another block is rejected.
 
-    // Store the context for plugin-owned buttons or handlers.
-    this.context = context
-    return root
-  }
-
-  save(root) {
-    return { text: root.innerHTML }
-  }
-
-  validate(data) {
-    return typeof data.text === 'string'
-  }
-
-  isEmpty(root) {
-    return root.textContent.trim().length === 0
-  }
-}
-```
-
-Native edits inside `contenteditable` are tracked by Rector. A plugin-owned button, picker, toggle, completed upload, or other explicit action must use the `context.mutate()` captured by `render()`.
-
-### Block mutation context
-
-`BlockMutationContext` separates changes owned by a plugin from structural changes owned by the editor:
+`BlockInstanceContext` provides:
 
 | Member | Use |
 | --- | --- |
-| `mutate(operation)` | Run one synchronous plugin-local change as one history step. Returns the operation result, or `undefined` in read-only mode. |
-| `splitBlock()` | Insert and focus the configured default block immediately after the current block. When called inside an active `mutate()`, both the plugin cleanup and the insertion belong to the same history step. |
-| `exitEmptyBlock()` | Convert the current empty non-default block to the configured default type. Returns `true` only when conversion occurred. |
-| `readOnly` | `true` when controls that change the document must not be mounted or activated. |
+| `ownerDocument` | Create DOM and browser objects in the editor's realm. |
+| `signal` | Lifetime signal for releasing this block occurrence's resources. |
+| `restoring` | Captured at creation: `true` when reconstructing history or recovering failed projection. Later updates of that instance do not change the flag. Do not repeat automatic author-side metadata requests for restored snapshots; resources needed to display accepted content may still be acquired. Explicit user actions retain their current scoped authority. |
+| `getData()` | Read current canonical block data while the original block occurrence still owns its root and shell. |
+| `getFieldText(fieldKey)` | Read plain text of a canonical rich field declared by `schema.mapRichText()`, including an unmounted field. |
+| `updateData(producer)` | Commit a synchronous model-first block-data transaction. |
+| `beginTask()` | Start one revocable task for a persisted result from an active, editable scope in a healthy, idle runtime. |
+| `commitDomMutation(operation)` | Commit an unavoidable plugin-owned DOM mutation through canonical history. |
+| `requestSplit()` | Ask core structural editing to split the block. |
+| `requestExit()` | Ask core to exit an empty structured block. |
+| `isReadOnly()` | Reports effective read-only mode, revocation of this scope or destruction of the editing runtime. |
 
-Use `splitBlock()` for a list-like control that consumes its empty trailing item and needs to continue in a normal paragraph. Use `exitEmptyBlock()` when the structured block itself is empty. Do not dispatch synthetic keyboard events to request either operation: they can be intercepted by the plugin again and do not define a reliable command boundary. Structural methods are inert when edit-mode services are unavailable.
+The inherited `createId(prefix)` allocator creates nested stable identities.
 
-In read-only mode Rector disables buttons, inputs, and other controls inside a block by default. A genuinely presentation-only control may remain interactive by carrying `data-oe-read-only-interactive`, for example a copy button, carousel navigation, or a spoiler disclosure. Do not add this attribute to voting, uploads, settings, navigation with application side effects, or any action that changes serialized data. The attribute is an explicit promise that the control is safe in read-only mode; it does not make the handler safe automatically.
+`isReadOnly()` can become true before the lifetime signal aborts. Check it at UI entry and again after cancelling work that can call application code. `beginTask()` independently verifies the current phase, generation and parent scope. It throws `AbortError` when authority is unavailable and reports errors from protected phases of a live runtime. See the [task example](/guide/security-lifecycle).
 
-### Optional block capabilities
+`getData()` validates that original block owner before reading and after capturing its immutable snapshot. Construction and update candidates may read their prospective data, and read-only blocks retain ordinary read access. A retained context cannot authorize a fresh asynchronous view update after its root or shell is adopted elsewhere. Report that failed read without retrying the same view write from the error handler.
 
-| Member | Purpose |
-| --- | --- |
-| `inlineTools` | use `true` for the editor-wide set, a string array for a per-block allowlist, or `false` to disable inline tools |
-| `getPluginConfig()` | expose the immutable constructor configuration to Rector so shared options such as `injectStyles` and `css` can be applied without reading private fields; `BlockPluginAbstract` implements this method |
-| `setPlaceholder(value)` | accept the editor-level `placeholder` for the configured default block; a placeholder supplied directly to the plugin must keep priority |
-| `validate(data)` | accept or reject the plugin payload |
-| `destroy(element)` | release block-local listeners and resources |
-| `dispose()` | release resources shared by all blocks of this plugin when the owning editor is destroyed |
-| `isEmpty(element)` | define empty-block behavior |
-| `toolbox` | one or more insertion variants with initial data |
-| `shortcuts` | block-scoped keyboard actions |
-| `merge(element, data)` | merge the following compatible block into this one |
-| `renderSettings(element)` | build block settings UI |
-| `changeLevel(element, level)` | replace a level-based content element |
-| `onSettingsAction(element, action)` | apply a named settings action |
-| `pasteConfig` | declare handled tags, files, and text patterns |
-| `onPaste(event)` | convert a matched paste into plugin data |
-| `waitForPaste(element)` | wait for plugin work before paste history commits |
-| `exportData(element)` | provide neutral data for block conversion |
-| `splitSelection(element, range)` | describe source and transferable data when only part of a structured block is converted |
-| `renderInlineControls(element, ctx)` | add block-specific inline toolbar controls |
-| `mapTextFields(data, transform)` | expose every HTML-bearing field for widget marshalling |
+### Canonical text for unmounted fields
 
-Implement only capabilities the plugin actually owns. Optional methods are detected at runtime.
+Use `context.getFieldText(fieldKey)` for auxiliary labels that need a rich field's canonical text before its author DOM is mounted. Person uses it for profile tabs. The query reads the same scoped record as `getData()`, including the prospective record during construction, update and history projection. It does not flush pending native input or create an editing field, widget instance, popup or provider request. An unknown field key throws; use a stable key declared by `schema.mapRichText()`.
 
-#### Runtime plugin configuration
+Registered inline definitions can supply a pure synchronous [`toText(data)`](/guide/inline-extensions#canonical-text-without-a-widget-instance). The common rich-text parser substitutes that plain text for actual references and decodes HTML entities once. Unknown definitions, definitions without `toText`, unmatched tokens and explicit literal tokens retain their token text. A returned widget string is inserted as text without another HTML parse or placeholder scan.
 
-Plugins may expose the common runtime options through `getPluginConfig()`:
+A successful query opts the current block instance into its existing `update(next, previous)` when canonical inline data changes. `next` and `previous` block data may be equal in that case; recompute auxiliary labels while retaining unaffected author fields and native controls. An instance without `update` follows the existing replacement path. The query itself creates no transaction or history entry. Native source projection keeps its existing DOM/caret handling and field completion.
 
-```ts
-interface PluginRuntimeConfig extends Record<string, unknown> {
-  injectStyles?: boolean
-  css?: string
-}
-```
+The query is protected synchronous extension work. Its inline callback receives an owned, deeply frozen decoded payload. It cannot acquire nested mutation, control or task authority. A stale occurrence, adopted block root or recursive query rejects before the extension callbacks; ownership is checked again after callbacks. Errors and thenables propagate to the current construction, canonical/history or mode recovery boundary.
 
-`BlockPluginAbstract` copies and freezes the constructor configuration, so consumers may safely read it but cannot change a live plugin by mutating the original object. `injectStyles: false` disables the URLs declared by the plugin's static `styles` array. `css` is one additional stylesheet URL loaded after those static styles; it is not a string of CSS rules. A plugin may add its own configuration fields alongside these shared options.
+Canonical text describes accepted payloads and a prospective projection, so it does not include a transient widget preview or mode-specific label. Use `afterProjection` below when auxiliary output depends on the actual completed mounted field. Only write to auxiliary nodes still owned by the block occurrence.
 
-#### Block-specific inline controls
+### Derived presentation after a rich field settles
 
-`renderInlineControls(element, context)` can mount controls that apply only to the focused block:
+Implement optional synchronous `afterProjection(field: EditableField): void` when auxiliary presentation depends on the final visible text of a rich field. For example, an image's alternative text must include the rendered labels of its inline widgets. `update()` runs before that inline projection is complete; reading the caption there can still return canonical placeholders.
 
-```ts
-interface InlineControlContext {
-  suppressSelectionChange(): void
-  mutate<T>(operation: () => T): T
-  onContentElementChanged(newElement: HTMLElement): void
-}
+The editor captures the method once with its original instance receiver. It passes the frozen descriptor of the exact affected mounted rich field after attachment and inline hydration, before accepting a canonical change or history replay. This includes ordinary native author text: the changed source field completes while its DOM, widgets and caret are retained. An unchanged input notification adds no completion or history. Native inline normalization also delivers when final DOM changes but canonical data and history remain unchanged; successful finalization is not replayed just because the same source field is subsequently synchronized. Mode changes deliver after inline mode hooks and scope cancellation. A standalone field replacement or recovery delivers only fields actually projected; an untouched sibling or repeated field query does not deliver again. A discarded detached candidate never receives completion.
 
-interface InlineControlGroup {
-  elements: HTMLElement[]
-  destroy?(): void
-}
-```
-
-Return an `InlineControlGroup`, or `null` when the block has no controls in its current state. Rector mounts every item in `elements` into the block-specific part of the inline toolbar and calls `destroy()` when that group is removed. Use `mutate()` once per completed synchronous action. When a control replaces the plugin's content element, call `suppressSelectionChange()` before the replacement and `onContentElementChanged(newElement)` after it so Rector can keep block ownership and selection state consistent.
-
-### Data-aware partial conversion
-
-Generic text blocks can be split by their HTML selection. A structured plugin such as a list must instead define its own data boundary through `splitSelection(element, range)`:
+Use only the instance's captured, still-owned auxiliary nodes. This fragment belongs in the object returned by `create()`; `caption`, `image`, `container` and `wrapper` are exact nodes created for that occurrence:
 
 ```js
-static isTextBlock = true
+afterProjection(field) {
+  if (context.signal.aborted || field.key !== 'caption' || field.element !== caption) return
+  if (caption.parentNode !== container || image.parentNode !== container || container.parentNode !== wrapper) return
+  image.alt = caption.textContent?.trim() ?? ''
+}
+```
 
-splitSelection(element, range) {
-  const selected = readSelectedItems(element, range)
-  if (selected.length === 0) return null
+The callback may read the field and current public data, but must not rewrite author DOM, change canonical data/history, move focus, change mode, destroy the editor or start a data task. It is synchronous projection work, so a thrown value or thenable rejects the owning attempt. Canonical/native changes recover without adding history; a standalone failure disables only its failed field and preserves healthy fields. Repeated queries do not retry that failed completion. Recovery recomputes derived presentation; core does not promise to undo arbitrary auxiliary DOM writes made by a callback that then throws. Omit the method when it is unnecessary: no completion-specific DOM scan or callback is added for such an instance.
 
-  const remaining = readUnselectedItems(element, range)
-  return {
-    remainingData: remaining.length
-      ? { style: element.dataset.style, items: remaining }
-      : null,
-    selectedData: {
-      text: selected.join('<br>'),
-      items: selected,
+## Schema
+
+Payload generics use `D extends object = object`: ordinary interfaces do not need index signatures. Schemas, definitions, contexts/tasks and paired renderers accept the same interface type, including host insertion/update inputs. This typing does not relax JSON validation: root arrays, class instances, cycles, undefined properties and nonfinite numbers still reject.
+
+Schema/capability hooks, `setup()`, `create()` and instance methods must complete synchronously. Promise/callable-thenable results and throwing `then` getters fail at their owner; projection changes recover before canonical commit. Void hooks may return ignored synchronous values. Keep asynchronous persisted work in `beginTask()`; declared paste resolvers retain their asynchronous contract. Lifecycle cleanup revokes authority first and contains failures without skipping independent cleanup.
+
+`BlockDataSchema` owns `currentVersion`, `createDefault()`, exact-version `decode()`, `encode()`, and optional `mapRichText()`.
+
+Decode external input once at the boundary. Encode every model-first update before commit. `mapRichText()` identifies every HTML-bearing field by a stable logical field key; it is also the boundary used by inline widgets, structural selection and partial conversion.
+
+## Capabilities
+
+`BlockCapabilities` can contain `empty`, `formatting`, `merge`, `conversion`, `htmlImport`, `clipboard`, `selectionSlice`, `inlineControls`, `settings`, `paste`, and `shortcuts`.
+
+- `empty.isEmpty(data)` defines structural empty-block behavior.
+- `formatting.inlineTools` is `true` or an allowlist.
+- `merge.merge(target, source, context)` is a pure data merge. The optional `context.ownerDocument` supplies the editor's DOM realm for rich-text checks.
+- `conversion` exports/imports neutral `ConversionPayload`. Its `selectionMode` controls cross-block conversion: `'single'` (the default) replaces the selected interval with one default target; `'per-block'` imports each selected source fragment separately. Caption import does not imply text-style grouping. Both modes preserve unselected endpoint data and use one Undo action. Declare `'per-block'` only when each fragment is meaningful as an independent target; unsupported imports reject before mutation.
+  The host supplies `conversion.import(payload, { ownerDocument })` when invoking an importer; the second argument is optional in the public type for pure non-DOM importers. Rich-text importers should use the supplied owning document to decode markup instead of treating HTML tags as literal text or using the global document.
+  A single target may declare `joinSelection(payloads, { ownerDocument })` to aggregate the selected author content before import. Code uses this hook to create one block with decoded text and line breaks. The registry snapshots the method; core validates the result and rejects inline-widget loss before any mutation. Already matching text owners retain their local fields, metadata and identities rather than being re-imported through neutral text.
+- `selectionSlice.slice(...)` describes partial structured selection without mutating DOM.
+- `inlineControls` reuses model-first settings actions inside the inline toolbar.
+- `settings` is either an actions capability or a model-first panel.
+
+Settings and inline-control action `apply()` receives `createId()` and the UI's
+`ownerDocument`. Use that document to parse rich-text fields in their owning realm.
+The document is optional in the type for direct pure-data calls; host UI always
+provides it. Direct data operations without a DOM retain literal-string joining.
+- `htmlImport.matchesRoot/importRoot` synchronously imports one safe structural HTML root into local current data for that block type; it must consume the whole root and have no side effects. Optional `inlineWhenSingleRoot: true` lets the importer opt into replacing a selected rich-text range when that root is the sole content in the clipboard. The default is `false`, so third-party importers keep their block semantics. The flag is captured and validated at registration; multi-root imports remain structural.
+- `ClipboardCapability` (`clipboard.slice(data, context)`) lets a composite block return exported `parts`, the canonical `remaining` value after Cut, and an optional `focus`. `context.field(key)` exposes only actually selected rich-text intervals (`before/selected/after/whole`). Export and remaining come from the same pure capability, so core never guesses the block's data shape.
+- `paste` routes only text/file inputs to block or rich-text results; structural HTML is not passed to it.
+- `shortcuts` returns structural/model actions to the single core keyboard router.
+
+Shortcut decisions run under the shared preparation guard with detached input/data, captured canonical rich fields and one mounted field-length table. `splitField()` keeps that captured text even if the callback is retained; `fieldLength()` returns zero for missing/unmounted fields. Allocation uses the session allocator. Return `null` for generic handling, `native` for owned native handling, or `consume` to cancel without an edit. `update`, `exit` and `focus` cancel native default before application. A thrown/invalid/thenable result or failing accessor cancels the owned key and reports the error without generic/native fallback.
+
+## Settings, paste and shortcuts
+
+`SettingsActionCapability` has `kind`, `actions(data, context)`, and `apply(data, actionId, context)`. Its optional localized `label` names the group in the inline toolbar; actions with a boolean `active` expose their selected state as radio menu items.
+
+`SettingsPanelCapability` has `kind: 'panel'` and `render(context)`; its context exposes `getData()` and `updateData()`. The context belongs to that panel and mounted block instance. Closing the panel, replacing its owner, entering read-only mode, destruction, or a failed factory revokes it permanently: retained producers are not invoked, and `getData()` returns only its last owned snapshot.
+
+`HtmlImportCapability` has `matchesRoot(element)`, `importRoot(element, context)`, and optional `inlineWhenSingleRoot: boolean`. Its context exposes `ownerDocument`, `createId()`, and `serializeRichText(element)` using the normal rich-text codec. The built-in Paragraph importer opts in to v1's single-paragraph inline Paste; custom importers must opt in explicitly or their prepared block remains authoritative. Core sanitizes and plans the complete HTML input first; if any accepted root fails, the entire import is rejected before mutation.
+
+`PasteCapability` has `accepts(input)` and `resolve(input, context)` for text/file input only. The resolver receives `AbortSignal`, `ownerDocument`, `createId()` and `createObjectURL(file)`. Use the latter for local blob-backed media (such as pasted videos) instead of calling the global URL API: the clipboard transaction revokes uncommitted URLs after cancellation/failure and retains committed URLs for Undo/Redo until editor disposal. Object URLs are temporary; persist videos through an application uploader to support reload.
+
+`ClipboardCapability.slice(data, context)` receives the owning `ownerDocument` alongside field slices and ID allocation. Use that DOM realm when distinguishing visible text from empty HTML residuals; a Cut should not leave a block containing only empty formatting marks. `ShortcutCapability` has one `handle(input, data, context)` method. Its context provides the editor's `ownerDocument` as well as `createId()`, `fieldLength()` and `splitField()`; use that document when evaluating rich-text HTML (including visually empty markup), never the ambient global document. Return `native`, `consume`, `exit`, `focus`, or `update`; core owns the structural transaction.
+
+Its context provides `createId()`, `splitField(fieldKey, range)`, and `fieldLength(fieldKey)`. Field lengths use logical UTF-16 units, with one unit per line break or atomic widget. Use the original target field length to keep a merge caret at the join rather than the end of the merged text. An `update` action returns block data plus an optional focus target; core records that target for Undo/Redo. An `exit` action without data converts the current block to the default type. With `data`, it updates the retained block and inserts a default block immediately after it as one history entry; list-like tools use this to exit their last empty item.
+
+`SelectionSliceCapability` has `slice(data, start, end, context)` and returns `before`, a neutral `selected` payload, and `after`.
+
+Its optional `split(data, start, end, context)` owns Enter across different rich fields within the same block. It returns `{ data, focus: { fieldKey, offset } }`, or `null` to use the default block split. The synchronous preparation context provides `ownerDocument`, `createId()` and `sliceField()`; core validates the returned data and focus and commits one history action. List and Checklist preserve the unselected endpoint item IDs and focus the surviving suffix, without adding a default block below them.
+`sliceField()` also supplies the original logical field `length`. Item selection slicing uses that boundary to discard empty formatting wrappers at fully selected edges; authored breaks and unselected empty items remain. The length property is optional for compatibility with older independently supplied contexts.
+
+## Minimal definition
+
+```js
+export function createCalloutPlugin() {
+  const schema = Object.freeze({
+    currentVersion: 1,
+    createDefault: () => ({ text: '' }),
+    decode({ dataVersion, data }) {
+      if (dataVersion !== 1) throw new RangeError('Unsupported callout dataVersion')
+      if (!data || typeof data.text !== 'string') throw new TypeError('Invalid callout')
+      return { dataVersion: 1, data: { text: data.text } }
     },
-  }
-}
-```
+    encode(data) {
+      if (typeof data.text !== 'string') throw new TypeError('Invalid callout')
+      return { dataVersion: 1, data: { text: data.text } }
+    },
+    mapRichText(data, transform) {
+      return { ...data, text: transform(data.text, 'text') }
+    },
+  })
 
-The method is a pure description step: it must not mutate `element`, create blocks, move selection, or emit events. Rector applies the returned result inside the active command:
-
-- `remainingData` replaces the source plugin data; `null` removes the consumed source block;
-- `selectedData` is passed to a target whose constructor declares `static isTextBlock = true`;
-- a non-text target receives only its own toolbox or selector data;
-- the target is inserted immediately after the remaining source, or at the source index when the source is removed.
-
-Return `null` when the range cannot be represented safely. Keep inline markup sanitized and preserve the same field names used by `save()` and `mapTextFields()`. The built-in List plugin is the reference implementation: selected items are removed, ordered items renumber naturally, and selected markup becomes `text` when the target is textual.
-
-The generic fallback is intentionally limited to a plugin whose returned root
-element itself has `contenteditable="true"` and whose transferable field is
-`text`. It never rewrites a wrapper containing several editable descendants.
-If a structured plugin omits `splitSelection()` or returns `null`, Rector leaves
-the document unchanged for that partial conversion. Whole-block conversion is
-still available through `exportData()`.
-
-### Paste routing
-
-The paste contract distinguishes tags, files, and matched text:
-
-```ts
-interface PasteConfig {
-  tags?: string[]
-  files?: string[]
-  patterns?: RegExp[]
-}
-
-interface TagPasteEvent {
-  type: 'tag'
-  element: HTMLElement
-  tag: string
-}
-
-interface FilePasteEvent {
-  type: 'file'
-  file: File
-}
-
-interface PatternPasteEvent {
-  type: 'pattern'
-  data: string
-}
-
-type PasteEvent = TagPasteEvent | FilePasteEvent | PatternPasteEvent
-```
-
-```js
-pasteConfig = {
-  tags: ['aside'],
-  patterns: [/^!callout\s+/i],
-}
-
-onPaste(event) {
-  if (event.type === 'tag') {
-    return { text: event.element.innerHTML }
-  }
-  if (event.type === 'pattern') {
-    return { text: event.data.replace(/^!callout\s+/i, '') }
-  }
-  return null
-}
-```
-
-File patterns use MIME expressions such as `image/*`. Treat clipboard HTML, text, and files as untrusted input. `onPaste()` returns plugin data; it must not insert a block or emit events itself.
-
-#### Block shortcuts
-
-```ts
-interface ShortcutEntry {
-  combo: string
-  handler(contentElement: HTMLElement): void
-}
-```
-
-Each item in `shortcuts` registers a normalized combination such as `Ctrl+Shift+K`. Rector prevents the browser default, passes the current block's content element to `handler()`, and runs the handler inside one plugin mutation transaction. Keep a shortcut handler synchronous. If it starts asynchronous work, capture the block's `BlockMutationContext` in `render()` and call `context.mutate()` only when that work completes.
-
-### Text field mapping
-
-A text-carrying plugin that supports persistent inline widgets must map every HTML-bearing field:
-
-```js
-mapTextFields(data, transform) {
-  data.text = transform(data.text)
-}
-```
-
-For a list, map every item; for a quote, map both text and caption when both allow inline widgets. The matching renderer must mirror the same fields.
-
-## Inline tool contract
-
-An inline tool observes a saved selection and toggles formatting. At minimum it provides `type`, `icon`, `isActive(selection)`, and `toggle(selection)`.
-
-For a one-tag formatter, use the public `createSimpleInlineTool()` factory. Implement the full object contract only when the tool needs a value panel, dynamic button state, or a mounted dropdown.
-
-Use `renderActions(ctx)` for a panel such as a link form or color picker. Use `onMount(button, mutations)` only when a mounted control needs direct access to a range mutation. Always create one mutation per completed action and release listeners in `destroy()`.
-
-The complete runnable example, every optional member, registration behavior, mounted controls, and built-in type catalog are in [Inline tools and inline plugins](/guide/inline-extensions).
-
-## Inline plugin contract
-
-An inline plugin persists structured data in text. It must preserve the id passed to `createWidget(data, id)` by placing it in `data-id` on the returned root.
-
-```ts
-interface InlinePlugin {
-  readonly type: string
-  readonly title: string
-  readonly icon: string
-  createWidget(data: Record<string, string>, id?: string): HTMLElement
-  hydrate(element: HTMLElement, context: InlinePluginContext): void
-  getData(element: HTMLElement): Record<string, string>
-  isCommitted?(element: HTMLElement): boolean
-}
-```
-
-Optional `trigger`, `pasteConfig`, `onPatternMatch()`, `onEdit()`, `onCancel()`, `onCommit()`, and `insertFresh()` support suggestion flows and pattern conversion. A trigger is exactly one Unicode code point. The editor calls `onCancel()` when an active trigger session is abandoned, so the plugin can close transient UI and cancel pending work. `isCommitted()` can exclude an in-progress widget from structured serialization while preserving its visible text. Interactions that change stored widget data use `context.mutate(target, operation)`.
-
-The editor may instantiate one plugin object for many widget elements. Store element-specific state in a `WeakMap`, not in one shared field.
-
-Widget storage, insertion, renderer registration, and a side-by-side comparison with formatting tools are covered in [Inline tools and inline plugins](/guide/inline-extensions).
-
-## Block renderer contract
-
-A block renderer converts saved data into output DOM:
-
-```js
-export function createCalloutRenderer(prefix = 'oe') {
-  return {
+  return Object.freeze({
     type: 'callout',
-    styles: [new URL('./callout-renderer.css', import.meta.url).href],
-    render(block, parseInline) {
-      const root = document.createElement('aside')
-      root.className = `${prefix}-callout`
-      root.append(parseInline(String(block.data.text ?? '')))
-      return root
+    label: Object.freeze({ key: 'title', fallback: 'Callout' }),
+    icon: '<svg viewBox="0 0 24 24">...</svg>',
+    styles: Object.freeze([new URL('./callout.css', import.meta.url).href]),
+    schema,
+    capabilities: Object.freeze({
+      formatting: Object.freeze({ inlineTools: true }),
+      empty: Object.freeze({ isEmpty: data => data.text.trim() === '' }),
+    }),
+    setup() {
+      return {
+        create(initial, context) {
+          const element = context.ownerDocument.createElement('aside')
+          element.contentEditable = context.isReadOnly() ? 'false' : 'true'
+          element.textContent = initial.text
+          return {
+            element,
+            read: () => ({ text: element.innerHTML }),
+            editableFields: () => [{ key: 'text', element, mode: 'rich-text' }],
+            setReadOnly(value) { element.contentEditable = value ? 'false' : 'true' },
+            focus() { element.focus() },
+            destroy() {},
+          }
+        },
+        destroy() {},
+      }
     },
-    mapTextFields(data, transform) {
-      data.text = transform(data.text)
-    },
-  }
+  })
 }
 ```
 
-Register it through `renderer.registerRenderer()`. `parseInline()` sanitizes supported formatting and reconstructs registered inline widgets. Never assign untrusted plugin data directly to `innerHTML`.
+## Ownership rules
 
-## Styles and localization
+Definitions are immutable and reusable. Per-editor timers, caches and subscriptions belong to `BlockPluginRuntime`; per-block listeners, observers, requests and object URLs belong to `BlockInstance` and its `signal`.
 
-Keep each extension stylesheet scoped under its root class. Declare editor stylesheet URLs through `static styles`; renderer stylesheet URLs use the renderer object's `styles` array. Do not import demo or documentation CSS into the package runtime.
+Keep persisted data in the model. Synchronous controls call `updateData()`, and core reconciles native editable-field input. For asynchronous work that changes persisted data, acquire a task with `beginTask()`, pass `task.signal` to the external operation and finish with `task.commit(current => next)`. The producer runs only with current instance authority and receives the latest committed data. Replacement, destruction, a generation change or entry into read-only mode revokes the task permanently. Call the idempotent `cancel()` in `finally`. Presentation-only requests can use the instance's lifetime `signal`.
 
-Locale keys for a block should use `plugin.<type>.*`. `createEditor()` passes a dictionary scoped to that prefix into `setI18n()`, so the example resolves `i18n.t('title')` as `plugin.callout.title`. Export locale objects from the extension and merge the selected language into the editor dictionary:
+For an asynchronous result that completes the immediately preceding edit of the same data field, a plugin may explicitly call `task.commit(producer, { mergeWithPreviousField: 'url' })`. The task captures its starting canonical revision. Core joins the completion to that Undo step only if no other edit or history replay intervened and the preceding transaction actually changed the named field. A change that does not meet these conditions creates its own history step. The task's usual revocation checks still apply.
 
-```js
-import en from '@shelamkoff/rector/locale/en'
-import calloutEn from '@acme/rector-callout/locale/en'
+## Renderer pairing
 
-createEditor({
-  holder,
-  plugins: [new Callout()],
-  locale: { ...en, ...calloutEn },
-})
-```
-
-Supply English and Russian dictionaries when the extension supports both languages. Machine identifiers, configuration keys, and saved values must not vary by language.
-
-## Cleanup and ownership
-
-Release every resource where it is owned. `destroy(element)` may run whenever
-one rendered block is replaced, removed, or restored from history. `dispose()`
-runs once when the editor releases the plugin instance:
-
-- remove block-local listeners and abort block-local requests in `destroy(element)`;
-- remove plugin-wide listeners and caches in `dispose()`;
-- disconnect observers and clear timers;
-- destroy third-party instances;
-- keep object URLs referenced by undo snapshots alive until `dispose()`, then revoke them;
-- remove temporary popups through the supplied context;
-- ignore asynchronous results after destruction or detachment.
-
-## Publication checklist
-
-Before publishing an extension:
-
-1. document install, import path, configuration, data shape, styles, locale behavior, and cleanup;
-2. test empty, valid, malformed, and historical data;
-3. test `render → save → render` stability;
-4. test one-step undo and redo for every control;
-5. test paste routes with hostile HTML, URLs, and oversized files;
-6. test multiple blocks and multiple editor instances;
-7. provide a matching renderer for a new block type;
-8. expose declarations and CSS through the package `exports` map.
-
-Browse the [block plugin catalog](/reference/editor/plugins/index), [inline plugin catalog](/reference/editor/inline-plugins/index), and [renderer catalog](/reference/editor/renderers/index) for concrete contracts.
+A new persisted block type should have a read-only renderer with the same type/schema semantics. Renderer DOM is independent from editor `BlockInstance` DOM.

@@ -10,30 +10,29 @@ npm install @shelamkoff/rector
 
 ```js
 import { createEditor } from '@shelamkoff/rector'
-import { Paragraph } from '@shelamkoff/rector/plugins/paragraph'
+import { createParagraphPlugin } from '@shelamkoff/rector/plugins/paragraph'
 
 const editor = createEditor({
   holder: document.querySelector('#editor'),
-  plugins: [new Paragraph()],
+  plugins: [createParagraphPlugin()],
 })
 ```
 
-The registered block type is `paragraph`. The class is also exported by the complete `@shelamkoff/rector/plugins` preset and can be loaded through `@shelamkoff/rector/plugins/async`.
+The registered block type is `paragraph`. Its factory is also exported by the complete `@shelamkoff/rector/plugins` preset and can be loaded through `@shelamkoff/rector/plugins/async`.
 
 ## Data
 
 ```json
-{ "text": "Hello <strong>world</strong>", "align": "left" }
+{ "text": "Hello <strong>world</strong>" }
 ```
 
 ### Field reference
 
 | Field | Required | Meaning and constraints |
 | --- | --- | --- |
-| `text` | yes | Non-blank sanitized inline HTML. Serialized text may contain placeholders whose data lives in the block's `inline` map. |
-| `align` | no | `left`, `center`, `right`, or `justify`. When omitted, the editor and renderer use their normal text alignment. |
+| `text` | yes | Sanitized inline HTML. The empty string is a valid editor state. Serialized text may contain placeholders whose data lives in the block's `inline` map. |
 
-An empty paragraph may exist temporarily while the user is editing. It is not valid persisted paragraph data in strict validation mode.
+Alignment is not plugin-owned data in document format v2. The block envelope stores it as `tunes.textAlign` with `left`, `center`, `right`, or `justify`.
 
 ## Configuration
 
@@ -47,10 +46,10 @@ Inline tools and widgets; paragraph merge; export for conversion.
 
 ## Undo, lifecycle, and styles
 
-User actions exposed by the plugin enter the command pipeline through the supplied `context.mutate()` capability, so each completed action is one undo/redo step. The editor reference-counts the plugin's declared stylesheet URLs. Removing a block calls its cleanup hook; removing the editor calls `destroy()` for every remaining block and then releases shared plugin resources.
+Each mounted block receives a scoped context. Use `context.updateData(producer)` for data changes, `context.commitDomMutation(operation)` for protected rich-text edits, and `context.beginTask()` for asynchronous results. Each completed action creates one history step. The block instance and its per-editor runtime release their resources through `destroy()`; Rector releases owned styles when their final owner is removed.
 
 Do not remove the editor holder without first calling `editor.destroy()`.
 
 ## Document output
 
-Use the matching renderer from `@shelamkoff/rector/renderer/renderers/paragraph`. The VitePress guide documents configuration, commands and history, extension contracts, document migrations, styling, security, and lifecycle in a sequential form.
+Use the matching renderer from `@shelamkoff/rector/renderer/renderers/paragraph`. The VitePress guide documents configuration, commands and history, extension contracts, the current document format, styling, security, and lifecycle in a sequential form.

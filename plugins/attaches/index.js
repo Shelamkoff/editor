@@ -1,997 +1,573 @@
+// @ts-check
+import { snapshotConfigRecords } from '../shared/configRecords.js'
+import { setSafeUrlAttribute } from '../../plugin-kit/index.js'
+import { insertTrustedHtml, setTrustedHtml } from '../../shared/sanitize/sanitizeHtml.js'
+import { attachesDataSchema } from '../../shared/blockSchemas/attaches.js'
+import { sanitizeDownloadUrl } from '../../shared/sanitize/sanitizeUrl.js'
+import { retainControlFocus } from '../shared/retainControlFocus.js'
+import { beginMediaTask, cancelMediaTasks, finishMediaTask } from '../shared/cancelMediaTasks.js'
+import { formatSize, getExtension, getFileIcon, EXT_COLORS } from '../../shared/fileUtils.js'
 import { triggerFileInput } from '../shared/fileInput.js'
-import { BlockPluginAbstract } from '../BlockPluginAbstract.js'
-import { getFileIcon, getExtension, formatSize, EXT_COLORS } from '../../shared/fileUtils.js'
-import { validateAttachesData } from '../../shared/blockDataValidators.js'
-import { sanitizeUrl } from '../../shared/sanitize/sanitizeUrl.js'
-import { normalizeTextValue } from '../../shared/textFormat.js'
-import { createPluginLayer } from '../shared/layer.js'
 import { openSourceEditor, preloadSourceEditor } from '../shared/sourceEditor.js'
+import { createMediaDropzone } from '../shared/mediaDropzone.js'
+import { createPluginLayer } from '../shared/layer.js'
+import { createPluginPanelPositioner } from '../shared/positionPluginPanel.js'
 
-const editorStyles = new URL('./attaches.css', import.meta.url).href
-const sourceEditorStyles = new URL('../shared/sourceEditor.css', import.meta.url).href
-
-const ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21h-10a2 2 0 0 1-2-2v-14a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2"/><path d="M12 11v6"/><path d="M9.5 13.5l2.5-2.5l2.5 2.5"/></svg>'
-const ICON_SELECT = '<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21h-10a2 2 0 0 1-2-2v-14a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2"/><path d="M12 11v6"/><path d="M9.5 13.5l2.5-2.5l2.5 2.5"/></svg>'
-const ICON_UPLOAD = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/><path d="M7 9l5-5l5 5"/><path d="M12 4v12"/></svg>'
-const ICON_TRASH = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M4 7h16"/><path stroke-linecap="round" stroke-linejoin="round" d="M10 11v6"/><path stroke-linecap="round" stroke-linejoin="round" d="M14 11v6"/><path stroke-linecap="round" stroke-linejoin="round" d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12"/><path stroke-linecap="round" stroke-linejoin="round" d="M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"/></svg>'
-const ICON_CHEVRON = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>'
-const ICON_SETTINGS = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>'
-const ICON_FILE_DEFAULT = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2"/></svg>'
-const ICON_FILE_SM = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2"/></svg>'
-
-/** @type {string[]} */
-const VARIANTS = ['a', 'b', 'f', 'g']
-
-/** @type {Record<string, { icon: string, label: string }>} */
-const VARIANT_META = {
-  a: { icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21h-10a2 2 0 0 1-2-2v-14a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2"/></svg>', label: 'variantA' },
-  b: { icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/></svg>', label: 'variantB' },
-  f: { icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h18"/><path d="M3 6h18"/><path d="M3 18h18"/></svg>', label: 'variantF' },
-  g: { icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="3"/></svg>', label: 'variantG' },
-}
+const editorStyles=new URL('./attaches.css',import.meta.url).href
+const sourceEditorStyles=new URL('../shared/sourceEditor.css',import.meta.url).href
+const ICON='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21h-10a2 2 0 0 1-2-2v-14a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2"/><path d="M12 11v6"/><path d="M9.5 13.5l2.5-2.5l2.5 2.5"/></svg>'
+const VARIANTS=Object.freeze(['a','b','f','g'])
 
 /**
- * @typedef {{ url: string, name: string, size: number, extension: string }} FileEntry
- * @typedef {Object} AttachesAction
- * @property {string} label Plain-text label shown on the source button.
- * @property {string} [icon] Trusted application-owned icon markup. Never pass user-authored HTML.
- * @property {(context: { signal: AbortSignal }) => Promise<Array<{ url: string, name: string, size?: number, extension?: string }> | null>} handler Opens an application-owned source and returns selected files, or `null` when selection is cancelled.
- * @typedef {Object} AttachesConfig
- * @property {(file: File, context: { signal: AbortSignal }) => Promise<{ url: string, size?: number }>} [uploadFile] Uploads a browser file. Without this callback the plugin creates a temporary object URL valid until the editor is destroyed.
- * @property {AttachesAction[]} [actions] Additional file sources such as a media library.
- * @property {boolean} [injectStyles=true] Whether the editor should load the built-in plugin stylesheet.
- * @property {string} [css] Additional or replacement stylesheet URL, depending on `injectStyles`.
- * @typedef {{
- *   data: { files: FileEntry[], variant: string },
- *   viewController: AbortController | null,
- *   taskControllers: Set<AbortController>,
- *   expanded: boolean,
- *   context: import('../../core/types').BlockMutationContext,
- * }} AttachesState
+ * @typedef {{id:string,url:string,name:string,size:number,extension:string}} FileEntry
+ * @typedef {(file:File,context:{signal:AbortSignal})=>Promise<{url:string,size?:number}>} UploadFn
+ * @typedef {{label:string,icon?:string,handler:(context:{signal:AbortSignal})=>Promise<Array<{url:string,name:string,size?:number,extension?:string}>|null>}} SourceAction
  */
-
-/** @type {WeakMap<HTMLElement, AttachesState>} */
-const stateMap = new WeakMap()
-let groupSequence = 0
 
 /**
- * Derive a readable attachment name from a URL without trusting it as markup.
- * @param {string} url Sanitized absolute file URL.
- * @returns {string} Decoded final path segment, or an empty string.
+ * Create an immutable file-attachment block definition with optional upload and custom source actions.
+ * @param {{uploadFile?:UploadFn,actions?:SourceAction[],injectStyles?:boolean,css?:string}} [config]
+ * @returns {import('../../plugin-kit/types').BlockPluginDefinition<{files:FileEntry[],variant:string}>}
  */
-function getUrlFileName(url) {
-  try {
-    const segment = new URL(url).pathname.split('/').filter(Boolean).pop()
-    if (!segment) return ''
-    try {
-      return decodeURIComponent(segment)
-    } catch {
-      return segment
-    }
-  } catch {
-    return ''
-  }
-}
-
-/**
- * File attachment block supporting direct uploads and consumer-defined file
- * source actions such as a media library.
- * @extends {BlockPluginAbstract<AttachesConfig>}
- */
-export class Attaches extends BlockPluginAbstract {
-  static isTextBlock = false
-  static styles = [editorStyles, sourceEditorStyles]
-  type = 'attaches'
-  icon = ICON
-  inlineTools = false
-
-
-  #objectUrls = new Set()
-  /**
-   * Create an Attaches instance with the supplied consumer configuration.
-   * @param {AttachesConfig} [config]
-   */
-  constructor(config) {
-    super(config)
-  }
-
-  /** @returns {AttachesConfig} Consumer configuration for this plugin instance. */
-  get #config() {
-    return /** @type {AttachesConfig} */ (this._config)
-  }
-
-  /**
-   * Return the localized toolbox label for this block.
-   * @returns {string} Localized toolbox title.
-   */
-  get title() { return this._t('title', 'File') }
-
-  /**
-   * Create the editable DOM owned by this block instance.
-   * @param {Record<string, unknown>} data
-   * @param {import('../../core/types').BlockMutationContext} context
-   * @returns {HTMLElement}
-   */
-  render(data, context) {
-    const normalizeSize = (value) => {
-      const size = Number(value)
-      return Number.isFinite(size) && size >= 0 ? size : 0
-    }
-    let files
-    if (data?.file && !data?.files) {
-      const f = /** @type {any} */ (data.file)
-      const url = sanitizeUrl(normalizeTextValue(f.url), { policy: 'download', fallback: '' })
-      const name = normalizeTextValue(f.name)
-      files = url ? [{
-        url,
-        name,
-        size: normalizeSize(f.size),
-        extension: normalizeTextValue(f.extension) || getExtension(name),
-      }] : []
-    } else {
-      const inputFiles = Array.isArray(data?.files) ? data.files : []
-      files = /** @type {any[]} */ (inputFiles).map(f => ({
-        url: sanitizeUrl(normalizeTextValue(f?.url), { policy: 'download', fallback: '' }),
-        name: normalizeTextValue(f?.name),
-        size: normalizeSize(f?.size),
-        extension: normalizeTextValue(f?.extension) || getExtension(normalizeTextValue(f?.name)),
-      })).filter(f => f.url)
-    }
-    const requestedVariant = normalizeTextValue(data?.variant) || 'f'
-    const variant = VARIANTS.includes(requestedVariant) ? requestedVariant : 'f'
-    const wrapper = document.createElement('div')
-    wrapper.classList.add('oe-attaches')
-    wrapper.contentEditable = 'false'
-    wrapper.tabIndex = -1
-    stateMap.set(wrapper, {
-      data: { files, variant },
-      viewController: null,
-      taskControllers: new Set(),
-      expanded: false,
-      context,
-    })
-    if (files.length > 0) this.#renderFilled(wrapper)
-    else this.#renderSelect(wrapper)
-    return wrapper
-  }
-
-  /**
-   * Serialize the current block DOM into document data.
-   * @param {HTMLElement} el
-   * @returns {{ files: FileEntry[], variant: string }}
-   */
-  save(el) {
-    const s = stateMap.get(el)
-    if (!s) return { files: [], variant: 'f' }
-    this.#syncNames(el)
-    return { files: s.data.files.map(f => ({ ...f })), variant: s.data.variant }
-  }
-
-  /**
-   * Check whether serialized data satisfies this block's schema.
-   * @param {Record<string, unknown>} data
-   * @returns {boolean}
-   */
-  validate(data) {
-    return validateAttachesData(data)
-  }
-
-  /**
-   * Check whether the block has no meaningful user content.
-   * @param {HTMLElement} el
-   * @returns {boolean}
-   */
-  isEmpty(el) {
-    const s = stateMap.get(el)
-    return !s || s.data.files.length === 0
-  }
-
-  /**
-   * Extract neutral text that can initialize another block type.
-   * @param {HTMLElement} el
-   * @returns {{ text: string }}
-   */
-  exportData(el) {
-    const s = stateMap.get(el)
-    return { text: s ? s.data.files.map(f => f.name).join(', ') : '' }
-  }
-
-  /**
-   * Abort work and listeners owned by one rendered block.
-   * @param {HTMLElement} el
-   * @returns {void}
-   */
-  destroy(el) {
-    const s = stateMap.get(el)
-    if (s) {
-      s.viewController?.abort()
-      for (const controller of s.taskControllers) controller.abort()
-      s.taskControllers.clear()
-      stateMap.delete(el)
-    }
-  }
-
-  /**
-   * Release temporary local URLs after all block snapshots and undo history
-   * owned by this editor have become unreachable.
-   * @returns {void}
-   */
-  dispose() {
-    for (const url of this.#objectUrls) URL.revokeObjectURL(url)
-    this.#objectUrls.clear()
-  }
-
-  // ── sync editable names ────────────────────────────────────────────────────
-
-  /** @param {HTMLElement} wrapper @returns {void} */
-  #syncNames(wrapper) {
-    const s = stateMap.get(wrapper)
-    if (!s) return
-    wrapper.querySelectorAll('.oe-attaches__name:not(.oe-attaches__name--static)').forEach((el, i) => {
-      if (s.data.files[i]) {
-        const t = String(el.textContent ?? '').trim()
-        if (t) s.data.files[i].name = t
-      }
-    })
-  }
-
-  // ── dropzone ───────────────────────────────────────────────────────────────
-
-  /** @param {HTMLElement} wrapper @returns {void} */
-  #renderSelect(wrapper) {
-    const s = stateMap.get(wrapper)
-    if (!s) return
-    wrapper.innerHTML = ''
-    wrapper.classList.remove('oe-attaches--filled')
-    s.viewController?.abort()
-    s.viewController = new AbortController()
-    const { signal } = s.viewController
-
-    const select = document.createElement('div')
-    select.className = 'oe-attaches__select'
-
-    if (s.context.readOnly) {
-      select.textContent = this._t('emptyReadonly', 'No files')
-      wrapper.appendChild(select)
-      return
-    }
-
-    const icon = document.createElement('div')
-    icon.className = 'oe-attaches__select-icon'
-    icon.innerHTML = ICON_SELECT
-
-    const text = document.createElement('div')
-    text.className = 'oe-attaches__select-text'
-    const link = document.createElement('button')
-    link.type = 'button'
-    link.className = 'oe-attaches__select-link'
-    link.textContent = this._t('dropzoneUpload', 'Upload')
-    link.addEventListener('click', (e) => { e.stopPropagation(); this.#triggerFileInput(wrapper) }, { signal })
-    const urlLink = document.createElement('button')
-    urlLink.type = 'button'
-    urlLink.className = 'oe-attaches__select-link'
-    urlLink.textContent = this._t('dropzoneUrl', 'insert a URL')
-    urlLink.addEventListener('click', (event) => {
-      event.preventDefault()
-      event.stopPropagation()
-      this.#openUrlEditor(wrapper)
-    }, { signal })
-    text.append(
-      link,
-      document.createTextNode(' ' + this._t('dropzoneText', 'files from your device or drag and drop them here')),
-      document.createTextNode(` ${this._t('dropzoneUrlPrefix', 'or')} `),
-      urlLink,
-    )
-    select.append(icon, text)
-
-    const configuredActions = this.#config.actions ?? []
-    if (configuredActions.length) {
-      const sources = document.createElement('div')
-      sources.className = 'oe-attaches__select-actions'
-      for (const action of configuredActions) {
-        const button = document.createElement('button')
-        button.type = 'button'
-        button.className = 'oe-attaches__select-action'
-        if (action.icon) button.insertAdjacentHTML('afterbegin', action.icon)
-        button.append(document.createTextNode(action.label))
-        button.addEventListener('click', event => {
-          event.stopPropagation()
-          void this.#runCustomAction(wrapper, action.handler)
-        }, { signal })
-        sources.appendChild(button)
-      }
-      select.appendChild(sources)
-    }
-
-    wrapper.addEventListener('dragover', (e) => { e.preventDefault(); select.classList.add('oe-attaches__select--dragover') }, { signal })
-    wrapper.addEventListener('dragleave', () => select.classList.remove('oe-attaches__select--dragover'), { signal })
-    wrapper.addEventListener('drop', (e) => {
-      e.preventDefault()
-      select.classList.remove('oe-attaches__select--dragover')
-      if (e.dataTransfer?.files?.length) void this.#handleFiles(wrapper, e.dataTransfer.files)
-    }, { signal })
-
-    wrapper.appendChild(select)
-    preloadSourceEditor(wrapper, signal, ['url'])
-  }
-
-  // ── filled state (dispatches by variant) ──────────────────────────────────
-
-  /** @param {HTMLElement} wrapper @returns {void} */
-  #renderFilled(wrapper) {
-    const s = stateMap.get(wrapper)
-    if (!s) return
-    this.#syncNames(wrapper)
-    wrapper.innerHTML = ''
-    wrapper.classList.add('oe-attaches--filled')
-    s.viewController?.abort()
-    s.viewController = new AbortController()
-    const { signal } = s.viewController
-    const files = s.data.files
-    const v = s.data.variant || 'a'
-
-    switch (v) {
-      case 'b':
-        this.#renderPills(wrapper, files, signal)
-        break
-      case 'f':
-        this.#renderNotion(wrapper, files, signal)
-        break
-      case 'g':
-        this.#renderMaterial(wrapper, files, signal)
-        break
-      default: // 'a'
-        if (files.length === 1) wrapper.appendChild(this.#buildCardA(wrapper, files[0], 0, signal))
-        else wrapper.appendChild(this.#buildGroupA(wrapper, signal))
-        break
-    }
-
-    if (!s.context.readOnly) this.#renderActions(wrapper, signal)
-  }
-
-  // ── Variant A: Minimal ────────────────────────────────────────────────────
-
-  /**
-   * @param {HTMLElement} w Block wrapper that owns the file state.
-   * @param {FileEntry} file File represented by this card.
-   * @param {number} i File index in the block data.
-   * @param {AbortSignal} sig Current view lifecycle signal.
-   * @returns {HTMLDivElement}
-   */
-  #buildCardA(w, file, i, sig) {
-    const card = document.createElement('div')
-    card.className = 'oe-attaches__card'
-    card.appendChild(this.#buildIconA(file))
-    const info = document.createElement('div')
-    info.className = 'oe-attaches__info'
-    info.appendChild(this.#buildNameEl(w, i, file, sig))
-    if (file.size) { const m = document.createElement('div'); m.className = 'oe-attaches__meta'; m.textContent = formatSize(file.size); info.appendChild(m) }
-    card.append(info, this.#buildRemoveBtn(w, i, sig))
-    return card
-  }
-
-  /**
-   * @param {HTMLElement} w Block wrapper that owns the group.
-   * @param {AbortSignal} sig Current view lifecycle signal.
-   * @returns {HTMLDivElement}
-   */
-  #buildGroupA(w, sig) {
-    const s = stateMap.get(w)
-    if (!s) return document.createElement('div')
-    const files = s.data.files
-    const group = document.createElement('div')
-    group.className = 'oe-attaches__group'
-
-    const header = document.createElement('div')
-    header.className = 'oe-attaches__group-header'
-    const iconWrap = document.createElement('div')
-    iconWrap.className = 'oe-attaches__icon'
-    iconWrap.innerHTML = ICON_FILE_DEFAULT
-    const headerInfo = document.createElement('div')
-    headerInfo.className = 'oe-attaches__info'
-    const countText = document.createElement('div')
-    countText.className = 'oe-attaches__name oe-attaches__name--static'
-    countText.textContent = `${files.length} ${this._p('filesCount', files.length, 'files')}`
-    headerInfo.appendChild(countText)
-    const totalSize = files.reduce((sum, f) => sum + (f.size || 0), 0)
-    if (totalSize > 0) { const m = document.createElement('span'); m.className = 'oe-attaches__meta'; m.textContent = formatSize(totalSize); headerInfo.appendChild(m) }
-    const chevron = document.createElement('button')
-    chevron.type = 'button'
-    chevron.className = 'oe-attaches__chevron'
-    chevron.innerHTML = ICON_CHEVRON
-    chevron.setAttribute('aria-label', this._t('toggleGroup', 'Show or hide files'))
-    chevron.setAttribute('aria-expanded', String(s.expanded))
-    header.append(iconWrap, headerInfo, chevron)
-
-    const body = document.createElement('div')
-    body.className = 'oe-attaches__group-body'
-    body.id = `rector-editor-attaches-group-${++groupSequence}`
-    chevron.setAttribute('aria-controls', body.id)
-    if (s.expanded) { body.classList.add('oe-attaches__group-body--open'); chevron.classList.add('oe-attaches__chevron--open') }
-    for (let i = 0; i < files.length; i++) {
-      const row = document.createElement('div')
-      row.className = 'oe-attaches__row'
-      row.append(this.#buildNameEl(w, i, files[i], sig))
-      if (files[i].size) { const sz = document.createElement('span'); sz.className = 'oe-attaches__row-size'; sz.textContent = formatSize(files[i].size); row.appendChild(sz) }
-      row.appendChild(this.#buildRemoveBtn(w, i, sig))
-      body.appendChild(row)
-    }
-    const toggle = () => {
-      const st = stateMap.get(w)
-      if (!st) return
-      st.expanded = !st.expanded
-      body.classList.toggle('oe-attaches__group-body--open', st.expanded)
-      chevron.classList.toggle('oe-attaches__chevron--open', st.expanded)
-      chevron.setAttribute('aria-expanded', String(st.expanded))
-    }
-    header.addEventListener('click', (event) => {
-      const target = /** @type {HTMLElement | null} */ (event.target instanceof HTMLElement ? event.target : null)
-      if (target?.closest('button, [contenteditable="true"]')) return
-      toggle()
-    }, { signal: sig })
-    chevron.addEventListener('click', (event) => {
-      event.stopPropagation()
-      toggle()
-    }, { signal: sig })
-    group.append(header, body)
-    return group
-  }
-
-  /** Variant A icon: always default file SVG + extension badge. @param {FileEntry} file @returns {HTMLDivElement} */
-  #buildIconA(file) {
-    const wrap = document.createElement('div')
-    wrap.className = 'oe-attaches__icon'
-    wrap.innerHTML = ICON_FILE_DEFAULT
-    if (file.extension) {
-      const badge = document.createElement('span')
-      badge.className = 'oe-attaches__ext'
-      badge.textContent = file.extension.toUpperCase()
-      const color = EXT_COLORS[file.extension.toLowerCase()]
-      if (color) badge.style.backgroundColor = color
-      wrap.appendChild(badge)
-    }
-    return wrap
-  }
-
-  // ── Variant B: Pill ────────────────────────────────────────────────────────
-
-  /**
-   * @param {HTMLElement} w Block wrapper that receives the pill list.
-   * @param {FileEntry[]} files Files to render.
-   * @param {AbortSignal} sig Current view lifecycle signal.
-   * @returns {void}
-   */
-  #renderPills(w, files, sig) {
-    const container = document.createElement('div')
-    container.className = 'oe-attaches__pills'
-    for (let i = 0; i < files.length; i++) {
-      const pill = document.createElement('div')
-      pill.className = 'oe-attaches__pill'
-      const ic = document.createElement('div')
-      ic.className = 'oe-attaches__pill-icon'
-      ic.innerHTML = ICON_FILE_SM
-      pill.appendChild(ic)
-      pill.appendChild(this.#buildNameEl(w, i, files[i], sig))
-      if (files[i].size) { const sz = document.createElement('span'); sz.className = 'oe-attaches__pill-size'; sz.textContent = formatSize(files[i].size); pill.appendChild(sz) }
-      pill.appendChild(this.#buildRemoveBtn(w, i, sig))
-      container.appendChild(pill)
-    }
-    w.appendChild(container)
-  }
-
-  // ── Variant F: Notion ──────────────────────────────────────────────────────
-
-  /**
-   * @param {HTMLElement} w Block wrapper that receives the table-like list.
-   * @param {FileEntry[]} files Files to render.
-   * @param {AbortSignal} sig Current view lifecycle signal.
-   * @returns {void}
-   */
-  #renderNotion(w, files, sig) {
-    const table = document.createElement('div')
-    table.className = 'oe-attaches__notion'
-    for (let i = 0; i < files.length; i++) {
-      const row = document.createElement('div')
-      row.className = 'oe-attaches__notion-row'
-      row.appendChild(this.#buildNameEl(w, i, files[i], sig))
-      const ext = (files[i].extension || '').toUpperCase()
-      if (ext) {
-        const tag = document.createElement('span')
-        tag.className = 'oe-attaches__notion-tag'
-        tag.textContent = ext
-        const color = EXT_COLORS[files[i].extension?.toLowerCase()] || null
-        if (color) { tag.style.backgroundColor = `${color}20`; tag.style.color = color }
-        row.appendChild(tag)
-      }
-      if (files[i].size) { const sz = document.createElement('span'); sz.className = 'oe-attaches__notion-size'; sz.textContent = formatSize(files[i].size); row.appendChild(sz) }
-      row.appendChild(this.#buildRemoveBtn(w, i, sig))
-      table.appendChild(row)
-    }
-    w.appendChild(table)
-  }
-
-  // ── Variant G: Material ────────────────────────────────────────────────────
-
-  /**
-   * @param {HTMLElement} w Block wrapper that receives the material cards.
-   * @param {FileEntry[]} files Files to render.
-   * @param {AbortSignal} sig Current view lifecycle signal.
-   * @returns {void}
-   */
-  #renderMaterial(w, files, sig) {
-    const stack = document.createElement('div')
-    stack.className = 'oe-attaches__material'
-    for (let i = 0; i < files.length; i++) {
-      const card = document.createElement('div')
-      card.className = 'oe-attaches__material-card'
-      card.appendChild(this.#buildIconG(files[i]))
-      const info = document.createElement('div')
-      info.className = 'oe-attaches__info'
-      info.appendChild(this.#buildNameEl(w, i, files[i], sig))
-      if (files[i].size) { const m = document.createElement('div'); m.className = 'oe-attaches__meta'; m.textContent = formatSize(files[i].size); info.appendChild(m) }
-      card.append(info, this.#buildRemoveBtn(w, i, sig))
-      stack.appendChild(card)
-    }
-    w.appendChild(stack)
-  }
-
-  /** Variant G icon: custom type-specific icon, no badge. @param {FileEntry} file @returns {HTMLDivElement} */
-  #buildIconG(file) {
-    const wrap = document.createElement('div')
-    wrap.className = 'oe-attaches__material-icon'
-    const { svg } = getFileIcon(file.extension)
-    wrap.innerHTML = svg
-    return wrap
-  }
-
-  // ── shared builders ────────────────────────────────────────────────────────
-
-  /**
-   * @param {HTMLElement} wrapper
-   * @param {number} index
-   * @param {FileEntry} file
-   * @param {AbortSignal} signal
-   * @returns {HTMLDivElement}
-   */
-  #buildNameEl(wrapper, index, file, signal) {
-    const state = stateMap.get(wrapper)
-    const editable = !state?.context.readOnly
-    const el = document.createElement('div')
-    el.className = `oe-attaches__name${editable ? '' : ' oe-attaches__name--static'}`
-    el.contentEditable = String(editable)
-    const fallbackName = this._t('untitled', 'File')
-    el.textContent = file.name || fallbackName
-    if (!editable) return el
-
-    el.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); el.blur() }
-      if (!e.ctrlKey && !e.metaKey) e.stopPropagation()
-    }, { signal })
-    el.addEventListener('blur', () => {
-      const s = stateMap.get(wrapper)
-      if (s?.data.files[index]) s.data.files[index].name = String(el.textContent ?? '').trim() || fallbackName
-    }, { signal })
-    return el
-  }
-
-  /**
-   * @param {HTMLElement} wrapper
-   * @param {number} index
-   * @param {AbortSignal} signal
-   * @returns {HTMLButtonElement}
-   */
-  #buildRemoveBtn(wrapper, index, signal) {
-    const btn = document.createElement('button')
-    btn.type = 'button'
-    btn.className = 'oe-attaches__remove'
-    btn.innerHTML = '&times;'
-    btn.setAttribute('aria-label', this._t('delete', 'Delete'))
-    const state = stateMap.get(wrapper)
-    if (state?.context.readOnly) {
-      btn.hidden = true
-      btn.disabled = true
-      return btn
-    }
-    btn.addEventListener('mousedown', (e) => e.preventDefault(), { signal })
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation()
-      const st = stateMap.get(wrapper)
-      if (!st) return
-      st.context.mutate(() => {
-        st.data.files.splice(index, 1)
-        if (st.data.files.length > 0) {
-          this.#renderFilled(wrapper)
-        } else {
-          this.#cancelTasks(wrapper)
-          this.#renderSelect(wrapper)
-        }
-      })
-    }, { signal })
-    return btn
-  }
-
-  // ── actions ────────────────────────────────────────────────────────────────
-
-  /**
-   * @param {HTMLElement} wrapper Block wrapper that owns the action bar.
-   * @param {AbortSignal} signal Current view lifecycle signal.
-   * @returns {void}
-   */
-  #renderActions(wrapper, signal) {
-    const actions = document.createElement('div')
-    actions.className = 'oe-attaches__actions'
-
-    // Settings dropdown (variant selector)
-    const dropdown = document.createElement('div')
-    dropdown.className = 'oe-attaches__dropdown'
-
-    const settingsBtn = document.createElement('button')
-    settingsBtn.type = 'button'
-    settingsBtn.className = 'oe-attaches__action-btn'
-    settingsBtn.innerHTML = `${ICON_SETTINGS} ${this._t('settings', 'Settings')}`
-    settingsBtn.setAttribute('aria-haspopup', 'true')
-    settingsBtn.setAttribute('aria-expanded', 'false')
-
-    const panel = this.#buildVariantPanel(wrapper, signal)
-    const layer = createPluginLayer(wrapper, signal)
-    const setOpen = (open) => {
-      dropdown.classList.toggle('oe-attaches__dropdown--open', open)
-      settingsBtn.setAttribute('aria-expanded', String(open))
-      if (open) layer.open()
-      else layer.close()
-    }
-
-    settingsBtn.addEventListener('mousedown', (e) => e.preventDefault(), { signal })
-    settingsBtn.addEventListener('click', (e) => {
-      e.stopPropagation()
-      setOpen(!dropdown.classList.contains('oe-attaches__dropdown--open'))
-    }, { signal })
-
-    document.addEventListener('click', (e) => {
-      const target = e.target
-      if (!(target instanceof globalThis.Node)) return
-      if (!dropdown.contains(/** @type {import('../../core/types').DOMNode} */ (target))) setOpen(false)
-    }, { signal })
-    document.addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape' || !dropdown.classList.contains('oe-attaches__dropdown--open')) return
-      event.preventDefault()
-      setOpen(false)
-      settingsBtn.focus()
-    }, { signal })
-
-    dropdown.append(settingsBtn, panel)
-    actions.appendChild(dropdown)
-
-    actions.appendChild(this.#sep())
-
-    // Add files
-    const addBtn = document.createElement('button')
-    addBtn.type = 'button'
-    addBtn.className = 'oe-attaches__action-btn'
-    addBtn.innerHTML = `${ICON_UPLOAD} ${this._t('addFiles', 'Add files')}`
-    addBtn.addEventListener('mousedown', (e) => e.preventDefault(), { signal })
-    addBtn.addEventListener('click', (e) => { e.stopPropagation(); this.#triggerFileInput(wrapper) }, { signal })
-    actions.appendChild(addBtn)
-
-    for (const action of this.#config.actions ?? []) {
-      const sourceBtn = document.createElement('button')
-      sourceBtn.type = 'button'
-      sourceBtn.className = 'oe-attaches__action-btn'
-      if (action.icon) sourceBtn.insertAdjacentHTML('afterbegin', action.icon)
-      sourceBtn.append(document.createTextNode(` ${action.label}`))
-      sourceBtn.addEventListener('mousedown', (e) => e.preventDefault(), { signal })
-      sourceBtn.addEventListener('click', (e) => {
-        e.stopPropagation()
-        void this.#runCustomAction(wrapper, action.handler)
-      }, { signal })
-      actions.appendChild(sourceBtn)
-    }
-
-    actions.appendChild(this.#sep())
-
-    // Delete all
-    const delBtn = document.createElement('button')
-    delBtn.type = 'button'
-    delBtn.className = 'oe-attaches__action-btn oe-attaches__action-btn--danger'
-    delBtn.innerHTML = ICON_TRASH
-    delBtn.setAttribute('aria-label', this._t('deleteAll', 'Delete all'))
-    delBtn.addEventListener('mousedown', (e) => e.preventDefault(), { signal })
-    delBtn.addEventListener('click', (e) => {
-      e.stopPropagation()
-      const st = stateMap.get(wrapper)
-      if (!st) return
-      st.context.mutate(() => {
-        this.#cancelTasks(wrapper)
-        st.data = { files: [], variant: st.data.variant }
-        this.#renderSelect(wrapper)
-      })
-    }, { signal })
-    actions.appendChild(delBtn)
-
-    wrapper.appendChild(actions)
-  }
-
-  /**
-   * Build the variant selector dropdown panel.
-   * @param {HTMLElement} wrapper
-   * @param {AbortSignal} signal
-   * @returns {HTMLDivElement}
-   */
-  #buildVariantPanel(wrapper, signal) {
-    const s = stateMap.get(wrapper)
-    const panel = document.createElement('div')
-    panel.className = 'oe-attaches__dropdown-panel'
-    panel.setAttribute('role', 'group')
-    panel.setAttribute('aria-label', this._t('template', 'Template'))
-    panel.addEventListener('click', (e) => e.stopPropagation(), { signal })
-
-    const title = document.createElement('div')
-    title.className = 'oe-attaches__tpl-title'
-    title.textContent = this._t('template', 'Template')
-    panel.appendChild(title)
-
-    const grid = document.createElement('div')
-    grid.className = 'oe-attaches__tpl-grid'
-
-    for (const v of VARIANTS) {
-      const meta = VARIANT_META[v]
-      const btn = document.createElement('button')
-      btn.type = 'button'
-      btn.className = 'oe-attaches__tpl-btn' + (s?.data.variant === v ? ' oe-attaches__tpl-btn--active' : '')
-      btn.innerHTML = meta.icon
-      btn.title = this._t(meta.label, meta.label)
-      btn.setAttribute('aria-label', btn.title)
-      btn.setAttribute('aria-pressed', String(s?.data.variant === v))
-      btn.addEventListener('mousedown', (e) => e.preventDefault(), { signal })
-      btn.addEventListener('click', () => {
-        const st = stateMap.get(wrapper)
-        if (!st) return
-        st.context.mutate(() => {
-          this.#syncNames(wrapper)
-          st.data.variant = v
-          grid.querySelectorAll('.oe-attaches__tpl-btn').forEach(b => {
-            b.classList.remove('oe-attaches__tpl-btn--active')
-            b.setAttribute('aria-pressed', 'false')
-          })
-          btn.classList.add('oe-attaches__tpl-btn--active')
-          btn.setAttribute('aria-pressed', 'true')
-          // Re-render content only, keep actions intact
-          this.#rerenderContent(wrapper)
-        })
-      }, { signal })
-      grid.appendChild(btn)
-    }
-
-    panel.appendChild(grid)
-    return panel
-  }
-
-  /**
-   * Re-render file content without rebuilding action bar.
-   * Preserves the actions element and its event listeners.
-   * @param {HTMLElement} wrapper
-   * @returns {void}
-   */
-  #rerenderContent(wrapper) {
-    const s = stateMap.get(wrapper)
-    if (!s) return
-
-    // Remove only content elements, keep .oe-attaches__actions intact
-    const actions = wrapper.querySelector('.oe-attaches__actions')
-    for (const child of [...wrapper.children]) {
-      if (child !== actions) child.remove()
-    }
-
-    const signal = s.viewController?.signal
-    if (!signal || signal.aborted) return
-    const files = s.data.files
-    const v = s.data.variant || 'a'
-
-    switch (v) {
-      case 'b': this.#renderPills(wrapper, files, signal); break
-      case 'f': this.#renderNotion(wrapper, files, signal); break
-      case 'g': this.#renderMaterial(wrapper, files, signal); break
-      default:
-        if (files.length === 1) wrapper.appendChild(this.#buildCardA(wrapper, files[0], 0, signal))
-        else wrapper.appendChild(this.#buildGroupA(wrapper, signal))
-        break
-    }
-
-    // Move actions back to the end
-    if (actions) wrapper.appendChild(actions)
-  }
-
-  /** @returns {HTMLDivElement} */
-  #sep() {
-    const s = document.createElement('div')
-    s.className = 'oe-attaches__actions-sep'
-    return s
-  }
-
-  // ── file handling ──────────────────────────────────────────────────────────
-
-  /**
-   * Open the shared in-editor URL form and append one remote file.
-   * @param {HTMLElement} wrapper Block wrapper that owns the form.
-   * @returns {void}
-   */
-  #openUrlEditor(wrapper) {
-    const state = stateMap.get(wrapper)
-    const signal = state?.viewController?.signal
-    if (!state || state.context.readOnly || !signal || signal.aborted) return
-
-    openSourceEditor({
-      wrapper,
-      signal,
-      kind: 'url',
-      title: this._t('urlEditorTitle', 'Add file by URL'),
-      label: this._t('urlEditorLabel', 'File URL'),
-      placeholder: this._t('urlEditorPlaceholder', 'https://example.com/file.pdf'),
-      submitText: this._t('sourceSubmit', 'Add'),
-      cancelText: this._t('sourceCancel', 'Cancel'),
-      invalidText: this._t('invalidUrl', 'Enter a valid file URL.'),
-      normalize: value => sanitizeUrl(value, { policy: 'download', fallback: '' }),
-      onSubmit: url => {
-        const current = stateMap.get(wrapper)
-        if (current !== state || current.context.readOnly) return
-        const name = getUrlFileName(url) || this._t('urlFileName', 'Linked file')
-        current.context.mutate(() => {
-          current.data.files.push({
-            url,
-            name,
-            size: 0,
-            extension: getExtension(name),
-          })
-          this.#renderFilled(wrapper)
-        })
+export function createAttachesPlugin(config={}){
+  if(!config||typeof config!=='object'||Array.isArray(config))throw new TypeError('Attaches configuration must be an object')
+  const captured = { ...config }
+  const snapshot = Object.freeze({...captured,actions:snapshotConfigRecords(captured.actions, 'actions')})
+  const styles=[]
+  if(snapshot.injectStyles!==false)styles.push(editorStyles,sourceEditorStyles)
+  if(snapshot.css)styles.push(snapshot.css)
+
+  const capabilities=Object.freeze({
+    empty:Object.freeze({isEmpty:data=>data.files.length===0}),
+    conversion:Object.freeze({
+      selectionMode:'single',
+      export:data=>({kind:'plain-text',data:{text:data.files.map(file=>file.name).join(', ')}}),
+      canImport:payload=>payload?.kind==='plain-text'&&typeof payload.data?.text==='string',
+      import(){
+        return attachesDataSchema.createDefault()
       },
-    })
-  }
+    }),
+    settings:Object.freeze({
+      kind:/** @type {'actions'} */('actions'),
+      actions(data){
+        return VARIANTS.map(variant=>Object.freeze({
+          id:variant,
+          label:Object.freeze({key:'variant'+variant.toUpperCase(),fallback:'Variant '+variant.toUpperCase()}),
+          active:data.variant===variant,
+        }))
+      },
+      apply(data,actionId){
+        if(!VARIANTS.includes(actionId))throw new RangeError('Unknown attachments variant: '+actionId)
+        return {...data,variant:actionId}
+      },
+    }),
+  })
 
-  /** @param {HTMLElement} wrapper @returns {void} */
-  #triggerFileInput(wrapper) {
-    const s = stateMap.get(wrapper)
-    if (!s || s.context.readOnly) return
-    triggerFileInput({
-      multiple: true,
-      signal: s.viewController?.signal,
-      onFiles: (files) => { void this.#handleFiles(wrapper, files) },
-    })
-  }
+  return Object.freeze({
+    type:'attaches',
+    label:Object.freeze({key:'title',fallback:'File'}),
+    icon:ICON,
+    styles:Object.freeze(styles),
+    schema:attachesDataSchema,
+    capabilities,
+    setup(runtimeContext){
+      let destroyed=false
+      const objectUrls=new Map()
+      return {
+        create(initial,context){
+          if(destroyed)throw new Error('Attaches runtime is destroyed')
+          const document=context.ownerDocument
+          const wrapper=document.createElement('div')
+          wrapper.className='oe-attaches'
+          wrapper.contentEditable='false'
+          wrapper.tabIndex=-1
 
-  /**
-   * Start an asynchronous additive operation owned by one block.
-   * View re-renders do not cancel it; block destruction or explicit removal does.
-   * @param {HTMLElement} wrapper
-   * @returns {{ state: AttachesState, controller: AbortController } | null}
-   */
-  #startTask(wrapper) {
-    const state = stateMap.get(wrapper)
-    if (!state || state.context.readOnly) return null
-    const controller = new AbortController()
-    state.taskControllers.add(controller)
-    wrapper.classList.add('oe-attaches--loading')
-    return { state, controller }
-  }
-
-  /**
-   * @param {HTMLElement} wrapper Block wrapper whose loading state is updated.
-   * @param {AttachesState} state State that owns the asynchronous task.
-   * @param {AbortController} controller Completed task controller.
-   * @returns {void}
-   */
-  #finishTask(wrapper, state, controller) {
-    state.taskControllers.delete(controller)
-    if (state.taskControllers.size === 0) wrapper.classList.remove('oe-attaches--loading')
-  }
-
-  /** @param {HTMLElement} wrapper @returns {void} */
-  #cancelTasks(wrapper) {
-    const state = stateMap.get(wrapper)
-    if (!state) return
-    for (const controller of state.taskControllers) controller.abort()
-    state.taskControllers.clear()
-    wrapper.classList.remove('oe-attaches--loading')
-  }
-
-  /**
-   * @param {HTMLElement} wrapper Block wrapper that receives uploaded files.
-   * @param {FileList | File[]} fileList Browser files selected or dropped by the user.
-   * @returns {Promise<void>}
-   */
-  async #handleFiles(wrapper, fileList) {
-    const files = /** @type {File[]} */ (Array.from(fileList))
-    if (files.length === 0) return
-    const task = this.#startTask(wrapper)
-    if (!task) return
-    const { state: s, controller } = task
-    const { signal } = controller
-
-    try {
-      const uploadFile = this.#config.uploadFile
-      if (uploadFile) {
-        const added = []
-        for (const file of files) {
-          if (signal.aborted) break
-          try {
-            const ext = getExtension(file.name)
-            const result = await uploadFile(file, { signal })
-            const url = sanitizeUrl(String(result?.url || ''), { policy: 'download', fallback: '' })
-            const resultSize = Number(result?.size)
-            const size = Number.isFinite(resultSize) && resultSize >= 0 ? resultSize : file.size
-            if (url) added.push({ url, name: file.name, size, extension: ext })
-          } catch (error) {
-            if (signal.aborted) break
-            console.warn(`[Attaches] Failed to upload "${file.name}":`, error)
+          let data=cloneData(initial)
+          let readOnly=context.isReadOnly()
+          let dead=false
+          const preloadEditors=()=>{if(!readOnly)preloadSourceEditor(wrapper,context.signal,['url'])}
+          const tasks=new Set()
+          const nameFields=new Map()
+          let expanded=false
+          let groupBody=null
+          let groupChevron=null
+          let settingsController=null
+          context.signal.addEventListener('abort',()=>settingsController?.abort(),{once:true})
+          const setExpanded=value=>{
+            expanded=value
+            groupBody?.classList.toggle('oe-attaches__group-body--open',value)
+            groupChevron?.classList.toggle('oe-attaches__chevron--open',value)
+            groupChevron?.setAttribute('aria-expanded',String(value))
           }
-        }
-        if (!signal.aborted && stateMap.get(wrapper) === s && added.length > 0) {
-          s.context.mutate(() => {
-            s.data.files.push(...added)
-            this.#renderFilled(wrapper)
-          })
-        }
-      } else {
-        const added = []
-        for (const file of files) {
-          if (signal.aborted) break
-          const ext = getExtension(file.name)
-          try {
-            const url = URL.createObjectURL(file)
-            this.#objectUrls.add(url)
-            added.push({ url, name: file.name, size: file.size, extension: ext })
-          } catch (error) {
-            console.warn(`[Attaches] Failed to open "${file.name}":`, error)
+
+          const updateData=producer=>retainControlFocus(wrapper,()=>context.updateData(producer))
+          const syncLoading=()=>wrapper.classList.toggle('oe-attaches--loading',tasks.size>0)
+
+          const addResolved=(entries,task=null)=>{
+            if(dead||readOnly||entries.length===0)return false
+            const safe=entries.flatMap(entry=>{
+              const url=sanitizeDownloadUrl(entry.url)
+              if(!url)return []
+              const name=String(entry.name||urlName(url,document.baseURI)||'file')
+              return [{
+                id:typeof entry.id==='string'&&entry.id?entry.id:null,
+                url,
+                name,
+                size:Number.isFinite(entry.size)?Math.max(0,Number(entry.size)):0,
+                extension:String(entry.extension||getExtension(name)),
+              }]
+            })
+            if(!safe.length)return false
+            const producer=current=>({
+              ...current,
+              files:[
+                ...current.files,
+                ...safe.map(entry=>({
+                  ...entry,
+                  id:entry.id??context.createId('file'),
+                })),
+              ],
+            })
+            if(task)return retainControlFocus(wrapper,()=>task.commit(producer))
+            updateData(producer)
+            return true
           }
-        }
-        if (!signal.aborted && stateMap.get(wrapper) === s && added.length > 0) {
-          s.context.mutate(() => {
-            s.data.files.push(...added)
-            this.#renderFilled(wrapper)
-          })
-        }
+
+          const resolveFiles=async files=>{
+            if(readOnly||dead||files.length===0)return
+            const task=beginMediaTask(context,tasks,syncLoading)
+            if(!task)return
+            const createdObjectUrls=[]
+            let committed=false
+            try{
+              /** @type {FileEntry[]} */
+              const resolved=[]
+              for(const file of files){
+                if(task.signal.aborted)break
+                if(snapshot.uploadFile){
+                  try{
+                    const result=await snapshot.uploadFile(file,{signal:task.signal})
+                    const url=sanitizeDownloadUrl(result?.url||'')
+                    if(url)resolved.push({
+                      id:'',
+                      url,
+                      name:file.name||urlName(url,document.baseURI)||'file',
+                      size:Number.isFinite(result?.size)?Math.max(0,Number(result.size)):file.size||0,
+                      extension:getExtension(file.name||urlName(url,document.baseURI)),
+                    })
+                  }catch(error){
+                    if(!task.signal.aborted)console.warn('[Attaches] Upload failed',error)
+                  }
+                }else{
+                  const URLCtor=document.defaultView?.URL??URL
+                  const url=URLCtor.createObjectURL(file)
+                  if(task.signal.aborted||dead){
+                    URLCtor.revokeObjectURL(url)
+                    break
+                  }
+                  objectUrls.set(url,URLCtor)
+                  createdObjectUrls.push(url)
+                  resolved.push({
+                    id:'',
+                    url,
+                    name:file.name||'file',
+                    size:file.size||0,
+                    extension:getExtension(file.name||''),
+                  })
+                }
+              }
+              committed=!task.signal.aborted&&addResolved(resolved,task)
+            }catch(error){
+              // The asynchronous File drop cannot propagate a failed commit
+              // as an unhandled rejection or retain its uncommitted blob URLs.
+              if(!task.signal.aborted)console.warn('[Attaches] File batch failed',error)
+            }finally{
+              if(!committed){
+                for(const url of createdObjectUrls){
+                  objectUrls.get(url)?.revokeObjectURL(url)
+                  objectUrls.delete(url)
+                }
+              }
+              finishMediaTask(tasks,task,syncLoading)
+            }
+          }
+
+          const chooseFiles=()=>{
+            if(readOnly)return
+            triggerFileInput({
+              ownerDocument:document,
+              multiple:true,
+              signal:context.signal,
+              onFiles:files=>void resolveFiles([...files]),
+            })
+          }
+
+          const openUrl=()=>{
+            if(readOnly)return
+            openSourceEditor({
+              wrapper,
+              signal:context.signal,
+              kind:'url',
+              title:runtimeContext.t('urlEditorTitle','Insert file by URL'),
+              label:runtimeContext.t('urlEditorLabel','File URL'),
+              placeholder:'https://',
+              submitText:runtimeContext.t('insert','Insert'),
+              cancelText:runtimeContext.t('cancel','Cancel'),
+              invalidText:runtimeContext.t('invalidUrl','Invalid file URL'),
+              normalize:sanitizeDownloadUrl,
+              onSubmit:url=>addResolved([{url}]),
+            })
+          }
+
+          const runAction=async action=>{
+            if(readOnly||dead)return
+            const task=beginMediaTask(context,tasks,syncLoading)
+            if(!task)return
+            try{
+              const result=await action.handler({signal:task.signal})
+              if(task.signal.aborted||!Array.isArray(result))return
+              addResolved(result.map(entry=>({
+                id:'',
+                url:String(entry?.url||''),
+                name:String(entry?.name||''),
+                size:Number(entry?.size)||0,
+                extension:String(entry?.extension||''),
+              })),task)
+            }catch(error){
+              if(!task.signal.aborted)console.warn('[Attaches] Source action failed',error)
+            }finally{
+              finishMediaTask(tasks,task,syncLoading)
+            }
+          }
+
+          const renderFile=(file,inGroup=false)=>{
+            const row=document.createElement('div')
+            const variant=data.variant
+            row.className=inGroup?'oe-attaches__row':({a:'oe-attaches__card',b:'oe-attaches__pill',f:'oe-attaches__notion-row',g:'oe-attaches__material-card'}[variant])
+            const icon=document.createElement('span')
+            icon.className=variant==='g'?'oe-attaches__material-icon':variant==='b'?'oe-attaches__pill-icon':'oe-attaches__icon'
+            setTrustedHtml(icon,variant==='g'?getFileIcon(file.extension).svg||ICON:ICON)
+            if(variant==='a'&&file.extension){
+              const badge=document.createElement('span')
+              badge.className='oe-attaches__ext'
+              badge.textContent=file.extension.toUpperCase()
+              if(EXT_COLORS[file.extension.toLowerCase()])badge.style.backgroundColor=EXT_COLORS[file.extension.toLowerCase()]
+              icon.appendChild(badge)
+            }
+
+            const info=document.createElement('div')
+            info.className='oe-attaches__info'
+            const name=document.createElement('div')
+            name.className='oe-attaches__name'
+            name.contentEditable=readOnly?'false':'true'
+            name.setAttribute('data-oe-document-input','text')
+            name.textContent=file.name
+            name.addEventListener('keydown',event=>{
+              if(event.key==='Enter'){
+                event.preventDefault();event.stopPropagation();name.blur();wrapper.focus()
+              }else if(!event.ctrlKey&&!event.metaKey)event.stopPropagation()
+            },{signal:settingsController.signal})
+            nameFields.set(file.id,name)
+            const meta=document.createElement('div')
+            meta.className=inGroup?'oe-attaches__row-size':variant==='b'?'oe-attaches__pill-size':variant==='f'?'oe-attaches__notion-size':'oe-attaches__meta'
+            meta.textContent=file.size?formatSize(file.size):''
+            info.append(name,meta)
+
+            const open=document.createElement('a')
+            open.className='oe-attaches__open'
+            open.target='_blank'
+            open.rel='noopener noreferrer'
+            open.textContent=runtimeContext.t('open','Open')
+            setSafeUrlAttribute(open,'href',file.url,'download')
+
+            if(variant==='a'&&!inGroup||variant==='g')row.append(icon,info)
+            else{
+              if(variant==='b')row.appendChild(icon)
+              row.appendChild(name)
+              if(variant==='f'&&file.extension){
+                const tag=document.createElement('span')
+                tag.className='oe-attaches__notion-tag'
+                tag.textContent=file.extension.toUpperCase()
+                const color=EXT_COLORS[file.extension.toLowerCase()]
+                if(color){tag.style.color=color;tag.style.backgroundColor=color+'20'}
+                row.appendChild(tag)
+              }
+              row.appendChild(meta)
+            }
+            if(readOnly)row.appendChild(open)
+            if(!readOnly){
+              const remove=document.createElement('button')
+              remove.type='button'
+              remove.className='oe-attaches__remove'
+              remove.textContent='×'
+              remove.setAttribute('aria-label',runtimeContext.t('remove','Remove'))
+              remove.addEventListener('click',()=>{
+                if(readOnly||dead)return
+                updateData(current=>({...current,files:current.files.filter(entry=>entry.id!==file.id)}))
+              },{signal:settingsController.signal})
+              row.appendChild(remove)
+            }
+            return row
+          }
+
+          // Preserve a live native filename editing host when an unrelated
+          // file name or a canonical snapshot update leaves the file structure
+          // unchanged. A native input commit may retain its DOM without first
+          // refreshing the plugin-local `data` snapshot.
+          const reconcileNames=(next,previousCanonical)=>{
+            if(data.variant!==next.variant||data.files.length!==next.files.length)return false
+            for(let index=0;index<next.files.length;index++){
+              const previous=data.files[index]
+              const current=next.files[index]
+              const field=nameFields.get(current.id)
+              if(!previous||!field||!wrapper.contains(field)
+                ||previous.id!==current.id||previous.url!==current.url
+                ||previous.size!==current.size||previous.extension!==current.extension){
+                return false
+              }
+            }
+            for(let index=0;index<next.files.length;index++){
+              const previous=data.files[index]
+              const current=next.files[index]
+              const field=nameFields.get(current.id)
+              // The cached projection can be older than a retained native
+              // input. Only a change from the actual prior canonical record
+              // authorizes replacing a mounted field; Undo can explicitly
+              // restore a value that happens to equal the stale cached name.
+              const priorRecord=previousCanonical?.files?.[index]
+              const priorName=priorRecord?.id===current.id
+                ?priorRecord.name:previous.name
+              if(current.name!==priorName&&field.textContent!==current.name){
+                field.textContent=current.name
+              }
+            }
+            data=cloneData(next)
+            return true
+          }
+
+          const project=next=>{
+            // Every regenerated control belongs to this view, not to the
+            // whole block lifetime. Abort retired callbacks before repaint.
+            settingsController?.abort()
+            const AbortControllerCtor=document.defaultView?.AbortController??AbortController
+            settingsController=new AbortControllerCtor()
+            const viewSignal=settingsController.signal
+            data=cloneData(next)
+            nameFields.clear()
+            groupBody=null
+            groupChevron=null
+            wrapper.className='oe-attaches'+(data.files.length?' oe-attaches--filled':'')
+            syncLoading()
+            wrapper.dataset.variant=data.variant
+            wrapper.replaceChildren()
+
+            if(data.files.length===0){
+              const empty=createMediaDropzone({ownerDocument:document,prefix:'oe-attaches',icon:ICON,
+                uploadText:runtimeContext.t('dropzoneUpload','Upload'),afterText:runtimeContext.t('dropzoneText','files from your device or drag and drop them here'),
+                urlPrefix:runtimeContext.t('dropzoneUrlPrefix','or'),emptyText:runtimeContext.t('emptyReadonly','No files'),readOnly,signal:viewSignal,
+                onUpload:chooseFiles,inlineActions:[{label:runtimeContext.t('dropzoneUrl','Insert a URL'),onSelect:openUrl}],
+                actions:snapshot.actions.map(action=>({...action,onSelect:()=>void runAction(action)})),
+              })
+              wrapper.appendChild(empty)
+            }else{
+              const list=document.createElement('div')
+              list.className=({a:data.files.length>1?'oe-attaches__group':'oe-attaches__list',b:'oe-attaches__pills',f:'oe-attaches__notion',g:'oe-attaches__material'}[data.variant])
+              if(data.variant==='a'&&data.files.length>1){
+                const header=document.createElement('div')
+                header.className='oe-attaches__group-header'
+                const count=document.createElement('div')
+                count.className='oe-attaches__info'
+                count.textContent=data.files.length+' '+runtimeContext.t('filesCount','files',{count:data.files.length})
+                const totalSize=data.files.reduce((sum,file)=>sum+file.size,0)
+                if(totalSize){
+                  const size=document.createElement('div')
+                  size.className='oe-attaches__meta'
+                  size.textContent=formatSize(totalSize)
+                  count.appendChild(size)
+                }
+                groupChevron=document.createElement('button')
+                groupChevron.type='button'
+                groupChevron.className='oe-attaches__chevron'
+                groupChevron.textContent='⌄'
+                groupChevron.setAttribute('aria-label',runtimeContext.t('toggleGroup','Show or hide files'))
+                groupBody=document.createElement('div')
+                groupBody.className='oe-attaches__group-body'
+                groupBody.id='oe-attaches-group-'+context.createId('view')
+                groupChevron.setAttribute('aria-controls',groupBody.id)
+                groupChevron.addEventListener('click',event=>{event.stopPropagation();setExpanded(!expanded)},{signal:viewSignal})
+                header.addEventListener('click',()=>setExpanded(!expanded),{signal:viewSignal})
+                header.append(count,groupChevron)
+                data.files.forEach(file=>groupBody.appendChild(renderFile(file,true)))
+                list.append(header,groupBody)
+                setExpanded(expanded)
+              }else data.files.forEach(file=>list.appendChild(renderFile(file)))
+              wrapper.appendChild(list)
+              if(!readOnly){
+                const actions=document.createElement('div')
+                actions.className='oe-attaches__actions'
+                const add=document.createElement('button')
+                add.type='button'
+                add.className='oe-attaches__action-btn'
+                add.textContent=runtimeContext.t('add','Add file')
+                add.addEventListener('click',chooseFiles,{signal:viewSignal})
+                actions.appendChild(add)
+                const byUrl=document.createElement('button')
+                byUrl.type='button'
+                byUrl.className='oe-attaches__action-btn'
+                byUrl.textContent=runtimeContext.t('dropzoneUrl','Insert a URL')
+                byUrl.addEventListener('click',openUrl,{signal:viewSignal})
+                actions.appendChild(byUrl)
+                const menuSignal=viewSignal
+                const dropdown=document.createElement('div')
+                dropdown.className='oe-attaches__dropdown'
+                const settings=document.createElement('button')
+                settings.type='button'
+                settings.className='oe-attaches__action-btn'
+                settings.textContent=runtimeContext.t('settings','Settings')
+                settings.setAttribute('aria-haspopup','true')
+                settings.setAttribute('aria-expanded','false')
+                const panel=document.createElement('div')
+                panel.className='oe-attaches__dropdown-panel'
+                panel.setAttribute('role','group')
+                panel.setAttribute('aria-label',runtimeContext.t('template','Template'))
+                const grid=document.createElement('div')
+                grid.className='oe-attaches__tpl-grid'
+                const settingsLayer=createPluginLayer(wrapper,menuSignal)
+                const positioner=createPluginPanelPositioner(panel,dropdown,{signal:menuSignal,preferAbove:true})
+                const setOpen=open=>{
+                  dropdown.classList.toggle('oe-attaches__dropdown--open',open)
+                  settings.setAttribute('aria-expanded',String(open))
+                  if(open){settingsLayer.open();positioner.open();settings.focus({preventScroll:true})}
+                  else{settingsLayer.close();positioner.close()}
+                }
+                settings.addEventListener('mousedown',event=>event.preventDefault(),{signal:menuSignal})
+                settings.addEventListener('click',()=>setOpen(settings.getAttribute('aria-expanded')!=='true'),{signal:menuSignal})
+                for(const variant of VARIANTS){
+                  const button=document.createElement('button')
+                  button.type='button'
+                  button.className='oe-attaches__tpl-btn'
+                  button.classList.toggle('oe-attaches__tpl-btn--active',variant===data.variant)
+                  button.dataset.variant=variant
+                  const variantKey='variant'+variant.toUpperCase()
+                  button.title=runtimeContext.t(variantKey,'Variant '+variant.toUpperCase())
+                  button.setAttribute('aria-label',button.title)
+                  button.setAttribute('aria-pressed',String(variant===data.variant))
+                  const shape=variant==='a'?'<rect x="1" y="1" width="26" height="18" rx="2"/>':variant==='b'?'<rect x="1" y="5" width="26" height="10" rx="5"/>':variant==='f'?'<path d="M1 5h26M1 10h26M1 15h26"/>':'<rect x="1" y="1" width="26" height="18" rx="3"/><path d="M1 13h26"/>'
+                  setTrustedHtml(button,`<svg width="28" height="20" viewBox="0 0 28 20" fill="none" stroke="currentColor">${shape}</svg>`)
+                  button.addEventListener('mousedown',event=>event.preventDefault(),{signal:menuSignal})
+                  button.addEventListener('click',()=>{
+                    if(dead||readOnly)return
+                    updateData(current=>({...current,variant}))
+                  },{signal:menuSignal})
+                  grid.appendChild(button)
+                }
+                panel.appendChild(grid)
+                dropdown.append(settings,panel)
+                document.addEventListener('click',event=>{if(!dropdown.contains(event.target))setOpen(false)},{signal:menuSignal})
+                dropdown.addEventListener('keydown',event=>{
+                  if(event.key==='Escape'){event.preventDefault();event.stopPropagation();setOpen(false);settings.focus()}
+                },{signal:menuSignal})
+                actions.appendChild(dropdown)
+                for(const action of snapshot.actions){
+                  const button=document.createElement('button')
+                  button.type='button'
+                  button.className='oe-attaches__action-btn'
+                  button.textContent=action.label
+                  button.addEventListener('click',()=>void runAction(action),{signal:viewSignal})
+                  actions.appendChild(button)
+                }
+                const removeAll=document.createElement('button')
+                removeAll.type='button'
+                removeAll.className='oe-attaches__action-btn oe-attaches__action-btn--danger'
+                removeAll.textContent=runtimeContext.t('deleteAll','Delete all')
+                removeAll.addEventListener('click',()=>{
+                  cancelMediaTasks(tasks,syncLoading)
+                  updateData(current=>({...current,files:[]}))
+                },{signal:viewSignal})
+                actions.appendChild(removeAll)
+                wrapper.appendChild(actions)
+              }
+            }
+            preloadEditors()
+          }
+
+          wrapper.addEventListener('dragover',event=>{
+            if(readOnly||!event.dataTransfer?.types.includes('Files'))return
+            event.preventDefault()
+            event.dataTransfer.dropEffect='copy'
+          },{signal:context.signal})
+          wrapper.addEventListener('drop',event=>{
+            if(readOnly||!event.dataTransfer?.files.length)return
+            event.preventDefault();event.stopPropagation()
+            void resolveFiles([...event.dataTransfer.files])
+          },{signal:context.signal})
+
+          project(data)
+
+          return {
+            element:wrapper,
+            read:()=>{
+              // V1 retains the last non-empty author name when the editing
+              // field is cleared. With preserved native DOM the local `data`
+              // snapshot can lag behind the canonical committed value.
+              const current=context.getData()
+              const committedNames=new Map(current.files.map(file=>[file.id,file.name]))
+              return {
+                variant:data.variant,
+                files:data.files.map(file=>{
+                  const name=nameFields.get(file.id)?.textContent
+                  return {
+                    ...file,
+                    // Whitespace decides emptiness, not the stored spelling.
+                    // A trailing space can be an in-progress word separator.
+                    name:name?.trim()?name
+                      :(committedNames.has(file.id)?committedNames.get(file.id):file.name),
+                  }
+                }),
+              }
+            },
+            update(next,previousCanonical){if(!dead&&!reconcileNames(next,previousCanonical))project(next)},
+            editableFields:()=>Object.freeze(data.files.flatMap(file=>{
+              const element=nameFields.get(file.id)
+              return element?[Object.freeze({
+                key:'file:'+file.id+':name',
+                element,
+                mode:/** @type {'plain-text'} */('plain-text'),
+              })]:[]
+            })),
+            setReadOnly(value){
+              settingsController?.abort()
+              readOnly=value
+              // The source file-name field may have committed a native edit
+              // without refreshing this detached local data snapshot.
+              project(context.getData())
+            },
+            focus(target){
+              if(dead||readOnly)return
+              if(groupBody)setExpanded(true)
+              const id=target?.fieldKey?.match(/^file:(.+):name$/)?.[1]??data.files[0]?.id
+              ;(nameFields.get(id)??wrapper)?.focus()
+            },
+            destroy(){dead=true;settingsController?.abort();cancelMediaTasks(tasks,syncLoading)},
+          }
+        },
+        destroy(){
+          destroyed=true
+          for(const [url,URLCtor] of objectUrls)URLCtor.revokeObjectURL(url)
+          objectUrls.clear()
+        },
       }
-    } finally {
-      this.#finishTask(wrapper, s, controller)
-    }
-  }
+    },
+  })
+}
 
-  /**
-   * Add files selected by an application source such as a media library.
-   * One completed selection becomes one editor history operation.
-   * @param {HTMLElement} wrapper
-   * @param {(context: { signal: AbortSignal }) => Promise<Array<{ url: string, name: string, size?: number, extension?: string }> | null>} handler
-   * @returns {Promise<void>}
-   */
-  async #runCustomAction(wrapper, handler) {
-    const task = this.#startTask(wrapper)
-    if (!task) return
-    const { state: s, controller } = task
-    const { signal } = controller
-    try {
-      const result = await handler({ signal })
-      if (!Array.isArray(result) || signal.aborted || stateMap.get(wrapper) !== s) return
-      const added = result.flatMap(item => {
-        const url = sanitizeUrl(String(item?.url || ''), { policy: 'download', fallback: '' })
-        const name = String(item?.name || '').trim()
-        if (!url || !name) return []
-        const size = Number(item?.size)
-        return [{
-          url,
-          name,
-          size: Number.isFinite(size) && size >= 0 ? size : 0,
-          extension: String(item?.extension || getExtension(name)),
-        }]
-      })
-      if (!added.length) return
-      s.context.mutate(() => {
-        s.data.files.push(...added)
-        this.#renderFilled(wrapper)
-      })
-    } catch (error) {
-      if (!signal.aborted) console.warn('[Attaches] Application source failed:', error)
-    } finally {
-      this.#finishTask(wrapper, s, controller)
-    }
-  }
+function cloneData(data){
+  return {variant:data.variant,files:data.files.map(file=>({...file}))}
+}
+
+function urlName(url,baseURI){
+  try{
+    const part=new URL(url,baseURI).pathname.split('/').filter(Boolean).at(-1)||''
+    try{return decodeURIComponent(part)}catch{return part}
+  }catch{return ''}
 }

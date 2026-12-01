@@ -1,1 +1,137 @@
-shared/runtime/highlightBundle.js -whitespace
+scripts/parity/basic-mark-tools.mjs text eol=lf
+tests/browser/basic-mark-tools-parity-fixture.js text eol=lf
+scripts/parity/task-authority.mjs text eol=lf
+tests/browser/scoped-authority.js text eol=lf
+scripts/parity/mode-recovery.mjs text eol=lf
+tests/browser/mode-recovery.js text eol=lf
+scripts/parity/continuation-authority.mjs text eol=lf
+tests/browser/continuation-authority.js text eol=lf
+scripts/parity/optional-inline.mjs text eol=lf
+tests/browser/optional-inline-update.js text eol=lf
+tests/browser/optional-inline-fixture.js text eol=lf
+tests/browser/native-optional-inline-update.js text eol=lf
+scripts/parity/decode-authority.mjs text eol=lf
+tests/browser/decode-authority.js text eol=lf
+scripts/parity/presentation-authority.mjs text eol=lf
+tests/browser/presentation-authority.js text eol=lf
+scripts/parity/script-tools.mjs text eol=lf
+tests/browser/basic-mark-tools-parity-fixture.js text eol=lf
+tests/browser/native-script-tools.js text eol=lf
+scripts/parity/alignment.mjs text eol=lf
+tests/browser/alignment-parity-fixture.js text eol=lf
+tests/browser/native-alignment.js text eol=lf
+scripts/parity/element-range.mjs text eol=lf
+tests/browser/element-range-fixture.js text eol=lf
+tests/browser/native-element-range.js text eol=lf
+scripts/parity/public-snapshots.mjs text eol=lf
+tests/browser/public-snapshots-fixture.js text eol=lf
+tests/browser/public-snapshots.js text eol=lf
+scripts/parity/document-lifecycle.mjs text eol=lf
+tests/browser/document-lifecycle-fixture.js text eol=lf
+tests/browser/document-lifecycle.js text eol=lf
+scripts/parity/public-selection.mjs text eol=lf
+tests/browser/public-selection-fixture.js text eol=lf
+tests/browser/public-selection.js text eol=lf
+scripts/parity/public-structure.mjs text eol=lf
+tests/browser/public-structure-fixture.js text eol=lf
+tests/browser/public-structure.js text eol=lf
+scripts/parity/public-destroy.mjs text eol=lf
+tests/browser/public-destroy-fixture.js text eol=lf
+tests/browser/public-destroy.js text eol=lf
+scripts/parity/public-events.mjs text eol=lf
+tests/browser/public-events-fixture.js text eol=lf
+tests/browser/public-events.js text eol=lf
+scripts/parity/bgcolor-boundary.mjs text eol=lf
+tests/browser/bgcolor-boundary-fixture.js text eol=lf
+tests/browser/native-bgcolor-boundary.js text eol=lf
+
+scripts/parity/bgcolor-realm.mjs text eol=lf
+tests/browser/bgcolor-realm-fixture.js text eol=lf
+tests/browser/native-bgcolor-realm.js text eol=lf
+
+scripts/parity/bgcolor-tools.mjs text eol=lf
+tests/browser/bgcolor-tools-fixture.js text eol=lf
+tests/browser/native-bgcolor-tools.js text eol=lf
+
+scripts/parity/fontsize-boundary.mjs text eol=lf
+tests/browser/fontsize-boundary-fixture.js text eol=lf
+tests/browser/native-fontsize-boundary.js text eol=lf
+
+scripts/parity/fontsize-reset-boundary.mjs text eol=lf
+tests/browser/fontsize-reset-boundary-fixture.js text eol=lf
+tests/browser/native-fontsize-reset-boundary.js text eol=lf
+
+scripts/parity/fontsize-tools.mjs text eol=lf
+tests/browser/fontsize-tools-fixture.js text eol=lf
+tests/browser/native-fontsize-tools.js text eol=lf
+
+scripts/parity/public-readonly.mjs text eol=lf
+tests/browser/public-readonly-fixture.js text eol=lf
+tests/browser/native-public-readonly.js text eol=lf
+
+scripts/parity/disclosure-state.mjs text eol=lf
+tests/browser/disclosure-state-fixture.js text eol=lf
+tests/browser/native-disclosure-state.js text eol=lf
+
+scripts/parity/html-content-navigation.mjs text eol=lf
+scripts/parity/html-targets.mjs text eol=lf
+scripts/parity/git-navigation-roots.mjs text eol=lf
+
+# Public extension task lifetime proof
+/tests/browser/extension-tasks*.js text eol=lf
+/tests/browser/extension-tasks.html text eol=lf
+/scripts/parity/extension-tasks.mjs text eol=lf
+
+# Delimiter public and native structural proof
+/tests/browser/delimiter-structure-fixture.js text eol=lf
+/tests/browser/native-delimiter-structure* text eol=lf
+/scripts/parity/delimiter-structure.mjs text eol=lf
+
+# LinkPreview public/native template and menu lifetime proof
+/tests/browser/link-preview-templates-fixture.js text eol=lf
+/tests/browser/native-link-preview-templates* text eol=lf
+/scripts/parity/link-preview-templates.mjs text eol=lf
+
+# Canonical source Node test discovery
+/scripts/run-node-tests.mjs text eol=lf
+/scripts/run-node-tests.test.mjs text eol=lf
+
+# Concrete LinkPreview metadata and native request lifetime proof
+/tests/browser/link-preview-metadata-fixture.js text eol=lf
+/tests/browser/native-link-preview-metadata* text eol=lf
+/scripts/parity/link-preview-metadata.mjs text eol=lf
+
+# Native LinkPreview navigation proof
+/tests/browser/link-preview-navigation-fixture.js text eol=lf
+/scripts/parity/link-preview-navigation.mjs text eol=lf
+
+# Public Embed service and ID validation
+/tests/browser/embed-services-fixture.js text eol=lf
+/scripts/parity/embed-services.mjs text eol=lf
+
+# Public Embed player and preview lifetime
+/tests/browser/embed-player-lifetime-fixture.js text eol=lf
+/scripts/parity/embed-player-lifetime.mjs text eol=lf
+
+# Public Embed metadata and cover sources
+/tests/browser/embed-metadata-fixture.js text eol=lf
+/scripts/parity/embed-metadata.mjs text eol=lf
+
+# Public asynchronous presets
+/tests/browser/async-presets-fixture.js text eol=lf
+/scripts/parity/async-presets.mjs text eol=lf
+/scripts/package-public-exports.mjs text eol=lf
+
+scripts/parity/link-tool.mjs text eol=lf
+tests/browser/link-tool-fixture.js text eol=lf
+tests/browser/native-link-tool.js text eol=lf
+
+scripts/parity/i18n-contexts.mjs text eol=lf
+tests/browser/i18n-contexts-fixture.js text eol=lf
+tests/browser/native-i18n-contexts.js text eol=lf
+
+scripts/parity/i18n-counts.mjs text eol=lf
+tests/browser/i18n-counts-fixture.js text eol=lf
+/scripts/parity/reference-sources/table-keyboard/restore-reference.py text eol=lf
+/scripts/parity/reference-sources/table-keyboard/sources/*.patch.gz -text
+/tests/fixtures/embed-preview-timeout-captured.json.gz -text

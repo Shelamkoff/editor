@@ -1,72 +1,69 @@
 # Commands and history
 
-Rector treats one completed user action as one command and one history step. This rule covers structural changes, inline formatting, block settings, paste, splitting and merging, and plugin-owned controls.
+Composed commands prepare against the active draft, including earlier data/order changes in the same interaction. Merge adjacency, alignment, rich/inline replacement, slash and toolbox decisions use a captured order and immutable record references before applying edits. Equal canonical updates preserve the original record/revision and add no history. A single outer interaction retains its history/selection ownership; command results are calculated from the prepared result rather than by rereading committed queries.
 
-Understanding the command boundary is essential when integrating application controls or writing an interactive extension.
+One completed interaction creates one history step, including formatting across multiple blocks, settings, clipboard, splits, merges and plugin controls.
 
 ## What a command means
 
-A command is a synchronous transaction around a document mutation. Rector captures the document state at the outer command boundary, applies the mutation, marks affected blocks, emits change events, and commits exactly one history entry.
+A command synchronously prepares canonical data, projection and history before one commit point. A failure restores the previous model and projection without adding history. Failed projection recovery stops mutations; committed data remains available through `save()`.
 
-If the mutation throws, Rector rolls the complete command back and does not add a history entry. Nested mutations join the outer transaction; catching a nested failure does not turn the outer command into a successful one.
+Synchronous reentry during preparation, application or committed-event notification is rejected. Applications use `editor` and `editor.blocks`; extension instances receive scoped capabilities.
 
-The internal command dispatcher and command objects are not public API. Application code uses `editor` and `editor.blocks`. Extension code uses the `mutate(...)` function supplied in its context.
+Host data producers run inside the transaction builder. Nested host writes share its draft and history step; an inner error aborts the whole action even if caught. Successive updates read the latest draft, and partial patches preserve fields changed by a nested update. A producer cannot overwrite a target it removed or converted.
+
+Host producers must return synchronous patches. A Promise/thenable is rejected and all nested writes are rolled back. Whole-block conversion and insertion/removal use the current draft, including blocks created earlier in the action; appended blocks retain their authored order. A caught preparation error in nested render/clear also aborts the whole action. Queries and interaction targets continue to describe committed blocks until commit.
+
+`setReadOnly()` requires a boolean. Passing the existing value leaves controls and transient UI intact and publishes no mode or history observation. A recovered plugin control error leaves editing available, including when the plugin throws an `AggregateError`; only failure to restore committed controls stops further mutations.
+
+The read-only transition guard stays active through UI updates and synchronous mode/history observations. Nested commands in these observers are rejected before their producers; a new command can be queued after setReadOnly returns.
 
 ## Commands from application code
 
-The public structural methods already enter the command pipeline. Do not emit editor events or modify block wrapper DOM to imitate an operation.
+Commands address stable block IDs. Each call below creates one history step:
 
 ```js
-const inserted = editor.blocks.insert(
-  'paragraph',
-  { text: 'New paragraph' },
-  editor.blocks.getBlockCount(),
+const insertedId = editor.blocks.insert(
+  { type: 'paragraph', data: { text: 'New paragraph' } },
+  editor.blocks.count,
 )
-
-if (inserted) {
-  editor.blocks.convert(
-    editor.blocks.getBlockIndex(inserted.id),
-    'heading',
-    { level: 2 },
-  )
-}
+editor.blocks.convert(insertedId, { type: 'heading', toolboxItemId: 'h2' })
 ```
 
-Each call above is one distinct history step. The same applies to `remove()` and `move()`.
-
-`render()` and `clear()` replace the document through the editor composition boundary. Use them for document-level application actions, not for implementing plugin controls.
+`render(document)` accepts only the current format and atomically replaces the document. `clear()` creates an empty default block. Host commands remain available in read-only mode; user commands and Undo/Redo are blocked.
 
 ## Commands from block plugins
 
-`render(data, context)` receives a `BlockMutationContext`. An event handler that changes persistent block state or DOM calls `context.mutate()` once **for each completed user action**. Every new click in the example below is a new action, so every click starts one new command and produces one new history step.
+`create(initial, context)` receives a `BlockInstanceContext`. Call `context.updateData(producer)` once per completed data action. The synchronous producer receives current data; its result is schema-encoded and projected after commit.
 
 ```js
-render(data, context) {
-  const root = document.createElement('div')
-  const button = document.createElement('button')
-  const value = document.createElement('span')
-
-  value.textContent = String(data.count ?? 0)
-  button.textContent = 'Increment'
-
+function createCounterInstance(initial, context) {
+  const root = context.ownerDocument.createElement('div')
+  const button = context.ownerDocument.createElement('button')
+  const value = context.ownerDocument.createElement('span')
+  button.textContent = '+1'
+  const project = data => { value.textContent = String(data.count) }
+  project(initial)
   button.addEventListener('click', () => {
-    context.mutate(() => {
-      value.textContent = String(Number(value.textContent) + 1)
-    })
-  })
-
+    context.updateData(current => ({ ...current, count: current.count + 1 }))
+  }, { signal: context.signal })
   root.append(value, button)
-  return root
+  return {
+    element: root,
+    update: project,
+    setReadOnly: readOnly => { button.disabled = readOnly },
+    destroy() {},
+  }
 }
 ```
 
-Do not interpret "once" as once during the plugin lifetime. It means one command boundary around one logical action: a click that changes several related fields still uses one `mutate()` call, while two separate clicks use two calls and create two history steps.
+Use `context.commitDomMutation(operation)` only for synchronous protected edits to registered rich-text fields. Core serializes and validates affected fields inside the transaction. Focus, hover and opening menus do not create history.
 
-Rector saves the plugin DOM before and after the mutation. Undo restores the previous serialized document; redo restores the next one. The plugin's `save()` and `render()` therefore must form a stable round trip.
+Do not call persisted-data commands or switch read-only mode from that DOM callback. Rector rejects nested writes before invoking their data producer and restores the committed projection. If validation or reading fails and the projection cannot be restored, further mutations stop; `save()` still returns the committed model. The thrown `AggregateError` retains both the original and recovery errors.
 
-Do not call `mutate()` for focus, hover, opening a menu, or another transient UI state that is not part of the document.
+Projection, publication and read-only transitions also reject nested persisted commands before their producer. Data tasks cannot begin inside these guarded operations. A failed mode transition restores every attempted plugin control, including a handler that changed its controls before throwing. Protected edits capture the directed selection before the DOM callback and its resulting caret before reprojection, so recovery, Undo and Redo preserve their respective bookmarks.
 
-List-like plugins sometimes need a core structural operation after changing their own data. `context.splitBlock()` inserts the configured default block after the current block; `context.exitEmptyBlock()` converts an empty non-default block to that default type. Call `splitBlock()` inside the same `mutate()` that removes an empty trailing item so both effects are one compound history step. `exitEmptyBlock()` already enters the structural command pipeline and reports whether conversion occurred. These methods replace synthetic Enter or Backspace events; plugins must not emulate keyboard input to request editor structure changes.
+`context.requestSplit()` and `context.requestExit()` request structural behavior; never imitate them with keyboard events. Composite editing capabilities return data and structural intent together for one transaction.
 
 ## Slash commands
 
@@ -88,6 +85,8 @@ Choosing a block entry converts the current block when it contains only `/query`
 
 The type selector can convert a selection without replacing the entire source block. Plain text blocks are split into content before the selection, the new block, and content after the selection. The whole operation is one history step.
 
+Whole and partial conversions are lossless for linked inline widgets: Rector preserves the referenced sidecar entries and placeholder identities when the target can represent them. If the target conversion would turn a linked widget into literal text or otherwise drop its payload, the conversion is rejected before the document or history changes. Placeholder-shaped text without a matching sidecar entry remains literal text.
+
 The List plugin applies data-aware rules instead of splitting `<li>` markup as generic HTML:
 
 1. selected list content is removed from the source list;
@@ -97,7 +96,9 @@ The List plugin applies data-aware rules instead of splitting `<li>` markup as g
 5. when the target is not a text block, the selection is removed and the target starts with that plugin's initial data;
 6. if the selection consumes every item, the source list is removed and the target takes its position.
 
-Undo and redo restore both the list and the inserted block atomically. Extension authors can opt into the same behavior with `splitSelection()` as described in [Creating extensions](/guide/extensions#data-aware-partial-conversion).
+Undo and redo restore both the list and the inserted block atomically. Extension authors can opt into the same behavior with `capabilities.selectionSlice.slice` as described in [Creating extensions](/guide/extensions#capabilities).
+
+After cross-block conversion to text blocks, the converted interval remains logically selected and the caret rests at the end of its last field. Formatting or typing still acts on the selected interval; Undo restores the original directed range, and Redo restores the converted range. Conversion to Code creates one block with the selected text and line breaks.
 
 ## Commands from inline tools
 
@@ -127,46 +128,93 @@ The complete tool contract, registration rules, built-in names, action panels, a
 
 ## Commands from block inline controls
 
-`renderInlineControls(contentElement, ctx)` is for block-specific controls displayed in the inline toolbar, such as changing a heading level. Its `ctx.mutate()` creates the history entry.
+Block-specific controls shown in the inline toolbar reuse the block's model-first `inlineControls` capability. Each action receives canonical block data and returns updated data through the same `SettingsActionCapability` contract used by block settings.
 
-If an action replaces the block's editable element, call `ctx.suppressSelectionChange()` before the replacement and `ctx.onContentElementChanged(newElement)` afterwards. These methods preserve selection ownership; they do not create history by themselves.
+The control never owns an editable DOM element and does not notify Rector after mutating projection state. Rector commits the returned data as one transaction and then reconciles the projection, so selection ownership and history stay inside the document runtime.
 
 ## Commands from inline widgets
 
-Persistent inline plugins receive `InlinePluginContext`. Pass the widget or one of its descendants as `target` so Rector can associate the command with its owner block.
+Each mounted inline widget receives an `InlineWidgetContext`. Widget state is model-owned: read it with `getData()` and commit one completed interaction with one `updateData()` call.
 
 ```js
-hydrate(element, ctx) {
-  const remove = element.querySelector('[data-remove]')
+create(id, initial, context) {
+  const button = document.createElement('button')
+  button.textContent = initial.enabled ? 'On' : 'Off'
 
-  remove.addEventListener('click', () => {
-    ctx.mutate(element, () => element.remove())
-  })
+  button.addEventListener('click', () => {
+    context.updateData(current => ({
+      ...current,
+      enabled: !current.enabled,
+    }))
+  }, { signal: context.signal })
+
+  return {
+    element: button,
+    update(next) {
+      button.textContent = next.enabled ? 'On' : 'Off'
+    },
+    setReadOnly(readOnly) {
+      button.disabled = readOnly
+    },
+    destroy() {},
+  }
 }
 ```
 
-`notifyChanged()` exists for compatibility with changes that have already occurred, but new code should prefer `mutate()` so the before-state is captured correctly.
+The widget DOM is a projection of canonical data. For an explicit widget command, do not mutate DOM first and later notify Rector; commit through `updateData()` so the before/after states, undo/redo and stale-callback protection stay atomic. The distinct browser-native text-deletion path uses the declared, pure `editing.reconcileNative()` hook and the editor's single pending input envelope. Core then reconciles the current rich field, inline sidecar and retained widget instance **together** under its protected projection transaction; it does not call `updateData()` and `commitDomMutation()` as separate commits. Equal canonical results may repair the projection without a new history entry.
 
 ## Asynchronous work
 
-The callback passed to `mutate()` must be synchronous. Do not make it `async` and do not leave a promise running inside it. Perform network, file, or media work first, then commit the resolved result in one short mutation.
+Persist asynchronous results through a revocable `DataTask`. Data producers and protected DOM operations stay synchronous.
 
 ```js
-button.addEventListener('click', async () => {
+let currentUpload = null
+
+async function submitUpload() {
+  if (context.signal.aborted || context.isReadOnly()) return
+  if (currentUpload && !currentUpload.signal.aborted) return
+  let task
+  try {
+    task = context.beginTask()
+  } catch (error) {
+    if (error && typeof error === 'object' && 'name' in error && error.name === 'AbortError') return
+    throw error
+  }
+  currentUpload = task
   button.disabled = true
   try {
-    const uploaded = await uploadFile(file)
-    context.mutate(() => {
-      preview.src = uploaded.url
-      preview.dataset.fileId = uploaded.id
-    })
+    const uploaded = await uploadFile(file, { signal: task.signal })
+    if (currentUpload === task && !task.signal.aborted) {
+      task.commit(current => ({ ...current, url: uploaded.url }))
+    }
   } finally {
-    button.disabled = false
+    const ownsButton = currentUpload === task
+    if (ownsButton) currentUpload = null
+    task.cancel()
+    if (ownsButton && !currentUpload && !context.signal.aborted && !context.isReadOnly()) {
+      button.disabled = false
+    }
   }
+}
+
+button.addEventListener('click', () => submitUpload().catch(reportUploadError), {
+  signal: context.signal,
 })
 ```
 
-Protect asynchronous handlers against stale results and destruction. An extension should ignore a response when its element is detached, a newer request superseded it, or its `destroy()` method has run.
+Here `reportUploadError` is the application's error handler. The instance's `setReadOnly(readOnly)` hook disables the button in read-only mode or while its current task is live. A revoked upload can finish after a new upload has started. The example checks the current task before publishing and checks button ownership again after `cancel()`, which can call application code.
+
+A failed read-only transition restores the original directed selection even when recovery recreates a block. Recursive commit of the same data task returns `false` before invoking another producer.
+
+Replacement, destruction, generation changes and entry into read-only mode revoke the task permanently. A stale task returns `false` without invoking its producer. A committed result that changes the document can be undone and redone through ordinary history. See [the instance lifetime and task admission rules](/guide/security-lifecycle).
+
+## Clipboard and composite selections
+
+Rector uses one private MIME, `application/x-rector-fragment`, with `version: 2`. The fragment is derived from the canonical model rather than a DOM clone: rich-text parts retain formatting and only actually referenced inline sidecar entries, while whole/structured parts omit block IDs and producer revisions. When the current private MIME is present it takes precedence over `text/html` and `text/plain`. Invalid, old, or future private versions reject Paste without falling back to the standard representations.
+
+For composite blocks, `BlockCapabilities.clipboard.slice(data, context)` defines exported parts and `remaining` together. Copy and Cut therefore use the same data boundary: a detectable preparation or system-clipboard write failure never deletes source content. List, Table, and other structured blocks preserve their structure; the generic rich-text path is used only when a block does not declare a specialized capability.
+
+Pasting over a composite selection prepares and validates both the fragment and target plan before one transaction is committed. One Undo restores the original target. Ordinary external HTML/text/file data is considered only when the current private MIME is absent.
 
 ## Undo and redo controls
 
@@ -185,23 +233,27 @@ Native undo remains available in ordinary `input` and `textarea` controls owned 
 
 History is last-in, first-out. If a block is inserted and formatting is then applied, the first undo removes the formatting and the second undo removes the inserted block. Redo replays them in the opposite direction.
 
-Continuous text input is coalesced within `tuning.undo.debounceMs`, which defaults to 300 ms. A command boundary, selection-changing action, structural operation, paste, or toolbar action closes the typing group.
+Continuous native text input is coalesced by the canonical history engine. Explicit commands, selection-changing actions, structural operations, paste, and toolbar actions always form command boundaries.
 
 `canUndo` and `history:changed` react as soon as the first input event opens that group; application buttons therefore do not wait for the debounce timer. Starting a new input branch also makes `canRedo` false immediately.
 
-The history stack stores at most `tuning.undo.maxStack` entries, which defaults to 100. Committing a new action after undo discards the redo branch.
+Committing a new action after undo discards the redo branch. Configure history capacity with `historyMaxStack` and native input grouping with `historyCoalesceMs`.
+
+The optional construction setting `historyMaxBytes` bounds the combined undo/redo history by the UTF-8 size of each complete serialized JSON record, including changes, metadata and selection. It is not a heap-memory limit. The value must be a positive safe integer; `null`, zero, fractions and nonfinite values are rejected before editor resources are acquired. Omitted or `undefined` keeps count-only history without byte accounting.
+
+A new authored action clears redo, applies `historyMaxStack`, and then evicts the oldest whole undo actions as needed. The newest action is never discarded solely because it exceeds the byte budget. Undo and redo move that action without further pruning; a no-op or rejected edit cannot evict accepted history. Coalesced native edits are budgeted as their complete merged action, not as individual keystrokes.
 
 ## Events are observations, not commands
 
-`editor.events` is subscription-only. Events report completed behavior and must not be emitted by application or plugin code.
+`editor.on()` is subscription-only. Events report completed behavior and must not be emitted by application or plugin code.
 
 ```js
-const stopHistoryState = editor.events.on('history:changed', ({ canUndo, canRedo }) => {
+const stopHistoryState = editor.on('history:changed', ({ canUndo, canRedo }) => {
   undoButton.disabled = !canUndo
   redoButton.disabled = !canRedo
 })
 
-const stopDirtyState = editor.events.on('history:commit', () => {
+const stopDirtyState = editor.on('transaction:committed', () => {
   markDocumentDirty()
 })
 
@@ -210,9 +262,13 @@ stopHistoryState()
 stopDirtyState()
 ```
 
-Use `history:changed` to observe command availability, `history:commit` to observe a committed step, and `editor:changed` to observe a document mutation. `onChange` is the debounced serialized notification intended for persistence. Mode transitions emit `history:changed`, but do not emit `history:commit`, `editor:changed`, or `onChange`.
+Use `history:changed` to observe command availability, `transaction:committed` to observe a committed step, and `document:changed` to observe a document mutation. `onChange` is the debounced serialized notification intended for persistence. Mode transitions emit `history:changed`, but do not emit `transaction:committed`, `document:changed`, or `onChange`.
 
 ## Extension checklist
+
+Nested range replacement, clipboard application and whole-block deletion use the current transaction's staged data and order. They share the enclosing action's Undo step. An applicable Paste that produces identical canonical data still restores its resulting caret, without advancing history or the document revision.
+
+Clipboard export captures its source records before writing externally. Cut and replacement reject an outdated source or block order; they do not recompute deletion from a new selection after the write.
 
 Before publishing an interactive extension, verify all of these sequences:
 

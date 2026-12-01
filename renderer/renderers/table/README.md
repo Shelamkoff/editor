@@ -7,10 +7,10 @@ The `@shelamkoff/rector/renderer` entry contains the synchronous built-in preset
 ## Usage
 
 ```js
-import { createEditorRenderer } from '@shelamkoff/rector/renderer'
+import { EditorRenderer } from '@shelamkoff/rector/renderer'
 import { createTableRenderer } from '@shelamkoff/rector/renderer/renderers/table'
 
-const renderer = createEditorRenderer({ classPrefix: 'article', blockTypes: [] })
+const renderer = new EditorRenderer({ classPrefix: 'article', blockTypes: [] })
 renderer.registerRenderer(createTableRenderer('article', {}))
 const rendererStyles = renderer.injectStyles()
 renderer.renderTo(documentData, document.querySelector('#article'))
@@ -23,7 +23,37 @@ rendererStyles.destroy()
 ## Typical data
 
 ```json
-{ "withHeadings": true, "content": [["Name", "Value"], ["A", "1"]] }
+{
+  "withHeadings": true,
+  "rows": [
+    {
+      "id": "row-1",
+      "cells": [
+        {
+          "id": "cell-1",
+          "text": "Name"
+        },
+        {
+          "id": "cell-2",
+          "text": "Value"
+        }
+      ]
+    },
+    {
+      "id": "row-2",
+      "cells": [
+        {
+          "id": "cell-1",
+          "text": "A"
+        },
+        {
+          "id": "cell-2",
+          "text": "1"
+        }
+      ]
+    }
+  ]
+}
 ```
 
 Every cell uses the shared inline parser and the validated rectangular shape controls the rows and columns. The renderer declares one stylesheet and creates no listeners or external instances.

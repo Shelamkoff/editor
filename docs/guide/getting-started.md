@@ -6,17 +6,21 @@ This page builds the smallest complete integration. The following chapters expla
 
 ## Requirements
 
-- a modern browser with native ES modules;
-- Node.js 20 or newer for installation and build tooling;
+- current stable Chrome or Chromium for the release-tested editing runtime;
+- Node.js `^20.19.0 || >=22.12.0` for installation and build tooling;
 - an application that can import CSS and ESM packages.
+
+Rector depends on native `contenteditable`, Selection/Range, clipboard, focus, keyboard, and composition behavior. The automated release gate currently verifies those semantics in Chrome/Chromium. Firefox and WebKit/Safari may work, but they are not part of the supported browser contract until equivalent native engine gates are added.
 
 ## Install
 
+Install Rector 2 in your application.
+
 ```bash
-npm install @shelamkoff/rector
+npm install @shelamkoff/rector@2
 ```
 
-Rector installs its required runtime dependencies automatically. Some media plugins use optional peer dependencies; their individual pages list those packages before the first example.
+npm installs the runtime dependencies for you. To build a local package from a Git checkout, run `npm ci --ignore-scripts` followed by `npm pack` at the repository root.
 
 ## Add a holder
 
@@ -35,29 +39,31 @@ Rector owns the contents of the holder for the lifetime of the editor instance. 
 
 ## Create the editor
 
-Register every block type that the document may contain. The default `injectStyles: true` mode loads the editor, plugin, and dependency styles automatically.
+Register the block types you want to edit. The default `injectStyles: true` mode loads the editor, plugin, and dependency styles automatically.
 
 ```js
 import { createEditor } from '@shelamkoff/rector'
-import { Paragraph } from '@shelamkoff/rector/plugins/paragraph'
-import { Heading } from '@shelamkoff/rector/plugins/heading'
+import { createParagraphPlugin } from '@shelamkoff/rector/plugins/paragraph'
+import { createHeadingPlugin } from '@shelamkoff/rector/plugins/heading'
 
 const holder = document.querySelector('#editor')
 
 const editor = createEditor({
   holder,
-  plugins: [new Paragraph(), new Heading()],
+  plugins: [createParagraphPlugin(), createHeadingPlugin()],
   data: {
-    version: '1.0.0',
+    version: '2.0.0',
     blocks: [
       {
         id: 'intro',
         type: 'heading',
+        dataVersion: 2,
         data: { text: 'A structured document', level: 2 },
       },
       {
         id: 'body',
         type: 'paragraph',
+        dataVersion: 2,
         data: { text: 'Start editing this text.' },
       },
     ],
@@ -70,7 +76,18 @@ const editor = createEditor({
 
 For Vite, Nuxt, or another CSS-aware bundler, set `injectStyles: false` and import the base plus selected plugin CSS subpaths, or the all-in-one `@shelamkoff/rector/styles.css`. The styling guide lists both forms.
 
-`createEditor()` returns an editor handle synchronously. When it returns, `editor.isReady` is `true`; `onReady` is useful when initialization must notify another part of the application.
+`createEditor()` returns the mounted editor synchronously. You can already read its document with `save()`. The ready microtask sets `editor.isReady` to `true` and emits `editor:ready`. Subscribe immediately after creation if the rest of the application needs to wait for that event.
+
+```js
+await new Promise(resolve => {
+  const unsubscribe = editor.on('editor:ready', () => {
+    unsubscribe()
+    resolve()
+  })
+})
+```
+
+Use the `onReady` configuration callback when the integration already passes its initialization observer in the options.
 
 ## Save content
 
@@ -89,14 +106,14 @@ Rector does not send content to a server and does not choose a storage format be
 
 ```js
 editor.render({
-  version: '1.0.0',
+  version: '2.0.0',
   blocks: [
-    { id: 'loaded', type: 'paragraph', data: { text: 'Loaded content' } },
+    { id: 'loaded', type: 'paragraph', dataVersion: 2, data: { text: 'Loaded content' } },
   ],
 })
 ```
 
-All block `type` values in the input must have a registered plugin. The validation policy determines what happens to invalid block data; see [Configuration](/guide/configuration).
+Every serialized block must include its current `dataVersion`. Invalid known block data and unsupported document or schema versions are rejected before replacing the existing document. Valid records of unregistered types remain inert and can round-trip without executing extension code. See [Document format](/guide/document-format) and [Configuration](/guide/configuration).
 
 ## Clean up
 
@@ -116,3 +133,4 @@ Calling `destroy()` again is safe. After destruction, `isReady` remains readable
 4. Learn [Commands and history](/guide/commands-history) before writing interactive plugins.
 5. Use [Editor API](/guide/editor-api) for application integration.
 6. Open the [block plugin catalog](/reference/editor/plugins/index) when selecting document features.
+7. Add a live outline with the [Table of contents plugin](/guide/table-of-contents).

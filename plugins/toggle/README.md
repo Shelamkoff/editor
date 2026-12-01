@@ -10,15 +10,15 @@ npm install @shelamkoff/rector
 
 ```js
 import { createEditor } from '@shelamkoff/rector'
-import { Toggle } from '@shelamkoff/rector/plugins/toggle'
+import { createTogglePlugin } from '@shelamkoff/rector/plugins/toggle'
 
 const editor = createEditor({
   holder: document.querySelector('#editor'),
-  plugins: [new Toggle()],
+  plugins: [createTogglePlugin()],
 })
 ```
 
-The registered block type is `toggle`. The class is also exported by the complete `@shelamkoff/rector/plugins` preset and can be loaded through `@shelamkoff/rector/plugins/async`.
+The registered block type is `toggle`. Its factory is also exported by the complete `@shelamkoff/rector/plugins` preset and can be loaded through `@shelamkoff/rector/plugins/async`.
 
 ## Data
 
@@ -44,12 +44,14 @@ Every built-in block plugin accepts two style ownership options: `injectStyles?:
 
 Inline formatting; editable title/content; merge; persistent disclosure state; keyboard-accessible renderer.
 
+Cut removes the source Toggle when no visible title or content remains, including formatting-only HTML such as an empty bold tag. Its authored `open` value is preserved whenever visible text remains.
+
 ## Undo, lifecycle, and styles
 
-User actions exposed by the plugin enter the command pipeline through the supplied `context.mutate()` capability, so each completed action is one undo/redo step. The editor reference-counts the plugin's declared stylesheet URLs. Removing a block calls its cleanup hook; removing the editor calls `destroy()` for every remaining block and then releases shared plugin resources.
+Native input in registered editable fields and data changes through `context.updateData()` or `context.commitDomMutation()` enter the editor's canonical transaction pipeline. One completed document edit is one undo/redo step; view-only controls do not create history. The editor reference-counts the plugin's declared stylesheet URLs. Removing a block calls its cleanup hook; removing the editor calls `destroy()` for every remaining block and then releases shared plugin resources.
 
 Do not remove the editor holder without first calling `editor.destroy()`.
 
 ## Document output
 
-Use the matching renderer from `@shelamkoff/rector/renderer/renderers/toggle`. The VitePress guide documents configuration, commands and history, extension contracts, document migrations, styling, security, and lifecycle in a sequential form.
+Use the matching renderer from `@shelamkoff/rector/renderer/renderers/toggle`. The VitePress guide documents configuration, commands and history, extension contracts, the current document format, styling, security, and lifecycle in a sequential form.

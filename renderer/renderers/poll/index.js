@@ -1,13 +1,19 @@
+import { invokeObserver } from '../../../shared/invokeObserver.js'
+import { synchronousResult } from '../../../shared/synchronousResult.js'
+import { snapshotPollRendererConfig } from '../../pollConfigSnapshot.js'
 // @ts-check
+import { pollDataSchema } from '../../../shared/blockSchemas/poll.js'
 import {
   applyLocalPollVote,
-  normalizePollData,
   normalizePollResults,
   shouldAcceptPollRevision,
 } from '../../../shared/pollData.js'
 import { setSafeUrlAttribute } from '../../../shared/sanitize/sanitizeUrl.js'
+import { CONTENT_STYLE_FIELD, CONTENT_STYLE_OWNER } from '../../../shared/sanitize/contentClasses.js'
+import { localeText } from '../locale.js'
+import { registerBundledRendererStyle } from '../../bundledStyles.js'
 
-const styles = new URL('./styles.css', import.meta.url).href
+const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.url).href)
 
 /**
  * Interactive poll renderer. Author configuration stays in the document;
@@ -15,13 +21,18 @@ const styles = new URL('./styles.css', import.meta.url).href
  * @param {string} classPrefix
  * @param {Record<string, any>} locale
  * @param {import('../../types').PollRendererConfig} [config]
- * @returns {import('../../types').BlockRenderer<import('../../types').PollBlock>}
+ * @returns {import('../../types').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').PollBlock>}
  */
 export function createPollRenderer(classPrefix, locale, config = {}) {
+  config = snapshotPollRendererConfig(config) ?? {}
   const p = `${classPrefix}-poll`
+  // Poll rebuilds its controls on updates and can also run independently of
+  // EditorRenderer. Every build supplies both its host and stylesheet classes.
+  /** @param {string} suffix */
+  const classes = suffix => classPrefix === 'editor' ? `${p}${suffix}` : `${p}${suffix} editor-poll${suffix}`
   /** @type {WeakMap<HTMLElement, {
-   *   data: import('../../types').PollData,
-   *   results: import('../../types').PollResults,
+   *   data: import('../../../shared/blockDataTypes.js').PollData,
+   *   results: import('../../../shared/blockDataTypes.js').PollResults,
    *   selected: Set<string>,
    *   hasVoted: boolean,
    *   loading: boolean,
@@ -30,36 +41,41 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
    *   connectionVersion: number,
    *   loadVersion: number,
    *   voteVersion: number,
+   *   buildVersion: number,
    *   controller: AbortController | null,
    *   unsubscribe: (() => void) | null,
    *   parseInline: import('../../types').InlineParser,
+   *   ownerDocument: Document,
    * }>} */
   const states = new WeakMap()
 
   /** @param {string} key @param {string} fallback */
-  const t = (key, fallback) => typeof locale[`renderer.poll.${key}`] === 'string'
-    ? locale[`renderer.poll.${key}`]
-    : fallback
+  const t = (key, fallback) => localeText(locale, `renderer.poll.${key}`, fallback)
 
-  /** @param {HTMLElement} wrapper @param {any} state @param {unknown} input @param {boolean} [confirmedVote] */
-  function accept(wrapper, state, input, confirmedVote = false) {
+  /** @param {HTMLElement} wrapper @param {any} state @param {unknown} input @param {'load' | 'vote' | 'subscription'} origin */
+  function accept(wrapper, state, input, origin) {
+    const previous = state.results
     const next = normalizePollResults(input, state.data.options.map(option => option.id), config.maxVoters, state.data.type)
     let accepted
     try {
-      accepted = shouldAcceptPollRevision(next.revision, state.results.revision, config.compareRevisions)
+      accepted = shouldAcceptPollRevision(next.revision, previous.revision, config.compareRevisions)
     } catch (error) {
       fail(wrapper, state, error)
       return
     }
-    if (confirmedVote) state.hasVoted = true
-    if (!accepted) {
-      state.error = false
-      build(wrapper, state)
-      return
+    if (states.get(wrapper) !== state) return
+    if (origin === 'vote') state.hasVoted = true
+    if (state.results !== previous) return
+    if (origin === 'subscription') {
+      if (!accepted) return
+      state.loadVersion++
+      state.loading = false
     }
-    state.results = next
-    state.selected = new Set(next.currentUserVote || state.selected)
-    state.hasVoted ||= (next.currentUserVote?.length || 0) > 0
+    if (accepted) {
+      state.results = next
+      state.selected = new Set(next.currentUserVote || state.selected)
+      state.hasVoted ||= (next.currentUserVote?.length || 0) > 0
+    }
     state.error = false
     build(wrapper, state)
   }
@@ -67,7 +83,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
   /** @param {HTMLElement} wrapper @param {any} state @param {unknown} error */
   function fail(wrapper, state, error) {
     state.error = true
-    try { config.onError?.(error) } catch {}
+    invokeObserver(config.onError, [error])
     build(wrapper, state)
   }
 
@@ -80,29 +96,41 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
 
   /** @param {HTMLElement} wrapper @param {any} state */
   function build(wrapper, state) {
+    if (states.get(wrapper) !== state) return
+    const buildVersion = ++state.buildVersion
+    const isCurrent = () => states.get(wrapper) === state && state.buildVersion === buildVersion
     wrapper.replaceChildren()
+    if (!isCurrent()) return
+    const contentStyleScope = wrapper.getAttribute(CONTENT_STYLE_OWNER)
 
     if (state.data.question) {
-      const question = document.createElement('div')
-      question.className = `${p}__question`
-      question.appendChild(state.parseInline(state.data.question))
+      const question = state.ownerDocument.createElement('div')
+      question.className = classes('__question')
+      const content = state.parseInline(state.data.question)
+      // Inline renderers may dispose this output or publish newer results.
+      // A retired build cannot overwrite the caller's replacement DOM.
+      if (!isCurrent()) return
+      question.appendChild(content)
+      if (contentStyleScope && question.hasChildNodes()) question.setAttribute(CONTENT_STYLE_FIELD, contentStyleScope)
       wrapper.appendChild(question)
+      if (!isCurrent()) return
     }
 
-    const options = document.createElement('div')
-    options.className = `${p}__options`
+    const options = state.ownerDocument.createElement('div')
+    options.className = classes('__options')
     const votes = new Map(state.results.options.map(option => [option.id, option.votes]))
     for (const option of state.data.options) {
-      const row = document.createElement('div')
-      row.className = `${p}__option`
-      const marker = document.createElement('button')
+      const row = state.ownerDocument.createElement('div')
+      row.className = classes('__option')
+      const marker = state.ownerDocument.createElement('button')
       marker.type = 'button'
-      marker.className = `${p}__marker ${p}__marker--${state.data.type}`
-      marker.setAttribute('aria-pressed', String(state.selected.has(option.id)))
-      if (state.selected.has(option.id)) marker.classList.add(`${p}__marker--selected`)
+      marker.className = `${classes('__marker')} ${classes(`__marker--${state.data.type}`)}`
+      const selected = state.selected.has(option.id)
+      marker.setAttribute('aria-pressed', String(selected))
+      if (selected) marker.className += ` ${classes('__marker--selected')}`
       marker.disabled = state.submitting
       marker.addEventListener('click', () => {
-        if (state.submitting) return
+        if (!isCurrent() || state.submitting) return
         if (state.data.type === 'single') state.selected = new Set([option.id])
         else if (state.selected.has(option.id)) state.selected.delete(option.id)
         else state.selected.add(option.id)
@@ -110,83 +138,102 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
       })
       row.appendChild(marker)
 
-      const content = document.createElement('div')
-      content.className = `${p}__option-content`
-      const text = document.createElement('span')
-      text.className = `${p}__option-text`
-      text.appendChild(state.parseInline(option.text))
-      marker.setAttribute('aria-label', `${t('selectOption', 'Select option')}: ${text.textContent || option.id}`)
+      const content = state.ownerDocument.createElement('div')
+      content.className = classes('__option-content')
+      const text = state.ownerDocument.createElement('span')
+      text.className = classes('__option-text')
+      const label = state.parseInline(option.text)
+      if (!isCurrent()) return
+      text.appendChild(label)
+      if (contentStyleScope && text.hasChildNodes()) text.setAttribute(CONTENT_STYLE_FIELD, contentStyleScope)
+      const selectLabel = t('selectOption', 'Select option')
+      if (!isCurrent()) return
+      marker.setAttribute('aria-label', `${selectLabel}: ${text.textContent || option.id}`)
       content.appendChild(text)
 
       if (showResults(state)) {
         const count = votes.get(option.id) || 0
         const pct = state.results.total > 0 ? Math.round((count / state.results.total) * 100) : 0
-        const bar = document.createElement('div')
-        bar.className = `${p}__bar`
-        const fill = document.createElement('div')
-        fill.className = `${p}__bar-fill`
+        const bar = state.ownerDocument.createElement('div')
+        bar.className = classes('__bar')
+        const fill = state.ownerDocument.createElement('div')
+        fill.className = classes('__bar-fill')
         fill.style.width = `${pct}%`
         bar.appendChild(fill)
-        const label = document.createElement('span')
-        label.className = `${p}__pct`
+        const label = state.ownerDocument.createElement('span')
+        label.className = classes('__pct')
         label.textContent = `${pct}%`
         content.append(bar, label)
       }
       row.appendChild(content)
       options.appendChild(row)
     }
+    if (!isCurrent()) return
     wrapper.appendChild(options)
+    if (!isCurrent()) return
 
     if (state.loading || state.error || (showResults(state) && state.results.total === 0)) {
-      const status = document.createElement('div')
-      status.className = `${p}__status${state.error ? ` ${p}__status--error` : ''}`
+      const status = state.ownerDocument.createElement('div')
+      status.className = classes('__status')
+      if (state.error) status.className += ` ${classes('__status--error')}`
       status.setAttribute('role', state.error ? 'alert' : 'status')
-      status.textContent = state.loading
+      const statusText = state.loading
         ? t('loading', 'Loading results…')
         : state.error
           ? t('loadError', 'Could not load poll results')
           : t('emptyResults', 'No votes yet')
+      if (!isCurrent()) return
+      status.textContent = statusText
       wrapper.appendChild(status)
+      if (!isCurrent()) return
     }
 
     if (showResults(state) && state.results.voters?.length) {
-      const voters = document.createElement('div')
-      voters.className = `${p}__voters`
-      const title = document.createElement('strong')
-      title.textContent = `${t('voters', 'Voters')}: ${state.results.votersTotal ?? state.results.voters.length}`
+      const voters = state.ownerDocument.createElement('div')
+      voters.className = classes('__voters')
+      const title = state.ownerDocument.createElement('strong')
+      const votersLabel = t('voters', 'Voters')
+      if (!isCurrent()) return
+      title.textContent = `${votersLabel}: ${state.results.votersTotal ?? state.results.voters.length}`
       voters.appendChild(title)
-      const list = document.createElement('ul')
+      const list = state.ownerDocument.createElement('ul')
       for (const voter of state.results.voters) {
-        const item = document.createElement('li')
+        const item = state.ownerDocument.createElement('li')
         if (voter.avatar) {
-          const avatar = document.createElement('img')
+          const avatar = state.ownerDocument.createElement('img')
           setSafeUrlAttribute(avatar, 'src', voter.avatar, 'media')
           avatar.alt = ''
           avatar.width = 24
           avatar.height = 24
           item.appendChild(avatar)
         }
-        const name = document.createElement('span')
-        name.textContent = voter.name || t('anonymousVoter', 'Anonymous voter')
+        const name = state.ownerDocument.createElement('span')
+        const voterName = voter.name || t('anonymousVoter', 'Anonymous voter')
+        if (!isCurrent()) return
+        name.textContent = voterName
         item.appendChild(name)
         list.appendChild(item)
       }
       voters.appendChild(list)
+      if (!isCurrent()) return
       wrapper.appendChild(voters)
+      if (!isCurrent()) return
     }
 
-    const submit = document.createElement('button')
+    const submit = state.ownerDocument.createElement('button')
     submit.type = 'button'
-    submit.className = `${p}__submit`
+    submit.className = classes('__submit')
     submit.disabled = state.loading || state.submitting || state.selected.size === 0
-    submit.textContent = state.submitting ? t('submitting', 'Submitting…') : t('vote', 'Vote')
-    submit.addEventListener('click', () => vote(wrapper, state))
+    const submitText = state.submitting ? t('submitting', 'Submitting…') : t('vote', 'Vote')
+    if (!isCurrent()) return
+    submit.textContent = submitText
+    submit.addEventListener('click', () => { if (isCurrent()) vote(wrapper, state) })
     wrapper.appendChild(submit)
   }
 
   /** @param {HTMLElement} wrapper @param {any} state */
   function vote(wrapper, state) {
-    if (state.submitting || state.selected.size === 0) return
+    if (states.get(wrapper) !== state || state.submitting || state.selected.size === 0) return
     const selected = [...state.selected]
     if (!config.dataSource) {
       state.results = applyLocalPollVote(
@@ -229,7 +276,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
     void Promise.resolve(voteRequest).then(result => {
       if (states.get(wrapper) === state && !state.controller.signal.aborted
         && connectionVersion === state.connectionVersion && voteVersion === state.voteVersion) {
-        accept(wrapper, state, result, true)
+        accept(wrapper, state, result, 'vote')
       }
     }).catch(error => {
       if (states.get(wrapper) === state && !state.controller.signal.aborted
@@ -245,40 +292,51 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
 
   /** @param {HTMLElement} wrapper @param {any} state */
   function connect(wrapper, state) {
-    if (!config.dataSource || !state.data.pollId) return
-    const controller = new AbortController()
+    if (states.get(wrapper) !== state || !config.dataSource || !state.data.pollId) return
+    const AbortControllerCtor = state.ownerDocument.defaultView?.AbortController ?? AbortController
+    const controller = new AbortControllerCtor()
     state.controller = controller
     const connectionVersion = ++state.connectionVersion
     const loadVersion = ++state.loadVersion
     state.voteVersion++
     state.loading = true
     build(wrapper, state)
+    if (states.get(wrapper) !== state || controller.signal.aborted) return
     if (config.dataSource.subscribe) {
       try {
-        const unsubscribe = config.dataSource.subscribe({
+        const unsubscribe = synchronousResult(config.dataSource.subscribe({
           pollId: state.data.pollId,
           signal: controller.signal,
           onUpdate: result => {
             if (states.get(wrapper) !== state || controller.signal.aborted) return
-            state.loadVersion++
-            state.loading = false
-            accept(wrapper, state, result)
+            accept(wrapper, state, result, 'subscription')
           },
           onError: error => {
             if (states.get(wrapper) === state && !controller.signal.aborted) fail(wrapper, state, error)
           },
-        })
-        if (typeof unsubscribe === 'function') state.unsubscribe = unsubscribe
+        }))
+        if (typeof unsubscribe === 'function') {
+          if (states.get(wrapper) !== state || controller.signal.aborted
+            || connectionVersion !== state.connectionVersion) {
+            // subscribe() may synchronously notify a consumer that destroys
+            // this result before returning its acquired cleanup capability.
+            try { synchronousResult(unsubscribe()) }
+            catch (error) { invokeObserver(config.onError, [error]) }
+          } else state.unsubscribe = unsubscribe
+        }
       } catch (error) {
         fail(wrapper, state, error)
       }
     }
-    void Promise.resolve().then(() => config.dataSource.load({
-      pollId: state.data.pollId,
-      signal: controller.signal,
-    })).then(result => {
+    void Promise.resolve().then(() => {
+      if (states.get(wrapper) !== state || controller.signal.aborted) return
+      return config.dataSource.load({
+        pollId: state.data.pollId,
+        signal: controller.signal,
+      })
+    }).then(result => {
       if (states.get(wrapper) === state && !controller.signal.aborted
-        && connectionVersion === state.connectionVersion && loadVersion === state.loadVersion) accept(wrapper, state, result)
+        && connectionVersion === state.connectionVersion && loadVersion === state.loadVersion) accept(wrapper, state, result, 'load')
     }).catch(error => {
       if (states.get(wrapper) === state && !controller.signal.aborted
         && connectionVersion === state.connectionVersion && loadVersion === state.loadVersion) fail(wrapper, state, error)
@@ -293,13 +351,13 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
 
   return {
     type: 'poll',
+    schema: pollDataSchema,
     styles: [styles],
-    render(block, parseInline) {
-      let fallbackIndex = 0
-      const data = normalizePollData(block.data, () => `legacy-option-${++fallbackIndex}`)
+    render(block, parseInline, context = { ownerDocument: globalThis.document }) {
+      const data = block.data
       const results = normalizePollResults(data.initialResults, data.options.map(option => option.id), config.maxVoters, data.type)
-      const wrapper = document.createElement('div')
-      wrapper.className = p
+      const wrapper = context.ownerDocument.createElement('div')
+      wrapper.className = classes('')
       const state = {
         data,
         results,
@@ -311,9 +369,11 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
         connectionVersion: 0,
         loadVersion: 0,
         voteVersion: 0,
+        buildVersion: 0,
         controller: null,
         unsubscribe: null,
         parseInline,
+        ownerDocument: context.ownerDocument,
       }
       states.set(wrapper, state)
       build(wrapper, state)
@@ -323,16 +383,20 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
     destroy(element) {
       const state = states.get(element)
       if (!state) return
+      // Revoke the lease before invoking caller-owned abort/unsubscribe code.
+      // Retained controls and a reentrant destroy must see an inactive result.
+      states.delete(element)
       state.connectionVersion++
       state.loadVersion++
       state.voteVersion++
-      state.controller?.abort()
-      try { state.unsubscribe?.() } catch (error) {
-        try { config.onError?.(error) } catch {}
-      }
+      const controller = state.controller
+      const unsubscribe = state.unsubscribe
       state.controller = null
       state.unsubscribe = null
-      states.delete(element)
+      controller?.abort()
+      try { synchronousResult(unsubscribe?.()) } catch (error) {
+        invokeObserver(config.onError, [error])
+      }
     },
   }
 }

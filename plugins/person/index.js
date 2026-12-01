@@ -1,776 +1,633 @@
-import { sanitizeHtml } from '../../core/sanitize.js'
-import { CropperDialog, cropperStylesUrl } from '@shelamkoff/cropper'
-import { resolveSocialIcon, SOCIAL_ICONS } from './socialResolver.js'
-import { BlockPluginAbstract } from '../BlockPluginAbstract.js'
+import { isRichTextEmpty } from '../../shared/richTextEmpty.js'
+// @ts-check
+import { snapshotConfigRecords } from '../shared/configRecords.js'
+import { setSanitizedHtml } from '../../plugin-kit/index.js'
+import { setTrustedHtml } from '../../shared/sanitize/sanitizeHtml.js'
+import { personDataSchema } from '../../shared/blockSchemas/person.js'
+import { acceptsTextPayload, richTextFromPayload } from '../shared/textConversion.js'
+import { createTextSelectionSlice } from '../shared/textSelectionSlice.js'
+import { createTextClipboardSlice } from '../shared/textClipboardSlice.js'
+import { retainControlFocus } from '../shared/retainControlFocus.js'
 import { sanitizeUrl, setSafeUrlAttribute } from '../../shared/sanitize/sanitizeUrl.js'
-import { validatePersonData } from '../../shared/blockDataValidators.js'
-import { normalizeTextValue } from '../../shared/textFormat.js'
+import { requiresTrustedHtml } from '../../shared/sanitize/trustedHtml.js'
+import { CropperDialog, cropperStylesUrl } from '@shelamkoff/cropper'
+import { triggerFileInput, isSupportedImageFile } from '../shared/fileInput.js'
+import { resolveSocialIcon, SOCIAL_ICONS } from './socialResolver.js'
 
-const editorStyles = new URL('./person.css', import.meta.url).href
-const cropperStyles = cropperStylesUrl
+const editorStyles=new URL('./person.css',import.meta.url).href
+const ICON='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.2 18.8A6 6 0 0 1 10 16h4a6 6 0 0 1 3.8 2.8"/></svg>'
+const CAMERA='<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 20H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1a2 2 0 0 0 2-2a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1a2 2 0 0 0 2 2h1a2 2 0 0 1 2 2v3"/><circle cx="12" cy="13" r="3"/></svg>'
+const REMOVE='<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>'
+const GRIP='<svg xmlns="http://www.w3.org/2000/svg" width="10" height="12" viewBox="0 0 10 12" fill="currentColor"><circle cx="3" cy="2" r="1"/><circle cx="7" cy="2" r="1"/><circle cx="3" cy="6" r="1"/><circle cx="7" cy="6" r="1"/><circle cx="3" cy="10" r="1"/><circle cx="7" cy="10" r="1"/></svg>'
 
-// Tabler icon: user-circle
-const ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/><path d="M12 10m-3 0a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"/><path d="M6.168 18.849a4 4 0 0 1 3.832 -2.849h4a4 4 0 0 1 3.834 2.855"/></svg>'
+function cloneData(data){
+  return {
+    persons:data.persons.map(person=>({
+      ...person,
+      links:person.links.map(link=>({...link})),
+    })),
+  }
+}
 
-const ICON_CAMERA = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h-7a2 2 0 0 1 -2 -2v-9a2 2 0 0 1 2 -2h1a2 2 0 0 0 2 -2a1 1 0 0 1 1 -1h6a1 1 0 0 1 1 1a2 2 0 0 0 2 2h1a2 2 0 0 1 2 2v3.5"/><path d="M16 19h6"/><path d="M19 16v6"/><path d="M9 13a3 3 0 1 0 6 0a3 3 0 0 0 -6 0"/></svg>'
+function meaningful(person,context){
+  return Boolean(person.avatar||!isRichTextEmpty(person.name,context)
+    ||!isRichTextEmpty(person.role,context)||!isRichTextEmpty(person.bio,context)
+    ||person.links.some(link=>link.url))
+}
 
-const ICON_PLUS = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>'
-
-const ICON_REMOVE = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" fill="none" viewBox="0 0 24 24" stroke-width="2.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M18 6L6 18"/><path stroke-linecap="round" stroke-linejoin="round" d="M6 6l12 12"/></svg>'
-
-const ICON_LOADER = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 9 9"/></svg>'
-
-const ICON_GRIP = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="19" r="1"/></svg>'
+function linkFieldKey(personId,linkId){
+  const part=id=>id.replaceAll('%','%25').replaceAll(':','%3A')
+  return 'person:'+part(personId)+':link:'+part(linkId)+':url'
+}
 
 /**
- * @typedef {{ avatar: string, name: string, role: string, bio: string, links: Array<{type: string, url: string}> }} PersonData
- * @typedef {Object} PersonConfig
- * @property {(file: File, context: { signal: AbortSignal }) => Promise<{ url: string }>} [uploadFile] Uploads the cropped avatar. When omitted, the cropped image is stored in the document as a data URL.
- * @property {Array<{ test: RegExp | ((url: string) => boolean), type: string, icon?: string }>} [socialResolvers] Additional URL classifiers for social links. The first matching resolver supplies the persisted `type`; `icon` is trusted application SVG/HTML.
- * @property {boolean} [injectStyles=true] Whether the editor should load the built-in person and cropper stylesheets.
- * @property {string} [css] Additional stylesheet URL, or the replacement URL when `injectStyles` is `false`.
+ * @typedef {Object} PersonV2Config
+ * @property {(file:File,context:{signal:AbortSignal})=>Promise<{url:string}>} [uploadFile] Upload a person avatar image.
+ * @property {Array<{test:RegExp|((url:string)=>boolean),type:string,icon?:string}>} [socialResolvers] Custom URL-to-social-type resolvers.
+ * @property {boolean} [injectStyles=true] Whether to acquire the built-in Person styles.
+ * @property {string} [css] Additional stylesheet URL acquired with the definition.
  */
 
-/**
- * @typedef {{
- *   data: { persons: PersonData[] },
- *   activeIdx: number,
- *   debounceTimers: Map<string, number>,
- *   dragFromIdx: number | null,
- *   cropperDialog: CropperDialog | null,
- *   abortController: AbortController,
- *   context: import('../../core/types').BlockMutationContext,
- * }} PersonState
- */
+/** Create an immutable Person block definition.\n * @param {PersonV2Config} [config] Consumer-owned configuration snapshotted by the factory.\n * @returns {import('../../plugin-kit/types').BlockPluginDefinition<any>}\n */
+export function createPersonPlugin(config={}){
+  if(!config||typeof config!=='object'||Array.isArray(config))throw new TypeError('Person configuration must be an object')
+  const captured = { ...config }
+  const snapshot = Object.freeze({
+    ...captured,
+    socialResolvers:snapshotConfigRecords(captured.socialResolvers, 'socialResolvers'),
+  })
+  const styles=[]
+  if(snapshot.injectStyles!==false)styles.push(editorStyles,cropperStylesUrl)
+  if(snapshot.css)styles.push(snapshot.css)
 
-/** @type {WeakMap<HTMLElement, PersonState>} */
-const stateMap = new WeakMap()
+  /** @type {import('../../plugin-kit/types').BlockCapabilities<any>} */
+  const capabilities=Object.freeze({
+    selectionSlice:createTextSelectionSlice(personDataSchema),
+    clipboard:createTextClipboardSlice(personDataSchema),
+    empty:Object.freeze({isEmpty:(data,context)=>data.persons.every(person=>!meaningful(person,context))}),
+    shortcuts:Object.freeze(/** @type {import('../../plugin-kit/types').ShortcutCapability<any>} */ ({
+      handle(input){
+        const textField=input.fieldKey.startsWith('person:')
+          && (input.fieldKey.endsWith(':name')||input.fieldKey.endsWith(':role')||input.fieldKey.endsWith(':bio'))
+        if(textField&&input.key==='Enter'&&!input.fieldKey.endsWith(':bio'))return {kind:'consume'}
+        if(textField&&['Enter','Backspace','Delete'].includes(input.key))return {kind:'native'}
+        return null
+      },
+    })),
+    conversion:Object.freeze({
+      selectionMode:'single',
+      export(data){
+        return {
+          kind:'rich-text',
+          data:{text:data.persons.map(person=>[person.name,person.role,person.bio].filter(Boolean).join('<br>')).filter(Boolean).join('<br>')},
+        }
+      },
+      canImport(payload){
+        return acceptsTextPayload(payload)
+      },
+      import(payload){
+        return {
+          persons:[{
+            id:'person-0',
+            avatar:'',
+            name:'',
+            role:'',
+            bio:richTextFromPayload(payload),
+            links:[],
+          }],
+        }
+      },
+    }),
+  })
 
+  return Object.freeze({
+    type:'person',
+    label:Object.freeze({key:'title',fallback:'Person'}),
+    icon:ICON,
+    styles:Object.freeze(styles),
+    schema:personDataSchema,
+    capabilities,
+    setup(runtimeContext){
+      let destroyed=false
+      return {
+        create(initial,context){
+          if(destroyed)throw new Error('Person runtime is destroyed')
+          const document=context.ownerDocument
+          const wrapper=document.createElement('div')
+          wrapper.className='oe-person'
+          wrapper.contentEditable='false'
+          wrapper.tabIndex=-1
 
-/**
- * Multi-person profile block with editable biography, links, ordering, and
- * optional avatar cropping.
- * @extends {BlockPluginAbstract<PersonConfig>}
- */
-export class Person extends BlockPluginAbstract {
-  static isTextBlock = false
-  static styles = [editorStyles, cropperStyles]
-  type = 'person'
-  icon = ICON
-  inlineTools = false
+          const tabs=document.createElement('div')
+          tabs.className='oe-person__tabs'
+          const body=document.createElement('div')
+          body.className='oe-person__body'
+          wrapper.append(tabs,body)
 
-  /**
-   * Create a Person instance with the supplied consumer configuration.
-   * @param {PersonConfig} [config]
-   */
-  constructor(config) {
-    super(config)
-  }
+          let data=cloneData(initial)
+          let activeId=data.persons[0]?.id??''
+          let readOnly=context.isReadOnly()
+          let dead=false
+          let dragId=null
+          const avatarTasks=new Map()
+          let cropperDialog=null
+          let cropperTask=null
+          // Tabs repaint independently of the active editing body.
+          // Dispose each projection's event handlers without revoking the other.
+          const AbortControllerCtor=document.defaultView?.AbortController??AbortController
+          let tabsController=null
+          let bodyController=null
+          /** @type {{personId:string,name:HTMLElement,info:HTMLElement,card:HTMLElement,links:HTMLElement,controls:Array<{id:string,input:HTMLInputElement,icon:HTMLElement,row:HTMLElement}>}|null} */
+          let activeNameView=null
+          /** @type {{personId:string,label:HTMLElement,select:HTMLElement,tab:HTMLElement}|null} */
+          let activeTabView=null
 
-  /**
-   * Return the localized toolbox label for this block.
-   * @returns {string}
-   */
-  get title() {
-    return this._t('title', 'Person')
-  }
+          const activePerson=()=>data.persons.find(person=>person.id===activeId)??data.persons[0]
+          const fallbackName=index=>runtimeContext.t('fallbackName','Person '+(index+1),{number:index+1})
+          const ownsNameView=view=>view&&view===activeNameView&&!dead&&!context.signal.aborted
+            &&view.personId===activeId&&view.name.parentNode===view.info
+            &&view.info.parentNode===view.card&&view.card.parentNode===body&&body.parentNode===wrapper
+          const ownsTabView=view=>view&&view===activeTabView&&!dead&&!context.signal.aborted
+            &&view.personId===activeId&&view.label.parentNode===view.select
+            &&view.select.parentNode===view.tab&&view.tab.parentNode===tabs&&tabs.parentNode===wrapper
+          const updateActiveLabel=()=>{
+            const source=activeNameView,target=activeTabView
+            if(!ownsNameView(source)||!ownsTabView(target))return
+            const text=source.name.textContent?.trim()||fallbackName(data.persons.findIndex(person=>person.id===source.personId))
+            if(ownsNameView(source)&&ownsTabView(target))target.label.textContent=text
+          }
 
-  /** Create an empty profile for a new person tab. @returns {PersonData} */
-  _defaultPerson() {
-    return { avatar: '', name: '', role: '', bio: '', links: [] }
-  }
+          const syncControls=(projectIcons=false)=>{
+            const person=activePerson(),view=activeNameView
+            if(!person||!view)return
+            for(const control of view.controls){
+              const link=person.links.find(item=>item.id===control.id)
+              if(!link)continue
+              const ownsSource=()=>!dead&&!context.signal.aborted&&activeNameView===view&&view.personId===activeId
+                &&control.input.parentNode===control.row&&control.row.parentNode===view.links
+                &&view.links.parentNode===view.info&&view.info.parentNode===view.card
+                &&view.card.parentNode===body&&body.parentNode===wrapper
+              if(!ownsSource())continue
+              // Core admits the original plugin root before read/mode work.
+              // This local snapshot only revalidates that same path across a
+              // custom social resolver; it cannot grant a new owner lease.
+              const parents=[]
+              for(let node=/** @type {Node|null} */(wrapper);node;node=node.parentNode)parents.push({node,parent:node.parentNode})
+              const safe=sanitizeUrl(control.input.value,{policy:'link',fallback:''})
+              const resolved=resolveSocialIcon(safe,snapshot.socialResolvers)
+              const markup=resolved.icon||SOCIAL_ICONS.website||''
+              if(!ownsSource()||parents.some(({node,parent})=>node.parentNode!==parent)){
+                throw new Error('Person link control left its accepted owner')
+              }
+              link.url=safe
+              link.type=resolved.type
+              if(projectIcons&&control.icon.parentNode===control.row&&control.icon.innerHTML!==markup){
+                setTrustedHtml(control.icon,markup)
+              }
+            }
+          }
 
-  /** @returns {{ persons: PersonData[] }} */
-  _defaultData() {
-    return { persons: [this._defaultPerson()] }
-  }
-  /**
-   * Create the editable DOM owned by this block instance.
-   * @param {Record<string, unknown>} data
-   * @param {import('../../core/types').BlockMutationContext} context
-   * @returns {HTMLElement}
-   */
-  render(data, context) {
-    const raw = Array.isArray(data?.persons)
-      ? /** @type {any[]} */ (data.persons).filter(person => person && typeof person === 'object' && !Array.isArray(person))
-      : []
-    const parsedData = {
-      persons: raw.length > 0
-        ? raw.map(p => ({
-            avatar: sanitizeUrl(normalizeTextValue(p?.avatar), { policy: 'media', fallback: '' }),
-            name: normalizeTextValue(p?.name),
-            role: normalizeTextValue(p?.role),
-            bio: normalizeTextValue(p?.bio),
-            links: Array.isArray(p?.links)
-              ? p.links.filter((/** @type {any} */ link) => link && typeof link === 'object' && !Array.isArray(link)).map((/** @type {any} */ l) => ({
-                  type: normalizeTextValue(l?.type) || 'website',
-                  url: sanitizeUrl(normalizeTextValue(l?.url), { policy: 'link', fallback: '' }),
-                })).filter((/** @type {{url: string}} */ link) => link.url)
-              : [],
-          }))
-        : [this._defaultPerson()],
-    }
+          const flushVisible=()=>{
+            if(!readOnly)context.commitDomMutation(()=>{})
+            data=cloneData(context.getData())
+          }
 
-    const wrapper = document.createElement('div')
-    wrapper.classList.add('oe-person')
-    wrapper.contentEditable = 'false'
-    wrapper.tabIndex = -1
+          const commit=(producer,nextActiveId=activeId)=>{
+            flushVisible()
+            activeId=nextActiveId
+            retainControlFocus(wrapper,()=>context.updateData(current=>producer(cloneData(current))))
+          }
 
-    stateMap.set(wrapper, {
-      data: parsedData,
-      activeIdx: 0,
-      debounceTimers: new Map(),
-      dragFromIdx: null,
-      cropperDialog: null,
-      abortController: new AbortController(),
-      context,
-    })
+          const beginAvatarTask=personId=>{
+            if(context.isReadOnly())return null
+            const previous=avatarTasks.get(personId)
+            const task=context.beginTask()
+            avatarTasks.set(personId,task)
+            task.signal.addEventListener('abort',()=>{
+              if(avatarTasks.get(personId)===task)avatarTasks.delete(personId)
+              if(cropperTask===task){
+                cropperDialog?.destroy()
+                cropperDialog=null
+                cropperTask=null
+              }
+            },{once:true})
+            previous?.cancel()
+            return avatarTasks.get(personId)===task&&!task.signal.aborted?task:null
+          }
 
-    this._rebuild(wrapper)
-    return wrapper
-  }
+          const readAvatar=async(file,signal)=>{
+            const {readImageDataUrl}=await import('../shared/readImageDataUrl.js')
+            let url=''
+            await readImageDataUrl(file,result=>{url=result.url},signal,document)
+            return url
+          }
 
-  /**
-   * Serialize the current block DOM into document data.
-   * @param {HTMLElement} element
-   * @returns {Record<string, unknown>}
-   */
-  save(element) {
-    const s = stateMap.get(element)
-    if (!s) return { persons: [] }
-    this._syncActiveFromDom(element)
-    // Keep an entirely empty single-person block semantically empty, while
-    // preserving additional draft tabs as structural document state so add /
-    // remove operations can be saved and undone before the user names them.
-    const preserveDrafts = s.data.persons.length > 1
-    return {
-      persons: s.data.persons
-        .filter(p => preserveDrafts || p.name.trim() || p.avatar)
-        .map(p => ({
-          ...p,
-          links: p.links.flatMap(link => {
-            const url = sanitizeUrl(link.url, { policy: 'link', fallback: '' })
-            return url ? [{ type: link.type, url }] : []
-          }),
-        })),
-    }
-  }
-
-  /**
-   * Check whether serialized data satisfies this block's schema.
-   * @param {Record<string, unknown>} data
-   * @returns {boolean}
-   */
-  validate(data) {
-    return validatePersonData(data)
-  }
-
-  /**
-   * Check whether the block has no meaningful user content.
-   * @param {HTMLElement} element
-   * @returns {boolean}
-   */
-  isEmpty(element) {
-    const s = stateMap.get(element)
-    if (!s) return true
-    this._syncActiveFromDom(element)
-    return s.data.persons.every(p => !p.name.trim() && !p.avatar)
-  }
-
-  /**
-   * Extract neutral text that can initialize another block type.
-   * @param {HTMLElement} element
-   * @returns {{ text: string }}
-   */
-  exportData(element) {
-    const s = stateMap.get(element)
-    if (!s) return { text: '' }
-    return { text: s.data.persons.map(p => p.name).filter(Boolean).join(', ') }
-  }
-
-  /**
-   * Release listeners and resources owned by this block element.
-   * @param {HTMLElement} element
-   * @returns {void}
-   */
-  destroy(element) {
-    const s = stateMap.get(element)
-    if (s) {
-      s.cropperDialog?.destroy()
-      s.cropperDialog = null
-      s.abortController.abort()
-      for (const timer of s.debounceTimers.values()) clearTimeout(timer)
-      s.debounceTimers.clear()
-      stateMap.delete(element)
-    }
-  }
-
-  // ── Full rebuild (tabs + card) ─────────────────────────────────────────────
-
-  /** @param {HTMLElement} wrapper @returns {void} */
-  _rebuild(wrapper) {
-    const s = stateMap.get(wrapper)
-    if (!s) return
-
-    this._clearDebounceTimers(s)
-    wrapper.innerHTML = ''
-
-    // Tab bar (always shown — contains "+" button)
-    wrapper.appendChild(this._buildTabs(wrapper))
-
-    // Active person card
-    this._buildCard(wrapper, wrapper)
-  }
-
-  // ── Tab bar ────────────────────────────────────────────────────────────────
-
-  /**
-   * Build a single tab element for a person.
-   * @param {HTMLElement} wrapper
-   * @param {PersonState} s
-   * @param {number} i
-   * @returns {HTMLElement}
-   */
-  _buildTab(wrapper, s, i) {
-    const person = s.data.persons[i]
-    if (!person) return document.createElement('div')
-
-    const tab = document.createElement('div')
-    tab.className = 'oe-person__tab' + (i === s.activeIdx ? ' oe-person__tab--active' : '')
-    tab.draggable = !s.context.readOnly
-
-    // Drag handle
-    const grip = document.createElement('span')
-    grip.className = 'oe-person__tab-grip'
-    grip.innerHTML = ICON_GRIP
-    tab.appendChild(grip)
-
-    // Mini avatar
-    if (person.avatar) {
-      const mini = document.createElement('img')
-      mini.className = 'oe-person__tab-avatar'
-      setSafeUrlAttribute(mini, 'src', person.avatar, 'media')
-      tab.appendChild(mini)
-    }
-
-    // Name
-    const label = document.createElement('span')
-    label.className = 'oe-person__tab-label'
-    label.textContent = person.name || this._t('fallbackName', 'Person {number}', { number: i + 1 })
-    tab.appendChild(label)
-
-    // Remove button
-    if (!s.context.readOnly && s.data.persons.length > 1) {
-      const rm = document.createElement('button')
-      rm.type = 'button'
-      rm.className = 'oe-person__tab-remove'
-      rm.innerHTML = ICON_REMOVE
-      rm.title = this._t('removePerson', 'Remove')
-      rm.setAttribute('aria-label', rm.title)
-      rm.addEventListener('mousedown', e => e.stopPropagation())
-      rm.addEventListener('click', (e) => {
-        e.stopPropagation()
-        const st = stateMap.get(wrapper)
-        if (!st) return
-        st.context.mutate(() => {
-          this._syncActiveFromDom(wrapper)
-          st.data.persons.splice(i, 1)
-          if (st.activeIdx >= st.data.persons.length) st.activeIdx = st.data.persons.length - 1
-          if (st.activeIdx < 0) st.activeIdx = 0
-          this._rebuild(wrapper)
-        })
-      })
-      tab.appendChild(rm)
-    }
-
-    // Click to switch (no full rebuild — swap active class + card only)
-    tab.addEventListener('click', () => {
-      const st = stateMap.get(wrapper)
-      if (!st || i === st.activeIdx) return
-      this._syncActiveFromDom(wrapper)
-      this._clearDebounceTimers(st)
-      st.activeIdx = i
-
-      // Toggle tab active class
-      const tabs = wrapper.querySelector('.oe-person__tabs')
-      if (tabs) {
-        tabs.querySelectorAll('.oe-person__tab').forEach((t, idx) => {
-          t.classList.toggle('oe-person__tab--active', idx === i)
-        })
-      }
-
-      // Replace card only
-      const oldCard = wrapper.querySelector('.oe-person__card')
-      if (oldCard) oldCard.remove()
-      this._buildCard(wrapper, wrapper)
-    })
-
-    // Drag events
-    tab.addEventListener('dragstart', (e) => {
-      const st = stateMap.get(wrapper)
-      if (st) st.dragFromIdx = i
-      tab.classList.add('oe-person__tab--dragging')
-      e.dataTransfer?.setData('text/plain', String(i))
-      if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
-    })
-    tab.addEventListener('dragend', () => {
-      const st = stateMap.get(wrapper)
-      if (st) st.dragFromIdx = null
-      tab.classList.remove('oe-person__tab--dragging')
-      const parent = tab.closest('.oe-person__tabs')
-      if (parent) parent.querySelectorAll('.oe-person__tab--dragover').forEach(t => t.classList.remove('oe-person__tab--dragover'))
-    })
-    tab.addEventListener('dragover', (e) => {
-      e.preventDefault()
-      const st = stateMap.get(wrapper)
-      if (st && st.dragFromIdx !== null && st.dragFromIdx !== i) {
-        tab.classList.add('oe-person__tab--dragover')
-      }
-    })
-    tab.addEventListener('dragleave', () => {
-      tab.classList.remove('oe-person__tab--dragover')
-    })
-    tab.addEventListener('drop', (e) => {
-      e.preventDefault()
-      tab.classList.remove('oe-person__tab--dragover')
-      const st = stateMap.get(wrapper)
-      if (!st || st.context.readOnly) return
-      const from = st.dragFromIdx
-      if (from === null || from === i) return
-      st.context.mutate(() => {
-        this._syncActiveFromDom(wrapper)
-        const moved = st.data.persons.splice(from, 1)[0]
-        if (moved) st.data.persons.splice(i, 0, moved)
-        if (st.activeIdx === from) st.activeIdx = i
-        else if (from < st.activeIdx && i >= st.activeIdx) st.activeIdx--
-        else if (from > st.activeIdx && i <= st.activeIdx) st.activeIdx++
-        this._rebuild(wrapper)
-      })
-    })
-
-    return tab
-  }
-
-  /** @param {HTMLElement} wrapper @returns {HTMLElement} */
-  _buildTabs(wrapper) {
-    const s = stateMap.get(wrapper)
-    if (!s) return document.createElement('div')
-
-    const tabs = document.createElement('div')
-    tabs.className = 'oe-person__tabs'
-
-    for (let i = 0; i < s.data.persons.length; i++) {
-      tabs.appendChild(this._buildTab(wrapper, s, i))
-    }
-
-    if (!s.context.readOnly) {
-      const addBtn = document.createElement('button')
-      addBtn.type = 'button'
-      addBtn.className = 'oe-person__tab-add'
-      addBtn.innerHTML = ICON_PLUS
-      addBtn.title = this._t('addPerson', 'Add person')
-      addBtn.setAttribute('aria-label', addBtn.title)
-      addBtn.addEventListener('click', () => {
-        const st = stateMap.get(wrapper)
-        if (!st || st.context.readOnly) return
-        st.context.mutate(() => {
-          this._syncActiveFromDom(wrapper)
-          st.data.persons.push(this._defaultPerson())
-          st.activeIdx = st.data.persons.length - 1
-          this._rebuild(wrapper)
-        })
-      })
-      tabs.appendChild(addBtn)
-    }
-
-    return tabs
-  }
-
-  // ── Card (single active person) ────────────────────────────────────────────
-
-  /**
-   * @param {HTMLElement} wrapper
-   * @param {HTMLElement} parent
-   * @returns {void}
-   */
-  _buildCard(wrapper, parent) {
-    const s = stateMap.get(wrapper)
-    if (!s) return
-    const person = s.data.persons[s.activeIdx]
-    if (!person) return
-
-    const card = document.createElement('div')
-    card.className = 'oe-person__card'
-
-    // Avatar
-    const avatarWrap = document.createElement('div')
-    avatarWrap.className = 'oe-person__avatar-wrap'
-
-    if (person.avatar) {
-      const img = document.createElement('img')
-      img.className = 'oe-person__avatar-img'
-      setSafeUrlAttribute(img, 'src', person.avatar, 'media')
-      img.alt = ''
-      avatarWrap.appendChild(img)
-    } else {
-      const placeholder = document.createElement('div')
-      placeholder.className = 'oe-person__avatar-placeholder'
-      placeholder.innerHTML = ICON_CAMERA
-      avatarWrap.appendChild(placeholder)
-    }
-
-    if (!s.context.readOnly) {
-      const avatarOverlay = document.createElement('button')
-      avatarOverlay.type = 'button'
-      avatarOverlay.className = 'oe-person__avatar-upload'
-      avatarOverlay.innerHTML = ICON_CAMERA
-      avatarOverlay.title = this._t('uploadAvatar', 'Upload avatar')
-      avatarOverlay.setAttribute('aria-label', avatarOverlay.title)
-      avatarOverlay.addEventListener('mousedown', e => e.preventDefault())
-      avatarOverlay.addEventListener('click', () => this._triggerAvatarUpload(wrapper))
-      avatarWrap.appendChild(avatarOverlay)
-    }
-    card.appendChild(avatarWrap)
-
-    // Info
-    const info = document.createElement('div')
-    info.className = 'oe-person__info'
-
-    const name = document.createElement('div')
-    name.className = 'oe-person__name'
-    name.contentEditable = s.context.readOnly ? 'false' : 'true'
-    name.dataset.placeholder = this._t('namePlaceholder', 'Name')
-    if (person.name) name.innerHTML = sanitizeHtml(person.name)
-    this._setupEditable(name, false)
-    info.appendChild(name)
-
-    const role = document.createElement('div')
-    role.className = 'oe-person__role'
-    role.contentEditable = s.context.readOnly ? 'false' : 'true'
-    role.dataset.placeholder = this._t('rolePlaceholder', 'Role / Position')
-    if (person.role) role.innerHTML = sanitizeHtml(person.role)
-    this._setupEditable(role, false)
-    info.appendChild(role)
-
-    const bio = document.createElement('div')
-    bio.className = 'oe-person__bio'
-    bio.contentEditable = s.context.readOnly ? 'false' : 'true'
-    bio.dataset.placeholder = this._t('bioPlaceholder', 'Short bio...')
-    if (person.bio) bio.innerHTML = sanitizeHtml(person.bio)
-    this._setupEditable(bio, true)
-    info.appendChild(bio)
-
-    // Links
-    const linksSection = document.createElement('div')
-    linksSection.className = 'oe-person__links'
-
-    const linksLabel = document.createElement('div')
-    linksLabel.className = 'oe-person__links-label'
-    linksLabel.textContent = this._t('linksLabel', 'Links')
-    linksSection.appendChild(linksLabel)
-
-    const links = [...person.links]
-    const hasEmptyLast = links.length > 0 && !links[links.length - 1]?.url.trim()
-    if (!s.context.readOnly && !hasEmptyLast) links.push({ type: 'website', url: '' })
-    links.forEach((link, i) => {
-      linksSection.appendChild(this._createLinkRow(wrapper, link, i))
-    })
-
-    info.appendChild(linksSection)
-    card.appendChild(info)
-    parent.appendChild(card)
-
-  }
-
-  // ── Helpers ────────────────────────────────────────────────────────────────
-
-  /**
-   * @param {HTMLElement} el
-   * @param {boolean} allowMultiline
-   * @returns {void}
-   */
-  _setupEditable(el, allowMultiline) {
-    el.addEventListener('keydown', (e) => {
-      if (!allowMultiline && e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); return }
-      if (!e.ctrlKey && !e.metaKey) e.stopPropagation()
-    })
-    el.addEventListener('input', () => {
-      if (!el.textContent?.trim()) el.innerHTML = ''
-    })
-  }
-
-  /** @param {HTMLElement} wrapper @returns {void} */
-  _syncActiveFromDom(wrapper) {
-    const s = stateMap.get(wrapper)
-    if (!s) return
-    const person = s.data.persons[s.activeIdx]
-    if (!person) return
-
-    const nameEl = wrapper.querySelector('.oe-person__name')
-    const roleEl = wrapper.querySelector('.oe-person__role')
-    const bioEl = wrapper.querySelector('.oe-person__bio')
-    person.name = sanitizeHtml(nameEl?.innerHTML?.trim() || '')
-    person.role = sanitizeHtml(roleEl?.innerHTML?.trim() || '')
-    person.bio = sanitizeHtml(bioEl?.innerHTML?.trim() || '')
-
-    const linkRows = wrapper.querySelectorAll('.oe-person__link-row')
-    linkRows.forEach((row, i) => {
-      const link = person.links[i]
-      if (link) {
-        const input = /** @type {HTMLInputElement} */ (row.querySelector('.oe-person__link-url'))
-        const iconEl = /** @type {HTMLElement | null} */ (row.querySelector('.oe-person__link-icon'))
-        if (input) link.url = input.value
-        if (iconEl?.dataset.type) link.type = iconEl.dataset.type
-      }
-    })
-  }
-
-  /**
-   * @param {HTMLElement} wrapper
-   * @param {{ type: string, url: string }} link
-   * @param {number} index
-   * @returns {HTMLDivElement}
-   */
-  _createLinkRow(wrapper, link, index) {
-    const s = stateMap.get(wrapper)
-    if (!s) return document.createElement('div')
-
-    const isEmptySlot = !link.url.trim()
-    const row = document.createElement('div')
-    row.className = 'oe-person__link-row'
-
-    const iconEl = document.createElement('span')
-    iconEl.className = 'oe-person__link-icon'
-    const resolved = resolveSocialIcon(link.url, this._config.socialResolvers)
-    iconEl.innerHTML = link.url ? resolved.icon : (SOCIAL_ICONS.website || '')
-    iconEl.dataset.type = link.url ? resolved.type : link.type
-    row.appendChild(iconEl)
-
-    const input = document.createElement('input')
-    input.type = 'text'
-    input.className = 'oe-person__link-url'
-    input.placeholder = 'https://...'
-    input.value = link.url
-    input.readOnly = s.context.readOnly
-    if (!s.context.readOnly) input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault()
-        e.stopPropagation()
-        const state = stateMap.get(wrapper)
-        const targetPerson = state?.data.persons[state.activeIdx]
-        if (targetPerson) this._resolveIcon(wrapper, index, input.value, iconEl, targetPerson)
-        return
-      }
-      if (!e.ctrlKey && !e.metaKey) e.stopPropagation()
-    })
-
-    const person = /** @type {NonNullable<typeof s.data.persons[0]>} */ (s.data.persons[s.activeIdx])
-    let grewAlready = false
-    if (!s.context.readOnly) input.addEventListener('input', () => {
-      this._debouncedResolve(wrapper, index, input.value, iconEl)
-      if (isEmptySlot && !grewAlready && input.value.trim()) {
-        grewAlready = true
-        this._syncActiveFromDom(wrapper)
-        while (person.links.length <= index) person.links.push({ type: 'website', url: '' })
-        const personLink = person.links[index]
-        if (personLink) personLink.url = input.value
-        if (!row.querySelector('.oe-person__link-remove')) {
-          const removeBtn = document.createElement('button')
-          removeBtn.type = 'button'
-          removeBtn.className = 'oe-person__link-remove'
-          removeBtn.innerHTML = ICON_REMOVE
-          removeBtn.setAttribute('aria-label', this._t('removeLink', 'Remove link'))
-          removeBtn.addEventListener('mousedown', e => e.preventDefault())
-          removeBtn.addEventListener('click', () => {
-            s.context.mutate(() => {
-              this._syncActiveFromDom(wrapper)
-              person.links.splice(index, 1)
-              this._rebuild(wrapper)
+          const selectAvatar=personId=>{
+            if(readOnly||dead||context.isReadOnly())return
+            triggerFileInput({
+              ownerDocument:document,
+              accept:'image/*',
+              signal:context.signal,
+              onFiles:files=>{
+                const file=files[0]
+                if(!file||!isSupportedImageFile(file))return
+                void (async()=>{
+                  const task=beginAvatarTask(personId)
+                  if(!task)return
+                  try{
+                    let blob=/** @type {Blob} */(file)
+                    let filename=file.name||'avatar'
+                    let mime=file.type||'application/octet-stream'
+                    if(document===globalThis.document&&!requiresTrustedHtml(document)){
+                      cropperDialog?.destroy()
+                      const dialog=new CropperDialog(file,{
+                        title:runtimeContext.t('cropTitle','Crop avatar'),
+                        confirmText:runtimeContext.t('cropConfirm','Apply'),
+                        cancelText:runtimeContext.t('cropCancel','Cancel'),
+                      })
+                      cropperDialog=dialog
+                      cropperTask=task
+                      dialog.open()
+                      try{
+                        const cropped=await dialog.result
+                        if(!cropped||task.signal.aborted)return
+                        blob=cropped
+                        filename='avatar.webp'
+                        mime='image/webp'
+                      }finally{
+                        if(cropperDialog===dialog)cropperDialog=null
+                        if(cropperTask===task)cropperTask=null
+                        if(!dead&&!readOnly&&!task.signal.aborted&&document.activeElement===document.body&&document.hasFocus()){
+                          wrapper.focus({preventScroll:true})
+                        }
+                      }
+                    }
+                    let url=''
+                    if(snapshot.uploadFile){
+                      const FileCtor=document.defaultView?.File??File
+                      const upload=new FileCtor([blob],filename,{type:mime})
+                      const result=await snapshot.uploadFile(upload,{signal:task.signal})
+                      url=sanitizeUrl(result?.url??'',{policy:'media',fallback:''})
+                    }else{
+                      url=String(await readAvatar(blob,task.signal))
+                    }
+                    if(task.signal.aborted||!url||dead)return
+                    retainControlFocus(wrapper,()=>task.commit(current=>({
+                      persons:current.persons.map(person=>person.id===personId?{...person,avatar:url}:person),
+                    })))
+                  }catch{
+                    // Cancelled/failed avatar work leaves canonical data unchanged.
+                  }finally{
+                    task.cancel()
+                    if(avatarTasks.get(personId)===task)avatarTasks.delete(personId)
+                  }
+                })()
+              },
             })
-          })
-          row.appendChild(removeBtn)
-        }
-        const newRow = this._createLinkRow(wrapper, { type: 'website', url: '' }, index + 1)
-        row.parentElement?.appendChild(newRow)
+          }
+
+          const renderTabs=()=>{
+            // A detached source tab cannot complete its old native drag.
+            dragId=null
+            activeTabView=null
+            tabsController?.abort()
+            tabsController=new AbortControllerCtor()
+            tabs.replaceChildren()
+            for(const [index,person] of data.persons.entries()){
+              const tab=document.createElement('div')
+              tab.className='oe-person__tab'+(person.id===activeId?' oe-person__tab--active':'')
+              tab.dataset.personId=person.id
+              tab.draggable=!readOnly
+              const select=document.createElement('button')
+              select.type='button'
+              select.className='oe-person__tab-select'
+              select.setAttribute('aria-pressed',String(person.id===activeId))
+              const grip=document.createElement('span')
+              grip.className='oe-person__tab-grip'
+              grip.setAttribute('aria-hidden','true')
+              setTrustedHtml(grip,GRIP)
+              select.appendChild(grip)
+              if(person.avatar){
+                const avatar=document.createElement('img')
+                avatar.className='oe-person__tab-avatar'
+                setSafeUrlAttribute(avatar,'src',person.avatar,'media')
+                avatar.alt=''
+                select.appendChild(avatar)
+              }
+              const label=document.createElement('span')
+              label.className='oe-person__tab-label'
+              label.textContent=context.getFieldText('person:'+person.id+':name').trim()||fallbackName(index)
+              select.appendChild(label)
+              if(person.id===activeId)activeTabView={personId:person.id,label,select,tab}
+              select.addEventListener('click',()=>{
+                const ownsTarget=()=>!dead&&!context.signal.aborted&&label.parentNode===select
+                  &&select.parentNode===tab&&tab.parentNode===tabs&&tabs.parentNode===wrapper
+                if(activeId===person.id||!ownsTarget())return
+                flushVisible()
+                if(!ownsTarget())return
+                const previous=activeTabView
+                if(ownsTabView(previous)){
+                  previous.tab.classList.remove('oe-person__tab--active')
+                  previous.select.setAttribute('aria-pressed','false')
+                }
+                activeId=person.id
+                tab.classList.add('oe-person__tab--active')
+                select.setAttribute('aria-pressed','true')
+                activeTabView={personId:person.id,label,select,tab}
+                renderBody()
+                wrapper.focus({preventScroll:true})
+              },{signal:tabsController.signal})
+              tab.appendChild(select)
+              if(!readOnly&&data.persons.length>1){
+                const remove=document.createElement('button')
+                remove.type='button'
+                remove.className='oe-person__tab-remove'
+                setTrustedHtml(remove,REMOVE)
+                remove.title=runtimeContext.t('removePerson','Remove person')
+                remove.setAttribute('aria-label',remove.title)
+                remove.addEventListener('click',()=>{
+                  const remaining=data.persons.filter(item=>item.id!==person.id)
+                  const nextActiveId=activeId===person.id?remaining[Math.min(index,remaining.length-1)]?.id??'':activeId
+                  commit(current=>({persons:current.persons.filter(item=>item.id!==person.id)}),nextActiveId)
+                },{signal:tabsController.signal})
+                tab.appendChild(remove)
+              }
+              tab.addEventListener('dragstart',event=>{
+                if(readOnly)return
+                dragId=person.id
+                tab.classList.add('oe-person__tab--dragging')
+                event.dataTransfer?.setData('text/plain',person.id)
+                if(event.dataTransfer)event.dataTransfer.effectAllowed='move'
+              },{signal:tabsController.signal})
+              tab.addEventListener('dragend',()=>{
+                dragId=null
+                tab.classList.remove('oe-person__tab--dragging')
+                for(const target of tabs.children)target.classList.remove('oe-person__tab--dragover')
+              },{signal:tabsController.signal})
+              tab.addEventListener('dragover',event=>{
+                if(readOnly||!dragId||dragId===person.id)return
+                event.preventDefault()
+                tab.classList.add('oe-person__tab--dragover')
+              },{signal:tabsController.signal})
+              tab.addEventListener('dragleave',()=>{
+                tab.classList.remove('oe-person__tab--dragover')
+              },{signal:tabsController.signal})
+              tab.addEventListener('drop',event=>{
+                tab.classList.remove('oe-person__tab--dragover')
+                if(readOnly||!dragId||dragId===person.id)return
+                event.preventDefault()
+                const from=dragId
+                dragId=null
+                commit(current=>{
+                  const persons=[...current.persons]
+                  const fromIndex=persons.findIndex(item=>item.id===from)
+                  const toIndex=persons.findIndex(item=>item.id===person.id)
+                  if(fromIndex<0||toIndex<0)return current
+                  const moved=persons.splice(fromIndex,1)[0]
+                  persons.splice(toIndex,0,moved)
+                  return {persons}
+                })
+              },{signal:tabsController.signal})
+              tabs.appendChild(tab)
+            }
+            if(!readOnly){
+              const add=document.createElement('button')
+              add.type='button'
+              add.className='oe-person__tab oe-person__tab--add oe-person__tab-add'
+              add.textContent='+'
+              add.setAttribute('aria-label',runtimeContext.t('addPerson','Add person'))
+              add.addEventListener('click',()=>{
+                if(context.isReadOnly())return
+                const id=context.createId('person')
+                commit(current=>({
+                  persons:[...current.persons,{id,avatar:'',name:'',role:'',bio:'',links:[]}],
+                }),id)
+              },{signal:tabsController.signal})
+              tabs.appendChild(add)
+            }
+            // A sibling update may rebuild tabs while the current healthy
+            // author field and its inline instances correctly receive no hook.
+            updateActiveLabel()
+          }
+
+          const createLinkRow=(person,link,controls)=>{
+            const row=document.createElement('div')
+            row.className='oe-person__link-row'
+            const icon=document.createElement('span')
+            icon.className='oe-person__link-icon'
+            const resolved=resolveSocialIcon(link.url,snapshot.socialResolvers)
+            setTrustedHtml(icon,resolved.icon||SOCIAL_ICONS.website||'')
+            const input=document.createElement('input')
+            input.type='url'
+            input.className='oe-person__link-url'
+            input.dataset.linkId=link.id
+            input.value=link.url
+            input.readOnly=readOnly
+            input.setAttribute('data-oe-document-input','value')
+            input.addEventListener('keydown',event=>{
+              if(event.key==='Enter'){
+                event.preventDefault()
+                event.stopPropagation()
+              }
+            },{signal:bodyController.signal})
+            row.append(icon,input)
+            controls.push({id:link.id,input,icon,row})
+            if(!readOnly){
+              const remove=document.createElement('button')
+              remove.type='button'
+              remove.className='oe-person__link-remove'
+              setTrustedHtml(remove,REMOVE)
+              remove.setAttribute('aria-label',runtimeContext.t('removeLink','Remove link'))
+              remove.addEventListener('click',()=>{
+                commit(current=>({
+                  persons:current.persons.map(item=>item.id===person.id
+                    ?{...item,links:item.links.filter(candidate=>candidate.id!==link.id)}
+                    :item),
+                }))
+              },{signal:bodyController.signal})
+              row.appendChild(remove)
+            }
+            return row
+          }
+
+          const renderBody=()=>{
+            activeNameView=null
+            bodyController?.abort()
+            bodyController=new AbortControllerCtor()
+            body.replaceChildren()
+            const person=activePerson()
+            if(!person)return
+            const card=document.createElement('div')
+            card.className='oe-person__card'
+
+            const avatarWrap=document.createElement('div')
+            avatarWrap.className='oe-person__avatar-wrap'
+            if(person.avatar){
+              const image=document.createElement('img')
+              image.className='oe-person__avatar-img'
+              setSafeUrlAttribute(image,'src',person.avatar,'media')
+              image.alt=''
+              avatarWrap.appendChild(image)
+            }else{
+              const placeholder=document.createElement('div')
+              placeholder.className='oe-person__avatar-placeholder'
+              setTrustedHtml(placeholder,CAMERA)
+              avatarWrap.appendChild(placeholder)
+            }
+            if(!readOnly){
+              const upload=document.createElement('button')
+              upload.type='button'
+              upload.className='oe-person__avatar-upload'
+              setTrustedHtml(upload,CAMERA)
+              upload.setAttribute('aria-label',runtimeContext.t('uploadAvatar','Upload avatar'))
+              upload.addEventListener('click',()=>selectAvatar(person.id),{signal:bodyController.signal})
+              avatarWrap.appendChild(upload)
+            }
+
+            const info=document.createElement('div')
+            info.className='oe-person__info'
+            const name=document.createElement('div')
+            name.className='oe-person__name'
+            name.contentEditable=readOnly?'false':'true'
+            name.dataset.placeholder=runtimeContext.t('namePlaceholder','Name')
+            if(person.name)setSanitizedHtml(name,person.name)
+
+            const role=document.createElement('div')
+            role.className='oe-person__role'
+            role.contentEditable=readOnly?'false':'true'
+            role.dataset.placeholder=runtimeContext.t('rolePlaceholder','Role / Position')
+            if(person.role)setSanitizedHtml(role,person.role)
+
+            const bio=document.createElement('div')
+            bio.className='oe-person__bio'
+            bio.contentEditable=readOnly?'false':'true'
+            bio.dataset.placeholder=runtimeContext.t('bioPlaceholder','Short bio...')
+            if(person.bio)setSanitizedHtml(bio,person.bio)
+
+            const links=document.createElement('div')
+            links.className='oe-person__links'
+            const controls=[]
+            for(const link of person.links)links.appendChild(createLinkRow(person,link,controls))
+            if(!readOnly){
+              const addLink=document.createElement('button')
+              addLink.type='button'
+              addLink.className='oe-person__link-add'
+              addLink.textContent=runtimeContext.t('addLink','Add link')
+              addLink.addEventListener('click',()=>{
+                if(context.isReadOnly())return
+                const id=context.createId('link')
+                commit(current=>({
+                  persons:current.persons.map(item=>item.id===person.id
+                    ?{...item,links:[...item.links,{id,type:'website',url:''}]}
+                    :item),
+                }))
+              },{signal:bodyController.signal})
+              links.appendChild(addLink)
+            }
+
+            info.append(name,role,bio,links)
+
+            card.append(avatarWrap,info)
+            body.appendChild(card)
+            activeNameView={personId:person.id,name,info,card,links,controls}
+          }
+
+          const render=()=>{
+            if(!data.persons.some(person=>person.id===activeId))activeId=data.persons[0]?.id??''
+            renderTabs()
+            renderBody()
+          }
+
+          render()
+
+          return {
+            element:wrapper,
+            read(){
+              syncControls(true)
+              return cloneData(data)
+            },
+            update(next,previous){
+              if(dead)return
+              const previousId=activeId
+              // The accepted predecessor includes native source commits that
+              // intentionally did not call this instance's update(). Decorated
+              // inline DOM is not the canonical rich-text value to compare.
+              const previousActive=previous.persons.find(person=>person.id===previousId)
+              data=cloneData(next)
+              const nextActive=data.persons.find(person=>person.id===previousId)
+              // Core projects rich fields independently. Changing one rich
+              // value must not detach healthy sibling hosts or native inputs;
+              // only changes to the card's non-rich structure need a new body.
+              if(activeNameView?.personId===previousId&&nextActive&&previousActive
+                &&nextActive.avatar===previousActive.avatar
+                &&JSON.stringify(nextActive.links)===JSON.stringify(previousActive.links)){
+                renderTabs()
+              }else render()
+            },
+            editableFields(){
+              const person=activePerson()
+              if(!person)return Object.freeze([])
+              const result=[]
+              const name=/** @type {HTMLElement|null} */(body.querySelector('.oe-person__name'))
+              const role=/** @type {HTMLElement|null} */(body.querySelector('.oe-person__role'))
+              const bio=/** @type {HTMLElement|null} */(body.querySelector('.oe-person__bio'))
+              if(name)result.push(Object.freeze({key:'person:'+person.id+':name',element:name,mode:/** @type {'rich-text'} */('rich-text')}))
+              if(role)result.push(Object.freeze({key:'person:'+person.id+':role',element:role,mode:/** @type {'rich-text'} */('rich-text')}))
+              if(bio)result.push(Object.freeze({key:'person:'+person.id+':bio',element:bio,mode:/** @type {'rich-text'} */('rich-text')}))
+              for(const input of body.querySelectorAll('input[data-link-id]')){
+                result.push(Object.freeze({
+                  key:linkFieldKey(person.id,input.dataset.linkId),
+                  element:/** @type {HTMLElement} */(input),
+                  mode:/** @type {'plain-text'} */('plain-text'),
+                }))
+              }
+              return Object.freeze(result)
+            },
+            afterProjection(field){
+              const view=activeNameView
+              if(!view||field.key!=='person:'+view.personId+':name'||field.element!==view.name||field.mode!=='rich-text')return
+              updateActiveLabel()
+            },
+            setReadOnly(value){
+              syncControls()
+              // Native input may have committed newer canonical data without
+              // reprojecting this source instance to preserve its caret.
+              data=cloneData(context.getData())
+              readOnly=value
+              render()
+            },
+            focus(target){
+              if(dead||readOnly)return
+              const key=target?.fieldKey??''
+              const requested=data.persons.find(person=>['name','role','bio'].some(field=>key===`person:${person.id}:${field}`)
+                ||person.links.some(link=>key===linkFieldKey(person.id,link.id)))
+              if(requested&&requested.id!==activeId){
+                data=cloneData(context.getData())
+                activeId=requested.id
+                render()
+              }
+              const link=requested?.links.find(link=>key===linkFieldKey(requested.id,link.id))
+              if(link){
+                ;([...body.querySelectorAll('input[data-link-id]')].find(input=>input.dataset.linkId===link.id))?.focus()
+                return
+              }
+              const selector=key.endsWith(':role')?'.oe-person__role':key.endsWith(':bio')?'.oe-person__bio':'.oe-person__name'
+              ;(/** @type {HTMLElement|null} */(body.querySelector(selector)))?.focus()
+            },
+            destroy(){
+              dead=true
+              tabsController?.abort()
+              bodyController?.abort()
+              activeNameView=null
+              activeTabView=null
+              cropperDialog?.destroy()
+              for(const task of avatarTasks.values())task.cancel()
+              avatarTasks.clear()
+            },
+          }
+        },
+        destroy(){destroyed=true},
       }
-    })
-    if (!s.context.readOnly) input.addEventListener('paste', () => {
-      requestAnimationFrame(() => this._resolveIcon(wrapper, index, input.value, iconEl, person))
-    })
-    row.appendChild(input)
-
-    if (!s.context.readOnly && !isEmptySlot) {
-      const removeBtn = document.createElement('button')
-      removeBtn.type = 'button'
-      removeBtn.className = 'oe-person__link-remove'
-      removeBtn.innerHTML = ICON_REMOVE
-      removeBtn.setAttribute('aria-label', this._t('removeLink', 'Remove link'))
-      removeBtn.addEventListener('mousedown', e => e.preventDefault())
-      removeBtn.addEventListener('click', () => {
-        s.context.mutate(() => {
-          this._syncActiveFromDom(wrapper)
-          person.links.splice(index, 1)
-          this._rebuild(wrapper)
-        })
-      })
-      row.appendChild(removeBtn)
-    }
-
-    return row
-  }
-
-  /**
-   * @param {HTMLElement} wrapper
-   * @param {number} index
-   * @param {string} url
-   * @param {HTMLElement} iconEl
-   * @returns {void}
-   */
-  _debouncedResolve(wrapper, index, url, iconEl) {
-    const s = stateMap.get(wrapper)
-    if (!s) return
-    const key = `${s.activeIdx}:${index}`
-    const targetPerson = s.data.persons[s.activeIdx]
-    if (!targetPerson) return
-    const existing = s.debounceTimers.get(key)
-    if (existing) clearTimeout(existing)
-    iconEl.innerHTML = ICON_LOADER
-    iconEl.querySelector('svg')?.classList.add('oe-person__spin')
-    const timer = window.setTimeout(() => {
-      s.debounceTimers.delete(key)
-      this._resolveIcon(wrapper, index, url, iconEl, targetPerson, key)
-    }, 500)
-    s.debounceTimers.set(key, timer)
-  }
-
-  /**
-   * Cancel every pending social-link resolver owned by one rendered block.
-   * Rebuilt or replaced cards resolve their current URLs synchronously, so a
-   * timer tied to a detached input must never update a later link at the same
-   * array index.
-   * @param {PersonState} state
-   * @returns {void}
-   */
-  _clearDebounceTimers(state) {
-    for (const timer of state.debounceTimers.values()) clearTimeout(timer)
-    state.debounceTimers.clear()
-  }
-
-  /**
-   * @param {HTMLElement} wrapper
-   * @param {number} index
-   * @param {string} url
-   * @param {HTMLElement} iconEl
-   * @param {PersonData} targetPerson
-   * @param {string} [timerKey] Exact pending-timer key captured by the caller.
-   * @returns {void}
-   */
-  _resolveIcon(wrapper, index, url, iconEl, targetPerson, timerKey) {
-    const s = stateMap.get(wrapper)
-    if (!s) return
-    const personIndex = s.data.persons.indexOf(targetPerson)
-    if (personIndex < 0) return
-    const key = timerKey || `${personIndex}:${index}`
-    const existing = s.debounceTimers.get(key)
-    if (existing) { clearTimeout(existing); s.debounceTimers.delete(key) }
-    const resolved = resolveSocialIcon(url, this._config.socialResolvers)
-    iconEl.innerHTML = resolved.icon
-    iconEl.dataset.type = resolved.type
-    const personLink = targetPerson.links[index]
-    if (personLink && personLink.type !== resolved.type) {
-      s.context.mutate(() => { personLink.type = resolved.type })
-    }
-  }
-
-  // ── Avatar upload ─────────────────────────────────────────────────────────
-
-  /** @param {HTMLElement} wrapper @returns {void} */
-  _triggerAvatarUpload(wrapper) {
-    const currentState = stateMap.get(wrapper)
-    if (!currentState || currentState.context.readOnly) return
-    const t = (/** @type {string} */ key, /** @type {string} */ fallback) => this._t(key, fallback)
-    const input = document.createElement('input')
-    input.type = 'file'
-    input.accept = 'image/*'
-    input.addEventListener('change', async () => {
-      const file = input.files?.[0]
-      if (!file) return
-      const state = stateMap.get(wrapper)
-      if (!state) return
-      const targetPerson = state.data.persons[state.activeIdx]
-      if (!targetPerson) return
-
-      state.cropperDialog?.destroy()
-      const dialog = new CropperDialog(file, {
-        title: t('cropTitle', 'Crop avatar'),
-        confirmText: t('cropConfirm', 'Apply'),
-        cancelText: t('cropCancel', 'Cancel'),
-      })
-      state.cropperDialog = dialog
-      dialog.open()
-
-      let croppedBlob
-      try {
-        croppedBlob = await dialog.result
-      } finally {
-        const current = stateMap.get(wrapper)
-        if (current?.cropperDialog === dialog) current.cropperDialog = null
-      }
-
-      if (!croppedBlob) return
-      if (!stateMap.has(wrapper)) return
-      this._syncActiveFromDom(wrapper)
-
-      if (this._config.uploadFile) {
-        void this._uploadAvatar(wrapper, croppedBlob, targetPerson)
-      } else {
-        const reader = new FileReader()
-        const abort = () => reader.abort()
-        state.abortController.signal.addEventListener('abort', abort, { once: true })
-        reader.onload = () => {
-          state.abortController.signal.removeEventListener('abort', abort)
-          const st = stateMap.get(wrapper)
-          if (!st || !st.data.persons.includes(targetPerson)) return
-          st.context.mutate(() => {
-            targetPerson.avatar = /** @type {string} */ (reader.result)
-            this._rebuild(wrapper)
-          })
-        }
-        reader.onerror = () => state.abortController.signal.removeEventListener('abort', abort)
-        reader.onabort = () => state.abortController.signal.removeEventListener('abort', abort)
-        reader.readAsDataURL(croppedBlob)
-      }
-    })
-    input.click()
-  }
-
-  /**
-   * @param {HTMLElement} wrapper
-   * @param {Blob} blob
-   * @param {PersonData} targetPerson
-   * @returns {Promise<void>}
-   */
-  async _uploadAvatar(wrapper, blob, targetPerson) {
-    if (!this._config.uploadFile) return
-    const initial = stateMap.get(wrapper)
-    if (!initial || initial.context.readOnly) return
-    wrapper.classList.add('oe-person--loading')
-    try {
-      const file = new File([blob], 'avatar.webp', { type: 'image/webp' })
-      const result = await this._config.uploadFile(file, { signal: initial.abortController.signal })
-      const url = sanitizeUrl(String(result?.url || ''), { policy: 'media', fallback: '' })
-      if (url) {
-        const s = stateMap.get(wrapper)
-        if (!s || !s.data.persons.includes(targetPerson)) return
-        s.context.mutate(() => {
-          targetPerson.avatar = url
-          this._rebuild(wrapper)
-        })
-      }
-    } catch {
-      // Upload failed
-    } finally {
-      wrapper.classList.remove('oe-person--loading')
-    }
-  }
+    },
+  })
 }

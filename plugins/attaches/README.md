@@ -10,21 +10,29 @@ npm install @shelamkoff/rector
 
 ```js
 import { createEditor } from '@shelamkoff/rector'
-import { Attaches } from '@shelamkoff/rector/plugins/attaches'
+import { createAttachesPlugin } from '@shelamkoff/rector/plugins/attaches'
 
 const editor = createEditor({
   holder: document.querySelector('#editor'),
-  plugins: [new Attaches()],
+  plugins: [createAttachesPlugin()],
 })
 ```
 
-The registered block type is `attaches`. The class is also exported by the complete `@shelamkoff/rector/plugins` preset and can be loaded through `@shelamkoff/rector/plugins/async`.
+The registered block type is `attaches`. Its factory is also exported by the complete `@shelamkoff/rector/plugins` preset and can be loaded through `@shelamkoff/rector/plugins/async`.
 
 ## Data
 
 ```json
 {
-  "files": [{ "url": "https://cdn.example/a.pdf", "name": "a.pdf", "size": 1024, "extension": "pdf" }],
+  "files": [
+    {
+      "id": "file-1",
+      "url": "https://cdn.example/a.pdf",
+      "name": "a.pdf",
+      "size": 1024,
+      "extension": "pdf"
+    }
+  ],
   "variant": "f"
 }
 ```
@@ -33,13 +41,14 @@ The registered block type is `attaches`. The class is also exported by the compl
 
 | Field | Required | Meaning and constraints |
 | --- | --- | --- |
-| `files` | yes | Non-empty array. Saves always use this plural form. |
+| `files` | yes | Array of attachments. An empty array represents the file-selection state; one file is a one-entry array. |
+| `files[].id` | yes | Non-empty stable identifier, unique within this block. Files added from a device, a URL, or an application source receive identifiers automatically. |
 | `files[].url` | yes | Canonical URL allowed by the download policy. |
 | `files[].name`, `files[].extension` | yes | Strings used for the displayed file name and extension. |
 | `files[].size` | yes | Finite non-negative byte count. |
 | `variant` | no | Presentation variant `a`, `b`, `f`, or `g`; the plugin default is `f`. |
 
-Legacy input may contain one `file` object instead of `files`; the next save normalizes it to the array contract. Callback URLs must pass the shared download URL policy. Without `uploadFile`, selected files use temporary object URLs; configure an uploader for data that must survive cleanup or page reload.
+The current schema requires the `files` array and stable file identifiers. The singular `{ file: ... }` shape is not a supported input format. Callback URLs must pass the shared download URL policy. Without `uploadFile`, selected files use temporary object URLs; configure an uploader for data that must survive cleanup or page reload.
 
 ## Configuration
 
@@ -52,7 +61,7 @@ Every built-in block plugin accepts two style ownership options: `injectStyles?:
 Use `uploadFile` for browser `File` objects and `actions` for existing downloads selected from a file library, cloud drive, or another application-owned catalog. An action may return several files in one selection.
 
 ```js
-const attaches = new Attaches({
+const attaches = createAttachesPlugin({
   actions: [{
     label: 'File library',
     async handler({ signal }) {
@@ -70,16 +79,18 @@ const attaches = new Attaches({
 
 `url` and `name` are required. `size` and `extension` are optional; the extension is inferred from `name` when omitted. Return `null` when selection is cancelled. The complete selection becomes one undo/redo step. See [File sources and media libraries](https://shelamkoff.github.io/editor/guide/file-sources) for upload, cancellation, validation, and reusable adapter guidance.
 
+**Delete all** clears the attachment list and cancels source requests already in progress. A new request in the current block can still add files. Removing the block also discards pending results.
+
 ## Capabilities
 
 Multiple files; device upload and application sources; editable names; presentation variants; listener/object-URL cleanup; stale results are ignored after disposal.
 
 ## Undo, lifecycle, and styles
 
-User actions exposed by the plugin enter the command pipeline through the supplied `context.mutate()` capability, so each completed action is one undo/redo step. The editor reference-counts the plugin's declared stylesheet URLs. Removing a block calls its cleanup hook; removing the editor calls `destroy()` for every remaining block and then releases shared plugin resources.
+Each mounted block receives a scoped context. Use `context.updateData(producer)` for data changes, `context.commitDomMutation(operation)` for protected rich-text edits, and `context.beginTask()` for asynchronous results. Each completed action creates one history step. The block instance and its per-editor runtime release their resources through `destroy()`; Rector releases owned styles when their final owner is removed.
 
 Do not remove the editor holder without first calling `editor.destroy()`.
 
 ## Document output
 
-Use the matching renderer from `@shelamkoff/rector/renderer/renderers/attaches`. The VitePress guide documents configuration, commands and history, extension contracts, document migrations, styling, security, and lifecycle in a sequential form.
+Use the matching renderer from `@shelamkoff/rector/renderer/renderers/attaches`. The VitePress guide documents configuration, commands and history, extension contracts, the current document format, styling, security, and lifecycle in a sequential form.
