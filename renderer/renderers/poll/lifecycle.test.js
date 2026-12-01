@@ -207,7 +207,56 @@ for (const [surface, open, prefix] of [['renderer', mounted, 'test'], ['editor',
     await settle()
     assert.deepEqual(percentages(poll), ['25%', '75%'])
   })
+
+  test(`${surface} Poll keeps a newer snapshot published during revision comparison`, async t => {
+    let publish
+    const seed = revisionResult('1', 2, 2)
+    const poll = open({
+      compareRevisions(next, current) {
+        if (next === '2') publish(revisionResult('3', 1, 3))
+        return Number(next) - Number(current)
+      },
+      dataSource: {
+        async load() { return seed },
+        async vote() { return emptyResults() },
+        subscribe({ onUpdate }) { publish = onUpdate },
+      },
+    }, { ...block.data, initialResults: seed })
+    t.after(() => destroy(poll))
+    await settle()
+
+    publish(revisionResult('2', 4, 0))
+    assert.deepEqual(percentages(poll), ['25%', '75%'])
+  })
 }
+
+test('a replaced renderer Poll ballot cannot change selection or vote', async t => {
+  let publish
+  const votes = []
+  const poll = mounted({ dataSource: {
+    async load() { return { ...revisionResult('1', 2, 2), currentUserVote: ['yes'] } },
+    async vote({ optionIds }) {
+      votes.push(optionIds)
+      return { ...revisionResult('3', 2, 2), currentUserVote: optionIds }
+    },
+    subscribe({ onUpdate }) { publish = onUpdate },
+  } })
+  t.after(() => poll.renderer.destroy(poll.element))
+  await settle()
+  const oldMarker = poll.element.querySelectorAll('.test-poll__marker')[1]
+  const oldSubmit = poll.find('test-poll__submit')
+
+  publish({ ...revisionResult('2', 1, 3), currentUserVote: ['yes'] })
+  oldMarker.listeners.get('click')()
+  oldSubmit.listeners.get('click')()
+  assert.deepEqual(votes, [])
+  assert.deepEqual(poll.element.querySelectorAll('.test-poll__marker').map(option => option.getAttribute('aria-pressed')), ['true', 'false'])
+
+  poll.element.querySelectorAll('.test-poll__marker')[1].listeners.get('click')()
+  poll.find('test-poll__submit').listeners.get('click')()
+  await settle()
+  assert.deepEqual(votes, [['no']])
+})
 
 test('editor Poll does not start deferred load after destruction', async () => {
   let loads = 0

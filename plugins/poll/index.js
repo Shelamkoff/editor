@@ -194,8 +194,10 @@ export function createPollPlugin(config={}){
           }
 
           const acceptResults=next=>{
+            const previous=runtime
             const normalized=normalizePollResults(next,data.options.map(option=>option.id),maxVoters,data.type)
-            if(!shouldAcceptPollRevision(normalized.revision,runtime.revision,snapshot.compareRevisions))return false
+            const accepted=shouldAcceptPollRevision(normalized.revision,previous.revision,snapshot.compareRevisions)
+            if(!accepted||runtime!==previous||dead||context.signal.aborted)return false
             failed=false
             runtime=normalized
             selected=new Set(normalized.currentUserVote??selected)

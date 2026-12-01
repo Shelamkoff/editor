@@ -54,20 +54,23 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
 
   /** @param {HTMLElement} wrapper @param {any} state @param {unknown} input @param {'load' | 'vote' | 'subscription'} origin */
   function accept(wrapper, state, input, origin) {
+    const previous = state.results
     const next = normalizePollResults(input, state.data.options.map(option => option.id), config.maxVoters, state.data.type)
     let accepted
     try {
-      accepted = shouldAcceptPollRevision(next.revision, state.results.revision, config.compareRevisions)
+      accepted = shouldAcceptPollRevision(next.revision, previous.revision, config.compareRevisions)
     } catch (error) {
       fail(wrapper, state, error)
       return
     }
+    if (states.get(wrapper) !== state) return
+    if (origin === 'vote') state.hasVoted = true
+    if (state.results !== previous) return
     if (origin === 'subscription') {
       if (!accepted) return
       state.loadVersion++
       state.loading = false
     }
-    if (origin === 'vote') state.hasVoted = true
     if (accepted) {
       state.results = next
       state.selected = new Set(next.currentUserVote || state.selected)
@@ -127,7 +130,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
       if (selected) marker.className += ` ${classes('__marker--selected')}`
       marker.disabled = state.submitting
       marker.addEventListener('click', () => {
-        if (states.get(wrapper) !== state || state.submitting) return
+        if (!isCurrent() || state.submitting) return
         if (state.data.type === 'single') state.selected = new Set([option.id])
         else if (state.selected.has(option.id)) state.selected.delete(option.id)
         else state.selected.add(option.id)
@@ -224,7 +227,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
     const submitText = state.submitting ? t('submitting', 'Submitting…') : t('vote', 'Vote')
     if (!isCurrent()) return
     submit.textContent = submitText
-    submit.addEventListener('click', () => vote(wrapper, state))
+    submit.addEventListener('click', () => { if (isCurrent()) vote(wrapper, state) })
     wrapper.appendChild(submit)
   }
 
