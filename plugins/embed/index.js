@@ -228,13 +228,15 @@ export function createEmbedPlugin(config = {}) {
             coverActions.style.display = 'none'
             mainActions.style.display = 'contents'
           }
-          const coverButton = (label, handler) => {
+          const coverButton = (label, handler, before = null) => {
             const button = document.createElement('button')
             button.type = 'button'
             button.className = 'oe-embed__action-btn'
             button.textContent = label
-            button.addEventListener('click', () => { if (!readOnly && !dead) handler() }, { signal: context.signal })
-            coverActions.append(button)
+            button.addEventListener('click', () => {
+              if (!readOnly && !dead && !context.isReadOnly()) handler()
+            }, { signal: context.signal })
+            coverActions.insertBefore(button, before)
             return button
           }
           coverButton(runtimeContext.t('back', 'Back'), closeCover)
@@ -346,18 +348,22 @@ export function createEmbedPlugin(config = {}) {
           }
 
           const beginCoverTask = () => {
-            coverTask?.cancel()
+            if (context.isReadOnly()) return null
+            const previous = coverTask
             const task = context.beginTask()
             coverTask = task
             task.signal.addEventListener('abort', () => {
               if (coverTask === task) coverTask = null
             }, { once: true })
-            return task
+            // Canceling the old task can remove this block or start its successor.
+            previous?.cancel()
+            return coverTask === task && !task.signal.aborted ? task : null
           }
 
           const startCoverUpload = file => {
             if (readOnly || !isSupportedImageFile(file)) return
             const task = beginCoverTask()
+            if (!task) return
 
             const run = async () => {
               let objectUrl = ''
@@ -458,14 +464,9 @@ export function createEmbedPlugin(config = {}) {
           }, { signal: context.signal })
 
           for (const action of snapshot.actions ?? []) {
-            const button = document.createElement('button')
-            button.type = 'button'
-            button.className = 'oe-embed__action-btn'
-            if (action.icon) insertTrustedHtml(button, 'afterbegin', action.icon)
-            button.append(document.createTextNode(action.label))
-            button.addEventListener('click', () => {
-              if (readOnly || dead) return
+            const button = coverButton(action.label, () => {
               const task = beginCoverTask()
+              if (!task) return
               void (async () => {
                 try {
                   const result = await action.handler({ signal: task.signal })
@@ -479,9 +480,9 @@ export function createEmbedPlugin(config = {}) {
                   if (coverTask === task) coverTask = null
                 }
               })()
-            }, { signal: context.signal })
-            button.addEventListener('click', closeCover, { signal: context.signal })
-            coverActions.insertBefore(button, removeCover)
+              if (!context.isReadOnly()) closeCover()
+            }, removeCover)
+            if (action.icon) insertTrustedHtml(button, 'afterbegin', action.icon)
           }
 
           const project = (next, previousCanonical) => {

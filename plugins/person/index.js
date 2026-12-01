@@ -199,7 +199,8 @@ export function createPersonPlugin(config={}){
           }
 
           const beginAvatarTask=personId=>{
-            avatarTasks.get(personId)?.cancel()
+            if(context.isReadOnly())return null
+            const previous=avatarTasks.get(personId)
             const task=context.beginTask()
             avatarTasks.set(personId,task)
             task.signal.addEventListener('abort',()=>{
@@ -210,7 +211,8 @@ export function createPersonPlugin(config={}){
                 cropperTask=null
               }
             },{once:true})
-            return task
+            previous?.cancel()
+            return avatarTasks.get(personId)===task&&!task.signal.aborted?task:null
           }
 
           const readAvatar=async(file,signal)=>{
@@ -221,7 +223,7 @@ export function createPersonPlugin(config={}){
           }
 
           const selectAvatar=personId=>{
-            if(readOnly||dead)return
+            if(readOnly||dead||context.isReadOnly())return
             triggerFileInput({
               ownerDocument:document,
               accept:'image/*',
@@ -231,6 +233,7 @@ export function createPersonPlugin(config={}){
                 if(!file||!isSupportedImageFile(file))return
                 void (async()=>{
                   const task=beginAvatarTask(personId)
+                  if(!task)return
                   try{
                     let blob=/** @type {Blob} */(file)
                     let filename=file.name||'avatar'
@@ -394,6 +397,7 @@ export function createPersonPlugin(config={}){
               add.textContent='+'
               add.setAttribute('aria-label',runtimeContext.t('addPerson','Add person'))
               add.addEventListener('click',()=>{
+                if(context.isReadOnly())return
                 const id=context.createId('person')
                 commit(current=>({
                   persons:[...current.persons,{id,avatar:'',name:'',role:'',bio:'',links:[]}],
@@ -510,6 +514,7 @@ export function createPersonPlugin(config={}){
               addLink.className='oe-person__link-add'
               addLink.textContent=runtimeContext.t('addLink','Add link')
               addLink.addEventListener('click',()=>{
+                if(context.isReadOnly())return
                 const id=context.createId('link')
                 commit(current=>({
                   persons:current.persons.map(item=>item.id===person.id
