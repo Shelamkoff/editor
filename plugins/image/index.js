@@ -86,9 +86,8 @@ function renderImageSettings(context,signal,focusOwner){
     return element
   }
   const listenChange=(element,onChange)=>{
-    element.addEventListener('change',()=>retainControlFocus(focusOwner,onChange,{
-      includeFormControls:true,sourceControl:element,
-    }),{signal:fieldsController.signal})
+    element.addEventListener('change',()=>retainControlFocus(focusOwner,onChange,element),
+      {signal:fieldsController.signal})
   }
   const input=(value,onChange,{type='text',placeholder='',disabled=false}={})=>{
     const element=document.createElement('input')
@@ -136,38 +135,42 @@ function renderImageSettings(context,signal,focusOwner){
     const styles=data.styles??{}
     root.replaceChildren()
 
+    const text=(key,fallback)=>context.t(imageLabel(key,fallback))
+    const toggle=(key,label,fallback)=>row(text(label,fallback),checkbox(data[key]===true,
+      value=>commit(current=>({...current,[key]:value}))))
+    const styleInput=(key,label,fallback,options)=>{
+      const current=styles[key]??''
+      const value=options?.type==='color'?(current||'#000000'):current
+      return row(text(label,fallback),input(value,next=>updateStyle(key,next),options))
+    }
+    const styleSelect=(key,label,fallback,values)=>row(text(label,fallback),
+      select(styles[key]??'',values,value=>updateStyle(key,value)))
+    const widthOptions={disabled:data.expanded===true}
+    const colorOptions={type:'color'}
+
     const toggles=document.createElement('div')
     toggles.className='oe-image__switch-row'
     toggles.append(
-      row(context.t(imageLabel('expand','Expanded')),checkbox(data.expanded===true,value=>commit(current=>({...current,expanded:value})))),
-      row(context.t(imageLabel('background','Background')),checkbox(data.withBackground===true,value=>commit(current=>({...current,withBackground:value})))),
-      row(context.t(imageLabel('border','Border')),checkbox(data.withBorder===true,value=>commit(current=>({...current,withBorder:value})))),
+      toggle('expanded','expand','Expanded'),
+      toggle('withBackground','background','Background'),
+      toggle('withBorder','border','Border'),
     )
     root.appendChild(toggles)
 
-    root.appendChild(group(context.t(imageLabel('dimensions','Dimensions')),[
-      [
-        row(context.t(imageLabel('width','Width')),input(styles.width??'',value=>updateStyle('width',value),{disabled:data.expanded===true})),
-        row(context.t(imageLabel('height','Height')),input(styles.height??'',value=>updateStyle('height',value))),
-      ],
-      [
-        row(context.t(imageLabel('minWidth','Min width')),input(styles.minWidth??'',value=>updateStyle('minWidth',value),{disabled:data.expanded===true})),
-        row(context.t(imageLabel('minHeight','Min height')),input(styles.minHeight??'',value=>updateStyle('minHeight',value))),
-      ],
-      [
-        row(context.t(imageLabel('maxWidth','Max width')),input(styles.maxWidth??'',value=>updateStyle('maxWidth',value),{disabled:data.expanded===true})),
-        row(context.t(imageLabel('maxHeight','Max height')),input(styles.maxHeight??'',value=>updateStyle('maxHeight',value))),
-      ],
+    root.appendChild(group(text('dimensions','Dimensions'),[
+      [styleInput('width','width','Width',widthOptions),styleInput('height','height','Height')],
+      [styleInput('minWidth','minWidth','Min width',widthOptions),styleInput('minHeight','minHeight','Min height')],
+      [styleInput('maxWidth','maxWidth','Max width',widthOptions),styleInput('maxHeight','maxHeight','Max height')],
     ]))
 
-    root.appendChild(group(context.t(imageLabel('display','Display')),[
-      [row(context.t(imageLabel('fit','Fit')),select(styles.objectFit??'', ['', 'none','cover','contain','fill','scale-down'],value=>updateStyle('objectFit',value)))],
-      [row(context.t(imageLabel('position','Position')),input(styles.objectPosition??'',value=>updateStyle('objectPosition',value)))],
-      [row(context.t(imageLabel('color','Background color')),input(styles.backgroundColor||'#000000',value=>updateStyle('backgroundColor',value),{type:'color'}))],
-      [row(context.t(imageLabel('border','Border style')),select(styles.borderStyle??'', ['', 'none','solid','dashed'],value=>updateStyle('borderStyle',value)))],
-      [row(context.t(imageLabel('color','Border color')),input(styles.borderColor||'#000000',value=>updateStyle('borderColor',value),{type:'color'}))],
-      [row(context.t(imageLabel('width','Border width')),input(styles.borderWidth??'',value=>updateStyle('borderWidth',value)))],
-      [row(context.t(imageLabel('radius','Border radius')),input(styles.borderRadius??'',value=>updateStyle('borderRadius',value)))],
+    root.appendChild(group(text('display','Display'),[
+      [styleSelect('objectFit','fit','Fit',['','none','cover','contain','fill','scale-down'])],
+      [styleInput('objectPosition','position','Position')],
+      [styleInput('backgroundColor','color','Background color',colorOptions)],
+      [styleSelect('borderStyle','border','Border style',['','none','solid','dashed'])],
+      [styleInput('borderColor','color','Border color',colorOptions)],
+      [styleInput('borderWidth','width','Border width')],
+      [styleInput('borderRadius','radius','Border radius')],
     ]))
   }
 

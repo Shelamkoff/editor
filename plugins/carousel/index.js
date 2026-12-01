@@ -44,40 +44,10 @@ function carouselFileType(file){
   return null
 }
 
-function readCarouselDataUrl(file,signal,ownerDocument){
-  // V1 rejected already-cancelled reads before allocating FileReader state.
-  if(signal.aborted)return Promise.reject(signal.reason??new Error('Aborted'))
-  return new Promise((resolve,reject)=>{
-    const Reader=ownerDocument.defaultView?.FileReader??FileReader
-    const reader=new Reader()
-    let settled=false
-    const finish=(error,value)=>{
-      if(settled)return
-      settled=true
-      signal.removeEventListener('abort',abort)
-      reader.onload=reader.onerror=reader.onabort=null
-      if(error===null)resolve(value)
-      else reject(error)
-    }
-    const rejectedAbort=()=>finish(signal.reason??new Error('Aborted'))
-    const abort=()=>{
-      // A reader adapter may not dispatch onabort (or abort() may throw).
-      // The owning cancellation must still settle the promise exactly once.
-      try{
-        if(reader.readyState===undefined||Reader.LOADING===undefined
-          ||reader.readyState===Reader.LOADING)reader.abort()
-      }catch{}
-      finally{rejectedAbort()}
-    }
-    signal.addEventListener('abort',abort,{once:true})
-    reader.onload=()=>finish(null,typeof reader.result==='string'?reader.result:'')
-    reader.onerror=()=>finish(reader.error??new Error('Failed to read file'))
-    reader.onabort=rejectedAbort
-    try{
-      if(signal.aborted)abort()
-      else reader.readAsDataURL(file)
-    }catch(error){finish(error)}
-  })
+async function readCarouselDataUrl(file,signal,ownerDocument){
+  if(signal.aborted)throw signal.reason??new Error('Aborted')
+  const {readDataUrl}=await import('./readDataUrl.js')
+  return readDataUrl(file,signal,ownerDocument)
 }
 
 function carouselLabel(key,fallback){
@@ -161,16 +131,17 @@ function renderCarouselSettings(context,{initialSlideId,onSlideSelected,signal}=
     slidePicker.append(pickerLabel,select)
     root.appendChild(slidePicker)
 
+    const updateSlide=update=>commit(current=>({
+      ...current,
+      slides:current.slides.map(item=>item.id===slide.id?update(item):item),
+    }))
     if(slide.type==='html'){
       const html=field(
         context.t(carouselLabel('htmlEditorLabel','HTML')),
         slide.html||'',
         value=>{
           const safe=sanitizeRawHtml(value,document)
-          commit(current=>({
-            ...current,
-            slides:current.slides.map(item=>item.id===slide.id?{...item,html:safe}:item),
-          }))
+          updateSlide(item=>({...item,html:safe}))
         },
         {multiline:true},
       )
@@ -186,10 +157,7 @@ function renderCarouselSettings(context,{initialSlideId,onSlideSelected,signal}=
             input.value=embedded?'':(slide.src||'')
             return
           }
-          commit(current=>({
-            ...current,
-            slides:current.slides.map(item=>item.id===slide.id?{...item,src:url}:item),
-          }))
+          updateSlide(item=>({...item,src:url}))
         },
         {placeholder:embedded?context.t(carouselLabel('embeddedSource','Local file — enter URL to replace')):'https://'},
       )
@@ -199,10 +167,7 @@ function renderCarouselSettings(context,{initialSlideId,onSlideSelected,signal}=
       const alt=field(
         context.t(carouselLabel('alt','Alternative text')),
         slide.alt||'',
-        value=>commit(current=>({
-          ...current,
-          slides:current.slides.map(item=>item.id===slide.id?{...item,alt:String(value)}:item),
-        })),
+        value=>updateSlide(item=>({...item,alt:String(value)})),
       )
       root.appendChild(alt.wrapper)
 
@@ -213,16 +178,12 @@ function renderCarouselSettings(context,{initialSlideId,onSlideSelected,signal}=
           value=>{
             const url=sanitizeMediaUrl(value)
             if(!url&&String(value).trim())return
-            commit(current=>({
-              ...current,
-              slides:current.slides.map(item=>{
-                if(item.id!==slide.id)return item
-                const next={...item}
-                if(url)next.poster=url
-                else delete next.poster
-                return next
-              }),
-            }))
+            updateSlide(item=>{
+              const next={...item}
+              if(url)next.poster=url
+              else delete next.poster
+              return next
+            })
           },
           {placeholder:'https://'},
         )

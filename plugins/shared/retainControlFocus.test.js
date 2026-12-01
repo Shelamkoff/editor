@@ -142,7 +142,7 @@ for (const kind of ['input', 'textarea', 'select']) {
         control.remove()
         if (transfer) h.outside.focus()
         return result
-      }, { includeFormControls: true }), result)
+      }, control), result)
       assert.equal(h.document.activeElement, transfer ? h.outside : h.wrapper)
       assert.deepEqual(h.wrapper.focusCalls, transfer ? [] : [{ preventScroll: true }])
       assert.equal(getEventListeners(h.document, 'focusin').length, 0)
@@ -155,7 +155,8 @@ test('form-control opt-in still excludes a rich-text field', () => {
   const field = new Element(h.document, 'div', h.wrapper)
   field.contentEditable = 'true'
   field.focus()
-  retainControlFocus(h.wrapper, () => { field.remove() }, { includeFormControls: true })
+  const sourceControl = new Element(h.document, 'input', h.wrapper)
+  retainControlFocus(h.wrapper, () => { field.remove() }, sourceControl)
   assert.equal(h.document.activeElement, h.document.body)
   assert.deepEqual(h.wrapper.focusCalls, [])
   assert.equal(getEventListeners(h.document, 'focusin').length, 0)
@@ -202,7 +203,7 @@ for (const kind of ['input', 'textarea', 'select']) {
     assert.equal(retainControlFocus(h.wrapper, () => {
       sourceControl.remove()
       return result
-    }, { includeFormControls: true, sourceControl }), result)
+    }, sourceControl), result)
     assert.equal(h.document.activeElement, h.document.body, 'the change handler interrupted native focus navigation')
     await Promise.resolve()
     assert.equal(h.document.activeElement, h.document.body, 'a microtask is still inside the native focus transition')
@@ -219,7 +220,7 @@ for (const destination of ['outside', 'field']) {
     const sourceControl = new Element(h.document, 'input', h.wrapper)
     sourceControl.focus()
     sourceControl.blur()
-    retainControlFocus(h.wrapper, () => { sourceControl.remove() }, { includeFormControls: true, sourceControl })
+    retainControlFocus(h.wrapper, () => { sourceControl.remove() }, sourceControl)
     // Native change runs before the browser focuses the intended next target.
     // This is ordinary navigation, without a transaction observer takeover.
     h[destination].focus()
@@ -235,7 +236,7 @@ test('a body-gap continuation cannot reclaim focus after a newer owner is acquir
   const sourceControl = new Element(h.document, 'input', h.wrapper)
   sourceControl.focus()
   sourceControl.blur()
-  retainControlFocus(h.wrapper, () => { sourceControl.remove() }, { includeFormControls: true, sourceControl })
+  retainControlFocus(h.wrapper, () => { sourceControl.remove() }, sourceControl)
   queueMicrotask(() => { h.outside.focus(); h.outside.blur() })
   await nextTask()
   assert.equal(h.document.activeElement, h.document.body)
@@ -253,7 +254,7 @@ for (const invalid of ['detached', 'foreign', 'rich-text']) {
     sourceControl.blur()
     if (invalid === 'detached') sourceControl.remove()
     let calls = 0
-    retainControlFocus(h.wrapper, () => { calls++; sourceControl.remove() }, { includeFormControls: true, sourceControl })
+    retainControlFocus(h.wrapper, () => { calls++; sourceControl.remove() }, sourceControl)
     await nextTask()
     assert.equal(calls, 1)
     assert.equal(h.document.activeElement, h.document.body)
@@ -269,7 +270,7 @@ test('a connected change source cannot borrow an already focused external contro
   retainControlFocus(h.wrapper, () => {
     sourceControl.remove()
     h.outside.blur()
-  }, { includeFormControls: true, sourceControl })
+  }, sourceControl)
   await nextTask()
   assert.equal(h.document.activeElement, h.document.body)
   assert.deepEqual(h.wrapper.focusCalls, [])
@@ -281,7 +282,7 @@ test('a body-gap continuation releases its listener without focusing a retired w
   const sourceControl = new Element(h.document, 'input', h.wrapper)
   sourceControl.focus()
   sourceControl.blur()
-  retainControlFocus(h.wrapper, () => { sourceControl.remove() }, { includeFormControls: true, sourceControl })
+  retainControlFocus(h.wrapper, () => { sourceControl.remove() }, sourceControl)
   h.wrapper.remove()
   await nextTask()
   assert.equal(h.document.activeElement, h.document.body)
@@ -298,7 +299,7 @@ test('a failed body-gap operation preserves its error without retaining a focus 
   assert.throws(() => retainControlFocus(h.wrapper, () => {
     sourceControl.remove()
     throw error
-  }, { includeFormControls: true, sourceControl }), actual => actual === error)
+  }, sourceControl), actual => actual === error)
   assert.equal(getEventListeners(h.document, 'focusin').length, 0)
   await nextTask()
   assert.equal(h.document.activeElement, h.document.body)

@@ -2,15 +2,15 @@
  * @template T
  * @param {HTMLElement} element Owning plugin wrapper.
  * @param {() => T} operation Synchronous document or view action.
- * @param {{includeFormControls?:boolean,sourceControl?:HTMLElement}} [options] Opt in when the action replaces a native form control; its current change source can retain ownership across blur.
+ * @param {HTMLElement} [sourceControl] Native change source that can retain ownership across blur.
  * @returns {T} The action's result.
  */
-export function retainControlFocus(element, operation, {includeFormControls=false,sourceControl}={}) {
+export function retainControlFocus(element, operation, sourceControl) {
   const document=element.ownerDocument
   const focused=document.activeElement
-  const owned=focused&&element.contains(focused)&&!focused.closest(includeFormControls
+  const owned=focused&&element.contains(focused)&&!focused.closest(sourceControl
     ?'[contenteditable="true"]':'input,textarea,select,[contenteditable="true"]')
-  const blurredSource=includeFormControls&&focused===document.body&&sourceControl?.isConnected
+  const blurredSource=focused===document.body&&sourceControl?.isConnected
     &&sourceControl.ownerDocument===document&&element.contains(sourceControl)
     &&sourceControl.closest('input,textarea,select')===sourceControl
     &&!sourceControl.closest('[contenteditable="true"]')
@@ -19,26 +19,25 @@ export function retainControlFocus(element, operation, {includeFormControls=fals
   let pending=false
   const onFocusIn=()=>{acquired=true}
   const release=()=>document.removeEventListener('focusin',onFocusIn,{capture:true})
+  const canRestore=()=>{
+    if(acquired||!element.isConnected)return false
+    const current=document.activeElement
+    return blurredSource ? current===document.body : !element.contains(current)||current.closest('[hidden]')
+  }
   document.addEventListener('focusin',onFocusIn,{capture:true})
   try{
     const result=operation()
-    if(blurredSource){
-      // Native change can run with BODY active before focus navigation ends.
-      // A task (not a microtask) lets its intended target acquire ownership.
-      if(!acquired&&element.isConnected&&document.activeElement===document.body){
+    if(canRestore()){
+      if(blurredSource){
+        // A task lets native change and focus navigation finish.
         const schedule=document.defaultView?.setTimeout?.bind(document.defaultView)??setTimeout
         schedule(()=>{
           try{
-            if(!acquired&&element.isConnected&&document.activeElement===document.body)element.focus({preventScroll:true})
+            if(canRestore())element.focus({preventScroll:true})
           }finally{release()}
         },0)
         pending=true
-      }
-    }else{
-      const current=document.activeElement
-      // Projection can remove or hide the original control without a focusin.
-      // Any acquired focus belongs to the newer interaction.
-      if(!acquired&&element.isConnected&&(!element.contains(current)||current.closest('[hidden]')))element.focus({preventScroll:true})
+      }else element.focus({preventScroll:true})
     }
     return result
   }finally{
