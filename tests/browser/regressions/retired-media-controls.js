@@ -1,11 +1,83 @@
 import { createEditor } from '../../../core/index.js'
+import { createAttachesPlugin } from '../../../plugins/attaches/index.js'
+import { createCarouselPlugin } from '../../../plugins/carousel/index.js'
 import { createEmbedPlugin } from '../../../plugins/embed/index.js'
+import { createGalleryPlugin } from '../../../plugins/gallery/index.js'
+import { createImagePlugin } from '../../../plugins/image/index.js'
 import { createParagraphPlugin } from '../../../plugins/paragraph/index.js'
 import { createPersonPlugin } from '../../../plugins/person/index.js'
 import { assert, blockElement, equal, make, para, pause, test } from './harness.js'
 
 const image = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
 const retiredImage = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPwKZz9HwAEvQJYppltbwAAAABJRU5ErkJggg=='
+
+for (const factory of [createImagePlugin, createGalleryPlugin, createCarouselPlugin, createAttachesPlugin, createEmbedPlugin, createPersonPlugin]) {
+  const { type } = factory()
+  test(`Retired media: ${type} file picker cannot outlive an edit mode`, async () => {
+    const frame = document.createElement('iframe')
+    document.body.append(frame)
+    const realm = frame.contentWindow
+    const ownerDocument = frame.contentDocument
+    const holder = ownerDocument.createElement('section')
+    ownerDocument.body.append(holder)
+    const uploads = []
+    const definition = factory({
+      resolvePreview: false,
+      async uploadFile(file) {
+        uploads.push(file.name)
+        return { url: image, name: file.name, size: file.size }
+      },
+    })
+    const defaults = definition.schema.createDefault()
+    const data = type === 'embed' ? { ...defaults, service: 'vimeo', videoId: '12345' } : defaults
+    let editor
+    try {
+      editor = createEditor({
+        holder, injectStyles: false, inlineTools: [],
+        plugins: [createParagraphPlugin(), definition],
+        data: { version: '2.0.0', blocks: [{ id: 'media', type, dataVersion: definition.schema.currentVersion, data }] },
+      })
+      const before = editor.save().blocks
+      const button = label => [...holder.querySelectorAll('button')]
+        .find(element => element.textContent.trim() === label && !element.closest('[hidden]'))
+      const pick = () => {
+        if (type === 'embed') button('Cover').click()
+        const upload = type === 'person' ? holder.querySelector('.oe-person__avatar-upload') : button('Upload')
+        assert(upload, 'The media block has no active Upload button')
+        upload.click()
+        const picker = ownerDocument.body.querySelector('input[type="file"]')
+        assert(picker, 'The Upload button did not open a file picker')
+        return picker
+      }
+      const supplyFile = (picker, name) => {
+        const contents = Uint8Array.from(atob(retiredImage.split(',')[1]), character => character.charCodeAt(0))
+        const transfer = new realm.DataTransfer()
+        transfer.items.add(new realm.File([contents], name, { type: 'image/png' }))
+        picker.files = transfer.files
+        picker.dispatchEvent(new realm.Event('change', { bubbles: true }))
+      }
+
+      const retired = pick()
+      editor.setReadOnly(true)
+      const leftMounted = retired.isConnected
+      editor.setReadOnly(false)
+      supplyFile(retired, 'retired.png')
+      await pause()
+      equal([leftMounted, uploads, editor.canUndo], [false, [], false])
+      equal(editor.save().blocks, before)
+
+      supplyFile(pick(), 'current.png')
+      await pause()
+      equal(uploads, ['current.png'])
+      const after = editor.save().blocks
+      assert(JSON.stringify(after) !== JSON.stringify(before), 'The current file did not reach the document')
+      assert(editor.undo())
+      equal(editor.save().blocks, before)
+      assert(editor.redo())
+      equal(editor.save().blocks, after)
+    } finally { editor?.destroy(); frame.remove() }
+  })
+}
 
 function undoRemoval(editor, before, actions) {
   equal(editor.save().blocks, before.slice(1), 'Removing the media block changed its sibling')

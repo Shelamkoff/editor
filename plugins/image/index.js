@@ -8,7 +8,7 @@ import { acceptsTextPayload, richTextFromPayload } from '../shared/textConversio
 import { createTextSelectionSlice } from '../shared/textSelectionSlice.js'
 import { createTextClipboardSlice } from '../shared/textClipboardSlice.js'
 import { sanitizeMediaUrl } from '../../shared/sanitize/sanitizeUrl.js'
-import { isSupportedImageFile, triggerFileInput } from '../shared/fileInput.js'
+import { closeFileInputs, isSupportedImageFile, triggerFileInput } from '../shared/fileInput.js'
 import { closeSourceEditor, openSourceEditor, preloadSourceEditor } from '../shared/sourceEditor.js'
 import { uploadImageFile } from './remoteUpload.js'
 import { CSS } from './css.js'
@@ -530,6 +530,7 @@ export function createImagePlugin(config={}){
             setReadOnly(value){
               readOnly=value
               if(readOnly){
+                closeFileInputs(context.signal)
                 closeSourceEditor(wrapper)
                 cancelSource()
               }

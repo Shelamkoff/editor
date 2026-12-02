@@ -1,7 +1,7 @@
 // @ts-nocheck
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { triggerFileInput } from './fileInput.js'
+import { closeFileInputs, triggerFileInput } from './fileInput.js'
 
 function pickerFixture({ create, beforeAppend, append, files = [] } = {}) {
   const listeners = new Map()
@@ -33,6 +33,26 @@ test('retirement during file input creation never mounts or opens a picker', () 
   triggerFileInput(fixture.config)
   assert.equal(fixture.counts.appends, 0)
   assert.equal(fixture.counts.clicks, 0)
+})
+
+test('a mode change during file input creation prevents the picker from mounting', () => {
+  const fixture = pickerFixture({ create(controller) { closeFileInputs(controller.signal) } })
+  triggerFileInput(fixture.config)
+  assert.equal(fixture.counts.appends, 0)
+  assert.equal(fixture.counts.clicks, 0)
+})
+
+test('closing one editor’s file pickers leaves another owner eligible to receive a file', () => {
+  const first = pickerFixture({ files: [{}] })
+  const second = pickerFixture({ files: [{}] })
+  triggerFileInput(first.config)
+  triggerFileInput(second.config)
+  closeFileInputs(first.controller.signal)
+  first.listeners.get('change')()
+  second.listeners.get('change')()
+  assert.equal(first.input.parentNode, null)
+  assert.equal(first.counts.deliveries, 0)
+  assert.equal(second.counts.deliveries, 1)
 })
 
 test('retirement during file input mounting prevents the dialog action', () => {

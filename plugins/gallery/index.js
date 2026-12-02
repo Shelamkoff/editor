@@ -4,7 +4,7 @@ import { setSafeUrlAttribute, setSanitizedHtml } from '../../plugin-kit/index.js
 import { insertTrustedHtml } from '../../shared/sanitize/sanitizeHtml.js'
 import { galleryDataSchema } from '../../shared/blockSchemas/gallery.js'
 import { sanitizeMediaUrl } from '../../shared/sanitize/sanitizeUrl.js'
-import { isSupportedImageFile, triggerFileInput } from '../shared/fileInput.js'
+import { closeFileInputs, isSupportedImageFile, triggerFileInput } from '../shared/fileInput.js'
 import { closeSourceEditor, openSourceEditor, preloadSourceEditor } from '../shared/sourceEditor.js'
 import { createMediaDropzone } from '../shared/mediaDropzone.js'
 import { CSS } from './css.js'
@@ -641,7 +641,10 @@ export function createGalleryPlugin(config={}){
             },
             setReadOnly(value){
               readOnly=value
-              if(readOnly)closeSourceEditor(wrapper)
+              if(readOnly){
+                closeFileInputs(context.signal)
+                closeSourceEditor(wrapper)
+              }
               // A native source edit may have advanced canonical data without
               // updating this instance's cached model to preserve the caret.
               project(context.getData())

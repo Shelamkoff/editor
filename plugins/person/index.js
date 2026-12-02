@@ -11,7 +11,7 @@ import { retainControlFocus } from '../shared/retainControlFocus.js'
 import { sanitizeUrl, setSafeUrlAttribute } from '../../shared/sanitize/sanitizeUrl.js'
 import { requiresTrustedHtml } from '../../shared/sanitize/trustedHtml.js'
 import { CropperDialog, cropperStylesUrl } from '@shelamkoff/cropper'
-import { triggerFileInput, isSupportedImageFile } from '../shared/fileInput.js'
+import { closeFileInputs, isSupportedImageFile, triggerFileInput } from '../shared/fileInput.js'
 import { resolveSocialIcon, SOCIAL_ICONS } from './socialResolver.js'
 
 const editorStyles=new URL('./person.css',import.meta.url).href
@@ -594,6 +594,7 @@ export function createPersonPlugin(config={}){
               // reprojecting this source instance to preserve its caret.
               data=cloneData(context.getData())
               readOnly=value
+              if(readOnly)closeFileInputs(context.signal)
               render()
             },
             focus(target){

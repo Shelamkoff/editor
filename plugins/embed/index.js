@@ -11,7 +11,7 @@ import { createPluginPanelPositioner } from '../shared/positionPluginPanel.js'
 import { createPluginLayer } from '../shared/layer.js'
 import { closeSourceEditor, openSourceEditor, preloadSourceEditor } from '../shared/sourceEditor.js'
 import { sanitizeMediaUrl } from '../../shared/sanitize/sanitizeUrl.js'
-import { isSupportedImageFile, triggerFileInput } from '../shared/fileInput.js'
+import { closeFileInputs, isSupportedImageFile, triggerFileInput } from '../shared/fileInput.js'
 import { buildPlayer } from './player.js'
 import { parseEmbedUrl } from './url.js'
 
@@ -592,6 +592,7 @@ export function createEmbedPlugin(config = {}) {
               if (value) composing = false
               readOnly = value
               if (value) {
+                closeFileInputs(context.signal)
                 closeSourceEditor(wrapper)
                 coverTask?.cancel()
                 coverTask = null

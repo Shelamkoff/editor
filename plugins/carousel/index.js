@@ -16,7 +16,7 @@ import { beginMediaTask, cancelMediaTasks, finishMediaTask } from '../shared/can
 import { sanitizeMediaUrl } from '../../shared/sanitize/sanitizeUrl.js'
 import { sanitizeRawHtml } from '../../shared/sanitize/index.js'
 import { mountEmbeddedHtml } from '../../shared/embeddedHtml.js'
-import { triggerFileInput } from '../shared/fileInput.js'
+import { closeFileInputs, triggerFileInput } from '../shared/fileInput.js'
 import { closeSourceEditor, openSourceEditor, preloadSourceEditor } from '../shared/sourceEditor.js'
 import { createMediaDropzone } from '../shared/mediaDropzone.js'
 import { createCarouselSettingsDrawer } from './settingsDrawer.js'
@@ -697,7 +697,10 @@ export function createCarouselPlugin(config={}){
             }))),
             setReadOnly(value){
               readOnly=value
-              if(value)closeSourceEditor(wrapper)
+              if(value){
+                closeFileInputs(context.signal)
+                closeSourceEditor(wrapper)
+              }
               // Do not repaint from the stale pre-native-input slide snapshot.
               data=cloneEditorData(context.getData())
               project()
