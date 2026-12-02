@@ -173,6 +173,80 @@ for (const operation of ['whole-block Cut', 'local Paste', 'multiline Paste']) {
   }
 }
 
+test('file-only Paste resolves through the prepared whole-block selection', async () => {
+  const file = new File(['image'], 'photo.png', { type: 'image/png' })
+  const selectedIds = ['a']
+  let active = true
+  const target = { bookmark: null, focus: { blockId: 'a', fieldKey: 'text', offset: 0 } }
+  const result = { kind: 'block', data: { src: '/photo.png' } }
+  let resolves = 0
+  const applied = []
+  const h = clipboardHarness({
+    files: [file],
+    formats: ['Files'],
+    accepts: input => input.kind === 'file' && input.file === file,
+    resolve: () => { resolves++; return result },
+    crossSelection: {
+      get active() { return active },
+      get wholeBlockIds() { return active ? selectedIds : [] },
+      get bookmark() { return null },
+      clear() { active = false },
+    },
+  })
+  h.runtime.prepareLogicalClipboardSlice = (bookmark, ids) => {
+    assert.equal(bookmark, null)
+    assert.deepEqual(ids, selectedIds)
+    return target
+  }
+  h.runtime.applyPasteResults = (_id, _field, _range, entries, selection) => {
+    applied.push({ entries, selection })
+    h.runtime.revision++
+    return { blockId: 'a' }
+  }
+  h.reconciler.getEditableFields = () => []
+  try {
+    h.paste()
+    assert.equal(h.event.defaultPrevented, true)
+    await Promise.resolve()
+    assert.equal(resolves, 1)
+    assert.deepEqual(applied, [{ entries: [{ type: 'paragraph', result }], selection: target }])
+    assert.equal(active, false)
+  } finally { h.controller.destroy() }
+})
+
+for (const text of ['', 'Keep text fallback']) {
+  test(`unmatched file Paste with a whole-block selection ${text ? 'uses accompanying text' : 'preserves the selection'}`, () => {
+    const file = new File(['sample'], 'sample.bin', { type: 'application/octet-stream' })
+    const prepared = { bookmark: null, focus: { blockId: 'a', fieldKey: 'text', offset: 0 } }
+    let active = true
+    const h = clipboardHarness({
+      files: [file],
+      formats: ['Files', 'text/plain'],
+      read: type => type === 'text/plain' ? text : '',
+      accepts: () => false,
+      crossSelection: {
+        get active() { return active },
+        get wholeBlockIds() { return active ? ['a'] : [] },
+        bookmark: null,
+        clear() { active = false },
+      },
+    })
+    h.runtime.prepareLogicalClipboardSlice = () => prepared
+    h.reconciler.getEditableFields = () => []
+    const applied = []
+    h.runtime.replacePreparedClipboardSlice = (selection, parts) => {
+      applied.push({ selection, parts })
+      return { blockId: 'a' }
+    }
+    try {
+      h.paste()
+      assert.equal(h.event.defaultPrevented, true)
+      assert.equal(active, !text)
+      assert.deepEqual(applied, text ? [{ selection: prepared, parts: [{ kind: 'rich-text', html: text }] }] : [])
+    } finally { h.controller.destroy() }
+  })
+}
+
 test('present but empty private clipboard MIME is a consumed rejection without text fallback', () => {
   const fixture = clipboardHarness({
     formats: [CLIPBOARD_FRAGMENT_MIME, 'text/plain'],

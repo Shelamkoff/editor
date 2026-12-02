@@ -3,7 +3,7 @@ import { dispatchKey, dragAcross, printable, clickNative } from './native-input-
 import { createDefaultInlineTools } from '../../preset/index.js'
 import { getTextOffset } from '../../shared/textOffset.js'
 import { CLIPBOARD_FRAGMENT_MIME } from '../../core/ClipboardFragment.js'
-import { createParagraphPlugin, createHeadingPlugin, createCodePlugin, createQuotePlugin } from '../../plugins/index.js'
+import { createParagraphPlugin, createHeadingPlugin, createCodePlugin, createQuotePlugin, createImagePlugin } from '../../plugins/index.js'
 import { createColorSwatchPlugin } from '../../inline-plugins/color.js'
 import { createMentionPlugin } from '../../inline-plugins/mention/index.js'
 import { createStructuralFixture, structuralShapes } from './structural-authoring-fixture.js'
@@ -809,6 +809,67 @@ test('Prepared file paste commits once and native Redo restores the resulting ed
   equal(editor.save().blocks, after)
   caret(editor, after[1].id, 12)
 })
+
+for (const selection of ['disjoint blocks', 'backward range', 'superseding blocks']) {
+  test(`Composite file Paste respects ${selection}`, async () => {
+    let release, uploaded
+    const pending = new Promise(resolve => { release = resolve })
+    const url = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPwKvf4DwAFZgJeZQJMDwAAAABJRU5ErkJggg=='
+    const image = createImagePlugin({
+      async uploadFile(file) {
+        uploaded = file
+        await pending
+        return { url }
+      },
+    })
+    const before = [para('a', 'Alpha'), para('b', 'Bravo'), para('c', 'Charlie')]
+    const editor = make(before, { injectStyles: true, plugins: [createParagraphPlugin(), image] })
+    const first = editableField(editor, 'a')
+    if (selection === 'backward range') {
+      await dragAcross(editor, first, 2, editableField(editor, 'b'), 3, true)
+      equal(editor.blocks.selectedIds(), ['a', 'b'])
+    } else {
+      assert(editor.blocks.focus('a', { offset: 2 }))
+      editor.blocks.select(['c', 'a'])
+    }
+
+    const transfer = new DataTransfer()
+    const file = new File(['image'], 'photo.png', { type: 'image/png' })
+    transfer.items.add(file)
+    const paste = new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true })
+    first.dispatchEvent(paste)
+    try {
+      assert(paste.defaultPrevented && uploaded === file, 'Rector did not route the file from the composite selection')
+      equal(editor.save().blocks, before)
+      equal(editor.canUndo, false)
+      if (selection === 'superseding blocks') editor.blocks.select(['b'])
+    } finally { release() }
+    await pause(30)
+
+    if (selection === 'superseding blocks') {
+      equal(editor.save().blocks, before)
+      equal(editor.blocks.selectedIds(), ['b'])
+      equal(editor.canUndo, false)
+      return
+    }
+
+    const after = editor.save().blocks
+    if (selection === 'backward range') {
+      equal(after.map(block => block.type), ['paragraph', 'image', 'paragraph', 'paragraph'])
+      equal(after.filter(block => block.type === 'paragraph').map(block => block.data.text), ['Al', 'vo', 'Charlie'])
+    } else {
+      equal(after.map(block => block.type), ['image', 'paragraph'])
+      equal(after[1], before[1])
+    }
+    equal(after.find(block => block.type === 'image').data.file.url, url)
+    equal(editor.blocks.selectedIds(), [])
+    assert(editor.undo())
+    equal(editor.save().blocks, before)
+    equal(editor.canUndo, false)
+    assert(editor.redo())
+    equal(editor.save().blocks, after)
+  })
+}
 
 for (const name of ['Ada', '']) test(`Native widget deletion ${name ? 'updates' : 'removes'} an atom and restores the resulting caret on Redo`, async () => {
   const editor = make([para('a', 'Al{{mention}}ha', { inline: {

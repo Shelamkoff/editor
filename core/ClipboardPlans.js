@@ -4,6 +4,7 @@ import { assertClipboardTransferFields } from './ClipboardFragment.js'
 import { getRichTextLogicalLength, replaceRichTextRange, scanRichTextPlaceholders, splitRichTextRange } from '../shared/richTextOperations.js'
 import { remapCanonicalFragment } from './CanonicalTransforms.js'
 import { decodeCurrentBlock } from '../shared/DocumentSchema.js'
+import { escapeHtml } from '../shared/sanitize/escapeHtml.js'
 import { synchronousResult } from '../shared/synchronousResult.js'
 import { richTextFields, orderedLogicalRange, replaceBlockRichTextRange, splitClipboardResiduals, sliceLogicalFields, logicalPoint, validateTextReplacement, updatedRecord } from './LogicalRangePlans.js'
 /** @typedef {import('./CanonicalTransforms.js').CanonicalEdit} CanonicalEdit */
@@ -764,6 +765,19 @@ export function preparePasteResults(s,view,blockId,fieldKey,range,entries) {
     ...(focus ? { focus } : {}),
   }}
 
+}
+
+export function prepareResolvedClipboardSlice(s,view,slice,entries) {
+  const parts=entries.map(({type,result})=>{
+    if(result?.kind==='block')return {kind:'local-block',type,data:result.data}
+    if(result?.kind==='rich-text'){
+      const replacement=validateTextReplacement(result.replacement)
+      const html=replacement.kind==='html'?replacement.html:escapeHtml(replacement.text).replace(/\r\n?|\n/g,'<br>')
+      return {kind:'rich-text',html}
+    }
+    throw new TypeError('Paste result kind must be block or rich-text')
+  })
+  return prepareReplaceClipboardSlice(s,view,slice,parts)
 }
 
 export function prepareInlineSegments(s,view,blockId,fieldKey,range,segments) {

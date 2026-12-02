@@ -20,7 +20,7 @@ import {
   canonicalRecordsEqual,
 } from './CanonicalTransforms.js'
 import { prepareRemoveBlocks, prepareReplaceWholeDocument, prepareReplaceLogicalRange, prepareStructuredSelectionSplit } from './LogicalRangePlans.js'
-import { prepareClipboardSlice, prepareClipboardCut, prepareReplaceClipboardSlice, prepareInsertClipboardParts, preparePasteResults, prepareReplaceClipboardRange, prepareInsertLocalBlocks, prepareInlineSegments } from './ClipboardPlans.js'
+import { prepareClipboardSlice, prepareClipboardCut, prepareReplaceClipboardSlice, prepareInsertClipboardParts, preparePasteResults, prepareResolvedClipboardSlice, prepareReplaceClipboardRange, prepareInsertLocalBlocks, prepareInlineSegments } from './ClipboardPlans.js'
 import { conversionTargetData, convertedCanonicalRecord, prepareSelectionConversion } from './SelectionConversionPlans.js'
 import { uid } from '../shared/uid.js'
 import { DocumentStore } from './DocumentStore.js'
@@ -401,11 +401,19 @@ export class DocumentRuntime {
    * @param {string} fieldKey
    * @param {{start:number,end:number}} range
    * @param {Array<{type:string,result:import('../plugin-kit/types').PasteResult<Record<string,unknown>>}>} entries
+   * @param {object|null} [selection]
    * @returns {{blockId:string,inserted:string[],focus?:{fieldKey:string,offset:number}}}
    */
-  applyPasteResults(blockId,fieldKey,range,entries) {
+  applyPasteResults(blockId,fieldKey,range,entries,selection=null) {
     this.#assertInteractionMutation()
-    return this.#executePrepared({origin:'user',name:'clipboard.paste'},view=>preparePasteResults(this.#planningServices(),view,blockId,fieldKey,cloneEditorData(range),cloneEditorData(entries)))
+    return this.#executePrepared({origin:'user',name:'clipboard.paste'},view=>{
+      const services=this.#planningServices()
+      const plan=selection ? this.#clipboardPlan(view,selection) : null
+      const results=cloneEditorData(entries)
+      return plan
+        ?prepareResolvedClipboardSlice(services,view,plan,results)
+        :preparePasteResults(services,view,blockId,fieldKey,cloneEditorData(range),results)
+    })
   }
 
   /** Resolve the active-draft target and own every synchronous HTML capability result.
@@ -987,26 +995,23 @@ export class DocumentRuntime {
 
   applyPreparedClipboardCut(handle) {
     this.#assertInteractionMutation()
-    return this.#executePrepared({origin:'user',name:'clipboard.cut'},view=>{
-      const prepared=this.#clipboardHandles.get(handle)
-      if(!prepared)throw new TypeError('Clipboard handle is not issued by this runtime')
-      if(prepared.generation!==this.#store.generation||prepared.revision!==this.#store.revision
-        ||prepared.orderedIds.length!==view.ids.length||prepared.orderedIds.some((id,index)=>id!==view.ids[index])
-        ||[...prepared.sources].some(([id,record])=>view.peek(id)!==record))throw new Error('Clipboard target is stale')
-      return prepareClipboardCut(this.#planningServices(),view,prepared.plan)
-    })
+    return this.#executePrepared({origin:'user',name:'clipboard.cut'},view=>
+      prepareClipboardCut(this.#planningServices(),view,this.#clipboardPlan(view,handle)))
   }
 
   replacePreparedClipboardSlice(handle,parts) {
     this.#assertInteractionMutation()
-    return this.#executePrepared({origin:'user',name:'clipboard.fragment'},view=>{
-      const prepared=this.#clipboardHandles.get(handle)
-      if(!prepared)throw new TypeError('Clipboard handle is not issued by this runtime')
-      if(prepared.generation!==this.#store.generation||prepared.revision!==this.#store.revision
-        ||prepared.orderedIds.length!==view.ids.length||prepared.orderedIds.some((id,index)=>id!==view.ids[index])
-        ||[...prepared.sources].some(([id,record])=>view.peek(id)!==record))throw new Error('Clipboard target is stale')
-      return prepareReplaceClipboardSlice(this.#planningServices(),view,prepared.plan,cloneEditorData(parts))
-    })
+    return this.#executePrepared({origin:'user',name:'clipboard.fragment'},view=>
+      prepareReplaceClipboardSlice(this.#planningServices(),view,this.#clipboardPlan(view,handle),cloneEditorData(parts)))
+  }
+
+  #clipboardPlan(view,handle) {
+    const prepared=this.#clipboardHandles.get(handle)
+    if(!prepared)throw new TypeError('Clipboard handle is not issued by this runtime')
+    if(prepared.generation!==this.#store.generation||prepared.revision!==this.#store.revision
+      ||prepared.orderedIds.length!==view.ids.length||prepared.orderedIds.some((id,index)=>id!==view.ids[index])
+      ||[...prepared.sources].some(([id,record])=>view.peek(id)!==record))throw new Error('Clipboard target is stale')
+    return prepared.plan
   }
 
   insertClipboardParts(blockId,fieldKey,range,parts) {

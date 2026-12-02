@@ -692,11 +692,35 @@ export class ClipboardController {
     }
 
     if (this.#crossSelection?.active) {
+      const files=[...(data.files??[])]
+      if(!this.#canPaste(modeEpoch,turn,event))return
+      let preparedTarget=null
+      if(files.length){
+        const capture=()=>({
+          bookmark:this.#crossSelection.bookmark,
+          wholeBlockIds:this.#crossSelection.wholeBlockIds,
+          native:this.#selection.capture(),
+        })
+        const selection=capture()
+        const key=JSON.stringify(selection)
+        const stillSelected=()=>JSON.stringify(capture())===key
+        preparedTarget=this.#runtime.prepareLogicalClipboardSlice(selection.bookmark,selection.wholeBlockIds)
+        if(!preparedTarget||!this.#canPaste(modeEpoch,turn,event))return
+        const routed=this.#fileRoutes(files,preparedTarget.focus.blockId,modeEpoch,turn,event)
+        if(!stillSelected()||!this.#canPaste(modeEpoch,turn,event))return
+        if(routed?.length){
+          event.preventDefault()
+          const {focus}=preparedTarget
+          const range={start:focus.offset,end:focus.offset}
+          this.#beginAsync(focus,range,routed,{plan:preparedTarget,stillSelected})
+          return
+        }
+      }
       const html=data.getData('text/html')
       if(!this.#canPaste(modeEpoch,turn,event))return
       const text=data.getData('text/plain')
       if(!this.#canPaste(modeEpoch,turn,event))return
-      const plan=this.#runtime.prepareLogicalClipboardSlice(this.#crossSelection.bookmark, this.#crossSelection.wholeBlockIds)
+      const plan=preparedTarget??this.#runtime.prepareLogicalClipboardSlice(this.#crossSelection.bookmark, this.#crossSelection.wholeBlockIds)
       if(!plan||!this.#canPaste(modeEpoch,turn,event))return
 
       let parts=null
@@ -725,7 +749,13 @@ export class ClipboardController {
           html:escapeHtml(text).replace(/\r\n?|\n/g,'<br>'),
         }]
       }
-      if(!parts?.length||!this.#canPaste(modeEpoch,turn,event))return
+      if(!this.#canPaste(modeEpoch,turn,event))return
+      if(!parts?.length){
+        // A file-only Paste with no registered resolver cannot be applied
+        // natively to just one field of a Rector-owned composite selection.
+        if(files.length)event.preventDefault()
+        return
+      }
 
       event.preventDefault()
       try{
@@ -749,17 +779,8 @@ export class ClipboardController {
     const files = [...(data.files ?? [])]
     if (!this.#canPaste(modeEpoch,turn,event)) return
     if (files.length) {
-      const routed = []
-      for (const file of files) {
-        // Matchers can revoke the editor synchronously. Never dispatch the
-        // remaining files after an earlier matcher retires this Paste turn.
-        if (!this.#canPaste(modeEpoch, turn, event)) return
-        const input = { kind: /** @type {'file'} */ ('file'), file }
-        const route = this.#route(input, owner.blockId, modeEpoch, turn, event)
-        if (!this.#canPaste(modeEpoch, turn, event)) return
-        if (route) routed.push({ input, route })
-      }
-      if (!routed.length || !this.#canPaste(modeEpoch,turn,event)) return
+      const routed = this.#fileRoutes(files,owner.blockId,modeEpoch,turn,event)
+      if (!routed?.length || !this.#canPaste(modeEpoch,turn,event)) return
       event.preventDefault()
       this.#beginAsync(owner, range, routed)
       return
@@ -1037,7 +1058,20 @@ export class ClipboardController {
     })
   }
 
-  #beginAsync(owner, range, items) {
+  #fileRoutes(files,blockId,modeEpoch,turn,event) {
+    const routed=[]
+    for (const file of files) {
+      // A file matcher can retire the event before the next file is read.
+      if(!this.#canPaste(modeEpoch,turn,event))return null
+      const input={kind: /** @type {'file'} */ ('file'),file}
+      const route=this.#route(input,blockId,modeEpoch,turn,event)
+      if(!this.#canPaste(modeEpoch,turn,event))return null
+      if(route)routed.push({input,route})
+    }
+    return routed
+  }
+
+  #beginAsync(owner, range, items, composite = null) {
     if (this.#destroyed || this.#controller.signal.aborted) return
     this.cancelPendingTask()
     const startedAt = this.#observeDiagnostics(sink => sink.now())
@@ -1046,11 +1080,13 @@ export class ClipboardController {
     const task = new AbortControllerCtor()
     this.#task = task
     let generation, revision, modeEpoch, selectionKey
+    let targetCurrent=true
     try {
       generation=this.#runtime.generation
       revision=this.#runtime.revision
       modeEpoch=this.#runtime.modeEpoch
-      selectionKey=JSON.stringify(this.#selection.capture())
+      if(composite)targetCurrent=composite.stillSelected()
+      else selectionKey=JSON.stringify(this.#selection.capture())
     } catch (error) {
       // Failed staging must not leave a half-open task behind. A reentrant
       // newer Paste may already own #task; never cancel its lease.
@@ -1068,7 +1104,7 @@ export class ClipboardController {
       &&this.#runtime.health!=='destroyed'
       &&this.#runtime.health!=='failed'
       &&this.#runtime.modeEpoch===modeEpoch
-    if(!stillOwned()){
+    if(!targetCurrent||!stillOwned()){
       if(this.#task===task)this.cancelPendingTask()
       return
     }
@@ -1154,7 +1190,7 @@ export class ClipboardController {
         !stillOwned()
         ||this.#runtime.generation!==generation
         ||this.#runtime.revision!==revision
-        ||JSON.stringify(this.#selection.capture())!==selectionKey
+        ||(composite ? !composite.stillSelected() : JSON.stringify(this.#selection.capture())!==selectionKey)
         ||!stillOwned()
         ||!this.#runtime.has(owner.blockId)
         ||!stillOwned()
@@ -1166,11 +1202,12 @@ export class ClipboardController {
       try{
         const focusVersion=this.#readNativeFocusVersion()
         const { result: applied, canPresent }=this.#mutatePaste(() => this.#runtime.applyPasteResults(
-          owner.blockId,owner.fieldKey,range,resolved,
+          owner.blockId,owner.fieldKey,range,resolved,composite?.plan,
         ))
         persisted = this.#runtime.revision !== revision
+        if (composite && canPresent() && this.#canPresent(focusVersion)) this.#crossSelection.clear()
         if(canPresent()&&this.#canPresent(focusVersion))this.#view.reconcileInteraction()
-        if(canPresent()&&this.#canPresent(focusVersion))this.#view.setCurrent(applied.blockId)
+        if(applied?.blockId&&canPresent()&&this.#canPresent(focusVersion))this.#view.setCurrent(applied.blockId)
       }catch(error){
         // A committed transaction can still encounter a presentation error.
         // If canonical revision advanced, the document already owns the blob.
