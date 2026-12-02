@@ -130,7 +130,7 @@ function setup() {
   const doc = Object.assign(new EventTarget(), {
     defaultView: { AbortController, innerWidth: 1024, innerHeight: 768,
       addEventListener() {}, removeEventListener() {}, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
-      getComputedStyle: () => ({ maxHeight: '384px' }),
+      getComputedStyle: () => ({ maxHeight: '384px', getPropertyValue: () => '' }),
     },
     documentElement: { clientWidth: 1024 },
     activeElement: null,

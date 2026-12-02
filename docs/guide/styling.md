@@ -91,6 +91,8 @@ Core owns the editor/block shells. Stable high-level selectors include:
 
 Built-in plugins expose their documented roots, for example `.oe-carousel-block`, `.oe-gallery`, `.oe-image`, and `.oe-poll`.
 
+If the host has a fixed header, set `--oe-plugin-panel-top-inset: 64px` on `.oe-editor`, using the header's height in CSS pixels. Block plugin dropdowns use the remaining viewport height when placing and sizing their panels.
+
 Do not persist or query a block DOM node as application state. Public host code uses `editor.blocks` snapshots and IDs; projected DOM may be replaced after render, conversion, history replay, read-only transitions, or schema-driven updates.
 
 ## Themes

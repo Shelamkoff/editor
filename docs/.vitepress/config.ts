@@ -9,6 +9,15 @@ const base = requestedBase === '/'
   ? '/'
   : `/${requestedBase.replace(/^\/+|\/+$/g, '')}/`
 const asset = (path: string) => `${base}${path.replace(/^\/+/, '')}`
+const migrateAppearance = `(() => {
+  try {
+    const key = 'vitepress-theme-appearance'
+    const migration = 'rector-graphite-appearance'
+    if (localStorage.getItem(migration)) return
+    if (localStorage.getItem(key) === 'auto') localStorage.removeItem(key)
+    localStorage.setItem(migration, '1')
+  } catch {}
+})()`
 
 const readmeGroups = [...new Set(readmeCatalog.map(item => item.group))].map(group => ({
   text: group,
@@ -140,6 +149,7 @@ export default defineConfig({
   description: 'Extensible browser-native block editor with atomic history, versioned JSON, and document rendering',
   cleanUrls: true,
   lastUpdated: true,
+  appearance: 'dark',
 
   vite: {
     optimizeDeps: {
@@ -171,12 +181,13 @@ export default defineConfig({
   },
 
   head: [
+    ['script', { id: 'migrate-rector-appearance' }, migrateAppearance],
     ['link', { rel: 'icon', type: 'image/x-icon', href: asset('/favicon.ico') }],
     ...(isStaticBuild ? [['link', { rel: 'stylesheet', href: asset('/assets/site.css') }]] : []),
     ['link', { rel: 'preconnect', href: 'https://fonts.googleapis.com' }],
     ['link', { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' }],
     ['link', { href: 'https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap', rel: 'stylesheet' }],
-    ['meta', { name: 'theme-color', content: '#3157d5' }],
+    ['meta', { name: 'theme-color', content: '#191919' }],
   ],
 
   locales: {

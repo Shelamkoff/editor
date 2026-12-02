@@ -3,6 +3,7 @@
 /**
  * Fit an already opened, absolutely positioned panel to its owner's viewport.
  * The panel's CSS owns its width and maximum height; overflow stays scrollable.
+ * A host can reserve space for a fixed header with --oe-plugin-panel-top-inset in CSS pixels.
  * @param {HTMLElement} panel
  * @param {HTMLElement} anchor Its positioned containing block.
  * @param {{preferAbove?:boolean}} [options]
@@ -14,20 +15,27 @@ export function positionPluginPanel(panel, anchor, { preferAbove = false } = {})
   const margin = 8
   const gap = 8
   const rect = anchor.getBoundingClientRect()
-  const below = Math.max(0, view.innerHeight - rect.bottom - gap - margin)
-  const above = Math.max(0, rect.top - gap - margin)
+  const viewport = panel.ownerDocument.documentElement
+  const viewportHeight = Math.min(view.innerHeight, viewport.clientHeight || view.innerHeight)
   panel.style.maxHeight = ''
+  const style = view.getComputedStyle(panel)
+  const inset = style.getPropertyValue('--oe-plugin-panel-top-inset').trim()
+  const reserved = inset.endsWith('px') ? Number.parseFloat(inset) || 0 : 0
+  const top = margin + Math.max(0, Math.min(reserved, viewportHeight - 2 * margin))
+  const belowStart = Math.max(rect.bottom + gap, top)
+  const below = Math.max(0, viewportHeight - margin - belowStart)
+  const above = Math.max(0, rect.top - gap - top)
   const height = panel.getBoundingClientRect().height
   const down = preferAbove
     ? !(above >= height || above >= below)
     : below >= height || below >= above
-  const limit = parseFloat(view.getComputedStyle(panel).maxHeight) || Infinity
+  const limit = Number.parseFloat(style.maxHeight) || Infinity
   panel.style.maxHeight = Math.min(limit, down ? below : above) + 'px'
-  panel.style.top = down ? `calc(100% + ${gap}px)` : 'auto'
+  panel.style.top = down ? `calc(100% + ${belowStart - rect.bottom}px)` : 'auto'
   panel.style.bottom = down ? 'auto' : `calc(100% + ${gap}px)`
   panel.style.left = '0'
   panel.style.transform = ''
-  const viewportWidth = Math.min(view.innerWidth, panel.ownerDocument.documentElement.clientWidth || view.innerWidth)
+  const viewportWidth = Math.min(view.innerWidth, viewport.clientWidth || view.innerWidth)
   const bounds = panel.getBoundingClientRect()
   panel.style.left = (bounds.left < margin
     ? margin - bounds.left

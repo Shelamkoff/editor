@@ -10,7 +10,7 @@ import './regressions/carousel-caption-native.js'
 import './regressions/carousel-settings-native.js'
 import './regressions/carousel-playback-preview.js'
 import './regressions/native-derived-owner.js'
-import { test, make, editorRoot, blockElement, pause, assert, equal, run } from './regressions/harness.js'
+import { test, make, editorHolder, editorRoot, blockElement, pause, assert, equal, run } from './regressions/harness.js'
 import { clickNative, dispatchKey, waitForStyles } from './native-input-helpers.js'
 import { waitForCarouselSettings } from './carousel-settings-helpers.js'
 import { waitForGallerySettings } from './gallery-settings-helpers.js'
@@ -658,6 +658,37 @@ test('Gallery Settings remains clickable above a previously focused neighboring 
     equal(editor.save().blocks[1].data.layout, 'auto', 'Visible Settings choice is not clickable')
     await history(editor, before, editor.save().blocks)
   } finally { await window.__testInput('Viewport.reset') }
+})
+
+test('Gallery Settings stays clickable below a fixed host header', async () => {
+  await window.__testInput('Viewport.set', { width: 320, height: 420 })
+  const header = document.createElement('header')
+  header.style.cssText = 'position:fixed;inset:0 0 auto;height:64px;z-index:10000'
+  document.body.append(header)
+  try {
+    const editor = mount(createGalleryPlugin(), {
+      images: [{ id: 'first', url: pixel, caption: 'Alpha' }], layout: '1', styles: { height: '100px' },
+    })
+    const before = editor.save().blocks
+    const owner = editorHolder(editor)
+    owner.style.setProperty('--oe-plugin-panel-top-inset', '64px')
+    await waitForStyles(document)
+    const trigger = button(editor, 'Settings')
+    window.scrollTo(0, 0)
+    owner.style.marginTop = `${280 - trigger.getBoundingClientRect().top}px`
+    await clickNative(trigger)
+    const form = await waitForGallerySettings(blockElement(editor, 'a'))
+    const choice = form.querySelector('[data-layout="auto"]')
+    assert(choice instanceof HTMLButtonElement)
+    const box = choice.getBoundingClientRect()
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+    assert(choice.contains(hit), 'The fixed header covers the Gallery layout control')
+    assert(form.closest('.oe-gallery__dropdown-panel').getBoundingClientRect().top >= header.getBoundingClientRect().bottom + 8)
+    await clickNative(choice)
+    const after = editor.save().blocks
+    equal(after[0].data, { ...before[0].data, layout: 'auto' })
+    await history(editor, before, after)
+  } finally { header.remove(); await window.__testInput('Viewport.reset') }
 })
 
 

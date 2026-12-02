@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
 import { useData } from 'vitepress'
 import type { TocSource } from '@shelamkoff/rector-toc-plugin'
 import type { EditorOutputData } from '../../../../shared/documentTypes.js'
@@ -10,6 +10,7 @@ import '../../../../plugins/shared/sourceEditor.css'
 
 const props = defineProps<{ lang: string }>()
 const { isDark } = useData()
+const editorTheme = computed(() => isDark.value ? 'graphite' : 'light')
 
 const editorEl = useTemplateRef<HTMLElement>('editorEl')
 const previewEl = useTemplateRef<HTMLElement>('previewEl')
@@ -126,7 +127,7 @@ async function initEditor() {
   editor = createEditor({
     holder,
     locale: localeDict,
-    theme: isDark.value ? 'dark' : 'light',
+    theme: editorTheme.value,
     plugins: [
       createParagraphPlugin({ injectStyles: false }), createHeadingPlugin({ injectStyles: false }),
       createListPlugin({ injectStyles: false }), createQuotePlugin({ injectStyles: false }),
@@ -157,7 +158,7 @@ async function initEditor() {
 
   mountPreview = (container, data) => {
     const renderer = new EditorRenderer({
-      theme: isDark.value ? 'dark' : 'light',
+      theme: editorTheme.value,
       throwOnUnknown: false,
       locale: localeDict,
       inlineRenderers: createRendererInlinePlugins(),
@@ -250,19 +251,15 @@ onMounted(async () => {
 
 onBeforeUnmount(disposeDemo)
 
-// Sync theme
-watch(isDark, (dark) => {
+watch(editorTheme, (theme, previousTheme) => {
   const root = editorEl.value?.querySelector('.oe-editor')
-  if (root) {
-    root.classList.toggle('oe-theme-dark', dark)
-    root.classList.toggle('oe-theme-light', !dark)
-  }
+  root?.classList.replace(`oe-theme-${previousTheme}`, `oe-theme-${theme}`)
   if (preview) renderPreview()
 })
 </script>
 
 <template>
-  <div class="live-demo" :class="{ 'live-demo--dark': isDark }">
+  <div class="live-demo">
     <p v-if="errorMessage" class="ld-error" role="alert">{{ errorMessage }}</p>
     <!-- macOS frame -->
     <div class="ld-frame">
@@ -366,6 +363,11 @@ watch(isDark, (dark) => {
 :where(.live-demo .ld-preview .editor-content) code { font-family: revert; background: revert; color: revert; border: revert; padding: revert; border-radius: revert; font-size: revert; }
 :where(.live-demo .ld-preview .editor-content) img { display: revert; max-width: revert; }
 
+/* VitePress fixes the header above this demo at the desktop breakpoint. */
+@media (min-width: 960px) {
+  :where(.live-demo .oe-editor) { --oe-plugin-panel-top-inset: var(--vp-nav-height); }
+}
+
 :where(.live-demo .ld-editor, .live-demo .ld-preview) [data-block-type="heading"] {
   scroll-margin-block-start: calc(var(--vp-nav-height, 64px) + 1rem);
 }
@@ -396,11 +398,7 @@ watch(isDark, (dark) => {
   border: 1px solid var(--vp-c-divider);
   border-radius: 10px;
   overflow: visible;
-  background: #fff;
-}
-
-.live-demo--dark .ld-frame {
-  background: #0d1012;
+  background: var(--vp-c-bg-soft);
 }
 
 .ld-bar {
@@ -423,9 +421,9 @@ watch(isDark, (dark) => {
   height: 9px;
   border-radius: 50%;
 }
-.ld-dot--red { background: #ff5f57; }
-.ld-dot--amber { background: #febc2e; }
-.ld-dot--green { background: #28c840; }
+.ld-dot--red { background: var(--vp-c-danger-1); }
+.ld-dot--amber { background: var(--vp-c-warning-1); }
+.ld-dot--green { background: var(--vp-c-green-1); }
 
 .ld-bar__spacer { flex: 1; }
 
@@ -462,19 +460,19 @@ watch(isDark, (dark) => {
 
 .ld-view-switch__btn--active,
 .ld-view-switch__btn[aria-pressed='true'] {
-  color: #fff;
+  color: var(--vp-button-brand-text);
   background: var(--ld-switch-active-bg);
   box-shadow: 0 1px 4px color-mix(in srgb, var(--ld-switch-active-bg) 45%, transparent);
 }
 
 .ld-view-switch__btn--active:hover,
 .ld-view-switch__btn[aria-pressed='true']:hover {
-  color: #fff;
+  color: var(--vp-button-brand-hover-text);
   background: var(--ld-switch-active-hover-bg);
 }
 
 .ld-view-switch__btn:focus-visible {
-  outline: 2px solid var(--vp-c-brand-1);
+  outline: 2px solid var(--rector-focus);
   outline-offset: 2px;
 }
 

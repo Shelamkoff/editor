@@ -79,7 +79,7 @@ function createHarness() {
   let resolveWrite
   let nextTimer = 0
   const timers = new Map(), writes = []
-  const window = {
+  const window = Object.assign(new EventTarget(), {
     AbortController,
     navigator: {
       clipboard: {
@@ -88,7 +88,7 @@ function createHarness() {
     },
     setTimeout(callback) { const id = ++nextTimer; timers.set(id, callback); return id },
     clearTimeout(id) { timers.delete(id) },
-  }
+  })
   const ownerDocument = {
     defaultView: window,
     createElement: tag => new FakeElement(tag, ownerDocument),

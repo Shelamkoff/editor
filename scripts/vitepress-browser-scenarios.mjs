@@ -181,14 +181,79 @@ async function waitForDemoValue(client, expression, description) {
   throw new Error(`Timed out waiting for ${description}`)
 }
 
-async function verifyTocDemo(client, language, { reducedMotion = false } = {}) {
-  async function reloadDemo() {
-    const startedAt = await evaluate(client, 'performance.timeOrigin')
-    await client.send('Page.reload', { ignoreCache: true })
-    await waitForDemoValue(client, `performance.timeOrigin !== ${startedAt}`, `${language} fresh demo navigation`)
-    await waitForHydratedDemo(client)
-  }
+async function reloadDemo(client, description) {
+  const startedAt = await evaluate(client, 'performance.timeOrigin')
+  await client.send('Page.reload', { ignoreCache: true })
+  await waitForDemoValue(client, `performance.timeOrigin !== ${startedAt}`, description)
+  await waitForHydratedDemo(client)
+}
 
+async function setDemoTheme(client, dark) {
+  await evaluate(client, `(() => {
+    if (document.documentElement.classList.contains('dark') !== ${dark}) {
+      document.querySelector('.VPSwitchAppearance').click()
+    }
+  })()`)
+  const theme = dark ? 'graphite' : 'light'
+  await waitForDemoValue(client, `document.documentElement.classList.contains('dark') === ${dark}
+    && Boolean(document.querySelector('.live-demo .oe-editor.oe-theme-${theme}'))`, `${theme} documentation and editor`)
+}
+
+async function verifyGraphiteAppearance(client) {
+  const palette = await evaluate(client, `(() => {
+    const root = getComputedStyle(document.documentElement)
+    const editor = document.querySelector('.live-demo .oe-editor.oe-theme-graphite')
+    const style = selector => getComputedStyle(document.querySelector(selector))
+    const token = (source, name) => source.getPropertyValue(name).trim()
+    return {
+      canvas: token(root, '--vp-c-bg'),
+      raised: token(root, '--vp-c-bg-elv'),
+      text: token(root, '--vp-c-text-1'),
+      secondary: token(root, '--vp-c-text-2'),
+      accent: token(root, '--vp-c-brand-1'),
+      focus: token(root, '--rector-focus'),
+      card: style('.ld-frame').backgroundColor,
+      surface: style('.ld-bar').backgroundColor,
+      control: style('.VPNavBarSearchButton').backgroundColor,
+      action: style('.hero .btn--fill').backgroundColor,
+      actionText: style('.hero .btn--fill').color,
+      editor: editor && getComputedStyle(editor).backgroundColor,
+    }
+  })()`)
+  const expected = {
+    canvas: '#191919', raised: '#303030', text: '#f0f0f0', secondary: '#c5c5c5',
+    accent: '#9bbcff', focus: '#6d9afb', card: 'rgb(31, 31, 31)', surface: 'rgb(39, 39, 39)',
+    control: 'rgb(52, 52, 52)', action: 'rgb(43, 84, 155)', actionText: 'rgb(255, 255, 255)', editor: 'rgb(25, 25, 25)',
+  }
+  assert(Object.entries(expected).every(([role, color]) => palette[role] === color), `Graphite appearance diverged: ${JSON.stringify(palette)}`)
+
+  await client.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] })
+  try {
+    await evaluate(client, `(() => {
+      localStorage.clear()
+      localStorage.setItem('vitepress-theme-appearance', 'auto')
+    })()`)
+    await reloadDemo(client, 'returning visitor with the previous automatic theme')
+    assert(await evaluate(client, `document.documentElement.classList.contains('dark')
+      && Boolean(document.querySelector('.live-demo .oe-editor.oe-theme-graphite'))`), 'Previous automatic appearance did not adopt Graphite')
+
+    await evaluate(client, "document.querySelector('.live-demo .ld-view-switch__btn:last-child').click()")
+    await waitForDemoValue(client, `(() => {
+      const preview = document.querySelector('.ld-preview .editor-content--graphite')
+      return preview && getComputedStyle(preview).backgroundColor === 'rgb(25, 25, 25)'
+    })()`, 'Graphite preview appearance')
+    await setDemoTheme(client, false)
+    await waitForDemoValue(client, "Boolean(document.querySelector('.ld-preview .editor-content--light'))", 'open preview to follow a light theme switch')
+    await reloadDemo(client, 'reload after choosing the light theme')
+    assert(await evaluate(client, `!document.documentElement.classList.contains('dark')
+      && Boolean(document.querySelector('.live-demo .oe-editor.oe-theme-light'))`), 'Intentional light appearance was lost on reload')
+    await setDemoTheme(client, true)
+  } finally {
+    await client.send('Emulation.setEmulatedMedia', { features: [] })
+  }
+}
+
+async function verifyTocDemo(client, language, { reducedMotion = false } = {}) {
   async function click(selector, { observeMotion = false } = {}) {
     const point = await evaluate(client, `(() => {
       const element = document.querySelector(${JSON.stringify(selector)})
@@ -228,7 +293,7 @@ async function verifyTocDemo(client, language, { reducedMotion = false } = {}) {
     return between.length
   }
 
-  await reloadDemo()
+  await reloadDemo(client, `${language} fresh TOC demo navigation`)
   assert(await evaluate(client, `matchMedia('(prefers-reduced-motion: reduce)').matches === ${reducedMotion}`),
     `${language} TOC motion preference was not applied`)
   const editor = '.live-demo .ld-editor'
@@ -304,7 +369,7 @@ async function verifyTocDemo(client, language, { reducedMotion = false } = {}) {
     && window.__tocFragmentChange?.trusted && window.__tocFragmentChange.hash === location.hash
     && ${previewTarget}?.matches(':target') && ${atHeading(previewTarget)}`, `${language} native preview fragment navigation and scroll endpoint`)
   const previewMotion = await verifyMotion('preview')
-  await reloadDemo()
+  await reloadDemo(client, `${language} direct TOC fragment navigation`)
   await waitForDemoValue(client, `location.hash === ${JSON.stringify(published.href)}
     && ${select(preview)}?.contains(${previewTarget}) && ${atHeading(previewTarget)}`, `${language} directly loaded preview fragment scroll endpoint`)
   await click('.live-demo .ld-view-switch__btn:first-child')
@@ -634,8 +699,8 @@ async function verifyDemoTooltips(client, language) {
   }
   const initiallyDark = await evaluate(client, "document.documentElement.classList.contains('dark')")
   for (const theme of ['light', 'dark']) {
+    await setDemoTheme(client, theme === 'dark')
     await evaluate(client, `(() => {
-      if (document.documentElement.classList.contains('dark') !== ${theme === 'dark'}) document.querySelector('.VPSwitchAppearance').click()
       const field = document.querySelector('.live-demo [contenteditable="true"]')
       field.scrollIntoView({ block: 'center', behavior: 'instant' })
       field.focus({ preventScroll: true })
@@ -686,9 +751,7 @@ async function verifyDemoTooltips(client, language) {
   }
   await verifyAlignmentSelection(client, language)
   await verifyBlockOperations(client, language)
-  await evaluate(client, `(() => {
-    if (document.documentElement.classList.contains('dark') !== ${initiallyDark}) document.querySelector('.VPSwitchAppearance').click()
-  })()`)
+  await setDemoTheme(client, initiallyDark)
   await delay(100)
 }
 
@@ -730,6 +793,7 @@ try {
   client = await CdpClient.connect(target.webSocketDebuggerUrl)
   await client.send('Runtime.enable')
   await waitForHydratedDemo(client)
+  await verifyGraphiteAppearance(client)
 
   const result = await evaluate(client, `(() => {
     location.hash = 'demo'
@@ -787,7 +851,7 @@ try {
         top: String(navRect.top) + 'px',
         width: String(navRect.width) + 'px',
         height: String(navRect.height) + 'px',
-        background: '#4357b4',
+        background: 'var(--oe-accent)',
         pointerEvents: 'auto',
       })) {
         block.style.setProperty(property, value, 'important')
@@ -1014,16 +1078,17 @@ try {
       if (!(editor instanceof HTMLElement) || !(settings instanceof HTMLButtonElement)) return null
       image?.scrollIntoView({ block: 'center' })
       const rect = settings.getBoundingClientRect()
+      const accentColor = new Option().style
+      accentColor.color = getComputedStyle(editor).getPropertyValue('--oe-accent').trim()
       return {
-        token: getComputedStyle(editor).getPropertyValue('--oe-accent').trim().toLowerCase(),
+        accent: accentColor.color,
         button: getComputedStyle(settings, '::before').backgroundColor,
         x: rect.left + rect.width / 2,
         y: rect.top + rect.height / 2,
       }
     })()`)
     assert(lightAccent, 'Could not inspect the image settings accent in the light theme')
-    assert(lightAccent.token === '#4357b4', `Light editor accent diverged: ${lightAccent.token}`)
-    assert(lightAccent.button === 'rgb(67, 87, 180)', `Light plugin action accent diverged: ${lightAccent.button}`)
+    assert(lightAccent.accent && lightAccent.button === lightAccent.accent, `Light plugin action accent diverged: ${JSON.stringify(lightAccent)}`)
     await client.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, x: lightAccent.x, y: lightAccent.y })
     await client.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, x: lightAccent.x, y: lightAccent.y })
     await delay(100)
@@ -1032,100 +1097,96 @@ try {
     await delay(250)
     await captureScreenshot(client, join(qaRoot, 'plugin-settings-accent-light.png'))
 
-    const carouselPrepared = await evaluate(client, `(() => {
-      const appearance = document.querySelector('.VPSwitchAppearance')
-      if (!document.documentElement.classList.contains('dark') && appearance instanceof HTMLElement) appearance.click()
+    await setDemoTheme(client, true)
+    async function insertDemoBlock(type) {
+      const blocks = `.live-demo .oe-block[data-block-type="${type}"]`
+      const before = await evaluate(client, `document.querySelectorAll(${JSON.stringify(blocks)}).length`)
+      await evaluate(client, `(() => {
+        const block = [...document.querySelectorAll('.live-demo .oe-block')].at(-1)
+        const editable = block.querySelector('[contenteditable="true"]') ?? block
+        editable.focus()
+        editable.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+        editable.click()
+      })()`)
+      await waitForDemoValue(client, `(() => {
+        const add = document.querySelector('.live-demo .oe-toolbar__add[aria-haspopup="menu"]')
+        if (!add?.checkVisibility()) return false
+        add.click()
+        return true
+      })()`, `add block control for ${type}`)
+      await waitForDemoValue(client, `(() => {
+        const icon = document.querySelector('.live-demo .oe-toolbar__add[aria-expanded="true"] > svg')
+        if (!icon) return false
+        const matrix = new DOMMatrixReadOnly(getComputedStyle(icon).transform)
+        return Math.abs(Math.atan2(matrix.b, matrix.a) * 180 / Math.PI) >= 44
+      })()`, 'expanded add block icon to rotate')
+      await waitForDemoValue(client, `(() => {
+        const item = document.querySelector('.live-demo .oe-toolbox__item[data-plugin-type="${type}"]')
+        if (!item?.checkVisibility()) return false
+        item.click()
+        return true
+      })()`, `toolbox item for ${type}`)
+      await waitForDemoValue(client, `document.querySelectorAll(${JSON.stringify(blocks)}).length === ${before + 1}`, `new ${type} block`)
+    }
+    await insertDemoBlock('carousel')
 
-      const blocks = [...document.querySelectorAll('.live-demo .oe-block')]
-      const block = blocks.at(-1)
-      const editable = block?.querySelector('[contenteditable="true"]') ?? block
-      if (!(editable instanceof HTMLElement)) return { ok: false, step: 'editable' }
-      editable.focus()
-      editable.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
-      editable.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-      return { ok: true }
+    const carouselQuery = "[...document.querySelectorAll('.live-demo .oe-carousel-block')].at(-1)"
+    const carouselUrlEditor = '.oe-source-editor[data-oe-source-editor="url"][aria-hidden="false"]'
+    const carouselSettingsToggle = '.oe-carousel-block__settings-toggle'
+    const addAction = "[...carousel.querySelectorAll('.oe-carousel-block__action-btn')].find(item => /Добавить|Add/i.test(item.textContent))"
+    async function clickDemoControl(description, expression) {
+      const point = await waitForDemoValue(client, `(() => {
+        const control = (${expression})
+        if (!control?.checkVisibility()) return null
+        if (!control.closest('.oe-toolbar, [role="dialog"]')) control.scrollIntoView({ block: 'center', behavior: 'instant' })
+        const rect = control.getBoundingClientRect()
+        const x = rect.left + rect.width / 2
+        const y = rect.top + rect.height / 2
+        return control.contains(document.elementFromPoint(x, y)) ? { x, y } : null
+      })()`, description)
+      await client.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point })
+      await client.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point })
+    }
+    const clickCarouselControl = (description, expression) => clickDemoControl(description, `(() => {
+      const carousel = ${carouselQuery}
+      return carousel && (${expression})
     })()`)
-    assert(carouselPrepared?.ok, `Could not focus the demo editor for carousel QA (${carouselPrepared?.step ?? 'unknown'})`)
-    await delay(250)
 
-    const toolboxOpened = await evaluate(client, `(() => {
-      const button = [...document.querySelectorAll('.live-demo .oe-toolbar__btn')]
-        .find(item => item.getAttribute('aria-haspopup') === 'menu' && getComputedStyle(item.closest('.oe-toolbar')).display !== 'none')
-      if (!(button instanceof HTMLButtonElement)) return false
-      button.click()
-      return true
-    })()`)
-    assert(toolboxOpened, 'Could not open the editor toolbox for carousel QA')
-    await delay(200)
+    async function addCarouselUrl(slideCount, screenshot) {
+      const source = await waitForDemoValue(client, `(() => {
+        const root = (${carouselQuery})?.querySelector(${JSON.stringify(carouselUrlEditor)})
+        const panel = root?.querySelector('.oe-source-editor__panel')
+        const field = root?.querySelector('.oe-source-editor__field')
+        if (!panel?.checkVisibility() || !(field instanceof HTMLInputElement)) return null
+        field.focus({ preventScroll: true })
+        const panelRect = panel.getBoundingClientRect()
+        return {
+          url: new URL(${JSON.stringify(`${siteBase}logo.svg`)}, location.href).href,
+          position: getComputedStyle(root).position,
+          display: getComputedStyle(panel).display,
+          background: getComputedStyle(panel).backgroundColor,
+          fieldWidth: field.getBoundingClientRect().width,
+          fieldMinHeight: parseFloat(getComputedStyle(field).minHeight),
+          insideViewport: panelRect.left >= 0 && panelRect.right <= innerWidth,
+        }
+      })()`, 'visible Carousel URL editor')
+      assert(source.position === 'absolute' && source.display === 'grid' && source.background === 'rgb(48, 48, 48)'
+        && source.fieldMinHeight >= 40 && source.fieldWidth > 200 && source.insideViewport,
+      `Carousel URL editor did not fit the Graphite demo: ${JSON.stringify(source)}`)
+      await captureScreenshot(client, join(qaRoot, screenshot))
+      await client.send('Input.insertText', { text: source.url })
+      const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }
+      await client.send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', ...enter })
+      await client.send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter })
+      await waitForDemoValue(client, `(() => {
+        const carousel = ${carouselQuery}
+        return carousel?.querySelector('.oe-carousel-block__counter')?.textContent.endsWith(' / ${slideCount}')
+          && !carousel.querySelector(${JSON.stringify(carouselUrlEditor)})
+      })()`, `Carousel to show ${slideCount} slide(s) after URL entry`)
+    }
 
-    const carouselInserted = await evaluate(client, `(() => {
-      const item = document.querySelector('.live-demo .oe-toolbox__item[data-plugin-type="carousel"]')
-      if (!(item instanceof HTMLElement)) return false
-      item.click()
-      return true
-    })()`)
-    assert(carouselInserted, 'Could not insert the carousel block for QA')
-    await delay(250)
-
-    const sourceEditorOpened = await evaluate(client, `(() => {
-      const carousel = [...document.querySelectorAll('.live-demo .oe-carousel-block')].at(-1)
-      const addUrl = [...(carousel?.querySelectorAll('.oe-carousel-block__select-link') ?? [])]
-        .find(item => /URL/i.test(item.textContent ?? ''))
-      if (!(addUrl instanceof HTMLElement)) return false
-      addUrl.click()
-      return true
-    })()`)
-    assert(sourceEditorOpened, 'Could not open the carousel URL editor for QA')
-    await delay(200)
-    await captureScreenshot(client, join(qaRoot, 'carousel-url-editor-dark.png'))
-
-    const sourceEditorStyled = await evaluate(client, `(() => {
-      const root = document.querySelector('.live-demo .oe-carousel-block .oe-source-editor[data-oe-source-editor="url"][aria-hidden="false"]')
-      const panel = root?.querySelector('.oe-source-editor__panel')
-      const field = root?.querySelector('.oe-source-editor__field')
-      if (!(root instanceof HTMLElement)
-          || !(panel instanceof HTMLFormElement)
-          || !(field instanceof HTMLInputElement)) return { ok: false }
-      const rootStyle = getComputedStyle(root)
-      const panelStyle = getComputedStyle(panel)
-      const fieldStyle = getComputedStyle(field)
-      const metrics = {
-        rootPosition: rootStyle.position,
-        panelDisplay: panelStyle.display,
-        panelBackground: panelStyle.backgroundColor,
-        fieldMinHeight: parseFloat(fieldStyle.minHeight),
-        fieldWidth: field.getBoundingClientRect().width,
-        sourceStyleIds: [...document.querySelectorAll('style[data-vite-dev-id]')]
-          .map(style => style.getAttribute('data-vite-dev-id'))
-          .filter(id => /sourceEditor/i.test(id || '')),
-        sourceResources: performance.getEntriesByType('resource')
-          .map(entry => entry.name)
-          .filter(name => /LiveDemo|sourceEditor/i.test(name)),
-        sourceRulePresent: [...document.styleSheets].some(sheet => {
-          try {
-            return [...sheet.cssRules].some(rule => rule.selectorText === '.oe-source-editor')
-          } catch {
-            return false
-          }
-        }),
-      }
-      field.value = new URL(${JSON.stringify(`${siteBase}logo.svg`)}, location.href).href
-      panel.requestSubmit()
-      return {
-        ok: true,
-        ...metrics,
-      }
-    })()`)
-    assert(
-      sourceEditorStyled?.ok
-        && sourceEditorStyled.rootPosition === 'absolute'
-        && sourceEditorStyled.panelDisplay === 'grid'
-        && sourceEditorStyled.panelBackground !== 'rgba(0, 0, 0, 0)'
-        && sourceEditorStyled.fieldMinHeight >= 40
-        && sourceEditorStyled.fieldWidth > 200,
-      `Homepage demo rendered an unstyled carousel URL editor: ${JSON.stringify(sourceEditorStyled)}`,
-    )
-    await delay(300)
+    await clickCarouselControl('empty Carousel URL button', "[...carousel.querySelectorAll('.oe-carousel-block__select-action')].find(item => /URL/i.test(item.textContent))")
+    await addCarouselUrl(1, 'carousel-url-editor-dark.png')
 
     const htmlEditorOpened = await evaluate(client, `(() => {
       const carousel = [...document.querySelectorAll('.live-demo .oe-carousel-block')].at(-1)
@@ -1176,52 +1237,50 @@ try {
     )
     await delay(200)
 
-    const settingsOpened = await evaluate(client, `(() => {
-      const carousel = [...document.querySelectorAll('.live-demo .oe-carousel-block')].at(-1)
-      const settings = [...(carousel?.querySelectorAll('.oe-carousel-block__action-btn') ?? [])]
-        .find(item => /Настройки|Settings/i.test(item.textContent ?? ''))
-      if (!(settings instanceof HTMLElement)) return false
-      settings.click()
-      carousel?.scrollIntoView({ block: 'center' })
-      return true
-    })()`)
-    assert(settingsOpened, 'Could not open carousel settings for QA')
-    await delay(350)
-    await captureScreenshot(client, join(qaRoot, 'carousel-implementation-dark.png'))
+    async function verifyCarouselDrawer(screenshot) {
+      await clickCarouselControl('Carousel settings toggle', `carousel.querySelector(${JSON.stringify(carouselSettingsToggle)})`)
+      const settings = await waitForDemoValue(client, `(() => {
+        const carousel = ${carouselQuery}
+        const drawer = carousel.querySelector('.oe-settings-drawer')
+        const dialog = drawer?.querySelector('.oe-settings-drawer__dialog[role="dialog"]')
+        const backdrop = drawer?.querySelector('.oe-settings-drawer__backdrop')
+        const panel = dialog?.querySelector('.oe-carousel-block__settings-panel')
+        const field = panel?.querySelector('.oe-carousel-block__field input')
+        const toggle = panel?.querySelector('.oe-carousel-block__switch input')
+        if (!dialog?.checkVisibility() || !backdrop || !field || !toggle) return null
+        const rect = dialog.getBoundingClientRect()
+        const viewport = drawer.getBoundingClientRect()
+        const maxWidth = 32 * parseFloat(getComputedStyle(document.documentElement).fontSize)
+        return {
+          expanded: carousel.querySelector(${JSON.stringify(carouselSettingsToggle)}).getAttribute('aria-expanded'),
+          modal: dialog.getAttribute('aria-modal'), label: dialog.getAttribute('aria-label'), focused: dialog.contains(document.activeElement),
+          position: getComputedStyle(drawer).position, background: getComputedStyle(dialog).backgroundColor,
+          width: rect.width, targetWidth: Math.min(viewport.width, maxWidth),
+          rightGap: document.documentElement.clientWidth - rect.right,
+          top: rect.top, bottomGap: document.documentElement.clientHeight - rect.bottom,
+          backdropEdge: backdrop.getBoundingClientRect().right - rect.left,
+          fieldHeight: field.getBoundingClientRect().height,
+          fieldBackground: getComputedStyle(field).backgroundColor,
+          toggleWidth: toggle.getBoundingClientRect().width, toggleHeight: toggle.getBoundingClientRect().height,
+        }
+      })()`, 'visible Carousel settings drawer with loaded fields')
+      assert(settings.expanded === 'true' && settings.modal === 'true' && settings.label === 'Настройки карусели' && settings.focused
+        && settings.position === 'fixed' && settings.background === 'rgb(31, 31, 31)'
+        && Math.abs(settings.width - settings.targetWidth) <= 1 && Math.abs(settings.rightGap) <= 1
+        && Math.abs(settings.top) <= 1 && Math.abs(settings.bottomGap) <= 1 && Math.abs(settings.backdropEdge) <= 1
+        && settings.fieldHeight >= 36 && settings.fieldBackground === 'rgb(52, 52, 52)'
+        && settings.toggleWidth === 28 && settings.toggleHeight === 16,
+      `Carousel settings drawer did not fit the Graphite demo: ${JSON.stringify(settings)}`)
+      await captureScreenshot(client, join(qaRoot, screenshot))
+    }
 
-    const carouselSettingsStyled = await evaluate(client, `(() => {
-      const carousel = [...document.querySelectorAll('.live-demo .oe-carousel-block')].at(-1)
-      const panel = carousel?.querySelector('.oe-carousel-block__dropdown-panel:not([inert])')
-      const field = panel?.querySelector('.oe-carousel-block__field input')
-      const toggle = panel?.querySelector('.oe-carousel-block__switch input')
-      if (!(panel instanceof HTMLElement)
-          || !(field instanceof HTMLInputElement)
-          || !(toggle instanceof HTMLInputElement)) return { ok: false }
-      const panelStyle = getComputedStyle(panel)
-      const fieldStyle = getComputedStyle(field)
-      const toggleStyle = getComputedStyle(toggle)
-      return {
-        ok: true,
-        width: panel.getBoundingClientRect().width,
-        padding: panelStyle.padding,
-        borderRadius: panelStyle.borderRadius,
-        fieldHeight: field.getBoundingClientRect().height,
-        fieldBorderWidth: fieldStyle.borderTopWidth,
-        toggleWidth: toggle.getBoundingClientRect().width,
-        toggleHeight: toggle.getBoundingClientRect().height,
-      }
-    })()`)
-    assert(
-      carouselSettingsStyled?.ok
-        && carouselSettingsStyled.width === 400
-        && carouselSettingsStyled.padding === '12px'
-        && carouselSettingsStyled.borderRadius === '8px'
-        && carouselSettingsStyled.fieldHeight === 22
-        && carouselSettingsStyled.fieldBorderWidth === '0px'
-        && carouselSettingsStyled.toggleWidth === 28
-        && carouselSettingsStyled.toggleHeight === 16,
-      `Carousel settings no longer match Image/Gallery styling: ${JSON.stringify(carouselSettingsStyled)}`,
-    )
+    const carouselSettingsClosed = `!document.querySelector('.oe-settings-drawer')
+      && document.activeElement?.matches(${JSON.stringify(carouselSettingsToggle)})`
+    await verifyCarouselDrawer('carousel-implementation-dark.png')
+    const escape = { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }
+    await client.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...escape })
+    await client.send('Input.dispatchKeyEvent', { type: 'keyUp', ...escape })
+    await waitForDemoValue(client, carouselSettingsClosed, 'Escape to close Carousel settings and restore focus')
 
     const carouselActionTarget = await evaluate(client, `(() => {
       const carousel = [...document.querySelectorAll('.live-demo .oe-carousel-block')].at(-1)
@@ -1247,7 +1306,10 @@ try {
       if (!(add instanceof HTMLButtonElement)) return null
       const pseudo = getComputedStyle(add, '::before')
       const matrix = new DOMMatrixReadOnly(pseudo.transform)
+      const accentColor = new Option().style
+      accentColor.color = getComputedStyle(add).getPropertyValue('--oe-accent').trim()
       return {
+        accent: accentColor.color,
         background: pseudo.backgroundColor,
         scaleX: matrix.a,
         scaleY: matrix.d,
@@ -1255,11 +1317,76 @@ try {
     })()`)
     assert(
       carouselActionEffect
-        && carouselActionEffect.background === 'rgb(67, 87, 180)'
+        && carouselActionEffect.accent
+        && carouselActionEffect.background === carouselActionEffect.accent
         && carouselActionEffect.scaleX >= 0.99
         && carouselActionEffect.scaleY >= 0.99,
       `Carousel actions no longer use the Image/Gallery accent scale effect: ${JSON.stringify(carouselActionEffect)}`,
     )
+
+    const desktopWidth = await evaluate(client, 'innerWidth')
+    await client.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+    try {
+      await waitForDemoValue(client, 'innerWidth === 390', 'mobile Carousel viewport')
+      assert(await evaluate(client, `getComputedStyle(document.querySelector('.VPNav')).position === 'relative'
+        && !parseFloat(getComputedStyle(document.querySelector('.live-demo .oe-editor')).getPropertyValue('--oe-plugin-panel-top-inset'))`),
+      'The mobile demo reserved space for a header that scrolls away')
+      await clickCarouselControl('mobile Carousel Add button', addAction)
+      await clickCarouselControl('mobile Carousel URL menu item', "[...carousel.querySelectorAll('.oe-carousel-block__action-btn')].find(item => item.textContent.trim() === 'URL')")
+      await addCarouselUrl(2, 'carousel-url-editor-mobile-graphite.png')
+      await verifyCarouselDrawer('carousel-settings-mobile-graphite.png')
+      await clickCarouselControl('mobile Carousel Close settings', "carousel.querySelector('.oe-settings-drawer__close')")
+      await waitForDemoValue(client, carouselSettingsClosed, 'mobile Close button to dismiss Carousel settings')
+    } finally {
+      await client.send('Emulation.clearDeviceMetricsOverride')
+    }
+    await waitForDemoValue(client, `innerWidth === ${desktopWidth}`, 'desktop viewport after Carousel settings QA')
+
+    await insertDemoBlock('gallery')
+    const galleryQuery = "[...document.querySelectorAll('.live-demo .oe-gallery')].at(-1)"
+    await clickDemoControl('new empty Gallery body', `(${galleryQuery})?.querySelector('.oe-gallery__select-icon')`)
+    await waitForDemoValue(client, `Boolean((${galleryQuery})?.closest('.oe-block--focused'))`, 'new Gallery block focus')
+    await clickDemoControl('Gallery block tune button', "document.querySelector('.live-demo .oe-toolbar__drag')")
+    const galleryCommands = await waitForDemoValue(client, `(() => {
+      const menu = document.querySelector('.live-demo .oe-settings-menu--open')
+      if (!menu?.checkVisibility()) return null
+      return {
+        fullForm: Boolean(menu.querySelector('.oe-settings-menu__panel, .oe-gallery__style-form')),
+        structuralCommands: [...menu.querySelectorAll('[role="menuitem"]')].map(item => item.textContent.trim()),
+      }
+    })()`, 'Gallery block tune menu')
+    assert(!galleryCommands.fullForm && galleryCommands.structuralCommands.length >= 3,
+      `Gallery block tunes must show structural commands alone: ${JSON.stringify(galleryCommands)}`)
+    await client.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...escape })
+    await client.send('Input.dispatchKeyEvent', { type: 'keyUp', ...escape })
+    await waitForDemoValue(client, "!document.querySelector('.live-demo .oe-settings-menu--open')", 'Gallery block tunes to close')
+    await clickDemoControl('Gallery’s own Settings action', `(${galleryQuery})?.querySelector('.oe-gallery__dropdown > button')`)
+    const galleryPanel = await waitForDemoValue(client, `(() => {
+      const gallery = ${galleryQuery}
+      const settings = gallery?.querySelector('.oe-gallery__dropdown > button')
+      const panel = gallery?.querySelector('.oe-gallery__dropdown-panel')
+      const firstAction = panel?.querySelector('.oe-gallery__style-form button')
+      if (!firstAction?.checkVisibility()) return null
+      const rect = panel.getBoundingClientRect()
+      const first = firstAction.getBoundingClientRect()
+      const header = document.querySelector('.VPNav')
+      return {
+        expanded: settings?.getAttribute('aria-expanded'),
+        background: getComputedStyle(panel).backgroundColor,
+        top: rect.top,
+        headerBottom: header.getBoundingClientRect().bottom,
+        topAccessible: panel.contains(document.elementFromPoint(rect.left + 5, rect.top + 5)),
+        firstActionAccessible: firstAction.contains(document.elementFromPoint(first.left + first.width / 2, first.top + first.height / 2)),
+        insideViewport: rect.left >= 0 && rect.top >= 0 && rect.right <= document.documentElement.clientWidth && rect.bottom <= innerHeight,
+      }
+    })()`, 'Gallery settings form in its own dropdown')
+    assert(galleryPanel.expanded === 'true' && galleryPanel.background === 'rgb(31, 31, 31)' && galleryPanel.insideViewport
+      && galleryPanel.top >= galleryPanel.headerBottom && galleryPanel.topAccessible && galleryPanel.firstActionAccessible,
+      `Gallery settings dropdown did not fit the Graphite demo: ${JSON.stringify(galleryPanel)}`)
+    await captureScreenshot(client, join(qaRoot, 'gallery-settings-graphite.png'))
+    await client.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...escape })
+    await client.send('Input.dispatchKeyEvent', { type: 'keyUp', ...escape })
+    await waitForDemoValue(client, "!document.querySelector('.live-demo .oe-gallery__dropdown--open')", 'Gallery settings to close')
   }
 
   const russianTocMotion = await verifyTocDemo(client, 'ru')
@@ -1287,6 +1414,8 @@ try {
     demoFrame: false,
     heroViewport: true,
     heroCentered: true,
+    graphiteAppearance: { default: true, preview: true, legacyAutoMigrated: true, lightPersisted: true },
+    ...(qaRoot ? { mediaSettings: { carouselDesktop: true, carouselMobile: true, galleryDropdown: true } } : {}),
     navAbovePluginBlocks: true,
     localSearchShortcut: true,
     tableOfContents: {

@@ -56,7 +56,7 @@ const tokens = computed(() => {
   transition: color 0.15s;
 }
 .ld-output__toggle:hover { color: var(--vp-c-text-2); }
-.ld-output__toggle:focus-visible { outline: 2px solid var(--vp-c-brand-1); outline-offset: 2px; }
+.ld-output__toggle:focus-visible { outline: 2px solid var(--rector-focus); outline-offset: 2px; }
 .ld-output__toggle svg { transition: transform 0.2s; }
 .ld-output__chevron--open { transform: rotate(90deg); }
 
@@ -65,11 +65,11 @@ const tokens = computed(() => {
 .ld-json-num { color: #a94d08; }
 .ld-json-bool { color: #6c1fb8; }
 .ld-json-null { color: #626978; }
-.ld-output--dark .ld-json-key { color: #7aa2f7; }
-.ld-output--dark .ld-json-str { color: #9ece6a; }
-.ld-output--dark .ld-json-num { color: #ff9e64; }
-.ld-output--dark .ld-json-bool { color: #bb9af7; }
-.ld-output--dark .ld-json-null { color: #737aa2; }
+.ld-output--dark .ld-json-key { color: var(--vp-c-brand-1); }
+.ld-output--dark .ld-json-str { color: var(--vp-c-green-1); }
+.ld-output--dark .ld-json-num { color: var(--vp-c-warning-1); }
+.ld-output--dark .ld-json-bool { color: var(--vp-c-text-1); }
+.ld-output--dark .ld-json-null { color: var(--vp-c-text-2); }
 
 .ld-output__pre {
   margin-top: 8px;

@@ -91,6 +91,8 @@ export function createCalloutPlugin() {
 
 Встроенные плагины документируют собственные корни, например `.oe-carousel-block`, `.oe-gallery`, `.oe-image` и `.oe-poll`.
 
+Для закреплённой шапки задайте на `.oe-editor` переменную `--oe-plugin-panel-top-inset: 64px`, указав фактическую высоту шапки в CSS-пикселях. Выпадающие панели плагинов учитывают этот отступ при выборе положения и высоты.
+
 Нельзя использовать DOM блока как состояние приложения. Host работает со снимками и ID из `editor.blocks`; проекция DOM может быть заменена после render, conversion, history replay, read-only перехода или schema-driven update.
 
 ## Темы

@@ -255,7 +255,6 @@ const heroLogoUrl = withBase('/logo.svg')
   --text-2: var(--vp-c-text-2);
   --text-3: var(--vp-c-text-3);
   --accent: var(--vp-c-brand-1);
-  --accent-hover: var(--vp-c-brand-2);
   --max-w: 1080px;
   font-family: var(--vp-font-family-base);
 }
@@ -412,12 +411,12 @@ const heroLogoUrl = withBase('/logo.svg')
 }
 
 .btn--fill {
-  background: var(--accent);
-  color: #fff;
+  background: var(--vp-button-brand-bg);
+  color: var(--vp-button-brand-text);
 }
 
 .btn--fill:hover {
-  background: var(--accent-hover);
+  background: var(--vp-button-brand-hover-bg);
 }
 
 .btn__arrow {
@@ -438,7 +437,7 @@ const heroLogoUrl = withBase('/logo.svg')
 
 .btn:focus-visible,
 .cta__btn:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--rector-focus);
   outline-offset: 3px;
 }
 
@@ -642,7 +641,7 @@ const heroLogoUrl = withBase('/logo.svg')
 }
 
 .cta__btn :deep(svg) {
-  color: #f5c542;
+  color: var(--vp-c-warning-1);
 }
 
 /* ═══ RESPONSIVE ═════════════════════════════════════════════════════════ */
