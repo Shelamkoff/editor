@@ -774,6 +774,7 @@ for (const state of ['empty', 'filled']) {
     equal(editor.save().blocks, before)
 
     const block = blockElement(editor, 'a')
+    await Promise.allSettled(block.getAnimations().map(animation => animation.finished))
     const trigger = block.querySelector('.oe-gallery__dropdown > button')
     await clickNative(trigger)
     const form = await waitForGallerySettings(block)
