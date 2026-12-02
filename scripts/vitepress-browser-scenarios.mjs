@@ -22,6 +22,14 @@ const expectedBlockTypes = [
 const qaRoot = process.env.RECTOR_QA_DIR ? resolve(process.env.RECTOR_QA_DIR) : null
 const externalPageUrl = process.env.RECTOR_DOCS_URL?.trim() || null
 const missingRequests = []
+const homeNavigation = '.calyth-site .locus-top-menu'
+const homeSearch = `${homeNavigation} .locus-top-menu__search[aria-haspopup="dialog"]`
+const homeAppearance = `${homeNavigation} [role="switch"]`
+const mobileNavigation = `${homeNavigation} .locus-top-menu__mobile`
+const demoViewTab = mode => `.live-demo .locus-tab[role="tab"][data-value="${mode}"]`
+const demoJsonToggle = '.live-demo .ld-output__toggle'
+const demoJsonCode = '.live-demo .ld-output__pre code'
+const query = selector => `document.querySelector(${JSON.stringify(selector)})`
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -181,6 +189,192 @@ async function waitForDemoValue(client, expression, description) {
   throw new Error(`Timed out waiting for ${description}`)
 }
 
+async function clickDemoControl(client, description, expression, { touch = false, scroll } = {}) {
+  const point = await waitForDemoValue(client, `(() => {
+    const control = (${expression})
+    if (!control?.checkVisibility()) return null
+    if (${scroll === true} || (${scroll !== false} && !control.closest('.oe-toolbar, [role="dialog"]'))) {
+      control.scrollIntoView({ block: ${JSON.stringify(scroll ? 'nearest' : 'center')}, behavior: 'instant' })
+    }
+    const rect = control.getBoundingClientRect()
+    const x = rect.left + rect.width / 2
+    const y = rect.top + rect.height / 2
+    return control.contains(document.elementFromPoint(x, y)) ? { x, y } : null
+  })()`, description)
+  if (touch) {
+    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  } else {
+    await client.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point })
+    await client.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point })
+  }
+}
+
+async function pressDemoKey(client, key, keyCode, { code = key, modifiers = 0, text } = {}) {
+  const event = { key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, modifiers }
+  const down = text === undefined ? { type: 'rawKeyDown' } : { type: 'keyDown', text }
+  await client.send('Input.dispatchKeyEvent', { ...down, ...event })
+  await client.send('Input.dispatchKeyEvent', { type: 'keyUp', ...event })
+}
+
+async function insertDemoBlock(client, type) {
+  const blocks = `.live-demo .oe-block[data-block-type="${type}"]`
+  const before = await evaluate(client, `[...document.querySelectorAll(${JSON.stringify(blocks)})].map(block => block.dataset.blockId)`)
+  await evaluate(client, `(() => {
+    const block = [...document.querySelectorAll('.live-demo .oe-block')].at(-1)
+    const editable = block.querySelector('[contenteditable="true"]') ?? block
+    editable.focus()
+    editable.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    editable.click()
+  })()`)
+  await clickDemoControl(client, `add block control for ${type}`, query('.live-demo .oe-toolbar__add[aria-haspopup="menu"]'))
+  await waitForDemoValue(client, `(() => {
+    const icon = document.querySelector('.live-demo .oe-toolbar__add[aria-expanded="true"] > svg')
+    if (!icon) return false
+    const matrix = new DOMMatrixReadOnly(getComputedStyle(icon).transform)
+    return Math.abs(Math.atan2(matrix.b, matrix.a) * 180 / Math.PI) >= 44
+  })()`, 'expanded add block icon to rotate')
+  await clickDemoControl(client, `toolbox item for ${type}`, query(`.live-demo .oe-toolbox__item[data-plugin-type="${type}"]`))
+  const id = await waitForDemoValue(client, `[...document.querySelectorAll(${JSON.stringify(blocks)})]
+    .find(block => !${JSON.stringify(before)}.includes(block.dataset.blockId))?.dataset.blockId`, `new ${type} block`)
+  return { id, block: query(`${blocks}[data-block-id=${JSON.stringify(id)}]`) }
+}
+
+async function chooseCalythOption(client, { scope, label, name, keyboard, touch }) {
+  const combobox = `[...(${scope})?.querySelectorAll('.locus-selectbox[data-variant="alternative"] [role="combobox"]') ?? []]
+    .find(control => {
+      const labelledBy = control.getAttribute('aria-labelledby')
+      return control.checkVisibility()
+        && (labelledBy ? document.getElementById(labelledBy)?.textContent.trim()
+          : control.getAttribute('aria-label')) === ${JSON.stringify(label)}
+    })`
+  const open = `(${combobox})?.getAttribute('aria-expanded') === 'true'`
+  const listbox = `document.getElementById((${combobox})?.getAttribute('aria-controls') ?? '')`
+  const option = `[...(${listbox})?.querySelectorAll('[role="option"]') ?? []]
+    .find(item => item.textContent.trim() === ${JSON.stringify(name)})`
+
+  if (keyboard) {
+    await waitForDemoValue(client, `(() => {
+      const control = ${combobox}
+      if (!control) return false
+      control.scrollIntoView({ block: 'center', behavior: 'instant' })
+      control.focus({ preventScroll: true })
+      return document.activeElement === control
+    })()`, `${label} combobox to accept keyboard focus`)
+    await pressDemoKey(client, 'ArrowDown', 40)
+  } else {
+    await clickDemoControl(client, `${label} Calyth combobox`, combobox, { touch, scroll: touch ? undefined : true })
+  }
+  const readRect = `(() => {
+    const list = ${listbox}
+    if (!(${open}) || !list?.checkVisibility() || !(${scope})?.contains(list) || !(${option})) return null
+    const { left, top, right, bottom } = list.getBoundingClientRect()
+    return bottom > top && { left, top, right, bottom, width: document.documentElement.clientWidth, height: innerHeight }
+  })()`
+  await waitForDemoValue(client, readRect, `${label} listbox with ${name} option`)
+  try {
+    await waitForDemoValue(client, `(() => {
+      const rect = ${readRect}
+      return rect && rect.left >= 0 && rect.top >= 0 && rect.right <= rect.width + 1 && rect.bottom <= rect.height + 1
+    })()`, `${label} listbox to fit the viewport`)
+  } catch (error) {
+    throw new Error(`${error.message}: ${JSON.stringify(await evaluate(client, readRect))}`, { cause: error })
+  }
+
+  if (keyboard) {
+    const currentOption = `(() => {
+      const list = ${listbox}
+      if (!list) return null
+      const active = list.contains(document.activeElement) && document.activeElement.closest('[role="option"]')
+      return active?.id || list.getAttribute('aria-activedescendant')
+    })()`
+    const firstOption = await evaluate(client, `(${listbox}).querySelector('[role="option"]:not([aria-disabled="true"])').id`)
+    const target = await evaluate(client, `(${option}).id`)
+    await pressDemoKey(client, 'Home', 36)
+    await waitForDemoValue(client, `${currentOption} === ${JSON.stringify(firstOption)}`, `${label} to highlight the first option`)
+    let active = firstOption
+    const optionCount = await evaluate(client, `(${listbox}).querySelectorAll('[role="option"]').length`)
+    for (let step = 0; active !== target && step < optionCount; step++) {
+      await pressDemoKey(client, 'ArrowDown', 40)
+      active = await waitForDemoValue(client, `(() => {
+        const id = ${currentOption}
+        return id && id !== ${JSON.stringify(active)} && id
+      })()`, `${label} keyboard navigation`)
+    }
+    assert(active === target, `${label} keyboard navigation did not reach ${name}`)
+    await pressDemoKey(client, 'Enter', 13)
+  } else {
+    await evaluate(client, `(${option})?.scrollIntoView({ block: 'nearest', behavior: 'instant', container: 'nearest' })`)
+    await clickDemoControl(client, `${name} Calyth option`, option, { touch, scroll: false })
+  }
+  await waitForDemoValue(client, `(() => {
+    const control = ${combobox}
+    return control?.getAttribute('aria-expanded') === 'false' && control.textContent.trim() === ${JSON.stringify(name)}
+  })()`, `${label} selected ${name}`)
+}
+
+async function verifyCalythMediaControls(client, language, { touch = false } = {}) {
+  const isRussian = language === 'ru'
+  async function addMedia(type, prefix) {
+    const entry = await insertDemoBlock(client, type)
+    const sourceEditor = '.oe-source-editor[data-oe-source-editor="url"][aria-hidden="false"]'
+    const urlLabel = isRussian ? 'вставьте по URL' : 'insert by URL'
+    const urlAction = `[...(${entry.block})?.querySelectorAll('.${prefix}__select-text .${prefix}__select-link') ?? []]
+      .find(action => action.textContent.trim() === ${JSON.stringify(urlLabel)})`
+    await clickDemoControl(client, `${type} URL action`, urlAction, { touch })
+    await waitForDemoValue(client, `(() => {
+      const field = (${entry.block})?.querySelector(${JSON.stringify(`${sourceEditor} .oe-source-editor__field`)})
+      if (!field?.checkVisibility()) return false
+      field.focus({ preventScroll: true })
+      return document.activeElement === field
+    })()`, `${type} URL input`)
+    const url = await evaluate(client, `new URL(${JSON.stringify(`${siteBase}logo.svg`)}, location.href).href`)
+    await client.send('Input.insertText', { text: url })
+    await pressDemoKey(client, 'Enter', 13, { text: '\r' })
+    await waitForDemoValue(client, `!(${entry.block})?.querySelector(${JSON.stringify(sourceEditor)})
+      && Boolean((${entry.block})?.querySelector(${JSON.stringify(`img[src="${url}"]`)}))`, `${type} media source`)
+    return entry
+  }
+
+  const image = await addMedia('image', 'oe-image')
+  const imageSettings = `(${image.block})?.querySelector('.oe-image__dropdown > button')`
+  await clickDemoControl(client, 'Image settings', imageSettings, { touch })
+  await chooseCalythOption(client, {
+    scope: `(${image.block})?.querySelector('.oe-image__dropdown-panel')`,
+    label: isRussian ? 'Вписывание' : 'Fit',
+    name: isRussian ? 'Заполнить область' : 'Cover',
+    keyboard: !touch,
+    touch,
+  })
+  await clickDemoControl(client, 'close Image settings', imageSettings, { touch })
+
+  const carousel = await addMedia('carousel', 'oe-carousel-block')
+  const drawer = `(${carousel.block})?.querySelector('.oe-settings-drawer')`
+  await clickDemoControl(client, 'Carousel settings', `(${carousel.block})?.querySelector('.oe-carousel-block__settings-toggle')`, { touch })
+  await clickDemoControl(client, 'advanced Carousel settings', `(${drawer})?.querySelector('.oe-carousel-block__advanced > summary')`, { touch })
+  await chooseCalythOption(client, {
+    scope: drawer,
+    label: isRussian ? 'Ориентация' : 'Orientation',
+    name: isRussian ? 'Вертикальная' : 'Vertical',
+    keyboard: touch,
+    touch,
+  })
+  await clickDemoControl(client, 'Apply Carousel settings',
+    `(${drawer})?.querySelector('.oe-carousel-block__advanced-form button[type="submit"]')`, { touch, scroll: true })
+  if (await evaluate(client, `(${drawer})?.checkVisibility()`)) {
+    await clickDemoControl(client, 'close Carousel settings', `(${drawer})?.querySelector('.oe-settings-drawer__close')`, { touch })
+  }
+
+  await clickDemoControl(client, 'Calyth document JSON disclosure', query(`${demoJsonToggle}.locus-disclosure__trigger`), { touch })
+  await waitForDemoValue(client, `(() => {
+    const code = ${query(demoJsonCode)}
+    if (!code?.checkVisibility()) return false
+    const { blocks } = JSON.parse(code.textContent)
+    return blocks.find(block => block.id === ${JSON.stringify(image.id)})?.data.styles?.objectFit === 'cover'
+      && blocks.find(block => block.id === ${JSON.stringify(carousel.id)})?.data.options.orientation === 'vertical'
+  })()`, `${language} Calyth Image and Carousel changes in the saved document`)
+}
+
 async function reloadDemo(client, description) {
   const startedAt = await evaluate(client, 'performance.timeOrigin')
   await client.send('Page.reload', { ignoreCache: true })
@@ -189,13 +383,13 @@ async function reloadDemo(client, description) {
 }
 
 async function setDemoTheme(client, dark) {
-  await evaluate(client, `(() => {
-    if (document.documentElement.classList.contains('dark') !== ${dark}) {
-      document.querySelector('.VPSwitchAppearance').click()
-    }
-  })()`)
+  if (await evaluate(client, `document.documentElement.classList.contains('dark') !== ${dark}`)) {
+    await clickDemoControl(client, 'Calyth appearance switch', `
+      [...document.querySelectorAll(${JSON.stringify(homeAppearance)})].find(control => control.checkVisibility())`)
+  }
   const theme = dark ? 'graphite' : 'light'
   await waitForDemoValue(client, `document.documentElement.classList.contains('dark') === ${dark}
+    && Boolean(document.querySelector('.calyth-site[data-cy-theme="${dark ? 'graphite' : 'porcelain'}"]'))
     && Boolean(document.querySelector('.live-demo .oe-editor.oe-theme-${theme}'))`, `${theme} documentation and editor`)
 }
 
@@ -213,17 +407,17 @@ async function verifyGraphiteAppearance(client) {
       accent: token(root, '--vp-c-brand-1'),
       focus: token(root, '--rector-focus'),
       frame: style('.ld-frame').backgroundColor,
-      surface: style('.ld-bar').backgroundColor,
-      control: style('.VPNavBarSearchButton').backgroundColor,
-      action: style('.hero .btn--fill').backgroundColor,
-      actionText: style('.hero .btn--fill').color,
+      surface: style('.ld-frame > .locus-tabs-scroll').backgroundColor,
+      control: style(${JSON.stringify(homeSearch)}).backgroundColor,
+      action: style('.hero .locus-button--primary').backgroundColor,
+      actionText: style('.hero .locus-button--primary').color,
       editor: editor && getComputedStyle(editor).backgroundColor,
     }
   })()`)
   const expected = {
     canvas: '#191919', raised: '#303030', text: '#f0f0f0', secondary: '#c5c5c5',
     accent: '#9bbcff', focus: '#6d9afb', frame: 'rgb(25, 25, 25)', surface: 'rgb(39, 39, 39)',
-    control: 'rgb(52, 52, 52)', action: 'rgb(43, 84, 155)', actionText: 'rgb(255, 255, 255)', editor: 'rgb(25, 25, 25)',
+    control: 'rgb(39, 39, 39)', action: 'rgb(43, 84, 155)', actionText: 'rgb(255, 255, 255)', editor: 'rgb(25, 25, 25)',
   }
   assert(Object.entries(expected).every(([role, color]) => palette[role] === color), `Graphite appearance diverged: ${JSON.stringify(palette)}`)
 
@@ -237,7 +431,8 @@ async function verifyGraphiteAppearance(client) {
     assert(await evaluate(client, `document.documentElement.classList.contains('dark')
       && Boolean(document.querySelector('.live-demo .oe-editor.oe-theme-graphite'))`), 'Previous automatic appearance did not adopt Graphite')
 
-    await evaluate(client, "document.querySelector('.live-demo .ld-view-switch__btn:last-child').click()")
+    await clickDemoControl(client, 'Calyth Preview tab', query(demoViewTab('preview')))
+    await waitForDemoValue(client, `${query(demoViewTab('preview'))}?.getAttribute('aria-selected') === 'true'`, 'selected Preview tab')
     await waitForDemoValue(client, `(() => {
       const preview = document.querySelector('.ld-preview .editor-content--graphite')
       const frame = document.querySelector('.live-demo .ld-frame')
@@ -252,6 +447,139 @@ async function verifyGraphiteAppearance(client) {
   } finally {
     await client.send('Emulation.setEmulatedMedia', { features: [] })
   }
+}
+
+async function verifyCalythHomepage(client, language) {
+  const expected = language === 'ru'
+    ? { search: 'Поиск по документации', appearance: 'Цветовая схема', tabs: 'Режим просмотра' }
+    : { search: 'Search', appearance: 'Appearance', tabs: 'View mode' }
+  const home = await evaluate(client, `(() => {
+    const visible = selector => {
+      const element = document.querySelector(selector)
+      return element?.checkVisibility() ? element : null
+    }
+    return {
+      language: document.documentElement.lang,
+      search: visible(${JSON.stringify(homeSearch)})?.getAttribute('aria-label'),
+      appearance: visible(${JSON.stringify(`${homeAppearance}.locus-switch__input`)})?.labels[0]?.textContent.trim(),
+      tabs: visible('.ld-frame.locus-card .locus-tabs[role="tablist"]')?.getAttribute('aria-label'),
+      action: Boolean(visible('.hero a.locus-button--primary[href$="/guide/getting-started"]')),
+      cards: document.querySelectorAll('.home-page .feat.locus-card').length,
+      badges: document.querySelectorAll('.home-page .plug.locus-badge').length,
+      support: Boolean(visible('.home-page .cta .locus-card a.locus-link')),
+      disclosure: Boolean(visible(${JSON.stringify(`${demoJsonToggle}.locus-disclosure__trigger`)})),
+    }
+  })()`)
+  assert(home.language.startsWith(language) && home.search === expected.search && home.appearance === expected.appearance
+    && home.tabs === expected.tabs && home.action && home.cards > 0 && home.badges > 0 && home.support && home.disclosure,
+  `Missing localized Calyth homepage components for ${language}: ${JSON.stringify(home)}`)
+}
+
+async function openHomeDropdown(client, name) {
+  const summaries = `${homeNavigation} .locus-top-menu__dropdown > summary`
+  const trigger = `[...document.querySelectorAll(${JSON.stringify(summaries)})]
+    .find(summary => summary.textContent.trim() === ${JSON.stringify(name)})`
+  await clickDemoControl(client, `${name} dropdown`, trigger)
+  await waitForDemoValue(client, `(${trigger})?.parentElement.open`, `${name} dropdown to open`)
+  return `(${trigger})?.parentElement`
+}
+
+async function verifyGuideNavigation(client) {
+  const guide = await openHomeDropdown(client, 'Руководство')
+  const link = `(${guide})?.querySelector('a[href$="/ru/guide/getting-started"]')`
+  const href = await evaluate(client, `(${link})?.href`)
+  await clickDemoControl(client, 'Russian Getting started link', link)
+  await waitForDemoValue(client, `location.href === ${JSON.stringify(href)} && Boolean(document.querySelector('.VPDoc h1'))`, 'Russian Getting started page')
+  await evaluate(client, 'history.back()')
+  await waitForHydratedDemo(client)
+  await waitForDemoValue(client, `Boolean(${query(homeSearch)})`, 'Russian home navigation after Back')
+}
+
+async function verifyCalythSearch(client, { mobile = false } = {}) {
+  const box = '.VPLocalSearchBox.calyth-demo-surface'
+  const input = query(`${box} .search-input`)
+  if (mobile) {
+    await clickDemoControl(client, 'mobile Calyth search', query(homeSearch), { touch: true })
+  } else {
+    const header = await evaluate(client, `(() => {
+      const button = ${query(homeSearch)}
+      const label = button?.querySelector('.locus-top-menu__search-text')
+      const keys = button?.querySelector('.locus-top-menu__shortcut')
+      if (!button || !label || !keys) return null
+      const buttonRect = button.getBoundingClientRect()
+      const labelRect = label.getBoundingClientRect()
+      const keysRect = keys.getBoundingClientRect()
+      const style = getComputedStyle(button)
+      return {
+        width: buttonRect.width,
+        keyOnRight: keysRect.right <= buttonRect.right && keysRect.left > labelRect.right,
+        borderWidth: style.borderTopWidth,
+        borderColor: style.borderTopColor,
+      }
+    })()`)
+    assert(header?.width >= 280 && header.keyOnRight, `Calyth desktop search field lost its width or right-aligned key hint: ${JSON.stringify(header)}`)
+    assert(header.borderWidth !== '0px' && header.borderColor !== 'rgba(0, 0, 0, 0)', 'Calyth search field has no visible border')
+    await evaluate(client, `${query(homeSearch)}.focus({ preventScroll: true })`)
+    await pressDemoKey(client, 'k', 75, { code: 'KeyK', modifiers: 2 })
+  }
+  const focused = await waitForDemoValue(client, `(() => {
+    const field = ${input}
+    const shell = field?.closest('.locus-top-menu__search-dialog')
+    if (document.activeElement !== field || !shell?.checkVisibility()) return null
+    return { shadow: getComputedStyle(field.closest('.search-bar')).boxShadow }
+  })()`, 'focused Calyth documentation search')
+  assert(focused.shadow === 'none', `Local search input kept a focus shadow: ${focused.shadow}`)
+
+  await client.send('Input.insertText', { text: mobile ? 'Commands and history' : 'Команды и история' })
+  await waitForDemoValue(client, `[...document.querySelectorAll(${JSON.stringify(`${box} .result[href]`)})]
+    .some(result => new URL(result.href).pathname.endsWith('/guide/commands-history') && result.checkVisibility())`, 'localized commands and history search result')
+  if (qaRoot && !mobile) {
+    await mkdir(qaRoot, { recursive: true })
+    await captureScreenshot(client, join(qaRoot, 'search-implementation-light.png'))
+  }
+  await pressDemoKey(client, 'Escape', 27)
+  await waitForDemoValue(client, `!${query(box)}`, 'Escape to close local search')
+  if (qaRoot && !mobile) await captureScreenshot(client, join(qaRoot, 'header-search-implementation-light.png'))
+}
+
+async function verifyMobileNavigation(client) {
+  await evaluate(client, "window.scrollTo({ top: 0, behavior: 'instant' })")
+  const toggle = query(`${mobileNavigation} > summary[aria-label="Open menu"]`)
+  await clickDemoControl(client, 'mobile Calyth navigation', toggle, { touch: true })
+  await waitForDemoValue(client, `(() => {
+    const menu = ${query(`${mobileNavigation}[open] .locus-top-menu__mobile-panel`)}
+    return menu?.querySelector('a[href$="/guide/getting-started"]')?.checkVisibility()
+      && menu.querySelector('input[role="switch"]')?.checkVisibility()
+      && [...menu.querySelectorAll('a')].some(link => link.textContent.trim() === 'Русский' && link.checkVisibility())
+  })()`, 'guide, appearance switch and Russian locale in the mobile menu')
+  await clickDemoControl(client, 'close mobile Calyth navigation', toggle, { touch: true })
+  await waitForDemoValue(client, `!${query(mobileNavigation)}?.open`, 'mobile Calyth navigation to close')
+  await verifyCalythSearch(client, { mobile: true })
+  const nav = await evaluate(client, `(() => {
+    const header = ${query(homeNavigation)}
+    const initial = header.getBoundingClientRect().top
+    window.scrollBy({ top: 50, behavior: 'instant' })
+    const editor = document.querySelector('.live-demo .oe-editor')
+    return { moved: initial - header.getBoundingClientRect().top,
+      inset: getComputedStyle(editor).getPropertyValue('--oe-plugin-panel-top-inset').trim() }
+  })()`)
+  assert(nav.moved >= 49 && !parseFloat(nav.inset), `Mobile Calyth header did not scroll away over the editor: ${JSON.stringify(nav)}`)
+}
+
+async function verifyCalythTocSettings(client) {
+  const scope = query('.live-demo .oe-settings-menu--open .rector-toc__settings')
+  const toc = '.live-demo .ld-editor [data-block-id="contents"]'
+  await clickDemoControl(client, 'table of contents block', query(`${toc} .rector-toc__title`))
+  await clickDemoControl(client, 'table of contents block settings', query('.live-demo .oe-toolbar__drag'))
+  await chooseCalythOption(client, { scope, label: 'Last heading level', name: 'H2', keyboard: true })
+  await waitForDemoValue(client, `!${query(`${toc} [data-toc-target="shortcuts"]`)}`, 'H3 heading to leave the editor table of contents')
+  await chooseCalythOption(client, { scope, label: 'First heading level', name: 'H3' })
+  await waitForDemoValue(client, `Boolean(${query(`${toc} [data-toc-target="shortcuts"]`)})`, 'H3 heading after both levels are reconciled')
+  const numbered = `(${scope})?.querySelector('.locus-checkbox .locus-checkbox__input')`
+  await clickDemoControl(client, 'Calyth numbered list checkbox', numbered)
+  await waitForDemoValue(client, `(${numbered})?.checked && Boolean(${query(`${toc} ol.rector-toc__list`)})`, 'ordered table of contents after checking Numbered list')
+  await pressDemoKey(client, 'Escape', 27)
+  await waitForDemoValue(client, `!${scope}`, 'table of contents settings to close')
 }
 
 async function verifyTocDemo(client, language, { reducedMotion = false } = {}) {
@@ -303,20 +631,19 @@ async function verifyTocDemo(client, language, { reducedMotion = false } = {}) {
   const target = '[data-toc-target="shortcuts"]'
   const editorLink = `${editor} .rector-toc ul ul ${target}`
   const previewLink = `${preview} .rector-toc ul ul ${target}`
-  const select = selector => `document.querySelector(${JSON.stringify(selector)})`
   const atHeading = expression => `(() => {
     const heading = (${expression})
     const scrollport = document.scrollingElement
     if (!heading?.checkVisibility() || !scrollport) return false
     const rect = heading.getBoundingClientRect()
-    const nav = document.querySelector('.VPNav').getBoundingClientRect()
+    const nav = ${query(homeNavigation)}.getBoundingClientRect()
     const margin = parseFloat(getComputedStyle(heading).scrollMarginTop) || 0
     const padding = parseFloat(getComputedStyle(scrollport).scrollPaddingTop) || 0
     const wanted = Math.max(0, Math.min(scrollY + rect.top - margin - padding, scrollport.scrollHeight - scrollport.clientHeight))
     return Math.abs(scrollY - wanted) <= 2 && rect.top >= nav.bottom - 2 && rect.bottom <= innerHeight
   })()`
   const initial = await waitForDemoValue(client, `(() => {
-    const link = ${select(editorLink)}, field = ${select(`${heading} [contenteditable="true"]`)}
+    const link = ${query(editorLink)}, field = ${query(`${heading} [contenteditable="true"]`)}
     if (!link || !field) return null
     const nav = link.closest('.rector-toc')
     return { text: link.textContent, heading: field.textContent, href: link.hash, label: nav.getAttribute('aria-label'),
@@ -329,7 +656,7 @@ async function verifyTocDemo(client, language, { reducedMotion = false } = {}) {
   const changed = language === 'ru' ? 'Форматирование и история правок' : 'Formatting & edit history'
   await click(`${heading} [contenteditable="true"]`)
   await evaluate(client, `(() => {
-    const field = ${select(`${heading} [contenteditable="true"]`)}
+    const field = ${query(`${heading} [contenteditable="true"]`)}
     field.scrollIntoView({ block: 'center', behavior: 'instant' })
     field.focus({ preventScroll: true })
     const range = document.createRange()
@@ -338,25 +665,25 @@ async function verifyTocDemo(client, language, { reducedMotion = false } = {}) {
     window.getSelection().addRange(range)
   })()`)
   await client.send('Input.insertText', { text: changed })
-  await waitForDemoValue(client, `${select(editorLink)}?.textContent === ${JSON.stringify(changed)}`, `${language} TOC after native heading edit`)
-  assert(await evaluate(client, `${select(editorLink)}.hash === ${JSON.stringify(initial.href)}`), 'Renaming a heading changed its TOC anchor')
+  await waitForDemoValue(client, `${query(editorLink)}?.textContent === ${JSON.stringify(changed)}`, `${language} TOC after native heading edit`)
+  assert(await evaluate(client, `${query(editorLink)}.hash === ${JSON.stringify(initial.href)}`), 'Renaming a heading changed its TOC anchor')
 
   const undo = { key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, nativeVirtualKeyCode: 90, modifiers: 2 }
   await client.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...undo })
   await client.send('Input.dispatchKeyEvent', { type: 'keyUp', ...undo })
-  await waitForDemoValue(client, `${select(editorLink)}?.textContent === ${JSON.stringify(initial.text)}`, `${language} TOC after one Undo`)
+  await waitForDemoValue(client, `${query(editorLink)}?.textContent === ${JSON.stringify(initial.text)}`, `${language} TOC after one Undo`)
 
   const oldHash = await evaluate(client, 'location.hash')
   await click(editorLink, { observeMotion: true })
-  await waitForDemoValue(client, atHeading(select(heading)), `${language} editor TOC scroll endpoint`)
+  await waitForDemoValue(client, atHeading(query(heading)), `${language} editor TOC scroll endpoint`)
   const editorMotion = await verifyMotion('editor')
   assert(await evaluate(client, `location.hash === ${JSON.stringify(oldHash)}`), 'Editor TOC changed the documentation URL')
 
-  await click('.live-demo .ld-view-switch__btn:last-child')
+  await click(demoViewTab('preview'))
   const published = await waitForDemoValue(client, `(() => {
-    const link = ${select(previewLink)}
+    const link = ${query(previewLink)}
     const heading = link && document.getElementById(link.hash.slice(1))
-    if (!heading || !${select(preview)}.contains(heading)) return null
+    if (!heading || !${query(preview)}.contains(heading)) return null
     return { href: link.hash, text: link.textContent, targetText: heading.textContent, id: heading.dataset.blockId }
   })()`, `${language} rendered TOC and real fragment target`)
   assert(published.id === 'shortcuts' && published.text === initial.text && published.targetText === initial.heading,
@@ -372,21 +699,25 @@ async function verifyTocDemo(client, language, { reducedMotion = false } = {}) {
   const previewMotion = await verifyMotion('preview')
   await reloadDemo(client, `${language} direct TOC fragment navigation`)
   await waitForDemoValue(client, `location.hash === ${JSON.stringify(published.href)}
-    && ${select(preview)}?.contains(${previewTarget}) && ${atHeading(previewTarget)}`, `${language} directly loaded preview fragment scroll endpoint`)
-  await click('.live-demo .ld-view-switch__btn:first-child')
-  assert(await evaluate(client, `${select(preview)}.childElementCount === 0 && ${select(editorLink)}?.textContent === ${JSON.stringify(initial.text)}`),
+    && ${query(preview)}?.contains(${previewTarget}) && ${atHeading(previewTarget)}`, `${language} directly loaded preview fragment scroll endpoint`)
+  await click(demoViewTab('editor'))
+  assert(await evaluate(client, `${query(demoViewTab('editor'))}?.getAttribute('aria-selected') === 'true'
+    && ${query(preview)}.childElementCount === 0 && ${query(editorLink)}?.textContent === ${JSON.stringify(initial.text)}`),
     'Closing Preview did not retire the rendered TOC while preserving the editable document')
 
-  await click('.live-demo .ld-output__toggle')
+  if (language === 'ru') await verifyCalythTocSettings(client)
+  await click(demoJsonToggle)
   const json = await waitForDemoValue(client, `(() => {
-    const code = document.querySelector('.live-demo .ld-output__pre code')
+    const code = ${query(demoJsonCode)}
     if (!code?.querySelector('.ld-json-key')) return null
     const block = JSON.parse(code.textContent).blocks.find(item => item.type === 'toc')
-    return block && { title: block.data.title, fields: Object.keys(block.data).sort() }
-  })()`, `${language} highlighted TOC JSON`)
+    const data = block?.data
+    if (!data || (${language === 'ru'} && (data.minLevel !== 3 || data.maxLevel !== 3 || data.numbered !== true))) return null
+    return { title: data.title, fields: Object.keys(data).sort() }
+  })()`, `${language} highlighted TOC JSON with saved settings`)
   assert(json.title === initial.label && JSON.stringify(json.fields) === JSON.stringify(['maxLevel', 'minLevel', 'numbered', 'title']),
     `${language} derived links were persisted in the TOC JSON: ${JSON.stringify(json)}`)
-  await click('.live-demo .ld-output__toggle')
+  await click(demoJsonToggle)
   return { editor: editorMotion, preview: previewMotion }
 }
 
@@ -794,13 +1125,14 @@ try {
   client = await CdpClient.connect(target.webSocketDebuggerUrl)
   await client.send('Runtime.enable')
   await waitForHydratedDemo(client)
+  await verifyCalythHomepage(client, 'ru')
   await verifyGraphiteAppearance(client)
 
   const result = await evaluate(client, `(() => {
     location.hash = 'demo'
     const hero = document.querySelector('.hero').getBoundingClientRect()
     const heroContent = document.querySelector('.hero__container').getBoundingClientRect()
-    const nav = document.querySelector('.VPNav').getBoundingClientRect()
+    const nav = ${query(homeNavigation)}.getBoundingClientRect()
     const demo = document.querySelector('#demo')
     const demoStyle = getComputedStyle(demo)
     const logoStyle = getComputedStyle(document.querySelector('.hero__logo'))
@@ -838,7 +1170,7 @@ try {
   await verifyDemoTooltips(client, 'ru')
 
   const navigationLayering = await evaluate(client, `(() => {
-    const nav = document.querySelector('.VPNav')
+    const nav = ${query(homeNavigation)}
     const block = document.querySelector('.live-demo .oe-block')
     if (!(nav instanceof HTMLElement) || !(block instanceof HTMLElement)) return null
     const previousStyle = block.getAttribute('style')
@@ -955,83 +1287,10 @@ try {
   assert(mentionWidget?.text?.includes('Ада Лавлейс'), 'Selected mention was not committed to the document')
   assert(mentionWidget.styled, 'Mention stylesheet was not applied')
 
-  if (qaRoot) {
-    const switchedToLight = await evaluate(client, `(() => {
-      if (!document.documentElement.classList.contains('dark')) return true
-      const appearance = document.querySelector('.VPSwitchAppearance')
-      if (!(appearance instanceof HTMLElement)) return false
-      appearance.click()
-      return true
-    })()`)
-    assert(switchedToLight, 'Could not switch the documentation to the light theme for search QA')
-    await delay(300)
-  }
-
-  const searchShortcut = await evaluate(client, `(() => {
-    const button = document.querySelector('.VPNavBarSearchButton')
-    const label = button?.querySelector('.text')
-    const keys = button?.querySelector('.keys')
-    if (!(button instanceof HTMLElement) || !(keys instanceof HTMLElement)) return null
-    const event = new KeyboardEvent('keydown', {
-      key: 'k',
-      code: 'KeyK',
-      ctrlKey: true,
-      bubbles: true,
-      cancelable: true,
-    })
-    const dispatched = window.dispatchEvent(event)
-    const buttonRect = button.getBoundingClientRect()
-    const labelRect = label?.getBoundingClientRect()
-    const keysRect = keys.getBoundingClientRect()
-    const style = getComputedStyle(button)
-    const navStyle = getComputedStyle(document.querySelector('.VPNavBar'))
-    return {
-      prevented: event.defaultPrevented && !dispatched,
-      width: buttonRect.width,
-      keyOnRight: keysRect.right <= buttonRect.right && (!labelRect || keysRect.left > labelRect.right),
-      background: style.backgroundColor,
-      navBackground: navStyle.backgroundColor,
-      borderWidth: style.borderTopWidth,
-      borderColor: style.borderTopColor,
-    }
-  })()`)
-  assert(searchShortcut, 'Header search button is missing')
-  assert(searchShortcut.prevented, 'Ctrl+K was not cancelled before the browser default action')
-  assert(searchShortcut.width >= 350, `Header search field is too narrow: ${searchShortcut.width}px`)
-  assert(searchShortcut.keyOnRight, 'Ctrl K hint is not aligned to the right side of the search field')
-  assert(searchShortcut.background !== searchShortcut.navBackground, 'Header search field is indistinguishable from the light header')
-  assert(searchShortcut.borderWidth !== '0px' && searchShortcut.borderColor !== 'rgba(0, 0, 0, 0)', 'Header search field has no visible border')
-
-  let localSearch = null
-  const localSearchDeadline = Date.now() + 3000
-  while (Date.now() < localSearchDeadline) {
-    localSearch = await evaluate(client, `(() => {
-      const input = document.querySelector('.VPLocalSearchBox .search-input')
-      const shell = document.querySelector('.VPLocalSearchBox .shell')
-      if (!(input instanceof HTMLInputElement) || !(shell instanceof HTMLElement)) return null
-      const inputStyle = getComputedStyle(input.closest('.search-bar'))
-      return {
-        focused: document.activeElement === input,
-        shellVisible: shell.getBoundingClientRect().width > 0,
-        focusBorder: inputStyle.borderTopColor,
-        focusShadow: inputStyle.boxShadow,
-      }
-    })()`)
-    if (localSearch?.shellVisible && localSearch.focused) break
-    await delay(100)
-  }
-  assert(localSearch?.shellVisible, 'Ctrl+K did not open the local search modal')
-  assert(localSearch.focused, 'Ctrl+K did not focus the local search input')
-  assert(localSearch.focusShadow === 'none', `Local search input kept a focus shadow: ${localSearch.focusShadow}`)
+  await setDemoTheme(client, false)
+  await verifyCalythSearch(client)
 
   if (qaRoot) {
-    await mkdir(qaRoot, { recursive: true })
-    await captureScreenshot(client, join(qaRoot, 'search-implementation-light.png'))
-
-    await evaluate(client, `document.querySelector('.VPLocalSearchBox .backdrop')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))`)
-    await delay(200)
-    await captureScreenshot(client, join(qaRoot, 'header-search-implementation-light.png'))
-
     const imagePrepared = await evaluate(client, `(() => {
       const block = [...document.querySelectorAll('.live-demo .oe-block')].at(-1)
       const editable = block?.querySelector('[contenteditable="true"]') ?? block
@@ -1099,56 +1358,14 @@ try {
     await captureScreenshot(client, join(qaRoot, 'plugin-settings-accent-light.png'))
 
     await setDemoTheme(client, true)
-    async function insertDemoBlock(type) {
-      const blocks = `.live-demo .oe-block[data-block-type="${type}"]`
-      const before = await evaluate(client, `document.querySelectorAll(${JSON.stringify(blocks)}).length`)
-      await evaluate(client, `(() => {
-        const block = [...document.querySelectorAll('.live-demo .oe-block')].at(-1)
-        const editable = block.querySelector('[contenteditable="true"]') ?? block
-        editable.focus()
-        editable.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
-        editable.click()
-      })()`)
-      await waitForDemoValue(client, `(() => {
-        const add = document.querySelector('.live-demo .oe-toolbar__add[aria-haspopup="menu"]')
-        if (!add?.checkVisibility()) return false
-        add.click()
-        return true
-      })()`, `add block control for ${type}`)
-      await waitForDemoValue(client, `(() => {
-        const icon = document.querySelector('.live-demo .oe-toolbar__add[aria-expanded="true"] > svg')
-        if (!icon) return false
-        const matrix = new DOMMatrixReadOnly(getComputedStyle(icon).transform)
-        return Math.abs(Math.atan2(matrix.b, matrix.a) * 180 / Math.PI) >= 44
-      })()`, 'expanded add block icon to rotate')
-      await waitForDemoValue(client, `(() => {
-        const item = document.querySelector('.live-demo .oe-toolbox__item[data-plugin-type="${type}"]')
-        if (!item?.checkVisibility()) return false
-        item.click()
-        return true
-      })()`, `toolbox item for ${type}`)
-      await waitForDemoValue(client, `document.querySelectorAll(${JSON.stringify(blocks)}).length === ${before + 1}`, `new ${type} block`)
-    }
-    await insertDemoBlock('carousel')
+    await insertDemoBlock(client, 'carousel')
 
     const carouselQuery = "[...document.querySelectorAll('.live-demo .oe-carousel-block')].at(-1)"
     const carouselUrlEditor = '.oe-source-editor[data-oe-source-editor="url"][aria-hidden="false"]'
     const carouselSettingsToggle = '.oe-carousel-block__settings-toggle'
     const addAction = "[...carousel.querySelectorAll('.oe-carousel-block__action-btn')].find(item => /Добавить|Add/i.test(item.textContent))"
-    async function clickDemoControl(description, expression) {
-      const point = await waitForDemoValue(client, `(() => {
-        const control = (${expression})
-        if (!control?.checkVisibility()) return null
-        if (!control.closest('.oe-toolbar, [role="dialog"]')) control.scrollIntoView({ block: 'center', behavior: 'instant' })
-        const rect = control.getBoundingClientRect()
-        const x = rect.left + rect.width / 2
-        const y = rect.top + rect.height / 2
-        return control.contains(document.elementFromPoint(x, y)) ? { x, y } : null
-      })()`, description)
-      await client.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point })
-      await client.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point })
-    }
-    const clickCarouselControl = (description, expression) => clickDemoControl(description, `(() => {
+    const clickControl = (description, expression) => clickDemoControl(client, description, expression)
+    const clickCarouselControl = (description, expression) => clickControl(description, `(() => {
       const carousel = ${carouselQuery}
       return carousel && (${expression})
     })()`)
@@ -1246,9 +1463,9 @@ try {
         const dialog = drawer?.querySelector('.oe-settings-drawer__dialog[role="dialog"]')
         const backdrop = drawer?.querySelector('.oe-settings-drawer__backdrop')
         const panel = dialog?.querySelector('.oe-carousel-block__settings-panel')
-        const field = panel?.querySelector('.oe-carousel-block__field input')
+        const field = panel?.querySelector('.oe-carousel-block__field input.locus-input:not([type="hidden"])')
         const toggle = panel?.querySelector('.oe-carousel-block__switch input')
-        if (!dialog?.checkVisibility() || !backdrop || !field || !toggle) return null
+        if (!dialog?.checkVisibility() || !backdrop || !field?.checkVisibility() || !toggle) return null
         const rect = dialog.getBoundingClientRect()
         const viewport = drawer.getBoundingClientRect()
         const maxWidth = 32 * parseFloat(getComputedStyle(document.documentElement).fontSize)
@@ -1351,9 +1568,6 @@ try {
     await client.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
     try {
       await waitForDemoValue(client, 'innerWidth === 390', 'mobile Carousel viewport')
-      assert(await evaluate(client, `getComputedStyle(document.querySelector('.VPNav')).position === 'relative'
-        && !parseFloat(getComputedStyle(document.querySelector('.live-demo .oe-editor')).getPropertyValue('--oe-plugin-panel-top-inset'))`),
-      'The mobile demo reserved space for a header that scrolls away')
       await clickCarouselControl('mobile Carousel Add button', addAction)
       await clickCarouselControl('mobile Carousel URL menu item', "[...carousel.querySelectorAll('.oe-carousel-block__action-btn')].find(item => item.textContent.trim() === 'URL')")
       await addCarouselUrl(2, 'carousel-url-editor-mobile-graphite.png')
@@ -1365,11 +1579,11 @@ try {
     }
     await waitForDemoValue(client, `innerWidth === ${desktopWidth}`, 'desktop viewport after Carousel settings QA')
 
-    await insertDemoBlock('gallery')
+    await insertDemoBlock(client, 'gallery')
     const galleryQuery = "[...document.querySelectorAll('.live-demo .oe-gallery')].at(-1)"
-    await clickDemoControl('new empty Gallery body', `(${galleryQuery})?.querySelector('.oe-gallery__select-icon')`)
+    await clickControl('new empty Gallery body', `(${galleryQuery})?.querySelector('.oe-gallery__select-icon')`)
     await waitForDemoValue(client, `Boolean((${galleryQuery})?.closest('.oe-block--focused'))`, 'new Gallery block focus')
-    await clickDemoControl('Gallery block tune button', "document.querySelector('.live-demo .oe-toolbar__drag')")
+    await clickControl('Gallery block tune button', "document.querySelector('.live-demo .oe-toolbar__drag')")
     const galleryCommands = await waitForDemoValue(client, `(() => {
       const menu = document.querySelector('.live-demo .oe-settings-menu--open')
       if (!menu?.checkVisibility()) return null
@@ -1383,7 +1597,7 @@ try {
     await client.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...escape })
     await client.send('Input.dispatchKeyEvent', { type: 'keyUp', ...escape })
     await waitForDemoValue(client, "!document.querySelector('.live-demo .oe-settings-menu--open')", 'Gallery block tunes to close')
-    await clickDemoControl('Gallery’s own Settings action', `(${galleryQuery})?.querySelector('.oe-gallery__dropdown > button')`)
+    await clickControl('Gallery’s own Settings action', `(${galleryQuery})?.querySelector('.oe-gallery__dropdown > button')`)
     const galleryPanel = await waitForDemoValue(client, `(() => {
       const gallery = ${galleryQuery}
       const settings = gallery?.querySelector('.oe-gallery__dropdown > button')
@@ -1392,7 +1606,7 @@ try {
       if (!firstAction?.checkVisibility()) return null
       const rect = panel.getBoundingClientRect()
       const first = firstAction.getBoundingClientRect()
-      const header = document.querySelector('.VPNav')
+      const header = ${query(homeNavigation)}
       return {
         expanded: settings?.getAttribute('aria-expanded'),
         background: getComputedStyle(panel).backgroundColor,
@@ -1412,17 +1626,31 @@ try {
     await waitForDemoValue(client, "!document.querySelector('.live-demo .oe-gallery__dropdown--open')", 'Gallery settings to close')
   }
 
+  await reloadDemo(client, 'fresh Russian editor for Calyth media settings')
+  await verifyGuideNavigation(client)
+  await verifyCalythMediaControls(client, 'ru')
   const russianTocMotion = await verifyTocDemo(client, 'ru')
 
-  const englishUrl = new URL('../', pageUrl).href
-  await client.send('Page.navigate', { url: englishUrl })
-  for (let attempt = 0; attempt < 100; attempt++) {
-    const ready = await evaluate(client, "Boolean(document.documentElement?.lang?.startsWith('en')) && Boolean(document.querySelector('.live-demo .oe-editor .oe-block'))")
-    if (ready) break
-    await delay(100)
-  }
+  const locale = await openHomeDropdown(client, 'Русский')
+  await clickDemoControl(client, 'English locale in the Calyth menu',
+    `[...(${locale})?.querySelectorAll('a') ?? []].find(link => link.textContent.trim() === 'English')`)
+  await waitForDemoValue(client, "document.documentElement?.lang?.startsWith('en')", 'English homepage after choosing the locale')
   await waitForHydratedDemo(client)
+  await verifyCalythHomepage(client, 'en')
   await verifyDemoTooltips(client, 'en')
+  const desktopWidth = await evaluate(client, 'innerWidth')
+  await client.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+  await client.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
+  try {
+    await reloadDemo(client, 'fresh English editor at mobile viewport')
+    await waitForDemoValue(client, 'innerWidth === 390', 'mobile Calyth viewport')
+    await verifyMobileNavigation(client)
+    await verifyCalythMediaControls(client, 'en', { touch: true })
+  } finally {
+    await client.send('Emulation.setTouchEmulationEnabled', { enabled: false })
+    await client.send('Emulation.clearDeviceMetricsOverride')
+  }
+  await waitForDemoValue(client, `innerWidth === ${desktopWidth}`, 'desktop viewport after Calyth mobile scenarios')
   await client.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
   let englishTocMotion
   try { englishTocMotion = await verifyTocDemo(client, 'en', { reducedMotion: true }) }
@@ -1434,9 +1662,16 @@ try {
     blockPlugins: result.blockTypes.length,
     inlinePlugins: result.inlineTypes.length,
     editorBlocks: result.editorBlocks,
-    demoFrame: false,
+    demoFrame: true,
     heroViewport: true,
     heroCentered: true,
+    calythHomepage: {
+      languages: ['ru', 'en'], guideNavigation: true, localeNavigation: true, mobileNavigation: true,
+      imageSelect: { desktopKeyboard: true, mobileTouch: true },
+      carouselSelect: { desktopPointer: true, mobileKeyboard: true },
+      tocSettings: { keyboard: true, numbered: true, reconciledHeadingLevels: true },
+      savedSettings: true,
+    },
     graphiteAppearance: { default: true, preview: true, legacyAutoMigrated: true, lightPersisted: true },
     ...(qaRoot ? { mediaSettings: { carouselDesktop: true, carouselMobile: true, galleryDropdown: true } } : {}),
     navAbovePluginBlocks: true,

@@ -1,5 +1,7 @@
 ---
 layout: page
+calyth: true
+footer: false
 ---
 
 <script setup>

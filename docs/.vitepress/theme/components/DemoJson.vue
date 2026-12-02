@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { computed, shallowRef } from 'vue'
+import { computed, shallowRef, useId } from 'vue'
+import { IconChevronDown } from '@tabler/icons-vue'
 import type { EditorOutputData } from '../../../../shared/documentTypes.js'
 
-const props = defineProps<{ document: EditorOutputData | null, lang: string, dark: boolean }>()
+const props = defineProps<{ document: EditorOutputData | null, lang: string }>()
 const open = shallowRef(false)
+const panelId = `locus-disclosure-${useId()}`
+const label = computed(() => props.lang === 'ru' ? 'JSON на выходе' : 'Output JSON')
 
 type Token = { offset: number, text: string, kind?: 'key' | 'str' | 'num' | 'bool' | 'null' }
 const tokens = computed(() => {
@@ -30,60 +33,50 @@ const tokens = computed(() => {
 </script>
 
 <template>
-  <div class="ld-output" :class="{ 'ld-output--dark': dark }">
-    <button type="button" class="ld-output__toggle" :aria-expanded="open" @click="open = !open">
-      <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" :class="{ 'ld-output__chevron--open': open }" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
-      {{ lang === 'ru' ? 'JSON на выходе' : 'Output JSON' }}
-    </button>
-    <pre v-if="open" class="ld-output__pre"><code><template v-for="token in tokens" :key="token.offset"><span v-if="token.kind" :class="`ld-json-${token.kind}`">{{ token.text }}</span><template v-else>{{ token.text }}</template></template></code></pre>
+  <div class="ld-output locus-collapsible" :data-open="open || undefined" data-animate>
+    <h3 class="locus-disclosure__heading">
+      <button
+        type="button"
+        class="ld-output__toggle locus-disclosure__trigger"
+        :aria-expanded="open"
+        :aria-controls="panelId"
+        @click="open = !open"
+      >
+        <span>{{ label }}</span>
+        <span class="locus-disclosure__indicator-frame" aria-hidden="true">
+          <IconChevronDown class="locus-disclosure__indicator locus-disclosure__chevron" :size="16" />
+        </span>
+      </button>
+    </h3>
+    <div :id="panelId" class="locus-disclosure__panel" :inert="!open" :aria-hidden="!open || undefined">
+      <div class="locus-disclosure__clip">
+        <div class="locus-disclosure__content">
+          <pre v-if="open" class="ld-output__pre locus-card__inset" tabindex="0" :aria-label="label"><code><template v-for="token in tokens" :key="token.offset"><span v-if="token.kind" :class="`ld-json-${token.kind}`">{{ token.text }}</span><template v-else>{{ token.text }}</template></template></code></pre>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.ld-output { margin-top: 16px; }
-.ld-output__toggle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 0;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--vp-c-text-3);
-  cursor: pointer;
-  border: none;
-  background: none;
-  font-family: inherit;
-  transition: color 0.15s;
-}
-.ld-output__toggle:hover { color: var(--vp-c-text-2); }
-.ld-output__toggle:focus-visible { outline: 2px solid var(--rector-focus); outline-offset: 2px; }
-.ld-output__toggle svg { transition: transform 0.2s; }
-.ld-output__chevron--open { transform: rotate(90deg); }
-
-.ld-json-key { color: #1c5fb8; }
-.ld-json-str { color: #1f7a3a; }
-.ld-json-num { color: #a94d08; }
-.ld-json-bool { color: #6c1fb8; }
-.ld-json-null { color: #626978; }
-.ld-output--dark .ld-json-key { color: var(--vp-c-brand-1); }
-.ld-output--dark .ld-json-str { color: var(--vp-c-green-1); }
-.ld-output--dark .ld-json-num { color: var(--vp-c-warning-1); }
-.ld-output--dark .ld-json-bool { color: var(--vp-c-text-1); }
-.ld-output--dark .ld-json-null { color: var(--vp-c-text-2); }
+.ld-output { margin-block-start: var(--cy-space-4); }
+.ld-json-key { color: var(--cy-color-accent-text); }
+.ld-json-str { color: var(--cy-color-feedback-success); }
+.ld-json-num { color: var(--cy-color-feedback-warning); }
+.ld-json-null { color: var(--cy-color-text-secondary); }
 
 .ld-output__pre {
-  margin-top: 8px;
-  padding: 16px 20px;
-  background: var(--vp-c-bg-soft);
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 10px;
-  font-family: var(--vp-font-family-mono);
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--vp-c-text-1);
-  overflow-x: auto;
+  margin: 0;
+  padding: var(--cy-space-4);
+  font: var(--cy-font-size-xs)/var(--cy-font-leading-relaxed) var(--cy-font-family-mono);
+  color: var(--cy-color-text-primary);
+  overflow: auto;
   white-space: pre;
-  max-height: 400px;
-  overflow-y: auto;
+  max-block-size: 25rem;
+}
+
+.ld-output__pre:focus-visible {
+  outline: 2px solid var(--cy-color-focus);
+  outline-offset: -2px;
 }
 </style>

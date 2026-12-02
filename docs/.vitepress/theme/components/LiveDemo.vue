@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
 import { useData } from 'vitepress'
+import { IconEdit, IconEye } from '@tabler/icons-vue'
 import type { TocSource } from '@shelamkoff/rector-toc-plugin'
 import type { EditorOutputData } from '../../../../shared/documentTypes.js'
 import DemoJson from './DemoJson.vue'
+import CalythTabs from '../calyth/vendor/Tabs.vue'
+import { attachCalythEditorControls } from '../calyth/editor-controls'
 import demoData from './demo-data.json'
 import '@shelamkoff/rector-toc-plugin/styles.css'
 import '../../../../plugins/shared/sourceEditor.css'
@@ -11,18 +14,31 @@ import '../../../../plugins/shared/sourceEditor.css'
 const props = defineProps<{ lang: string }>()
 const { isDark } = useData()
 const editorTheme = computed(() => isDark.value ? 'graphite' : 'light')
+const isRussian = computed(() => props.lang === 'ru')
 
 const editorEl = useTemplateRef<HTMLElement>('editorEl')
 const previewEl = useTemplateRef<HTMLElement>('previewEl')
 const savedDocument = shallowRef<EditorOutputData | null>(null)
+const editorReady = shallowRef(false)
 const previewMode = shallowRef(false)
 const errorMessage = shallowRef('')
+const tabs = computed(() => [
+  { value: 'editor', label: isRussian.value ? 'Редактор' : 'Editor', icon: IconEdit },
+  { value: 'preview', label: isRussian.value ? 'Превью' : 'Preview', icon: IconEye, disabled: !editorReady.value },
+])
+const selectedTab = computed({
+  get: () => previewMode.value ? 'preview' : 'editor',
+  set: (mode: string) => {
+    if (mode === 'editor' || mode === 'preview') void setViewMode(mode)
+  },
+})
 
 type DemoEditor = ReturnType<typeof import('../../../../core/index.js').createEditor>
 type Preview = { destroy(): void }
 
 let editor: DemoEditor | null = null
 let editorSource: TocSource | null = null
+let detachControls: (() => void) | null = null
 let mountPreview: ((holder: HTMLElement, data: EditorOutputData) => Preview) | null = null
 let preview: Preview | null = null
 let previewRequest = 0
@@ -154,7 +170,9 @@ async function initEditor() {
     data: { version: '2.0.0', blocks: props.lang === 'ru' ? demoData.ru : demoData.en },
   })
   source.bindEditor(editor)
+  detachControls = attachCalythEditorControls(holder, isRussian.value ? 'ru' : 'en')
   savedDocument.value = editor.save()
+  editorReady.value = true
 
   mountPreview = (container, data) => {
     const renderer = new EditorRenderer({
@@ -227,13 +245,18 @@ async function setViewMode(mode: 'editor' | 'preview') {
 
 function disposeDemo() {
   previewRequest++
+  editorReady.value = false
   const previousEditor = editor
   const previousSource = editorSource
+  const previousControls = detachControls
   editor = null
   editorSource = null
+  detachControls = null
   mountPreview = null
   try { closePreview() } finally {
-    try { previousEditor?.destroy() } finally { previousSource?.destroy() }
+    try { previousControls?.() } finally {
+      try { previousEditor?.destroy() } finally { previousSource?.destroy() }
+    }
   }
 }
 
@@ -260,44 +283,23 @@ watch(editorTheme, (theme, previousTheme) => {
 
 <template>
   <div class="live-demo">
-    <p v-if="errorMessage" class="ld-error" role="alert">{{ errorMessage }}</p>
-    <!-- macOS frame -->
-    <div class="ld-frame">
-      <div class="ld-bar">
-        <div class="ld-dots">
-          <span class="ld-dot ld-dot--red" aria-hidden="true"></span>
-          <span class="ld-dot ld-dot--amber" aria-hidden="true"></span>
-          <span class="ld-dot ld-dot--green" aria-hidden="true"></span>
-        </div>
-        <div class="ld-bar__spacer"></div>
-        <div class="ld-view-switch" role="group" :aria-label="lang === 'ru' ? 'Режим просмотра' : 'View mode'">
-          <button
-            type="button"
-            class="ld-view-switch__btn"
-            :class="{ 'ld-view-switch__btn--active': !previewMode }"
-            :aria-pressed="!previewMode"
-            @click="setViewMode('editor')"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1l1-4Z"/></svg>
-            {{ lang === 'ru' ? 'Редактор' : 'Editor' }}
-          </button>
-          <button
-            type="button"
-            class="ld-view-switch__btn"
-            :class="{ 'ld-view-switch__btn--active': previewMode }"
-            :aria-pressed="previewMode"
-            @click="setViewMode('preview')"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8s11 8 11 8s-4 8-11 8s-11-8-11-8"/><circle cx="12" cy="12" r="3"/></svg>
-            {{ lang === 'ru' ? 'Превью' : 'Preview' }}
-          </button>
-        </div>
-      </div>
+    <div v-if="errorMessage" class="ld-error locus-alert locus-alert--danger" role="alert">
+      <p class="locus-alert__title">{{ errorMessage }}</p>
+    </div>
+    <CalythTabs
+      v-model="selectedTab"
+      class="ld-frame locus-card"
+      :items="tabs"
+      :label="isRussian ? 'Режим просмотра' : 'View mode'"
+      variant="pill"
+      size="sm"
+      :animate-content="false"
+    >
       <div class="ld-editor vp-raw" ref="editorEl" v-show="!previewMode"></div>
       <div class="ld-preview vp-raw" ref="previewEl" v-show="previewMode"></div>
-    </div>
+    </CalythTabs>
 
-    <DemoJson :document="savedDocument" :lang="lang" :dark="isDark" />
+    <DemoJson :document="savedDocument" :lang="lang" />
   </div>
 </template>
 
@@ -376,108 +378,25 @@ watch(editorTheme, (theme, previousTheme) => {
 <style scoped>
 .live-demo {
   width: 100%;
-  --ld-switch-bg: var(--vp-c-bg-soft);
-  --ld-switch-border: var(--vp-c-border);
-  --ld-switch-text: var(--vp-c-text-2);
-  --ld-switch-hover-bg: var(--vp-c-bg-alt);
-  --ld-switch-active-bg: var(--vp-button-brand-bg);
-  --ld-switch-active-hover-bg: var(--vp-button-brand-active-bg);
 }
 
 .ld-error {
-  margin: 0 0 12px;
-  padding: 12px 14px;
-  border: 1px solid color-mix(in srgb, var(--vp-c-danger-1) 45%, transparent);
-  color: var(--vp-c-danger-1);
-  background: color-mix(in srgb, var(--vp-c-danger-soft) 70%, transparent);
+  margin-bottom: var(--cy-space-3);
 }
-
-/* ── macOS frame ─────────────────────────────────────────────────────────── */
 
 .ld-frame {
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 10px;
+  padding: 0;
   overflow: visible;
-  background: var(--vp-c-bg-soft);
+  background: var(--cy-color-bg-canvas);
 }
 
-.dark .ld-frame {
-  background: var(--vp-c-bg);
-}
-
-.ld-bar {
+.ld-frame :deep(> .locus-tabs-scroll) {
   display: flex;
-  min-height: 42px;
-  align-items: center;
-  padding: 6px 16px;
-  border-bottom: 1px solid var(--vp-c-divider);
-  background: var(--vp-c-bg-mute);
-  border-radius: 10px 10px 0 0;
-}
-
-.ld-dots {
-  display: flex;
-  gap: 6px;
-}
-
-.ld-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-}
-.ld-dot--red { background: var(--vp-c-danger-1); }
-.ld-dot--amber { background: var(--vp-c-warning-1); }
-.ld-dot--green { background: var(--vp-c-green-1); }
-
-.ld-bar__spacer { flex: 1; }
-
-.ld-view-switch {
-  display: inline-flex;
-  gap: 2px;
-  padding: 4px;
-  border: 1px solid var(--ld-switch-border);
-  border-radius: 8px;
-  background: var(--ld-switch-bg);
-}
-
-.ld-view-switch__btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 30px;
-  padding: 4px 11px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--ld-switch-text);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: color 0.15s, background-color 0.15s;
-}
-
-.ld-view-switch__btn:hover {
-  color: var(--vp-c-text-1);
-  background: var(--ld-switch-hover-bg);
-}
-
-.ld-view-switch__btn--active,
-.ld-view-switch__btn[aria-pressed='true'] {
-  color: var(--vp-button-brand-text);
-  background: var(--ld-switch-active-bg);
-  box-shadow: 0 1px 4px color-mix(in srgb, var(--ld-switch-active-bg) 45%, transparent);
-}
-
-.ld-view-switch__btn--active:hover,
-.ld-view-switch__btn[aria-pressed='true']:hover {
-  color: var(--vp-button-brand-hover-text);
-  background: var(--ld-switch-active-hover-bg);
-}
-
-.ld-view-switch__btn:focus-visible {
-  outline: 2px solid var(--rector-focus);
-  outline-offset: 2px;
+  justify-content: flex-end;
+  padding: var(--cy-space-2) var(--cy-space-4);
+  border-bottom: 1px solid var(--cy-color-border-subtle);
+  border-radius: var(--cy-radius-card) var(--cy-radius-card) 0 0;
+  background: var(--cy-card-background);
 }
 
 .ld-editor {

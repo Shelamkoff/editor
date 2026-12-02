@@ -1,8 +1,6 @@
 <script setup lang="ts">
-import { defineAsyncComponent } from 'vue'
-import { useData, withBase } from 'vitepress'
-
-const LiveDemo = defineAsyncComponent(() => import('./LiveDemo.vue'))
+import { defineAsyncComponent, type Component } from 'vue'
+import { withBase } from 'vitepress'
 import {
   IconLayoutRows,
   IconPuzzle,
@@ -16,7 +14,6 @@ import {
   IconStar,
   IconBrandGithub,
   IconArrowRight,
-  // Plugin icons
   IconLetterT,
   IconH1,
   IconList,
@@ -41,7 +38,6 @@ import {
 } from '@tabler/icons-vue'
 
 interface Feature {
-  icon: any
   title: string
   description: string
 }
@@ -73,7 +69,7 @@ const props = defineProps<{
   texts: Texts
 }>()
 
-const { isDark } = useData()
+const LiveDemo = defineAsyncComponent(() => import('./LiveDemo.vue'))
 
 const featureIcons = [
   IconLayoutRows,
@@ -87,7 +83,7 @@ const featureIcons = [
   IconFeather,
 ]
 
-const pluginIcons: Record<string, any> = {
+const pluginIcons: Record<string, Component> = {
   'Paragraph': IconLetterT,
   'Heading': IconH1,
   'List': IconList,
@@ -137,163 +133,200 @@ const pluginIcons: Record<string, any> = {
 const githubUrl = 'https://github.com/Shelamkoff/editor'
 const getStartedLink = withBase(props.lang === 'ru' ? '/ru/guide/getting-started' : '/guide/getting-started')
 const heroLogoUrl = withBase('/logo.svg')
-
 </script>
 
 <template>
-  <div class="home-page" :class="{ 'home-page--dark': isDark }">
-    <!-- Hero -->
-    <section class="hero">
-      <div class="hero__container">
-        <h1 class="hero__visually-hidden">{{ texts.heroTitle }}</h1>
-        <div class="hero__logo-frame anim-hero" style="animation-delay: 0.1s">
-          <img class="hero__logo" :src="heroLogoUrl" alt="Rector" width="872" height="221">
-        </div>
-        <p class="hero__sub anim-hero" style="animation-delay: 0.2s">
-          {{ texts.heroSub }}
-        </p>
-        <div class="hero__actions anim-hero" style="animation-delay: 0.3s">
-          <a :href="getStartedLink" class="btn btn--fill">
-            {{ texts.btnGetStarted }}
-            <IconArrowRight class="btn__arrow" :size="14" :stroke-width="2.5" aria-hidden="true" />
+  <div class="home-page">
+    <section class="hero" aria-labelledby="home-title">
+      <div class="hero__container sec__container">
+        <h1 id="home-title" class="hero__title">
+          <img class="hero__logo" :src="heroLogoUrl" :alt="texts.heroTitle" width="872" height="221">
+        </h1>
+        <p class="hero__sub">{{ texts.heroSub }}</p>
+        <div class="hero__actions">
+          <a :href="getStartedLink" class="btn--fill locus-button locus-button--primary locus-button--lg">
+            <span class="locus-button__content">
+              {{ texts.btnGetStarted }}
+              <span class="locus-button__icon" aria-hidden="true"><IconArrowRight :size="16" /></span>
+            </span>
           </a>
-          <a :href="githubUrl" class="btn btn--outline" target="_blank" rel="noopener noreferrer">
-            <IconBrandGithub :size="14" :stroke-width="2" />
-            {{ texts.btnGitHub }}
+          <a :href="githubUrl" class="locus-button locus-button--outline locus-button--lg" target="_blank" rel="noopener noreferrer">
+            <span class="locus-button__content">
+              <span class="locus-button__icon" aria-hidden="true"><IconBrandGithub :size="16" /></span>
+              {{ texts.btnGitHub }}
+            </span>
           </a>
         </div>
       </div>
     </section>
 
-    <!-- Features -->
-    <section class="sec">
+    <section class="sec" aria-labelledby="home-features-title">
       <div class="sec__container">
-        <h2 class="sec__title">{{ texts.featuresTitle }}</h2>
-
+        <h2 id="home-features-title" class="sec__title">{{ texts.featuresTitle }}</h2>
         <div class="feat-grid">
-          <article
-            v-for="(feat, i) in texts.features"
-            :key="feat.title"
-            class="feat"
-          >
-            <div class="feat__ico" aria-hidden="true">
-              <component :is="featureIcons[i]" :size="16" :stroke-width="1.5" />
+          <article v-for="(feature, index) in texts.features" :key="feature.title" class="feat locus-card">
+            <component :is="featureIcons[index]" v-if="featureIcons[index]" class="feat__ico" :size="20" :stroke-width="1.5" aria-hidden="true" />
+            <div class="feat__content">
+              <h3 class="locus-card__heading">{{ feature.title }}</h3>
+              <p class="locus-card__description">{{ feature.description }}</p>
             </div>
-            <h3 class="feat__name">{{ feat.title }}</h3>
-            <p class="feat__txt">{{ feat.description }}</p>
           </article>
         </div>
       </div>
     </section>
 
-    <!-- Plugins -->
-    <section class="sec">
+    <section class="sec" aria-labelledby="home-plugins-title">
       <div class="sec__container">
-        <h2 class="sec__title">{{ texts.pluginsTitle }}</h2>
-
-        <div class="plug-grid">
-          <div
-            v-for="(plugin, i) in texts.plugins"
-            :key="plugin.name"
-            class="plug"
-          >
-            <div class="plug__ico" aria-hidden="true">
-              <component :is="pluginIcons[plugin.name]" v-if="pluginIcons[plugin.name]" :size="20" :stroke-width="1.5" />
-            </div>
-            <div class="plug__name">{{ plugin.name }}</div>
-          </div>
-        </div>
+        <h2 id="home-plugins-title" class="sec__title">{{ texts.pluginsTitle }}</h2>
+        <ul class="plug-grid" role="list">
+          <li v-for="plugin in texts.plugins" :key="plugin.name" class="plug locus-badge locus-badge--neutral">
+            <component :is="pluginIcons[plugin.name]" v-if="pluginIcons[plugin.name]" class="plug__ico" :size="14" :stroke-width="1.5" aria-hidden="true" />
+            <span class="plug__name">{{ plugin.name }}</span>
+          </li>
+        </ul>
       </div>
     </section>
 
-    <!-- Demo -->
-    <section id="demo" class="sec home-demo">
+    <section id="demo" class="sec home-demo" aria-labelledby="home-demo-title">
       <div class="sec__container">
-        <h2 class="sec__title">{{ texts.demoTitle || 'Try it' }}</h2>
-        <p v-if="texts.demoSub" class="sec__sub">{{ texts.demoSub }}</p>
+        <header class="sec__intro">
+          <h2 id="home-demo-title" class="sec__title">{{ texts.demoTitle || 'Try it' }}</h2>
+          <p v-if="texts.demoSub" class="sec__sub">{{ texts.demoSub }}</p>
+        </header>
         <ClientOnly>
           <LiveDemo :key="lang" :lang="lang" />
         </ClientOnly>
       </div>
     </section>
 
-    <!-- CTA -->
-    <section class="cta">
-      <div class="sec__container cta__inner">
-        <h2 class="cta__title">{{ texts.ctaTitle }}</h2>
-        <p class="cta__sub">{{ texts.ctaSub }}</p>
-        <div class="cta__arrows" aria-hidden="true">
-          <svg class="cta__arrow cta__arrow--tl" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17l10 -10"/><path d="M16 17l-9 0l0 -9"/></svg>
-          <svg class="cta__arrow cta__arrow--t" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="M18 13l-6 6l-6 -6"/></svg>
-          <svg class="cta__arrow cta__arrow--tr" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17 17l-10 -10"/><path d="M8 17l9 0l0 -9"/></svg>
-        </div>
-        <a :href="githubUrl" class="cta__btn" target="_blank" rel="noopener noreferrer">
-          <IconStar :size="18" :stroke-width="2" />
-          {{ texts.ctaBtn }}
-        </a>
-        <div class="cta__arrows cta__arrows--bottom" aria-hidden="true">
-          <svg class="cta__arrow cta__arrow--bl" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7l10 10"/><path d="M16 7l-9 0l0 9"/></svg>
-          <svg class="cta__arrow cta__arrow--b" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M18 11l-6 -6l-6 6"/></svg>
-          <svg class="cta__arrow cta__arrow--br" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17 7l-10 10"/><path d="M8 7l9 0l0 9"/></svg>
+    <section class="sec cta" aria-labelledby="home-support-title">
+      <div class="sec__container">
+        <div class="locus-card cta__inner">
+          <div class="cta__copy">
+            <h2 id="home-support-title" class="locus-card__heading">{{ texts.ctaTitle }}</h2>
+            <p class="locus-card__description">{{ texts.ctaSub }}</p>
+          </div>
+          <a :href="githubUrl" class="cta__btn locus-link" data-variant="accent" data-underline="always" target="_blank" rel="noopener noreferrer">
+            <span class="locus-link__icon locus-link__icon--leading" aria-hidden="true"><IconStar /></span>
+            <span class="locus-link__label">{{ texts.ctaBtn }}</span>
+          </a>
         </div>
       </div>
     </section>
+
+    <footer class="home-footer">
+      <div class="sec__container home-footer__content">
+        <small>{{ texts.footerText }}</small>
+        <small>© 2026 Shelamkoff</small>
+      </div>
+    </footer>
   </div>
 </template>
 
-
 <style scoped>
-/* ═══ BASE ═══════════════════════════════════════════════════════════════ */
-
 .home-page {
-  --ease: cubic-bezier(0.16, 1, 0.3, 1);
-  --surface: var(--vp-c-bg-soft);
-  --surface-2: var(--vp-c-bg-mute);
-  --border: var(--vp-c-divider);
-  --border-2: var(--vp-c-border);
-  --text: var(--vp-c-text-1);
-  --text-2: var(--vp-c-text-2);
-  --text-3: var(--vp-c-text-3);
-  --accent: var(--vp-c-brand-1);
-  --max-w: 1080px;
-  font-family: var(--vp-font-family-base);
+  color: var(--cy-color-text-primary);
+  font-family: var(--cy-font-family-sans);
 }
-
-/* ═══ ANIMATIONS ═════════════════════════════════════════════════════════ */
-
-@keyframes fadeUp {
-  from { opacity: 0; transform: translateY(16px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes buttonArrowTravel {
-  0%, 18% { transform: translateX(0); }
-  48% { transform: translateX(5px); }
-  72%, 100% { transform: translateX(0); }
-}
-
-.anim-hero {
-  animation: fadeUp 0.7s var(--ease) both;
-}
-
-/* ═══ LAYOUT ═════════════════════════════════════════════════════════════ */
 
 .sec__container {
   box-sizing: border-box;
+  width: min(100%, 1080px);
+  margin-inline: auto;
+  padding-inline: clamp(var(--cy-space-4), 4vw, var(--cy-space-8));
+}
+
+.hero {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  min-height: calc(100svh - var(--vp-nav-height, 64px));
+  padding-block: var(--cy-space-8);
+  text-align: center;
+}
+
+.hero__container {
+  display: grid;
+  justify-items: center;
+  gap: var(--cy-space-6);
+}
+
+.hero__title {
+  display: grid;
+  justify-items: center;
   width: 100%;
-  max-width: var(--max-w);
-  margin: 0 auto;
-  padding: 0 2rem;
+  margin: 0;
 }
 
-.sec {
-  padding: 4rem 0;
+.hero__logo {
+  width: min(100%, 26rem);
+  height: auto;
+  filter: invert(1);
 }
 
-.home-demo {
-  scroll-margin-top: 88px;
+:global(.dark .home-page .hero__logo) { filter: none; }
+
+.hero__sub,
+.sec__sub {
+  max-width: 62ch;
+  margin: 0;
+  color: var(--cy-color-text-secondary);
+  line-height: var(--cy-font-leading-body);
 }
 
+.hero__sub { font-size: var(--cy-font-size-lg); }
+
+.hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--cy-space-3);
+}
+
+.sec { padding-block: var(--cy-space-12); }
+
+.sec__title {
+  margin: 0 0 var(--cy-space-5);
+  font-size: var(--cy-font-size-2xl);
+  font-weight: var(--cy-font-weight-semibold);
+  letter-spacing: var(--cy-font-tracking-heading);
+  line-height: var(--cy-font-leading-heading);
+}
+
+.sec__intro { margin-block-end: var(--cy-space-5); }
+.sec__intro .sec__title { margin-block-end: var(--cy-space-2); }
+
+.feat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: var(--cy-space-3);
+}
+
+.feat {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--cy-space-3);
+  align-content: start;
+}
+
+.feat__ico { color: var(--cy-color-text-secondary); }
+.feat__content { grid-column: -2 / -1; }
+
+.plug-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--cy-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plug { max-width: 100%; white-space: normal; }
+.plug__ico { flex: none; }
+.plug__name { overflow-wrap: anywhere; }
+
+.home-demo { scroll-margin-block-start: calc(var(--vp-nav-height, 64px) + var(--cy-space-6)); }
 .home-demo:focus,
 .home-demo:focus-visible,
 .home-demo:target {
@@ -302,414 +335,27 @@ const heroLogoUrl = withBase('/logo.svg')
   box-shadow: none;
 }
 
-.sec__title {
-  font-size: clamp(1.375rem, 3vw, 2rem);
-  font-weight: 600;
-  letter-spacing: -0.025em;
-  margin-bottom: 2rem;
-  color: var(--text);
-  text-align: center;
-}
-
-/* ═══ HERO ═══════════════════════════════════════════════════════════════ */
-
-.hero {
-  position: relative;
-  box-sizing: border-box;
-  min-height: calc(100svh - var(--vp-nav-height, 64px));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  padding: 4rem 0;
-  overflow: hidden;
-}
-
-.hero::before {
-  position: absolute;
-  inset: 12% 18% auto;
-  height: 320px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--accent) 7%, transparent);
-  content: '';
-  filter: blur(110px);
-  pointer-events: none;
-}
-
-.hero__container {
-  position: relative;
-  box-sizing: border-box;
-  width: 100%;
-  max-width: var(--max-w);
-  margin: 0 auto;
-  padding: 0 2rem;
-}
-
-.hero__visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-.hero__logo-frame {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0 auto 1.5rem;
-}
-
-.hero__logo {
-  width: min(420px, 88vw);
-  height: auto;
-  filter: invert(1);
-}
-
-.home-page--dark .hero__logo {
-  filter: none;
-}
-
-:global(.dark .home-page .hero__logo) {
-  filter: none;
-}
-
-.hero__sub {
-  font-size: 1.0625rem;
-  font-weight: 400;
-  color: var(--text-2);
-  max-width: 540px;
-  margin: 0 auto 2.5rem;
-  line-height: 1.65;
-}
-
-.hero__actions {
-  display: flex;
-  justify-content: center;
-  gap: 0.75rem;
-}
-
-/* ═══ BUTTONS ════════════════════════════════════════════════════════════ */
-
-.btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-height: 44px;
-  justify-content: center;
-  padding: 0.625rem 1.5rem;
-  border-radius: 8px;
-  font-family: var(--vp-font-family-base);
-  font-size: 0.8125rem;
-  font-weight: 600;
-  border: 1px solid transparent;
-  cursor: pointer;
-  text-decoration: none;
-  transition: background-color 0.18s var(--ease), border-color 0.18s var(--ease), color 0.18s var(--ease);
-}
-
-.btn--fill {
-  background: var(--vp-button-brand-bg);
-  color: var(--vp-button-brand-text);
-}
-
-.btn--fill:hover {
-  background: var(--vp-button-brand-hover-bg);
-}
-
-.btn__arrow {
-  flex: 0 0 auto;
-  animation: buttonArrowTravel 1.65s var(--ease) infinite;
-}
-
-.btn--outline {
-  background: color-mix(in srgb, var(--surface) 48%, transparent);
-  color: var(--text);
-  border: 1px solid var(--border-2);
-}
-
-.btn--outline:hover {
-  border-color: var(--text-3);
-  background: var(--surface);
-}
-
-.btn:focus-visible,
-.cta__btn:focus-visible {
-  outline: 2px solid var(--rector-focus);
-  outline-offset: 3px;
-}
-
-/* ═══ FEATURES ═══════════════════════════════════════════════════════════ */
-
-.feat-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 1px;
-  background: var(--border);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  overflow: hidden;
-}
-
-.feat {
-  min-height: 188px;
-  background: var(--vp-c-bg);
-  padding: 1.625rem;
-  transition: background-color 0.2s var(--ease);
-}
-
-.home-page:not(.home-page--dark) .feat,
-.home-page:not(.home-page--dark) .plug {
-  background: var(--surface);
-}
-
-.feat:hover {
-  background: var(--surface);
-}
-
-.feat__ico {
-  width: 32px;
-  height: 32px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--border-2);
-  border-radius: 7px;
-  background: var(--surface);
-  color: var(--text-2);
-  margin-bottom: 1.25rem;
-}
-
-.feat__name {
-  font-size: 0.9375rem;
-  font-weight: 600;
-  margin: 0 0 0.375rem;
-  color: var(--text);
-}
-
-.feat__txt {
-  font-size: 0.8125rem;
-  color: var(--text-2);
-  font-weight: 400;
-  line-height: 1.6;
-  margin: 0;
-}
-
-/* ═══ PLUGINS ════════════════════════════════════════════════════════════ */
-
-.plug-grid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 0.625rem;
-}
-
-.plug {
-  display: flex;
-  min-height: 52px;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--vp-c-bg);
-  transition: background-color 0.18s var(--ease), border-color 0.18s var(--ease);
-  cursor: default;
-}
-
-.plug:hover {
-  border-color: var(--border-2);
-  background: var(--surface);
-}
-
-.plug__ico {
-  display: flex;
-  flex: 0 0 auto;
-  color: var(--text-3);
-  transition: color 0.18s var(--ease);
-}
-
-.plug:hover .plug__ico {
-  color: var(--accent);
-}
-
-.plug__name {
-  overflow: hidden;
-  font-size: 0.8125rem;
-  font-weight: 500;
-  color: var(--text-2);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.plug:hover .plug__name {
-  color: var(--text);
-}
-
-/* ═══ DEMO ═══════════════════════════════════════════════════════════════ */
-
-.sec__sub {
-  font-size: 0.9375rem;
-  color: var(--text-3);
-  text-align: center;
-  max-width: 620px;
-  margin: -1rem auto 2rem;
-  line-height: 1.6;
-}
-
-/* ═══ CTA ════════════════════════════════════════════════════════════════ */
-
-.cta {
-  padding: 4rem 0 3.5rem;
-}
-
 .cta__inner {
-  padding-top: 3.5rem;
-  text-align: center;
-}
-
-.cta__title {
-  font-size: clamp(1.25rem, 3vw, 1.75rem);
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  margin-bottom: 0.75rem;
-  color: var(--text);
-}
-
-.cta__sub {
-  font-size: 0.9375rem;
-  color: var(--text-2);
-  font-weight: 400;
-  max-width: 480px;
-  margin: 0 auto 2rem;
-  line-height: 1.6;
-}
-
-.cta__arrows {
   display: flex;
-  justify-content: center;
-  gap: 3rem;
-  margin-bottom: 1rem;
-  color: var(--text-3);
-}
-
-.cta__arrows--bottom {
-  margin-top: 1rem;
-  margin-bottom: 0;
-}
-
-.cta__arrow {
-  animation: star-float 2s var(--ease) infinite alternate;
-}
-
-.cta__arrow--tl { animation-delay: 0s; }
-.cta__arrow--t { animation-delay: 0.15s; }
-.cta__arrow--tr { animation-delay: 0.3s; }
-.cta__arrow--bl { animation-delay: 0.1s; }
-.cta__arrow--b { animation-delay: 0.25s; }
-.cta__arrow--br { animation-delay: 0.4s; }
-
-@keyframes star-float {
-  from { opacity: 0.3; transform: translateY(3px); }
-  to { opacity: 0.7; transform: translateY(-3px); }
-}
-
-.cta__btn {
-  display: inline-flex;
-  min-height: 44px;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  padding: 0.75rem 1.5rem;
-  border-radius: 8px;
-  background: var(--surface);
-  border: 1px solid var(--border-2);
-  color: var(--text);
-  font-family: var(--vp-font-family-base);
-  font-size: 0.9375rem;
-  font-weight: 600;
-  text-decoration: none;
-  cursor: pointer;
-  transition: background-color 0.18s var(--ease), border-color 0.18s var(--ease), transform 0.18s var(--ease);
+  justify-content: space-between;
+  gap: var(--cy-space-4);
 }
 
-.cta__btn:hover {
-  border-color: var(--text-3);
-  background: var(--surface-2);
-  transform: translateY(-1px);
+.cta__copy { flex: 1 1 25rem; }
+
+.home-footer {
+  border-block-start: 1px solid var(--cy-color-border-subtle);
+  padding-block: var(--cy-space-5);
+  color: var(--cy-color-text-secondary);
+  font-size: var(--cy-font-size-md);
 }
 
-.cta__btn :deep(svg) {
-  color: var(--vp-c-warning-1);
-}
-
-/* ═══ RESPONSIVE ═════════════════════════════════════════════════════════ */
-
-@media (max-width: 900px) {
-  .plug-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 768px) {
-  .sec__container,
-  .hero__container {
-    padding: 0 1.25rem;
-  }
-
-  .hero {
-    min-height: calc(100svh - var(--vp-nav-height, 64px));
-    padding: 3rem 0;
-  }
-
-  .hero::before {
-    inset: 15% 0 auto;
-  }
-
-  .feat-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .feat {
-    min-height: auto;
-  }
-
-  .plug-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 480px) {
-  .hero__actions {
-    flex-direction: column;
-  }
-
-  .btn {
-    width: 100%;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .anim-hero {
-    animation: none;
-  }
-
-  .btn,
-  .cta__btn,
-  .feat,
-  .plug,
-  .plug__ico {
-    transition: none;
-  }
-
-  .cta__arrow {
-    animation: none;
-    opacity: 0.6;
-  }
-
-  .btn__arrow {
-    animation: none;
-  }
+.home-footer__content {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--cy-space-2) var(--cy-space-6);
 }
 </style>

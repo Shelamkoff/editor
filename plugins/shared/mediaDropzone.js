@@ -16,12 +16,25 @@ export function createMediaDropzone(options) {
   if (svg) { svg.style.width = '48px'; svg.style.height = '48px' }
   const text = document.createElement('div')
   text.className = prefix + '__select-text'
+  /** @param {HTMLButtonElement} button @param {() => void} onSelect */
+  const bindAction = (button, onSelect) => {
+    // On mobile, focusing before click can move the toolbar and the pressed button.
+    button.addEventListener('mousedown', event => {
+      if (button.closest('.oe-editor--mobile')) event.preventDefault()
+    }, { signal })
+    button.addEventListener('click', event => {
+      if (event.isTrusted && event.detail > 0 && button.closest('.oe-editor--mobile')) {
+        button.focus({ preventScroll: true })
+      }
+      onSelect()
+    }, { signal })
+  }
   const link = (label, onSelect) => {
     const button = document.createElement('button')
     button.type = 'button'
     button.className = prefix + '__select-link'
     button.textContent = label
-    button.addEventListener('click', onSelect, { signal })
+    bindAction(button, onSelect)
     return button
   }
   text.append(link(options.uploadText, options.onUpload), ' ' + options.afterText)
@@ -36,7 +49,7 @@ export function createMediaDropzone(options) {
       button.className = prefix + '__select-action'
       if (action.icon) setTrustedHtml(button, action.icon)
       button.append(document.createTextNode(action.label))
-      button.addEventListener('click', action.onSelect, { signal })
+      bindAction(button, action.onSelect)
       actions.append(button)
     }
     root.append(actions)

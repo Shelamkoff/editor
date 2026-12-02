@@ -1,6 +1,9 @@
 import DefaultTheme from 'vitepress/theme-without-fonts'
 import HomePage from './components/HomePage.vue'
+import CalythLayout from './components/CalythLayout.vue'
 import './styles/custom.css'
+import './calyth/calyth.css'
+import './styles/calyth-demo.css'
 
 const SEARCH_HOTKEY_FLAG = '__rectorSearchHotkeyInstalled__'
 
@@ -20,12 +23,15 @@ function installSearchHotkey() {
       openInput.focus()
       return
     }
-    document.querySelector<HTMLButtonElement>('.VPNavBarSearchButton')?.click()
+    const trigger = document.querySelector<HTMLButtonElement>('.locus-top-menu__search')
+      ?? document.querySelector<HTMLButtonElement>('.VPNavBarSearchButton')
+    trigger?.click()
   }, { capture: true })
 }
 
 export default {
   extends: DefaultTheme,
+  Layout: CalythLayout,
   enhanceApp({ app }) {
     app.component('HomePage', HomePage)
     installSearchHotkey()
