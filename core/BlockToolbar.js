@@ -88,7 +88,7 @@ export class BlockToolbar {
 
     this.#plus = document.createElement('button')
     this.#plus.type = 'button'
-    this.#plus.className = 'oe-toolbar__btn'
+    this.#plus.className = 'oe-toolbar__btn oe-toolbar__add'
     this.#plus.setAttribute('aria-label', this.#t('toolbar.add', 'Add block'))
     this.#plus.setAttribute('aria-haspopup', 'menu')
     this.#plus.setAttribute('aria-expanded', 'false')

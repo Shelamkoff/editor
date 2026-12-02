@@ -226,11 +226,6 @@
   background: var(--oe-card-hover);
 }
 
-.oe-editor--mobile .oe-toolbar .oe-toolbar__btn--active {
-  transform: none;
-}
-
-
 .oe-editor--mobile .oe-toolbox,
 .oe-editor--mobile .oe-settings-menu {
   position: fixed !important;
@@ -293,9 +288,23 @@
   color: var(--oe-text-1);
 }
 
-.oe-toolbar__btn--active {
+.oe-toolbar__add > svg {
+  transform-origin: center;
+  transition: transform var(--oe-transition);
+}
+
+.oe-toolbar__add[aria-expanded='true'] {
   color: var(--oe-text-1);
+}
+
+.oe-toolbar__add[aria-expanded='true'] > svg {
   transform: rotate(45deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oe-toolbar__add > svg {
+    transition: none;
+  }
 }
 
 .oe-toolbar__drag {

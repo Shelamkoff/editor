@@ -409,6 +409,70 @@ test('native keyboard enters menus and returns from a drill-down to its parent',
   assert(document.activeElement === root.querySelector('.oe-toolbar__btn'), 'closing the menu lost its trigger focus')
 })
 
+for (const mobile of [false, true]) test(`Toolbox plus reflects its menu state on ${mobile ? 'mobile' : 'desktop'}`, async () => {
+  try {
+    await window.__testInput('Viewport.set', mobile ? { width: 390, height: 844 } : { width: 1000, height: 844 })
+    const editor = mount()
+    const before = editor.save().blocks
+    await clickNative(editableField(editor, 'a'))
+    const root = editorRoot(editor)
+    const trigger = root.querySelector('.oe-toolbar__btn')
+    const glyph = trigger.querySelector('svg')
+    const menu = root.querySelector('.oe-toolbox')
+    const hitSize = [trigger.offsetWidth, trigger.offsetHeight]
+    equal(root.classList.contains('oe-editor--mobile'), mobile)
+
+    async function check(open) {
+      equal(trigger.getAttribute('aria-expanded'), String(open))
+      equal(menu.checkVisibility(), open)
+      const style = getComputedStyle(glyph)
+      assert(style.transform, 'The add glyph has no computed style')
+      await Promise.allSettled(glyph.getAnimations().map(animation => animation.finished))
+      const transform = style.transform
+      const matrix = new DOMMatrix(transform === 'none' ? undefined : transform)
+      equal(Math.round(Math.atan2(matrix.b, matrix.a) * 180 / Math.PI), open ? 45 : 0)
+      equal(getComputedStyle(trigger).transform, 'none', 'The add button rotated with its glyph')
+      equal([trigger.offsetWidth, trigger.offsetHeight], hitSize, 'The add button hit target changed size')
+    }
+
+    await check(false)
+    await clickNative(trigger)
+    await check(true)
+    await dispatchKey('Escape', 'Escape', 27)
+    await check(false)
+    assert(document.activeElement === trigger)
+
+    await clickNative(trigger)
+    await check(true)
+    if (mobile) await window.__testInput('Input.click', { x: 10, y: 10 })
+    else await clickNative(editableField(editor, 'b'))
+    await check(false)
+
+    if (!mobile) {
+      await clickNative(trigger)
+      await check(true)
+      await clickNative(trigger)
+      await check(false)
+      await clickNative(trigger)
+      await check(true)
+      await clickNative(root.querySelector('.oe-toolbar__drag'))
+      await check(false)
+      assert(root.querySelector('.oe-settings-menu').checkVisibility())
+      await dispatchKey('Escape', 'Escape', 27)
+    }
+    equal(editor.save().blocks, before)
+    equal(editor.canUndo, false)
+
+    await clickNative(trigger)
+    await check(true)
+    await clickNative(menu.querySelector('[data-plugin-type="paragraph"]'))
+    await check(false)
+    equal(editor.save().blocks.length, before.length + 1)
+    assert(editor.undo())
+    equal(editor.save().blocks, before)
+  } finally { await window.__testInput('Viewport.reset', {}) }
+})
+
 test('native responsive menus keep controls with the focused block and fit the phone viewport', async () => {
   const editor = mount()
   await clickNative(editableField(editor, 'a'))
