@@ -1,7 +1,8 @@
 import { getTextOffset } from '../../shared/textOffset.js'
 import { createMentionPlugin } from '../../inline-plugins/mention/index.js'
 import { createColumnsPlugin } from '../../plugins/columns/index.js'
-import { test, make, blockElement, editorRoot, assert, equal, pause, run } from './regressions/harness.js'
+import { test, make, blockElement, editorRoot, editorHolder, assert, equal, pause, run } from './regressions/harness.js'
+import { assertPopupFitsViewport, positionTransformedHolder } from './regressions/transformed-popup-fixture.js'
 import { clickNative, dispatchKey, printable, waitForStyles } from './native-input-helpers.js'
 
 for(const key of ['Backspace','Delete'])for(const name of ['e\u0301','e\u0301\u0308','🇷🇺','👨‍👩‍👧‍👦','👍🏽'])test('Mention '+key+' matches native text deletion for '+name,async()=>{
@@ -260,10 +261,11 @@ test('Typing after a Mention line break searches only an authored trigger', asyn
   equal(editor.save().blocks, beforeChoice)
 })
 
-async function suggestions() {
+async function suggestions(placeHolder) {
   const editor = make([{ id: 'a', type: 'paragraph', dataVersion: 2, data: { text: '' } }], { injectStyles: true, inlinePlugins: [createMentionPlugin({
     debounceDelay: 0, searchFunction: async () => [{ id: 42, name: 'Ada' }, ...Array.from({ length: 19 }, (_, i) => ({ id: i + 1, name: 'Result ' + (i + 1) }))],
   })] })
+  placeHolder?.(editorHolder(editor))
   await clickNative(blockElement(editor, 'a').querySelector('.oe-paragraph'))
   await printable('@'); await printable('A'); await pause(100)
   assert(editorRoot(editor).querySelectorAll('.oe-mention-item[role="option"]').length === 20, 'Mention candidates did not load')
@@ -282,6 +284,17 @@ test('Mention listbox fits its owned popup and the short viewport with a native 
     equal(Object.values(after[0].inline)[0].data, { id: '42', name: 'Ada' })
     await dispatchKey('z', 'KeyZ', 90, 2); equal(editor.save().blocks, before)
     await dispatchKey('z', 'KeyZ', 90, 10); equal(editor.save().blocks, after)
+  } finally { await window.__testInput('Viewport.reset') }
+})
+for (const width of [390, 1280]) test(`Mention remains clickable under a transformed host at width ${width}`, async () => {
+  await window.__testInput('Viewport.set', { width, height: 600 })
+  try {
+    const editor = await suggestions(positionTransformedHolder)
+    const root = editorRoot(editor)
+    assertPopupFitsViewport(root.querySelector('.oe-ip-popup'))
+    await clickNative(root.querySelector('.oe-mention-item'))
+    equal(Object.values(editor.save().blocks[0].inline)[0].data, { id: '42', name: 'Ada' })
+    assert(!root.querySelector('.oe-ip-popup'), 'Choosing the result left its popup open')
   } finally { await window.__testInput('Viewport.reset') }
 })
 test('Mention arrow navigation keeps the active last and first candidates visible', async () => {

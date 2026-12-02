@@ -104,6 +104,21 @@ export class InlinePopupHost {
       this.#cleanup=cleanup??null
       this.#presentation=presentation
       claimed=true
+      // A transformed or contained ancestor can make a fixed box use its
+      // coordinates. The top layer restores viewport placement while keeping
+      // the surface in the editor's DOM for theme and interaction ownership.
+      if(popup.offsetParent&&typeof popup.showPopover==='function'&&this.#view?.getComputedStyle(popup).position==='fixed'){
+        popup.setAttribute('popover','manual')
+        popup.showPopover()
+        if(this.#presentation!==presentation)return handle
+        if(popup.parentNode!==this.#root||content.parentNode!==popup){
+          throw new Error('Popup content ownership changed during presentation')
+        }
+        if(!popup.matches(':popover-open')){
+          this.hidePopup()
+          return handle
+        }
+      }
       this.#position()
       if(this.#presentation!==presentation)return handle
 

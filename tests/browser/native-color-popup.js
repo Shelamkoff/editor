@@ -5,6 +5,7 @@ import { createColorSwatchPlugin } from '../../inline-plugins/color.js'
 import { createDefaultInlineTools } from '../../inline-tools/defaults.js'
 import { createParagraphPlugin } from '../../plugins/paragraph/index.js'
 import { test, make, blockElement, editorRoot, editorHolder, equal, assert, pause, run } from './regressions/harness.js'
+import { assertPopupFitsViewport, positionTransformedHolder } from './regressions/transformed-popup-fixture.js'
 import { clickNative, dispatchKey, printable } from './native-input-helpers.js'
 
 test('Escape cancels the color widget preview, releases its popup, and returns keyboard focus', async () => {
@@ -110,6 +111,22 @@ test('Color widget popup fits the narrow viewport and its Apply button accepts a
     await clickNative(apply)
     assert(!root.querySelector('.oe-ip-popup'), 'Visible Apply button did not close its popup')
     equal(editor.save().blocks, before); equal(editor.canUndo, false)
+  } finally { await window.__testInput('Viewport.reset') }
+})
+
+for (const width of [390, 1280]) test(`Color Apply remains clickable under a transformed host at width ${width}`, async () => {
+  await window.__testInput('Viewport.set', { width, height: 600 })
+  try {
+    const editor = make([colorWidgetBlock('#123456')], { inlinePlugins: [createColorSwatchPlugin()], injectStyles: true })
+    positionTransformedHolder(editorHolder(editor))
+    const root = editorRoot(editor), before = editor.save().blocks
+    await clickNative(blockElement(editor, 'a').querySelector('[data-inline-plugin="color"]'))
+    const popup = root.querySelector('.oe-ip-popup')
+    assertPopupFitsViewport(popup)
+    await clickNative(popup.querySelector('.oe-color-btn--apply'))
+    assert(!root.querySelector('.oe-ip-popup'), 'Visible Apply button did not close its popup')
+    equal(editor.save().blocks, before)
+    equal(editor.canUndo, false)
   } finally { await window.__testInput('Viewport.reset') }
 })
 

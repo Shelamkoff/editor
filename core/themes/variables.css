@@ -691,6 +691,23 @@
   z-index: 100;
 }
 
+.oe-ip-popup[popover] {
+  inset: auto;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  overflow: visible;
+}
+
+.oe-ip-popup[popover]::backdrop {
+  background: transparent;
+  pointer-events: none;
+}
+
 .oe-ip-popup .oe-color-dropdown {
   position: static;
   transform: none;
