@@ -375,7 +375,7 @@ export function createCodePlugin(config = {}) {
             pre.scrollLeft = textarea.scrollLeft
           }, { signal: context.signal })
           textarea.addEventListener('keydown', event => {
-            if (readOnly) return
+            if (readOnly || event.isComposing || event.keyCode === 229) return
             if (event.key === 'Escape' || (event.key === 'Enter' && (event.ctrlKey || event.metaKey))) {
               event.preventDefault()
               event.stopPropagation()

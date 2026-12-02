@@ -76,3 +76,44 @@ for (const width of [390, 1280]) test(`Code language keyboard choice fits the bo
     equal(editor.save().blocks, after)
   } finally { await window.__testInput('Viewport.reset') }
 })
+
+for (const key of ['Escape', 'Enter']) test(`Code language IME ${key} leaves the active search in control`, async () => {
+  const code = createCodePlugin()
+  const editor = make([{
+    id: 'target', type: 'code', dataVersion: code.schema.currentVersion,
+    data: { code: 'const answer = 42', language: 'javascript' },
+  }], { plugins: [code], injectStyles: true })
+  const before = editor.save().blocks
+  assert(editor.blocks.focus('target'))
+  const block = blockElement(editor, 'target')
+  const trigger = block.querySelector('.oe-code-dropdown__trigger')
+  const search = block.querySelector('.oe-code-dropdown__search')
+  trigger.focus()
+  await dispatchKey('ArrowDown', 'ArrowDown', 40)
+  assert(document.activeElement === search, 'Opening the language menu did not focus the search field')
+
+  const query = key === 'Enter' ? 'python' : '日本'
+  await window.__testInput('Input.imeSetComposition', { text: query, selectionStart: query.length, selectionEnd: query.length })
+  equal(search.value, query, 'Native IME preedit did not reach the language search')
+  let keydown
+  search.addEventListener('keydown', event => {
+    keydown = { key: event.key, trusted: event.isTrusted, composing: event.isComposing }
+  }, { capture: true, once: true })
+  await dispatchKey(key, ...keys[key])
+  equal(keydown, { key, trusted: true, composing: true })
+  equal(trigger.getAttribute('aria-expanded'), 'true', `${key} left the language search during active IME`)
+  assert(document.activeElement === search)
+  equal(editor.save().blocks, before)
+  equal(editor.canUndo, false)
+
+  await window.__testInput('Input.insertText', { text: query })
+  await dispatchKey(key, ...keys[key])
+  equal(trigger.getAttribute('aria-expanded'), 'false', `${key} after composition did not close the language menu`)
+  assert(document.activeElement === trigger)
+  if (key === 'Enter') {
+    equal(editor.save().blocks[0].data.language, 'python')
+    assert(editor.undo())
+  }
+  equal(editor.save().blocks, before)
+  equal(editor.canUndo, false)
+})

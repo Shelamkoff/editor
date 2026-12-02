@@ -1,7 +1,7 @@
 import { createMentionPlugin } from '../../inline-plugins/mention/index.js'
 import { getTextOffset } from '../../shared/textOffset.js'
 import { CLIPBOARD_FRAGMENT_MIME } from '../../core/ClipboardFragment.js'
-import { createCodePlugin, createParagraphPlugin, createQuotePlugin } from '../../plugins/index.js'
+import { createCodePlugin, createParagraphPlugin, createQuotePlugin, createRawPlugin } from '../../plugins/index.js'
 import { test, make, para, editableField, editorHolder, editorRoot, select, pause, assert, equal, texts, run } from './regressions/harness.js'
 import { selectAcross, dragAcross, dispatchKey } from './native-input-helpers.js'
 
@@ -333,7 +333,65 @@ test('IME replaces a selected mention fragment and confirms the final label with
   await dispatchKey('z', 'KeyZ', 90, 10); equal(editor.save().blocks, after)
 })
 
-await run()
+test('Native Code IME Escape leaves the author in the active code field', async () => {
+  const code = createCodePlugin()
+  const editor = make([{ id: 'a', type: 'code', dataVersion: code.schema.currentVersion,
+    data: { code: 'Alpha', language: 'text' } }], { plugins: [createParagraphPlugin(), code] })
+  const before = editor.save().blocks
+  assert(editor.blocks.focus('a', { fieldKey: 'code', offset: 'end' }))
+  const field = editableField(editor, 'a', 'textarea')
+  field.setSelectionRange(1, 4, 'backward')
+  let keydown
+  field.addEventListener('keydown', event => {
+    keydown = { key: event.key, trusted: event.isTrusted, composing: event.isComposing }
+  }, { capture: true, once: true })
+  await window.__testInput('Input.imeSetComposition', { text: '日本', selectionStart: 2, selectionEnd: 2 })
+  equal(field.value, 'A日本a', 'Code IME preedit did not reach the textarea')
+  await dispatchKey('Escape', 'Escape', 27)
+  equal(keydown, { key: 'Escape', trusted: true, composing: true })
+  assert(document.activeElement === field && !field.hidden, 'Escape left Code editing during active IME')
+  await window.__testInput('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 })
+  await pause(30)
+  equal(editor.save().blocks, before)
+  equal(field.value, 'Alpha')
+  equal(editor.canUndo, false)
+  await dispatchKey('Escape', 'Escape', 27)
+  assert(field.hidden, 'Escape after composition did not close Code editing')
+})
+
+test('Native Raw IME Tab leaves preedit to the input method', async () => {
+  const raw = createRawPlugin()
+  const editor = make([{ id: 'a', type: 'raw', dataVersion: raw.schema.currentVersion,
+    data: { html: 'Alpha' } }], { plugins: [createParagraphPlugin(), raw] })
+  const before = editor.save().blocks
+  assert(editor.blocks.focus('a', { fieldKey: 'html', offset: 'end' }))
+  const field = editableField(editor, 'a', 'textarea')
+  field.setSelectionRange(1, 4, 'backward')
+  let keydown
+  field.addEventListener('keydown', event => {
+    keydown = { key: event.key, trusted: event.isTrusted, composing: event.isComposing, prevented: event.defaultPrevented }
+    // CDP drives the browser without an OS candidate window. Keep this focus
+    // in the fixture after recording whether the plugin claimed the key.
+    event.preventDefault()
+  }, { once: true })
+  await window.__testInput('Input.imeSetComposition', { text: '日本', selectionStart: 2, selectionEnd: 2 })
+  equal(field.value, 'A日本a', 'Raw IME preedit did not reach the textarea')
+  await dispatchKey('Tab', 'Tab', 9)
+  equal(keydown, { key: 'Tab', trusted: true, composing: true, prevented: false }, 'Raw intercepted the IME Tab key')
+  equal(field.value, 'A日本a')
+  equal(editor.save().blocks, before)
+  await window.__testInput('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 })
+  await pause(30)
+  equal(field.value, 'Alpha')
+  equal(editor.save().blocks, before)
+  equal(editor.canUndo, false)
+
+  field.setSelectionRange(2, 2)
+  await dispatchKey('Tab', 'Tab', 9)
+  equal(field.value, 'Al  pha')
+  assert(editor.undo())
+  equal(editor.save().blocks, before)
+})
 
 test('synthetic structured Cut during native IME cannot export or delete preedit', async () => {
   const editor = make([para('a', 'Alpha')])
@@ -365,3 +423,5 @@ test('synthetic structured Cut during native IME cannot export or delete preedit
   equal(editor.save().blocks, before)
   equal(editor.canUndo, false)
 })
+
+await run()

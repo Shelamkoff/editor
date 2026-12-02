@@ -117,6 +117,7 @@ export function createLanguageMenu(context, translate, select) {
   }, { signal: context.signal })
   search.addEventListener('input', filter, { signal: context.signal })
   search.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return
     if (!['ArrowDown', 'ArrowUp', 'Enter', 'Escape'].includes(event.key)) return
     event.preventDefault()
     event.stopPropagation()
