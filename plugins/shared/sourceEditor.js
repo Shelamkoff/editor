@@ -126,6 +126,11 @@ export function openSourceEditor(config) {
   backdrop.addEventListener('click', dismiss, { signal: controller.signal })
   cancel.addEventListener('click', dismiss, { signal: controller.signal })
   root.addEventListener('keydown', (event) => {
+    if (event.isComposing || event.keyCode === 229) {
+      if (event.key === 'Escape') event.stopPropagation()
+      else if (config.kind === 'url' && event.key === 'Enter') event.preventDefault()
+      return
+    }
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()

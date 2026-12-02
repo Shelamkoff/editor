@@ -9,6 +9,50 @@ const video = new URL('../carousel-roundtrip-16x16.webm', import.meta.url).href
 const options = { loop: false, autoplay: false, autoplayDelay: 3000, navigation: true,
   pagination: true, thumbnails: false, aspectRatio: '16 / 9' }
 
+for (const { kind, label, key, keyCode, dataKey, source, start, text, completed } of [
+  { kind: 'html', label: 'insert HTML', key: 'Escape', keyCode: 27, dataKey: 'html',
+    source: '<p>Alpha</p>', start: 3, text: '日本', completed: '<p>日本</p>' },
+  { kind: 'url', label: 'insert by URL', key: 'Enter', keyCode: 13, dataKey: 'src',
+    source: `${video}?clip=alpha`, start: video.length + 6, text: 'bravo', completed: `${video}?clip=bravo` },
+]) {
+  test(`Carousel source IME: ${kind} ${key} keeps the unfinished form open`, async () => {
+    const carousel = createCarouselPlugin()
+    const editor = make([{ id: 'a', type: 'carousel', dataVersion: carousel.schema.currentVersion,
+      data: carousel.schema.createDefault() }], { plugins: [createParagraphPlugin(), carousel], injectStyles: true })
+    const before = editor.save().blocks
+    const block = blockElement(editor, 'a')
+    await clickNative([...block.querySelectorAll('.oe-carousel-block__select-link')]
+      .find(button => button.textContent.trim() === label))
+    const surface = block.querySelector(`.oe-source-editor[data-oe-source-editor="${kind}"][aria-hidden="false"]`)
+    const field = surface?.querySelector('.oe-source-editor__field')
+    assert(field && document.activeElement === field, 'The source form must focus its native field')
+
+    await window.__testInput('Input.insertText', { text: source })
+    equal(field.value, source)
+    field.setSelectionRange(start, start + 5)
+    await window.__testInput('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+    equal(field.value, completed, 'Native IME preedit did not reach the source field')
+    const keys = []
+    field.addEventListener('keydown', event => { keys.push([event.key, event.isTrusted, event.isComposing]) }, { once: true })
+    await dispatchKey(key, key, keyCode)
+    equal(keys, [[key, true, true]])
+    equal(surface.getAttribute('aria-hidden'), 'false')
+    assert(document.activeElement === field, 'The composing key moved focus out of the source field')
+    equal(editor.save().blocks, before)
+    equal(editor.canUndo, false)
+
+    await window.__testInput('Input.insertText', { text })
+    equal(field.value, completed)
+    if (kind === 'url') await dispatchKey('Enter', 'Enter', 13)
+    else await clickNative(surface.querySelector('button[type="submit"]'))
+    equal(surface.getAttribute('aria-hidden'), 'true')
+    equal(editor.save().blocks[0].data.slides.map(slide => slide[dataKey]), [completed])
+    assert(editor.undo())
+    equal(editor.save().blocks, before)
+    equal(editor.canUndo, false)
+  })
+}
+
 // A completed source batch selects its first new slide in the pinned v1.
 // The caption edit and append remain two distinct keyboard history actions.
 for (const source of ['source batch', 'URL source', 'HTML source']) {
