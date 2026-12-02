@@ -107,28 +107,29 @@ class NativeRealmColorPicker {
       this.#syncTextAndPreview()
       options.onChange?.(this.#cssColor())
     }, { signal: this.controller.signal })
-    text.addEventListener('change', () => {
+    const readInput = () => {
       const normalized = normalizeColor(text.value)
       if (!normalized) {
-        this.#syncTextAndPreview()
-        return
+        text.setAttribute('aria-invalid', 'true')
+        return false
       }
       this.hex = normalized.hex
       this.alpha = normalized.alpha
       this.#syncControls()
-      options.onChange?.(this.#cssColor())
+      return true
+    }
+    const applyFromInput = () => {
+      if (readInput()) options.onApply?.(this.#cssColor())
+    }
+    text.addEventListener('change', () => {
+      if (readInput()) options.onChange?.(this.#cssColor())
     }, { signal: this.controller.signal })
     text.addEventListener('keydown', (event) => {
       event.stopPropagation()
+      if (event.isComposing || event.keyCode === 229) return
       if (event.key === 'Enter') {
         event.preventDefault()
-        const normalized = normalizeColor(text.value)
-        if (normalized) {
-          this.hex = normalized.hex
-          this.alpha = normalized.alpha
-          this.#syncControls()
-          options.onApply?.(this.#cssColor())
-        }
+        applyFromInput()
       } else if (event.key === 'Escape') {
         event.preventDefault()
         this.close()
@@ -137,7 +138,7 @@ class NativeRealmColorPicker {
     apply.addEventListener('click', (event) => {
       event.preventDefault()
       event.stopPropagation()
-      options.onApply?.(this.#cssColor())
+      applyFromInput()
     }, { signal: this.controller.signal })
 
     root.addEventListener('mousedown', (event) => {
@@ -175,6 +176,7 @@ class NativeRealmColorPicker {
   #syncTextAndPreview() {
     const css = this.#cssColor()
     this.text.value = css
+    this.text.removeAttribute('aria-invalid')
     this.preview.style.setProperty('--oe-preview-color', css)
   }
 
