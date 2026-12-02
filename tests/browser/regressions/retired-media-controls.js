@@ -11,12 +11,20 @@ import { assert, blockElement, equal, make, para, pause, test } from './harness.
 const image = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
 const retiredImage = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPwKZz9HwAEvQJYppltbwAAAABJRU5ErkJggg=='
 
+function supplyImageFile(picker, name) {
+  const realm = picker.ownerDocument.defaultView
+  const contents = Uint8Array.from(atob(retiredImage.split(',')[1]), character => character.charCodeAt(0))
+  const transfer = new realm.DataTransfer()
+  transfer.items.add(new realm.File([contents], name, { type: 'image/png' }))
+  picker.files = transfer.files
+  picker.dispatchEvent(new realm.Event('change', { bubbles: true }))
+}
+
 for (const factory of [createImagePlugin, createGalleryPlugin, createCarouselPlugin, createAttachesPlugin, createEmbedPlugin, createPersonPlugin]) {
   const { type } = factory()
   test(`Retired media: ${type} file picker cannot outlive an edit mode`, async () => {
     const frame = document.createElement('iframe')
     document.body.append(frame)
-    const realm = frame.contentWindow
     const ownerDocument = frame.contentDocument
     const holder = ownerDocument.createElement('section')
     ownerDocument.body.append(holder)
@@ -49,24 +57,16 @@ for (const factory of [createImagePlugin, createGalleryPlugin, createCarouselPlu
         assert(picker, 'The Upload button did not open a file picker')
         return picker
       }
-      const supplyFile = (picker, name) => {
-        const contents = Uint8Array.from(atob(retiredImage.split(',')[1]), character => character.charCodeAt(0))
-        const transfer = new realm.DataTransfer()
-        transfer.items.add(new realm.File([contents], name, { type: 'image/png' }))
-        picker.files = transfer.files
-        picker.dispatchEvent(new realm.Event('change', { bubbles: true }))
-      }
-
       const retired = pick()
       editor.setReadOnly(true)
       const leftMounted = retired.isConnected
       editor.setReadOnly(false)
-      supplyFile(retired, 'retired.png')
+      supplyImageFile(retired, 'retired.png')
       await pause()
       equal([leftMounted, uploads, editor.canUndo], [false, [], false])
       equal(editor.save().blocks, before)
 
-      supplyFile(pick(), 'current.png')
+      supplyImageFile(pick(), 'current.png')
       await pause()
       equal(uploads, ['current.png'])
       const after = editor.save().blocks
@@ -78,6 +78,76 @@ for (const factory of [createImagePlugin, createGalleryPlugin, createCarouselPlu
     } finally { editor?.destroy(); frame.remove() }
   })
 }
+
+function avatarBlock(definition) {
+  return { id: 'media', type: 'person', dataVersion: definition.schema.currentVersion, data: {
+    persons: ['alpha', 'beta'].map(id => ({ id, name: id, role: '', bio: '', avatar: '', links: [] })),
+  } }
+}
+
+function pickAvatar(root) {
+  root.querySelector('.oe-person__avatar-upload').click()
+  const picker = [...root.ownerDocument.body.querySelectorAll('input[type="file"]')].at(-1)
+  assert(picker, 'The avatar control did not open a file picker')
+  return picker
+}
+
+test('Retired media: removing a Person card dismisses its active avatar cropper', () => {
+  const definition = createPersonPlugin()
+  const editor = make([avatarBlock(definition)], { plugins: [createParagraphPlugin(), definition] })
+  const before = editor.save().blocks
+  supplyImageFile(pickAvatar(blockElement(editor, 'media')), 'crop.png')
+  assert(document.querySelector('.oe-cropper-overlay'), 'The chosen image did not open the actual cropper')
+  editor.blocks.update('media', current => ({ data: { persons: current.data.persons.slice(1) } }))
+  equal(document.querySelector('.oe-cropper-overlay'), null, 'A removed person kept the cropper open')
+  assert(editor.undo())
+  equal(editor.save().blocks, before)
+  equal(editor.canRedo, true)
+})
+
+test('Retired media: removing a Person card cancels only its avatar selection and upload', async () => {
+  const frame = document.createElement('iframe')
+  document.body.append(frame)
+  const holder = frame.contentDocument.createElement('section')
+  frame.contentDocument.body.append(holder)
+  const uploads = new Map()
+  const definition = createPersonPlugin({ uploadFile(file, { signal }) {
+    return new Promise(resolve => { uploads.set(file.name, { signal, resolve }) })
+  } })
+  let editor
+  try {
+    editor = createEditor({ holder, injectStyles: false, inlineTools: [],
+      plugins: [createParagraphPlugin(), definition],
+      data: { version: '2.0.0', blocks: [avatarBlock(definition)] },
+    })
+    const before = editor.save().blocks
+    supplyImageFile(pickAvatar(holder), 'alpha.png')
+    const retiredPicker = pickAvatar(holder)
+    holder.querySelector('[data-person-id="beta"] .oe-person__tab-select').click()
+    supplyImageFile(pickAvatar(holder), 'beta.png')
+    equal([...uploads.keys()], ['alpha.png', 'beta.png'])
+
+    holder.querySelector('[data-person-id="alpha"] .oe-person__tab-remove').click()
+    equal(editor.save().blocks[0].data.persons.map(person => person.id), ['beta'])
+    equal([retiredPicker.isConnected, uploads.get('alpha.png').signal.aborted, uploads.get('beta.png').signal.aborted],
+      [false, true, false])
+    assert(editor.undo())
+    supplyImageFile(retiredPicker, 'retired.png')
+    uploads.get('alpha.png').resolve({ url: retiredImage })
+    await pause()
+    equal([...uploads.keys()], ['alpha.png', 'beta.png'])
+    equal(editor.save().blocks, before)
+    equal(editor.canRedo, true)
+
+    uploads.get('beta.png').resolve({ url: image })
+    await pause()
+    const after = structuredClone(before)
+    after[0].data.persons[1].avatar = image
+    equal(editor.save().blocks, after)
+    assert(editor.undo())
+    equal(editor.save().blocks, before)
+  } finally { editor?.destroy(); frame.remove() }
+})
 
 function undoRemoval(editor, before, actions) {
   equal(editor.save().blocks, before.slice(1), 'Removing the media block changed its sibling')
@@ -172,13 +242,6 @@ for (const duringReplacement of [false, true]) {
     }
     realm.addEventListener('error', capture)
     realm.addEventListener('unhandledrejection', capture)
-    const supplyFile = (picker, name) => {
-      const contents = Uint8Array.from(atob(retiredImage.split(',')[1]), character => character.charCodeAt(0))
-      const transfer = new realm.DataTransfer()
-      transfer.items.add(new realm.File([contents], name, { type: 'image/png' }))
-      picker.files = transfer.files
-      picker.dispatchEvent(new realm.Event('change', { bubbles: true }))
-    }
     const definition = createPersonPlugin({
       uploadFile(file, { signal }) {
         calls.push(file.name)
@@ -189,7 +252,7 @@ for (const duringReplacement of [false, true]) {
           else {
             retiredAddLink.click()
             retiredAddPerson.click()
-            supplyFile(pendingPicker, 'retired.png')
+            supplyImageFile(pendingPicker, 'retired.png')
           }
         }, { once: true })
         return new Promise(resolve => { resolveFirst = resolve })
@@ -214,7 +277,7 @@ for (const duringReplacement of [false, true]) {
       const before = editor.save().blocks
       editor.on('transaction:committed', event => actions.push(event.action))
       const initialPicker = pick()
-      supplyFile(initialPicker, 'first.png')
+      supplyImageFile(initialPicker, 'first.png')
       await pause()
       equal(calls, ['first.png'])
       retiredAddLink = holder.querySelector('.oe-person__link-add')
@@ -222,7 +285,7 @@ for (const duringReplacement of [false, true]) {
       assert(retiredAddLink && retiredAddPerson)
       pendingPicker = pick()
       assert(pendingPicker !== initialPicker)
-      if (duringReplacement) supplyFile(pendingPicker, 'retired.png')
+      if (duringReplacement) supplyImageFile(pendingPicker, 'retired.png')
       else editor.blocks.remove('a')
       await pause()
       await pause()
@@ -236,7 +299,7 @@ for (const duringReplacement of [false, true]) {
       equal(editor.save().blocks, before, 'The removed upload changed the restored person')
       retiredAddLink.click()
       retiredAddPerson.click()
-      supplyFile(pick(), 'current.png')
+      supplyImageFile(pick(), 'current.png')
       await pause()
       const after = structuredClone(before)
       after[0].data.persons[0].avatar = image

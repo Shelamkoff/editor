@@ -11,7 +11,7 @@ import { retainControlFocus } from '../shared/retainControlFocus.js'
 import { sanitizeUrl, setSafeUrlAttribute } from '../../shared/sanitize/sanitizeUrl.js'
 import { requiresTrustedHtml } from '../../shared/sanitize/trustedHtml.js'
 import { CropperDialog, cropperStylesUrl } from '@shelamkoff/cropper'
-import { closeFileInputs, isSupportedImageFile, triggerFileInput } from '../shared/fileInput.js'
+import { isSupportedImageFile, triggerFileInput } from '../shared/fileInput.js'
 import { resolveSocialIcon, SOCIAL_ICONS } from './socialResolver.js'
 
 const editorStyles=new URL('./person.css',import.meta.url).href
@@ -129,7 +129,8 @@ export function createPersonPlugin(config={}){
           let readOnly=context.isReadOnly()
           let dead=false
           let dragId=null
-          const avatarTasks=new Map()
+          /** @type {Map<string,{picker:AbortController,task:import('../../plugin-kit/types').DataTask<any>|null}>} */
+          const avatarRequests=new Map()
           let cropperDialog=null
           let cropperTask=null
           // Tabs repaint independently of the active editing body.
@@ -198,13 +199,30 @@ export function createPersonPlugin(config={}){
             retainControlFocus(wrapper,()=>context.updateData(current=>producer(cloneData(current))))
           }
 
-          const beginAvatarTask=personId=>{
-            if(context.isReadOnly())return null
-            const previous=avatarTasks.get(personId)
+          const retireAvatarRequests=(people=[])=>{
+            if(!avatarRequests.size)return
+            const remaining=new Set(people.map(person=>person.id))
+            const retired=[]
+            for(const [id,request] of avatarRequests){
+              if(remaining.has(id))continue
+              avatarRequests.delete(id)
+              retired.push(request)
+            }
+            for(const request of retired){
+              request.picker.abort()
+              request.task?.cancel()
+            }
+          }
+          const retireAllAvatarRequests=()=>retireAvatarRequests()
+          context.signal.addEventListener('abort',retireAllAvatarRequests,{once:true})
+
+          const beginAvatarTask=request=>{
+            if(request.picker.signal.aborted||context.isReadOnly())return null
+            const previous=request.task
             const task=context.beginTask()
-            avatarTasks.set(personId,task)
+            request.task=task
             task.signal.addEventListener('abort',()=>{
-              if(avatarTasks.get(personId)===task)avatarTasks.delete(personId)
+              if(request.task===task)request.task=null
               if(cropperTask===task){
                 cropperDialog?.destroy()
                 cropperDialog=null
@@ -212,7 +230,7 @@ export function createPersonPlugin(config={}){
               }
             },{once:true})
             previous?.cancel()
-            return avatarTasks.get(personId)===task&&!task.signal.aborted?task:null
+            return request.task===task&&!task.signal.aborted?task:null
           }
 
           const readAvatar=async(file,signal)=>{
@@ -223,16 +241,18 @@ export function createPersonPlugin(config={}){
           }
 
           const selectAvatar=personId=>{
-            if(readOnly||dead||context.isReadOnly())return
+            if(readOnly||dead||context.isReadOnly()||!data.persons.some(person=>person.id===personId))return
+            const request=avatarRequests.get(personId)??{picker:new AbortControllerCtor(),task:null}
+            avatarRequests.set(personId,request)
             triggerFileInput({
               ownerDocument:document,
               accept:'image/*',
-              signal:context.signal,
+              signal:request.picker.signal,
               onFiles:files=>{
                 const file=files[0]
                 if(!file||!isSupportedImageFile(file))return
                 void (async()=>{
-                  const task=beginAvatarTask(personId)
+                  const task=beginAvatarTask(request)
                   if(!task)return
                   try{
                     let blob=/** @type {Blob} */(file)
@@ -279,7 +299,7 @@ export function createPersonPlugin(config={}){
                     // Cancelled/failed avatar work leaves canonical data unchanged.
                   }finally{
                     task.cancel()
-                    if(avatarTasks.get(personId)===task)avatarTasks.delete(personId)
+                    if(request.task===task)request.task=null
                   }
                 })()
               },
@@ -563,6 +583,7 @@ export function createPersonPlugin(config={}){
                 &&JSON.stringify(nextActive.links)===JSON.stringify(previousActive.links)){
                 renderTabs()
               }else render()
+              retireAvatarRequests(data.persons)
             },
             editableFields(){
               const person=activePerson()
@@ -594,7 +615,7 @@ export function createPersonPlugin(config={}){
               // reprojecting this source instance to preserve its caret.
               data=cloneData(context.getData())
               readOnly=value
-              if(readOnly)closeFileInputs(context.signal)
+              if(readOnly)retireAllAvatarRequests()
               render()
             },
             focus(target){
@@ -621,9 +642,9 @@ export function createPersonPlugin(config={}){
               bodyController?.abort()
               activeNameView=null
               activeTabView=null
+              context.signal.removeEventListener('abort',retireAllAvatarRequests)
+              retireAllAvatarRequests()
               cropperDialog?.destroy()
-              for(const task of avatarTasks.values())task.cancel()
-              avatarTasks.clear()
             },
           }
         },
