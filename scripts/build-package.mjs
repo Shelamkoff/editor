@@ -85,7 +85,9 @@ async function writeStyleEntrypoints(distRoot) {
   const pluginStylesRoot = join(stylesRoot, 'plugins')
   await mkdir(pluginStylesRoot, { recursive: true })
   for (const type of blockTypes) {
-    const imports = [`../../plugins/${type}/${type}.css`]
+    const imports = []
+    if (type === 'carousel') imports.push('../../plugins/carousel/calyth-settings.css')
+    imports.push(`../../plugins/${type}/${type}.css`)
     if (sourceEditorTypes.has(type)) imports.push('../../plugins/shared/sourceEditor.css')
     imports.push(...(pluginDependencyStyles[type] ?? []))
     await writeFile(

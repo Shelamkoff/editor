@@ -86,6 +86,7 @@ try {
     'package/dist/styles/editor.css',
     'package/dist/styles/renderer.css',
     'package/dist/core/themes/graphite.css',
+    'package/dist/plugins/carousel/calyth-settings.css',
     'package/dist/styles/inline-plugins/color.css',
     'package/dist/styles/inline-plugins/mention.css',
     ...blockReadmes.map(type => `package/dist/styles/plugins/${type}.css`),

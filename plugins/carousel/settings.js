@@ -51,7 +51,7 @@ export function renderCarouselSettings(context, options = {}){
     else update()
     if(rejected&&!signal?.aborted){
       const status=document.createElement('div')
-      status.className='oe-carousel-block__settings-message'
+      status.className='oe-carousel-block__settings-message locus-field__error'
       status.setAttribute('role','alert')
       status.textContent=context.t(carouselLabel('invalidSettings','Check the carousel settings.'))
       root.appendChild(status)
@@ -60,8 +60,9 @@ export function renderCarouselSettings(context, options = {}){
 
   const field=(label,value,onChange,{multiline=false,type='text',placeholder=''}={})=>{
     const wrapper=document.createElement('label')
-    wrapper.className='oe-carousel-block__field'+(multiline?' oe-carousel-block__field--multiline':'')
+    wrapper.className='oe-carousel-block__field locus-field'+(multiline?' oe-carousel-block__field--multiline':'')
     const text=document.createElement('span')
+    text.className='locus-field__label'
     text.textContent=label
     let input
     if(multiline){
@@ -70,6 +71,7 @@ export function renderCarouselSettings(context, options = {}){
       input=document.createElement('input')
       input.type=type
     }
+    input.className=multiline?'locus-textarea':'locus-input'
     input.value=value
     if(placeholder)input.placeholder=placeholder
     input.addEventListener('change',()=>onChange(input.value,input),{signal:controls.signal})
@@ -79,8 +81,9 @@ export function renderCarouselSettings(context, options = {}){
 
   const picker=(label,select)=>{
     const wrapper=document.createElement('label')
-    wrapper.className='oe-carousel-block__field'
+    wrapper.className='oe-carousel-block__field locus-field'
     const text=document.createElement('span')
+    text.className='locus-field__label'
     text.textContent=context.t(label)
     wrapper.append(text,select)
     return wrapper
@@ -108,7 +111,7 @@ export function renderCarouselSettings(context, options = {}){
       root.appendChild(slideTitle)
 
       const select=document.createElement('select')
-      select.className='oe-carousel-block__slide-select'
+      select.className='oe-carousel-block__slide-select locus-select'
       data.slides.forEach((item,index)=>{
         const option=document.createElement('option')
         option.value=item.id
@@ -130,6 +133,7 @@ export function renderCarouselSettings(context, options = {}){
 
       if(data.slides.length>1){
         const position=document.createElement('select')
+        position.className='locus-select'
         position.name='slidePosition'
         data.slides.forEach((item,index)=>{
           const option=document.createElement('option')
@@ -219,11 +223,12 @@ export function renderCarouselSettings(context, options = {}){
     switches.className='oe-carousel-block__switches'
     for(const key of ['loop','autoplay','navigation','pagination','thumbnails']){
       const line=document.createElement('label')
-      line.className='oe-carousel-block__switch'
+      line.className='oe-carousel-block__switch locus-switch'
       const text=document.createElement('span')
       text.textContent=context.t(carouselLabel(key,key[0].toUpperCase()+key.slice(1)))
       const input=document.createElement('input')
       input.type='checkbox'
+      input.className='locus-switch__input'
       input.checked=data.options[key]===true
       if(key==='autoplay'&&data.options.plugins?.autoScroll){
         input.disabled=true

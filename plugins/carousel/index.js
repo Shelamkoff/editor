@@ -22,6 +22,7 @@ import { createMediaDropzone } from '../shared/mediaDropzone.js'
 import { createCarouselSettingsDrawer } from './settingsDrawer.js'
 import { ICON, ICON_SETTINGS, ICON_REPLACE, ICON_CHEVRON, ICON_BACK, ICON_UPLOAD, ICON_URL, ICON_CODE, ICON_TRASH, ICON_PREVIOUS, ICON_NEXT } from './icons.js'
 
+const settingsStyles=new URL('./calyth-settings.css',import.meta.url).href
 const editorStyles=new URL('./carousel.css',import.meta.url).href
 const sourceEditorStyles=new URL('../shared/sourceEditor.css',import.meta.url).href
 
@@ -86,7 +87,7 @@ export function createCarouselPlugin(config={}){
   const runtimePresets=snapshotCarouselRuntimePresets(captured.runtimePresets)
   const snapshot = Object.freeze({...captured,actions:snapshotConfigRecords(captured.actions, 'actions'),runtimePresets})
   const styles=[]
-  if(snapshot.injectStyles!==false)styles.push(editorStyles,sourceEditorStyles)
+  if(snapshot.injectStyles!==false)styles.push(settingsStyles,editorStyles,sourceEditorStyles)
   if(snapshot.css)styles.push(snapshot.css)
 
   const capabilities=Object.freeze({
@@ -468,12 +469,11 @@ export function createCarouselPlugin(config={}){
               const empty=createMediaDropzone({ownerDocument:document,prefix:'oe-carousel-block',icon:ICON,
                 uploadText:runtimeContext.t('upload','Upload'),afterText:runtimeContext.t('dropzoneText','images or videos from your device or drag and drop them here'),
                 urlPrefix:runtimeContext.t('dropzoneUrlPrefix','or'),emptyText:runtimeContext.t('emptyReadonly','No slides'),readOnly,signal:viewSignal,
-                onUpload:chooseFiles,inlineActions:[],
-                actions:[
-                  {label:runtimeContext.t('dropzoneUrl','Add URL'),icon:ICON_URL,onSelect:addUrl},
-                  {label:runtimeContext.t('dropzoneHtml','Add HTML'),icon:ICON_CODE,onSelect:addHtml},
-                  ...snapshot.actions.map(action=>({...action,onSelect:()=>void runAction(action)})),
+                onUpload:chooseFiles,inlineActions:[
+                  {label:runtimeContext.t('dropzoneUrl','insert by URL'),onSelect:addUrl},
+                  {label:runtimeContext.t('dropzoneHtml','insert HTML'),onSelect:addHtml},
                 ],
+                actions:snapshot.actions.map(action=>({...action,onSelect:()=>void runAction(action)})),
               })
               empty.classList.add('oe-carousel-block__empty')
               wrapper.insertBefore(empty,actions)

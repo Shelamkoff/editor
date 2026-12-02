@@ -16,31 +16,33 @@ export function createCarouselSettingsDrawer({ wrapper, trigger, signal, title, 
   const Controller = document.defaultView?.AbortController ?? AbortController
   const lifetime = new Controller()
   const element = document.createElement('div')
-  element.className = 'oe-settings-drawer'
+  element.className = 'oe-settings-drawer locus-dialog locus-dialog--drawer'
+  element.dataset.side = 'right'
   const canPopover = typeof element.showPopover === 'function'
   if (canPopover) element.setAttribute('popover', 'manual')
   const backdrop = document.createElement('div')
   backdrop.className = 'oe-settings-drawer__backdrop'
   backdrop.setAttribute('aria-hidden', 'true')
   const dialog = document.createElement('div')
-  dialog.className = 'oe-settings-drawer__dialog'
+  dialog.className = 'oe-settings-drawer__dialog locus-dialog__panel'
   dialog.tabIndex = -1
   dialog.setAttribute('role', 'dialog')
   dialog.setAttribute('aria-modal', 'true')
   dialog.setAttribute('aria-label', title)
 
   const header = document.createElement('header')
-  header.className = 'oe-settings-drawer__header'
+  header.className = 'oe-settings-drawer__header locus-dialog__header'
   const heading = document.createElement('h2')
+  heading.className = 'locus-dialog__title'
   heading.textContent = title
   const closeButton = document.createElement('button')
   closeButton.type = 'button'
-  closeButton.className = 'oe-settings-drawer__close'
+  closeButton.className = 'oe-settings-drawer__close locus-dialog__close'
   closeButton.setAttribute('aria-label', closeLabel)
   setTrustedHtml(closeButton, closeIcon)
   closeButton.querySelector('svg')?.setAttribute('aria-hidden', 'true')
   const content = document.createElement('div')
-  content.className = 'oe-settings-drawer__content'
+  content.className = 'oe-settings-drawer__content locus-dialog__body'
   header.append(heading, closeButton)
   dialog.append(header, content)
   element.append(backdrop, dialog)

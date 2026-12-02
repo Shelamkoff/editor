@@ -401,6 +401,10 @@ watch(editorTheme, (theme, previousTheme) => {
   background: var(--vp-c-bg-soft);
 }
 
+.dark .ld-frame {
+  background: var(--vp-c-bg);
+}
+
 .ld-bar {
   display: flex;
   min-height: 42px;

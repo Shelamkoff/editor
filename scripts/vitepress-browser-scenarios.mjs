@@ -212,7 +212,7 @@ async function verifyGraphiteAppearance(client) {
       secondary: token(root, '--vp-c-text-2'),
       accent: token(root, '--vp-c-brand-1'),
       focus: token(root, '--rector-focus'),
-      card: style('.ld-frame').backgroundColor,
+      frame: style('.ld-frame').backgroundColor,
       surface: style('.ld-bar').backgroundColor,
       control: style('.VPNavBarSearchButton').backgroundColor,
       action: style('.hero .btn--fill').backgroundColor,
@@ -222,7 +222,7 @@ async function verifyGraphiteAppearance(client) {
   })()`)
   const expected = {
     canvas: '#191919', raised: '#303030', text: '#f0f0f0', secondary: '#c5c5c5',
-    accent: '#9bbcff', focus: '#6d9afb', card: 'rgb(31, 31, 31)', surface: 'rgb(39, 39, 39)',
+    accent: '#9bbcff', focus: '#6d9afb', frame: 'rgb(25, 25, 25)', surface: 'rgb(39, 39, 39)',
     control: 'rgb(52, 52, 52)', action: 'rgb(43, 84, 155)', actionText: 'rgb(255, 255, 255)', editor: 'rgb(25, 25, 25)',
   }
   assert(Object.entries(expected).every(([role, color]) => palette[role] === color), `Graphite appearance diverged: ${JSON.stringify(palette)}`)
@@ -240,7 +240,8 @@ async function verifyGraphiteAppearance(client) {
     await evaluate(client, "document.querySelector('.live-demo .ld-view-switch__btn:last-child').click()")
     await waitForDemoValue(client, `(() => {
       const preview = document.querySelector('.ld-preview .editor-content--graphite')
-      return preview && getComputedStyle(preview).backgroundColor === 'rgb(25, 25, 25)'
+      const frame = document.querySelector('.live-demo .ld-frame')
+      return preview && getComputedStyle(preview).backgroundColor === getComputedStyle(frame).backgroundColor
     })()`, 'Graphite preview appearance')
     await setDemoTheme(client, false)
     await waitForDemoValue(client, "Boolean(document.querySelector('.ld-preview .editor-content--light'))", 'open preview to follow a light theme switch')
@@ -1185,7 +1186,7 @@ try {
       })()`, `Carousel to show ${slideCount} slide(s) after URL entry`)
     }
 
-    await clickCarouselControl('empty Carousel URL button', "[...carousel.querySelectorAll('.oe-carousel-block__select-action')].find(item => /URL/i.test(item.textContent))")
+    await clickCarouselControl('empty Carousel URL link', "[...carousel.querySelectorAll('.oe-carousel-block__select-link')].find(item => /URL/i.test(item.textContent))")
     await addCarouselUrl(1, 'carousel-url-editor-dark.png')
 
     const htmlEditorOpened = await evaluate(client, `(() => {
@@ -1254,6 +1255,7 @@ try {
         return {
           expanded: carousel.querySelector(${JSON.stringify(carouselSettingsToggle)}).getAttribute('aria-expanded'),
           modal: dialog.getAttribute('aria-modal'), label: dialog.getAttribute('aria-label'), focused: dialog.contains(document.activeElement),
+          calyth: dialog.matches('.locus-dialog__panel') && toggle.matches('.locus-switch__input'),
           position: getComputedStyle(drawer).position, background: getComputedStyle(dialog).backgroundColor,
           width: rect.width, targetWidth: Math.min(viewport.width, maxWidth),
           rightGap: document.documentElement.clientWidth - rect.right,
@@ -1265,13 +1267,34 @@ try {
         }
       })()`, 'visible Carousel settings drawer with loaded fields')
       assert(settings.expanded === 'true' && settings.modal === 'true' && settings.label === 'Настройки карусели' && settings.focused
-        && settings.position === 'fixed' && settings.background === 'rgb(31, 31, 31)'
+        && settings.calyth && settings.position === 'fixed' && settings.background === 'rgb(48, 48, 48)'
         && Math.abs(settings.width - settings.targetWidth) <= 1 && Math.abs(settings.rightGap) <= 1
         && Math.abs(settings.top) <= 1 && Math.abs(settings.bottomGap) <= 1 && Math.abs(settings.backdropEdge) <= 1
         && settings.fieldHeight >= 36 && settings.fieldBackground === 'rgb(52, 52, 52)'
-        && settings.toggleWidth === 28 && settings.toggleHeight === 16,
+        && settings.toggleWidth === 42 && settings.toggleHeight === 25,
       `Carousel settings drawer did not fit the Graphite demo: ${JSON.stringify(settings)}`)
       await captureScreenshot(client, join(qaRoot, screenshot))
+
+      await evaluate(client, "document.querySelector('.oe-settings-drawer .oe-carousel-block__advanced > summary').click()")
+      const advanced = await waitForDemoValue(client, `(() => {
+        const form = document.querySelector('.oe-settings-drawer .oe-carousel-block__advanced-form')
+        const checkbox = form?.querySelector('.locus-checkbox__input')
+        const apply = form?.querySelector('button.locus-button--primary[type="submit"]')
+        const preview = form?.querySelector('button.locus-button--secondary[name="previewSettings"]')
+        if (!checkbox || !apply || !preview) return null
+        for (let group = checkbox.closest('details'); form.contains(group); group = group.parentElement?.closest('details')) {
+          group.open = true
+        }
+        const checkboxSize = checkbox.getBoundingClientRect()
+        checkbox.scrollIntoView({ block: 'center', behavior: 'instant' })
+        return { width: checkboxSize.width, height: checkboxSize.height, apply: getComputedStyle(apply).backgroundColor,
+          preview: getComputedStyle(preview).backgroundColor, applyHeight: apply.offsetHeight, previewHeight: preview.offsetHeight }
+      })()`, 'Calyth advanced Carousel controls')
+      assert(advanced.width >= 16 && advanced.width <= 22 && advanced.height === advanced.width
+        && advanced.apply === 'rgb(43, 84, 155)' && advanced.preview !== advanced.apply
+        && advanced.applyHeight >= 32 && advanced.previewHeight >= 32,
+      `Calyth advanced controls are oversized or unstyled: ${JSON.stringify(advanced)}`)
+      await captureScreenshot(client, join(qaRoot, screenshot.replace('.png', '-advanced.png')))
     }
 
     const carouselSettingsClosed = `!document.querySelector('.oe-settings-drawer')

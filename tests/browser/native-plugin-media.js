@@ -316,7 +316,14 @@ test('Carousel retires its open URL form when authoring becomes read-only', asyn
   const editor = mount(createCarouselPlugin())
   const block = blockElement(editor, 'a')
   const before = editor.save().blocks
-  await clickNative(button(editor, 'Add URL'))
+  const sourceLinks = [...block.querySelectorAll('.oe-carousel-block__select-text .oe-carousel-block__select-link')]
+  equal(sourceLinks.map(link => link.textContent), ['Upload', 'insert by URL', 'insert HTML'])
+  assert(!block.querySelector('.oe-carousel-block__select-actions'), 'Built-in sources moved out of the dropzone text')
+  await clickNative(sourceLinks[2])
+  const html = block.querySelector('.oe-source-editor[data-oe-source-editor="html"][aria-hidden="false"] textarea')
+  assert(html && document.activeElement === html, 'The empty Carousel HTML link did not open its editing field')
+  await dispatchKey('Escape', 'Escape', 27)
+  await clickNative(sourceLinks[1])
   const surface = block.querySelector('.oe-source-editor[aria-hidden="false"]')
   const form = surface?.querySelector('form')
   assert(form, 'The empty Carousel did not open its URL form')
@@ -328,7 +335,7 @@ test('Carousel retires its open URL form when authoring becomes read-only', asyn
   editor.setReadOnly(false)
   equal(editor.save().blocks, before)
   equal(editor.canUndo, false)
-  await clickNative(button(editor, 'Add URL'))
+  await clickNative(button(editor, 'insert by URL'))
   assert(block.querySelector('.oe-source-editor[aria-hidden="false"] input') === document.activeElement,
     'The retired URL editor prevented opening a current form')
 })

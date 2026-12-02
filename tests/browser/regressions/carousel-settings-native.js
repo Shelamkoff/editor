@@ -105,6 +105,29 @@ test('Carousel Settings opens a keyboard-accessible drawer on the right', async 
   } finally { await window.__testInput('Viewport.reset') }
 })
 
+for (const width of [1000, 390]) test(`Carousel advanced settings keep compact controls at ${width}px`, async () => {
+  await window.__testInput('Viewport.set', { width, height: 720 })
+  try {
+    const editor = mount()
+    const before = editor.save().blocks
+    const panel = await openSettings(editor)
+    const checkbox = await setting(panel, 'Hide at the first and last slide')
+    const { width: checkboxWidth, height: checkboxHeight } = checkbox.getBoundingClientRect()
+    assert(checkboxWidth >= 16 && checkboxWidth <= 22 && checkboxHeight >= 16 && checkboxHeight <= 22,
+      `The advanced checkbox is ${checkboxWidth} × ${checkboxHeight} CSS pixels`)
+
+    const submit = panel.querySelector('button[type="submit"]')
+    const preview = panel.querySelector('button[name="previewSettings"]')
+    assert(submit?.offsetHeight >= 32 && preview?.offsetHeight >= 32, 'An advanced action has no button-sized hit area')
+    assert(getComputedStyle(submit).backgroundColor !== getComputedStyle(preview).backgroundColor,
+      'Apply and Preview use the same presentation')
+    const checked = checkbox.checked
+    await clickNative(checkbox)
+    equal(checkbox.checked, !checked)
+    equal(editor.save().blocks, before, 'Toggling an advanced draft authored data before Apply')
+  } finally { await window.__testInput('Viewport.reset') }
+})
+
 test('Carousel 2 settings: fractional slides from the inline menu survive native history and reload', async () => {
   const editor = mount()
   const before = editor.save().blocks

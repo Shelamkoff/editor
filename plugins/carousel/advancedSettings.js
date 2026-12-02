@@ -50,6 +50,30 @@ function readFields(readers, current) {
   return Object.fromEntries(readers.map(read => read(current)).filter(Boolean))
 }
 
+/** @param {HTMLLabelElement} label @param {HTMLElement} caption @param {HTMLInputElement} input */
+function appendLocusCheckbox(label, caption, input) {
+  const document = label.ownerDocument
+  const box = element(document, 'span', 'locus-checkbox__box')
+  const namespace = 'http://www.w3.org/2000/svg'
+  const mark = document.createElementNS(namespace, 'svg')
+  mark.setAttribute('class', 'locus-checkbox__mark')
+  mark.setAttribute('viewBox', '0 0 21 21')
+  mark.setAttribute('width', '17')
+  mark.setAttribute('height', '17')
+  mark.setAttribute('fill', 'none')
+  mark.setAttribute('aria-hidden', 'true')
+  mark.setAttribute('focusable', 'false')
+  const path = document.createElementNS(namespace, 'path')
+  // Calyth's default outline mark comes from Shelamkoff/blog CheckBox.vue (MIT).
+  path.setAttribute('d', 'M5,10.75 L8.5,14.25 L19.4,2.3 C18.8333333,1.43333333 18.0333333,1 17,1 L4,1 C2.35,1 1,2.35 1,4 L1,17 C1,18.65 2.35,20 4,20 L17,20 C18.65,20 20,18.65 20,17 L20,7.99769186')
+  mark.appendChild(path)
+  label.classList.add('locus-checkbox')
+  caption.className = 'locus-checkbox__label'
+  input.className = 'locus-checkbox__input'
+  box.append(input, mark)
+  label.append(caption, box)
+}
+
 /** @param {SettingsContext} context @param {HTMLElement} parent @param {Field} field
  * @param {any} initial @param {string} prefix @returns {ReadField}
  */
@@ -58,7 +82,8 @@ function appendField(context, parent, field, initial, prefix) {
   if (field.type === 'scroll-step') return appendScrollStep(context, parent, field, initial)
 
   const document = context.ownerDocument
-  const wrapper = element(document, 'label', 'oe-carousel-block__field')
+  const wrapper = document.createElement('label')
+  wrapper.className = 'oe-carousel-block__field'
   const caption = document.createElement('span')
   caption.textContent = context.t(field.label)
   const select = field.choices && document.createElement('select')
@@ -94,10 +119,16 @@ function appendField(context, parent, field, initial, prefix) {
     input.value = initial === undefined ? '' : JSON.stringify(initial, null, 2)
     wrapper.classList.add('oe-carousel-block__field--multiline')
   }
-  wrapper.append(caption, control)
+  const checkbox = field.type === 'checkbox' ? /** @type {HTMLInputElement} */ (control) : null
+  if (checkbox) appendLocusCheckbox(wrapper, caption, checkbox)
+  else {
+    wrapper.classList.add('locus-field')
+    caption.className = 'locus-field__label'
+    control.className = select ? 'locus-select' : field.type === 'json' ? 'locus-textarea' : 'locus-input'
+    wrapper.append(caption, control)
+  }
   parent.appendChild(wrapper)
 
-  const checkbox = field.type === 'checkbox' ? /** @type {HTMLInputElement} */ (control) : null
   const before = checkbox ? checkbox.checked : control.value
   return () => {
     const raw = checkbox ? checkbox.checked : control.value
@@ -189,12 +220,15 @@ function addPlugin(context, parent, definition, initial) {
   const prefix = 'plugins.' + definition.name + '.'
   let enabled = null
   if (definition.activation !== 'always') {
-    const label = element(document, 'label', 'oe-carousel-block__field')
+    const label = document.createElement('label')
+    label.className = 'oe-carousel-block__field'
+    const caption = document.createElement('span')
+    caption.textContent = context.t(carouselLabel('enableSetting', 'Enable'))
     enabled = document.createElement('input')
     enabled.type = 'checkbox'
     enabled.name = prefix + 'enabled'
     enabled.checked = available
-    label.append(enabled, document.createTextNode(context.t(carouselLabel('enableSetting', 'Enable'))))
+    appendLocusCheckbox(label, caption, enabled)
     plugin.appendChild(label)
     const checkbox = enabled
     checkbox.addEventListener('change', () => { values.disabled = !checkbox.checked })
@@ -225,6 +259,7 @@ function addBreakpoints(context, form, initial) {
   const document = context.ownerDocument
   const container = group(form, context.t(carouselLabel('breakpoints', 'Responsive breakpoints')))
   const add = document.createElement('button')
+  add.className = 'locus-button locus-button--secondary locus-button--sm'
   add.name = 'addBreakpoint'
   add.type = 'button'
   add.textContent = context.t(carouselLabel('addBreakpoint', 'Add breakpoint'))
@@ -244,6 +279,7 @@ function addBreakpoints(context, form, initial) {
     const entry = { original, width, reads }
     entries.push(entry)
     const remove = document.createElement('button')
+    remove.className = 'locus-button locus-button--secondary locus-button--sm'
     remove.type = 'button'
     remove.name = 'removeBreakpoint'
     remove.textContent = context.t(carouselLabel('removeBreakpoint', 'Remove breakpoint'))
@@ -370,7 +406,7 @@ function renderAdvancedSettings(context, options, signal, slideId, onCommit) {
     [thumbField, slideLazyField, slideMetadataField], selected) : []
 
   const feedback = document.createElement('div')
-  feedback.className = 'oe-carousel-block__settings-message'
+  feedback.className = 'oe-carousel-block__settings-message locus-field__error'
   feedback.setAttribute('role', 'alert')
   feedback.hidden = true
   const showError = (/** @type {import('./settingsFields.js').Label} */ label) => {
@@ -380,6 +416,7 @@ function renderAdvancedSettings(context, options, signal, slideId, onCommit) {
   const invalid = carouselLabel('invalidSettings', 'Check the carousel settings.')
   const actions = element(document, 'div', 'oe-carousel-block__advanced-actions')
   const apply = document.createElement('button')
+  apply.className = 'locus-button locus-button--primary'
   apply.type = 'submit'
   apply.textContent = context.t(carouselLabel('applySettings', 'Apply'))
   actions.appendChild(apply)
@@ -434,6 +471,7 @@ function renderAdvancedSettings(context, options, signal, slideId, onCommit) {
   if (previewContext) {
     const host = element(document, 'div', 'oe-carousel-block__preview')
     const button = document.createElement('button')
+    button.className = 'locus-button locus-button--secondary'
     const show = carouselLabel('previewSettings', 'Preview')
     const hide = carouselLabel('closePreview', 'Close preview')
     button.type = 'button'

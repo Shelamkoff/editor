@@ -186,7 +186,7 @@ Media slides use `type: 'image' | 'video'` and `src`. HTML slides use `type: 'ht
 
 ## Capabilities
 
-Use **Add URL** or **Add HTML** on an empty Carousel. On a populated Carousel,
+Use **insert by URL** or **insert HTML** in the empty Carousel dropzone. On a populated Carousel,
 open **Add** to upload files or insert a slide by URL, sanitized HTML, or a
 configured media library.
 
