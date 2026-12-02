@@ -153,7 +153,7 @@ export function createTablePlugin(config = {}) {
     htmlImport:Object.freeze({
       matchesRoot(element){return element.tagName==='TABLE'},
       importRoot(table,context){
-        const rowElements=[...table.querySelectorAll('tr')]
+        const rowElements=[.../** @type {HTMLTableElement} */(table).rows]
         const rows=rowElements.map(row=>({
           id:context.createId('row'),
           cells:[...row.querySelectorAll(':scope > th, :scope > td')].map(cell=>({

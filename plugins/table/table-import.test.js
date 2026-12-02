@@ -14,10 +14,7 @@ const row = (...cells) => ({
 })
 const table = (...rows) => ({
   tagName: 'TABLE',
-  querySelectorAll(selector) {
-    assert.equal(selector, 'tr')
-    return rows
-  },
+  rows,
 })
 function importTable(root) {
   let serial = 0
