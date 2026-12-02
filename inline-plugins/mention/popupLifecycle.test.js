@@ -187,15 +187,22 @@ test('Mention replacement does not retain a stale presentation during teardown',
 test('Mention shows an empty result only after the first page resolves', async () => {
   let resolveSearch
   let emptyRenders = 0
+  let loadingRow
   const search = new Promise(resolve => { resolveSearch = resolve })
   const h = fixture({
     searchFunction: () => search,
+    renderLoading() {
+      loadingRow = h.ownerDocument.createElement('span')
+      loadingRow.textContent = 'Loading...'
+      return loadingRow
+    },
     renderNoResults() { emptyRenders++ },
   })
   try {
     h.runtime.onTriggerQuery({ anchor: h.anchor, query: 'Ada' })
     const popup = h.root.children[1]
     assert.equal(popup.textContent, 'Loading...')
+    assert.equal(loadingRow.getAttribute('role'), 'status')
     const [timer, runSearch] = h.pendingTimers.entries().next().value
     h.pendingTimers.delete(timer)
     runSearch()

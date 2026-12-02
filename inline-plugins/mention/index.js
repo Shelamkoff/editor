@@ -357,6 +357,7 @@ export function createMentionPlugin(options={}){
           loader.textContent=runtimeContext.t('loading','Loading...')
         }
         loader.classList.add('oe-mention-loading')
+        loader.setAttribute('role','status')
         surface.appendChild(loader)
         return popup===surface
       }
