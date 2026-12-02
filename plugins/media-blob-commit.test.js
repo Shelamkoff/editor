@@ -29,6 +29,21 @@ class Element {
     }
   }
   appendChild(child) { this.append(child); return child }
+  insertBefore(child, reference) {
+    if (reference == null) return this.appendChild(child)
+    assert.equal(reference.parentNode, this, 'The reference must belong to the receiving element')
+    if (child === reference) return child
+    child.remove()
+    this.children.splice(this.children.indexOf(reference), 0, child)
+    child.parentNode = this
+    return child
+  }
+  insertAdjacentHTML(position, fragment) {
+    assert.ok(position === 'afterbegin' || position === 'beforeend')
+    const markup = this.ownerDocument.createTextNode(fragment)
+    const reference = position === 'afterbegin' ? this.children[0] : null
+    this.insertBefore(markup, reference)
+  }
   replaceChildren(...children) {
     for (const child of this.children) child.parentNode = null
     this.children = []
@@ -94,7 +109,7 @@ function fixture(factory, file) {
     revokeObjectURL(url) { revoked.push(url) },
   }
   const doc = {
-    defaultView: { URL: URLCtor, AbortController },
+    defaultView: Object.assign(new EventTarget(), { URL: URLCtor, AbortController }),
     createElement(tag) { return new Element(tag, doc) },
     createTextNode(value) {
       const node = new Element('#text', doc)

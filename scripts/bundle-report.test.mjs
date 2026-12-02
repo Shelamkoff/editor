@@ -12,6 +12,7 @@ test('the actual plugin size report does not fail a release for exceeding a size
   })
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
   assert.match(result.stdout, /gzipKiB/, 'the measurement must still be reported')
+  assert.match(result.stdout, /'fullPreset'[^\n]*'—'/, 'the full preset size must be reported without a target')
 })
 
 test('the size report still fails when its bundler cannot be loaded', () => {
