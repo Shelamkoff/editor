@@ -293,7 +293,7 @@ export class TransactionEngine {
       get: id => draft.get(id),
       list: () => draft.list(),
       insert: (index, block) => draft.insert(index, block),
-      update: (id, block) => draft.update(id, block),
+      update: (id, block) => draft.update(id, block, { authored: true }),
       remove: id => draft.remove(id),
       move: (id, to) => draft.move(id, to),
       replace: document => draft.replace(document),

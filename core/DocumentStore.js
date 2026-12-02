@@ -100,6 +100,7 @@ export class DocumentDraft {
   #baseState
   #changes = []
   #orderShared = false
+  #producerRecords = null
 
   #ensureOwnOrder() {
     if (!this.#orderShared) return
@@ -229,11 +230,22 @@ export class DocumentDraft {
     return block.id
   }
 
-  update(id, input) {
+  update(id, input, { authored = false } = {}) {
     const current = this.#blocks.get(id)
     if (!current) throw new Error(`Unknown block id: ${id}`)
-    const next = ownBlock(input)
+    let next = ownBlock(input)
     if (next.id !== id) throw new Error('Block update cannot change block id')
+    if (authored && !Object.hasOwn(next, 'revision')) {
+      // Only the final content of an authored action is accepted. Keep the
+      // frozen producer record available if a nested edit restores it.
+      const producerRecord = this.#producerRecords?.get(id) ?? current
+      if (Object.hasOwn(producerRecord, 'revision')) {
+        const { revision: _producerRevision, ...content } = producerRecord
+        if (equalJsonValue(content, next)) next = producerRecord
+        else (this.#producerRecords ??= new Map()).set(id, producerRecord)
+      }
+    }
+    if (!authored || Object.hasOwn(next, 'revision')) this.#producerRecords?.delete(id)
     // ownBlock() produces a detached clone, so reference equality here can
     // never detect a genuine no-op. Canonical JSON equality disregards object
     // property insertion order without hiding structural or data changes.
@@ -254,6 +266,7 @@ export class DocumentDraft {
     this.#ensureOwnOrder()
     this.#order.splice(index, 1)
     this.#blocks = this.#blocks.withDelete(id)
+    this.#producerRecords?.delete(id)
     this.#changes.push({
       kind: 'block.remove',
       index,
@@ -279,6 +292,7 @@ export class DocumentDraft {
     this.#order = next.order
     this.#orderShared = false
     this.#blocks = next.blocks
+    this.#producerRecords = null
     this.#changes.push({
       kind: 'document.replace',
       before,

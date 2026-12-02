@@ -66,6 +66,57 @@ for (const producerRevision of [undefined, 'upstream-v7']) {
   })
 }
 
+test('a nested content round trip keeps the producer revision when another block changes', () => {
+  const { runtime, api, handle } = setup({ revision: 'upstream-v7' })
+  try {
+    const sibling = api.insert({ type: 'paragraph', data: { text: 'Before' } })
+    const before = handle.save().blocks
+    const revision = runtime.revision
+
+    api.update('a', original => {
+      api.update('a', () => ({ data: { text: 'Temporary' } }))
+      api.update(sibling, () => ({ data: { text: 'After' } }))
+      return { data: original.data }
+    })
+
+    assert.equal(runtime.revision, revision + 1)
+    assert.equal(api.get('a').revision, 'upstream-v7')
+    const after = [before[0], { ...before[1], data: { text: 'After' } }]
+    assert.deepEqual(handle.save().blocks, after)
+    assert.equal(handle.undo(), true)
+    assert.deepEqual(handle.save().blocks, before)
+    assert.equal(handle.redo(), true)
+    assert.deepEqual(handle.save().blocks, after)
+  } finally {
+    handle.destroy()
+  }
+})
+
+test('a document replacement uses only the replacement producer revision during nested updates', () => {
+  const { runtime, api, handle } = setup({ revision: 'upstream-v7' })
+  try {
+    const before = handle.save().blocks
+    const replacement = { ...before[0], revision: 'upstream-v8' }
+
+    runtime.interact('replace and edit', () => {
+      api.update('a', () => ({ data: { text: 'Old draft' } }))
+      handle.render({ version: '2.0.0', blocks: [replacement] })
+      api.update('a', original => {
+        api.update('a', () => ({ data: { text: 'New draft' } }))
+        return { data: original.data }
+      })
+    })
+
+    assert.deepEqual(handle.save().blocks, [replacement])
+    assert.equal(handle.undo(), true)
+    assert.deepEqual(handle.save().blocks, before)
+    assert.equal(handle.redo(), true)
+    assert.deepEqual(handle.save().blocks, [replacement])
+  } finally {
+    handle.destroy()
+  }
+})
+
 test('public insert captures supported fields once under preparation before dispatch', () => {
   const { runtime, api } = setup()
   let producers = 0
