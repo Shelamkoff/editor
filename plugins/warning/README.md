@@ -33,7 +33,7 @@ The registered block type is `warning`. Its factory is also exported by the comp
 | `title` | yes | String containing sanitized inline HTML; it may be empty. |
 | `message` | yes | String containing sanitized inline HTML; it may be empty. |
 
-At least one of `title` and `message` must be non-blank. Both fields support inline-widget marshaling.
+Both fields support inline widgets. A warning draft can be saved and reloaded with both fields empty.
 
 ## Configuration
 

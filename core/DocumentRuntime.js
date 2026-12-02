@@ -628,6 +628,41 @@ export class DocumentRuntime {
   update(id, producer, authority = 'interaction', options = undefined, assertPreparedOwner = undefined) {
     this.#assertMutationAuthority(authority)
     if (typeof producer !== 'function') throw new TypeError('Block update producer must be a function')
+    this.#updateBlock(id, snapshot => producer(snapshot), authority, options, assertPreparedOwner)
+  }
+
+  /** Apply a prepared settings action with a canonical text read scoped to the current record and callback.
+   * @param {string} id
+   * @param {string} actionId
+   * @param {import('../plugin-kit/types').SettingsActionCapability<any>['apply']} apply
+   */
+  applySettingsAction(id, actionId, apply) {
+    this.#assertMutationAuthority('interaction')
+    this.#updateBlock(id, (snapshot, record) => {
+      let active = true
+      let readingFieldText = false
+      const assertActive = () => {
+        if (!active) throw new Error('Settings action context has expired')
+      }
+      const context = {
+        createId: prefix => this.createDataId(prefix),
+        ownerDocument: this.#ownerDocument,
+        getFieldText: fieldKey => {
+          assertActive()
+          if (readingFieldText) throw new Error('Cannot reenter canonical field text derivation')
+          readingFieldText = true
+          try {
+            return this.prepareExtensionValue(() => this.#canonicalFieldText(record, fieldKey, assertActive))
+          } finally { readingFieldText = false }
+        },
+      }
+      try { return { data: apply(snapshot.data, actionId, context) } }
+      finally { active = false }
+    }, 'interaction')
+  }
+
+  /** @param {() => void} [assertPreparedOwner] */
+  #updateBlock(id, producer, authority, options = undefined, assertPreparedOwner = undefined) {
     const token = options?.historyContinuation
     // A task may finish after unrelated actions. Such metadata commits still
     // succeed, but may not rewrite an older history entry.
@@ -655,7 +690,7 @@ export class DocumentRuntime {
       if (!definition) throw new Error(`Unknown block type: ${current.type}`)
 
       const snapshot = cloneEditorData(current)
-      const patch = producer(snapshot) ?? {}
+      const patch = producer(snapshot, current) ?? {}
       const prepared = this.prepareExtensionValue(() => {
         synchronousResult(patch)
         if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
@@ -1678,6 +1713,24 @@ export class DocumentRuntime {
     return this.#allocateId(prefix,occupied)
   }
 
+  #canonicalFieldText(record, fieldKey, assertOwner) {
+    if (typeof fieldKey !== 'string' || !fieldKey) throw new TypeError('Canonical rich-text field key must be nonempty')
+    const fields = richTextFieldMap(this.#registry.getBlockDefinition(record.type), record.data)
+    assertOwner()
+    if (!fields.has(fieldKey)) throw new RangeError('Unknown canonical rich-text field: ' + fieldKey)
+    return getRichTextPlainText(fields.get(fieldKey), record.inline, this.#ownerDocument, inlineId => {
+      assertOwner()
+      const ref = record.inline[inlineId]
+      const definition = this.#registry.getInlineDefinition(ref.type)
+      if (!definition?.toText) return '{{' + inlineId + '}}'
+      const data = deepFreezeClipboardValue(definition.schema.decode({ dataVersion: ref.dataVersion, data: ref.data }).data)
+      assertOwner()
+      const result = definition.toText(data)
+      assertOwner()
+      return result
+    })
+  }
+
   #blockContext(id, type, signal, readRecord, scope, assertReadOwner = () => {}) {
     if (!scope?.createAuthority) throw new TypeError('Block instance scope is unavailable')
     scope.configure({
@@ -1729,26 +1782,9 @@ export class DocumentRuntime {
       }
       assertOwner()
       if (readingFieldText) throw new Error('Cannot reenter canonical field text derivation')
-      if (typeof fieldKey !== 'string' || !fieldKey) throw new TypeError('Canonical rich-text field key must be nonempty')
       readingFieldText = true
       try {
-        const text = this.prepareExtensionValue(() => {
-          const record = currentRecord()
-          const fields = richTextFieldMap(this.#registry.getBlockDefinition(type), record.data)
-          assertOwner()
-          if (!fields.has(fieldKey)) throw new RangeError('Unknown canonical rich-text field: ' + fieldKey)
-          return getRichTextPlainText(fields.get(fieldKey), record.inline, this.#ownerDocument, inlineId => {
-            assertOwner()
-            const ref = record.inline[inlineId]
-            const definition = this.#registry.getInlineDefinition(ref.type)
-            if (!definition?.toText) return '{{' + inlineId + '}}'
-            const data = deepFreezeClipboardValue(definition.schema.decode({ dataVersion: ref.dataVersion, data: ref.data }).data)
-            assertOwner()
-            const result = definition.toText(data)
-            assertOwner()
-            return result
-          })
-        })
+        const text = this.prepareExtensionValue(() => this.#canonicalFieldText(currentRecord(), fieldKey, assertOwner))
         assertOwner()
         return text
       } finally { readingFieldText = false }

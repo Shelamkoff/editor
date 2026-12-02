@@ -3,6 +3,6 @@
   "private": true,
   "dependencies": {
     "@shelamkoff/rector": "file:..",
-    "@shelamkoff/rector-toc-plugin": "0.1.0"
+    "@shelamkoff/rector-toc-plugin": "0.1.1"
   }
 }

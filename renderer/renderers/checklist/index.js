@@ -1,16 +1,32 @@
 // @ts-check
 import { checklistDataSchema } from '../../../shared/blockSchemas/checklist.js'
+import { localeText } from '../locale.js'
 import { registerBundledRendererStyle } from '../../bundledStyles.js'
 
 const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.url).href)
+const SHOW_ELEMENT_AND_TEXT = 5
+const TEXT_NODE = 3
+
+/** @param {HTMLElement} content */
+function itemLabel(content) {
+  const walker = content.ownerDocument.createTreeWalker(content, SHOW_ELEMENT_AND_TEXT)
+  let text = ''
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.nodeName === 'BR') text += ' '
+    else if (node.nodeType === TEXT_NODE) text += node.textContent ?? ''
+  }
+  return text.replace(/\s+/g, ' ').trim()
+}
 
 /**
  * Checklist block renderer
  * @param {string} classPrefix
- * @param {Record<string, import('../../../shared/localeTypes').LocaleValue>} _locale
+ * @param {Record<string, import('../../../shared/localeTypes').LocaleValue>} locale
  * @returns {import('../../types').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').ChecklistBlock>}
  */
-export function createChecklistRenderer(classPrefix, _locale) {
+export function createChecklistRenderer(classPrefix, locale) {
+  const fallback = 'Checklist item'
+  const emptyLabel = localeText(locale, 'renderer.checklist.item', fallback).trim() || fallback
   return {
     type: 'checklist',
     schema: checklistDataSchema,
@@ -39,10 +55,12 @@ export function createChecklistRenderer(classPrefix, _locale) {
         checkbox.className = `${classPrefix}-checklist__checkbox`
         checkbox.setAttribute('role', 'checkbox')
         checkbox.setAttribute('aria-checked', String(item.checked))
+        checkbox.setAttribute('aria-disabled', 'true')
 
         const content = context.ownerDocument.createElement('span')
         content.className = `${classPrefix}-checklist__text`
         content.appendChild(parseInline(item.text))
+        checkbox.setAttribute('aria-label', itemLabel(content) || emptyLabel)
 
         li.appendChild(checkbox)
         li.appendChild(content)

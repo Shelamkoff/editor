@@ -1,8 +1,9 @@
 import './native-poll-derived.js'
 import './regressions/poll-native-owner-blur.js'
 import './native-link-preview-derived.js'
-import { test, make, para, editorRoot, blockElement, pause, assert, equal, run } from './regressions/harness.js'
-import { clickNative, dispatchKey, printable } from './native-input-helpers.js'
+import { test, make, para, editorHolder, editorRoot, blockElement, pause, assert, equal, run } from './regressions/harness.js'
+import { clickNative, dispatchKey, printable, waitForStyles } from './native-input-helpers.js'
+import { waitForGallerySettings } from './gallery-settings-helpers.js'
 import { pluginParityFixtures, pixel } from './plugin-parity-fixtures.js'
 import { createParagraphPlugin, createGalleryPlugin, createAttachesPlugin, createImagePlugin, createLinkPreviewPlugin, createPollPlugin, createPersonPlugin } from '../../plugins/index.js'
 import { createMentionPlugin } from '../../inline-plugins/mention/index.js'
@@ -113,6 +114,40 @@ test('LinkPreview filled Delete clears the card while keeping the block and one 
   equal(after.map(block => [block.id, block.type, block.data.url]), [['a','linkPreview','']])
   await history(editor, before, after)
 })
+
+for (const action of ['template', 'delete']) {
+  test(`LinkPreview ${action} respects focus handed to the host during its commit`, async () => {
+    const editor = pluginEditor('LinkPreview')
+    const wrapper = blockElement(editor, 'a')
+    const before = editor.save().blocks
+    const outside = document.createElement('input')
+    outside.value = 'Host inspector'
+    document.body.append(outside)
+    const unsubscribe = editor.on('transaction:committed', () => {
+      outside.focus()
+      outside.setSelectionRange(2, 6, 'backward')
+    })
+    try {
+      if (action === 'template') {
+        await clickNative(wrapper.querySelector('.oe-lp__dropdown > button'))
+        await clickNative(wrapper.querySelector('.oe-lp__tpl-btn[data-template="split"]'))
+        equal(editor.save().blocks[0].data.template, 'split')
+      } else {
+        await clickNative(wrapper.querySelector('.oe-lp__action-btn--danger'))
+        equal(editor.save().blocks[0].data.url, '')
+      }
+
+      assert(document.activeElement === outside, 'The previous LinkPreview control reclaimed host focus')
+      equal([outside.selectionStart, outside.selectionEnd, outside.selectionDirection], [2, 6, 'backward'])
+      assert(editor.undo())
+      equal(editor.save().blocks, before)
+      assert(!editor.canUndo)
+    } finally {
+      unsubscribe()
+      outside.remove()
+    }
+  })
+}
 
 for (const [variant, selector] of [['a','.oe-attaches__card'],['b','.oe-attaches__pill'],['f','.oe-attaches__notion-row'],['g','.oe-attaches__material-card']]) {
   test(`Attaches variant ${variant} projects its v1 presentation`, async () => {
@@ -428,6 +463,7 @@ test('LinkPreview changing its URL clears metadata belonging to the previous pag
 })
 test('LinkPreview template menu retains its compact visual selectors and localized names',async()=>{
   const editor=pluginEditor('LinkPreview')
+  const before=editor.save().blocks
   await clickNative(blockElement(editor,'a').querySelector('.oe-lp__dropdown > button'))
   const buttons=[...blockElement(editor,'a').querySelectorAll('.oe-lp__tpl-btn')]
   equal(buttons.length,7)
@@ -436,7 +472,9 @@ test('LinkPreview template menu retains its compact visual selectors and localiz
     assert(button.getAttribute('aria-label')&&button.title,'Template selector has no accessible name')
   }
   await clickNative(buttons.find(button=>button.dataset.template==='split'))
-  equal(editor.save().blocks[0].data.template,'split')
+  const after=editor.save().blocks
+  equal(after[0].data.template,'split')
+  await history(editor,before,after)
 })
 for(const variant of ['a','b','f','g']){
   test(`Attaches inline template menu switches to ${variant} and retains native history`,async()=>{
@@ -543,7 +581,7 @@ test('Gallery filled Settings exposes visual layout selectors and one native Und
   assert(settings,'Filled Gallery lost its inline Settings dropdown')
   await clickNative(settings)
   equal(settings.getAttribute('aria-expanded'),'true')
-  const panel=blockElement(editor,'a').querySelector('.oe-gallery__dropdown-panel')
+  const panel=await waitForGallerySettings(blockElement(editor,'a'))
   const buttons=[...panel.querySelectorAll('.oe-gallery__layout-btn')]
   equal(buttons.length,21)
   for(const button of buttons){
@@ -556,6 +594,44 @@ test('Gallery filled Settings exposes visual layout selectors and one native Und
   assert(blockElement(editor,'a').querySelector('.oe-gallery__grid.eg--3b'),'Layout changed only in JSON')
   await history(editor,before,after)
 })
+
+test('Gallery block Settings return an immediate panel and fit after loading near the lower viewport edge', async () => {
+  await window.__testInput('Viewport.set', { width: 900, height: 640 })
+  try {
+    const plugin = createGalleryPlugin()
+    const editor = make([{ id: 'a', type: 'gallery', dataVersion: 2, data: {
+      ...plugin.schema.createDefault(),
+      images: [{ id: 'image', url: pixel, caption: 'An image' }],
+      styles: { height: '90px' },
+    } }], { plugins: [plugin], defaultBlock: 'gallery', injectStyles: true })
+    editorHolder(editor).style.marginTop = '332px'
+    await waitForStyles(document)
+    editor.blocks.focus('a')
+    const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    await paint()
+
+    const root = editorRoot(editor)
+    const handle = root.querySelector('.oe-toolbar__drag')
+    const menu = root.querySelector('.oe-settings-menu')
+    const before = editor.save().blocks
+    handle.click()
+    const loading = menu.querySelector('[aria-busy="true"]')
+    equal(loading?.getAttribute('role'), 'status')
+    assert(!loading.querySelector('input'), 'Gallery exposed controls while the panel was still loading')
+    const pending = menu.getBoundingClientRect()
+    assert(pending.top >= 8 && pending.bottom <= innerHeight - 8, 'Loading panel escapes the viewport')
+
+    await waitForGallerySettings(menu)
+    await paint()
+    const filled = menu.getBoundingClientRect()
+    assert(filled.height > pending.height, 'Gallery fixture must expand after loading')
+    assert(filled.top >= 8 && filled.bottom <= innerHeight - 8,
+      `Gallery settings escape after loading: ${JSON.stringify(filled.toJSON())}`)
+    equal(editor.save().blocks, before)
+    equal(editor.canUndo, false)
+  } finally { await window.__testInput('Viewport.reset') }
+})
+
 for(const action of ['type','results','sort','reset']){
   test(`Poll inline ${action} action matches v1 and retains one native Undo/Redo`,async()=>{
     const editor=pluginEditor('Poll',{question:'Question',type:'single',resultsMode:'always',options:[{id:'first',text:'Zulu'},{id:'second',text:'Alpha'}]})

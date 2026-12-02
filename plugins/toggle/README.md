@@ -34,7 +34,7 @@ The registered block type is `toggle`. Its factory is also exported by the compl
 | `content` | yes | String containing sanitized inline HTML; it may be empty. |
 | `open` | no | Boolean initial disclosure state; defaults to `false` when omitted. |
 
-At least one of `title` and `content` must be non-blank. The persisted `open` value lets the renderer reproduce the chosen initial state.
+A new block starts with empty strings for both `title` and `content`. The persisted `open` value determines the initial disclosure state in the renderer.
 
 ## Configuration
 

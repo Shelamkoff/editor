@@ -1,7 +1,7 @@
 // @ts-check
 
 /**
- * Describe a Carousel settings label for both settings entry points.
+ * Describe a label for the Carousel settings panel.
  * @param {string} key
  * @param {string} fallback
  * @returns {{key:string,fallback:string}}

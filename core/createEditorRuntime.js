@@ -272,7 +272,7 @@ export function createEditorRuntime(input){
       const count=values?.count
       return typeof count==='number'?i18n.plural(key,count,values):i18n.t(key,values)
     },
-    showPopup:(owner,anchor,content,cleanup)=>popup.showPopup(owner,anchor,content,cleanup),
+    showPopup:(owner,anchor,content,cleanup,measureAnchor)=>popup.showPopup(owner,anchor,content,cleanup,measureAnchor),
   }))
 
   const styles=config.injectStyles===false?null:lifecycle.register(acquireStyleUrls(CORE_STYLE_URLS,document))

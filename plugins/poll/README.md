@@ -38,15 +38,17 @@ The registered block type is `poll`. Its factory is also exported by the complet
 | Field | Required | Meaning and constraints |
 | --- | --- | --- |
 | `pollId` | with `dataSource` | Non-empty application identity used by a remote `dataSource`. It is not generated automatically. Without it a configured source is not loaded and vote submission reports an error. |
-| `question` | yes | Non-blank poll question. |
+| `question` | yes | String containing the poll question as sanitized inline HTML. It may be empty. |
 | `type` | yes | `single` or `multiple`. |
-| `options` | yes | At least two options. Every option requires a unique non-empty `id` and non-blank `text`; ids remain stable when text or ordering changes. |
+| `options` | yes | At least two options. Each has a unique non-empty `id` and a string `text` that may be empty. IDs remain stable when text or ordering changes. |
 | `resultsMode` | yes | `always`, `afterVote`, or `hidden`; normalization defaults to `always`. |
 | `initialResults` | no | Optional initial or local result snapshot. When present, both `total` and `options` are required. |
 | `initialResults.total` | with `initialResults` | Non-negative integer ballot count used as the percentage denominator before a live source responds or during local voting. |
 | `initialResults.options` | with `initialResults` | Exactly one `{ id, votes }` entry for every author option. Every vote count is a non-negative integer. In a multiple-choice poll their sum may exceed `total`. |
 | `revision` | runtime | Optional opaque server revision. `compareRevisions` defines its ordering when arrival order is insufficient. |
 | `voters`, `votersTotal`, `currentUserVote` | runtime | Optional server result details. Voter ids are required; names, media-policy avatars, and selected option ids are normalized. Live runtime fields are not written into undo/redo history. |
+
+A draft with an empty question and empty option labels can be saved and reloaded.
 
 `type` is `single` or `multiple`; `resultsMode` is `always`, `afterVote`, or `hidden`. Option ids are stable document identities. Without `dataSource`, votes update `initialResults` and enter undo/redo. With `dataSource`, live results, voter details, revisions, and the current user vote remain runtime state and are never serialized into editor history.
 
@@ -87,6 +89,8 @@ An accepted subscription snapshot supersedes the initial load. An equal revision
 Question and option editing; result visibility; option ordering; local voting; cancellable load/vote; live subscriptions; revision ordering; voter summaries; duplicate-submission protection and deterministic cleanup.
 
 Question and option fields support persistent inline widgets. Result labels retain the option's allowed author formatting and show each widget's current readable label. Native option edits, widget updates and Undo/Redo refresh that presentation without adding duplicate widget instances or a separate document action. Replacing runtime results keeps the authored fields and their active selection.
+
+Sort orders options by their visible labels, including the text of registered inline widgets. Sorting preserves option IDs and formatting and can be undone in one step.
 
 Deleting a visually empty Poll option with Backspace treats markup-only content (such as `<br>` or an empty formatting mark) as empty, while retaining the required minimum of two options.
 

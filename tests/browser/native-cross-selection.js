@@ -7,6 +7,8 @@ import { getTextLength, getTextOffset } from '../../shared/textOffset.js'
 import { test, make, para, editableField, editorRoot, pause, assert, equal, select, run } from './regressions/harness.js'
 import { clickNative, dispatchKey, dragAcross, pointAt, printable } from './native-input-helpers.js'
 
+const demoBlocksThroughQuote = ['welcome', 'intro', 'principles', 'contents', 'editing', 'quote']
+
 function mount(blocks = demo.ru) {
   return make(blocks, {
     injectStyles: true,
@@ -80,7 +82,7 @@ test('mixed demo drag shows a visible highlight through Heading, widgets, List a
   try { await dragAcross(editor, heading, 0, caption, getTextLength(caption)) }
   catch (error) { throw new Error(`${error.message}\n${JSON.stringify(trace)}`) }
   finally { document.removeEventListener('mousemove', observe); document.removeEventListener('dragstart', observeDrag); document.removeEventListener('dragend', observeDrag) }
-  equal(editor.blocks.selectedIds(), ['welcome', 'intro', 'principles', 'quote'])
+  equal(editor.blocks.selectedIds(), demoBlocksThroughQuote)
   const highlights = [...CSS.highlights.values()]
   equal(highlights.length, 1, 'Cross-block drag did not register a visual range')
   const [name] = [...CSS.highlights.keys()]
@@ -104,7 +106,7 @@ test('mixed cross-block toolbar retains the starting Heading controls and select
   await clickNative(root.querySelector('.oe-inline-toolbar__level-dropdown [data-action-id="h3"]'))
   const after = editor.save().blocks
   equal(after, before.map(block => block.id === 'welcome' ? { ...block, data: { ...block.data, level: 3 } } : block))
-  equal(editor.blocks.selectedIds(), ['welcome', 'intro', 'principles', 'quote'])
+  equal(editor.blocks.selectedIds(), demoBlocksThroughQuote)
   equal(root.querySelector('.oe-inline-toolbar__level-select').textContent, 'H3')
   await dispatchKey('z', 'KeyZ', 90, 2)
   equal(editor.save().blocks, before)

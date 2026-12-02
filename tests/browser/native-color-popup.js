@@ -48,6 +48,50 @@ for (const action of ['delete-block', 'destroy-editor']) test('Open color popup 
   } finally { console.error = originalError; editor.destroy() }
 })
 
+for (const opened of [false, true]) test(`Color swatch ignores a popup request from a task cancelled during destruction / ${opened ? 'open picker' : 'closed picker'}`, () => {
+  const paragraph = createParagraphPlugin()
+  let context
+  const editor = make([colorWidgetBlock('#123456')], {
+    inlinePlugins: [createColorSwatchPlugin()],
+    plugins: [{
+      ...paragraph,
+      setup(runtimeContext) {
+        const runtime = paragraph.setup(runtimeContext)
+        return {
+          ...runtime,
+          create(initial, instanceContext) {
+            context = instanceContext
+            return runtime.create(initial, instanceContext)
+          },
+        }
+      },
+    }],
+  })
+  const holder = editorHolder(editor)
+  const swatch = blockElement(editor, 'a').querySelector('[data-inline-plugin="color"]')
+  assert(swatch, 'Color swatch did not mount')
+  if (opened) {
+    swatch.click()
+    assert(holder.querySelector('.oe-ip-popup'), 'The fixture never opened the live picker')
+  }
+  const task = context.beginTask()
+  let aborts = 0
+  task.signal.addEventListener('abort', () => {
+    aborts++
+    swatch.click()
+  }, { once: true })
+
+  const errors = [], originalError = console.error
+  console.error = (...args) => {
+    if (args[0] === 'Inline popup cleanup failed') errors.push(String(args[1]))
+    else originalError(...args)
+  }
+  try { editor.destroy() } finally { console.error = originalError }
+  equal(aborts, 1, 'The fixture never cancelled the owning block task')
+  equal(errors, [], 'Retiring a picker tried to restore a revoked preview')
+  equal(holder.childElementCount, 0, 'Editor destruction retained the color popup or editor root')
+})
+
 test('Color widget popup fits the narrow viewport and its Apply button accepts a native click', async () => {
   await window.__testInput('Viewport.set', { width: 390, height: 520 })
   try {

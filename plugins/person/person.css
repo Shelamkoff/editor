@@ -60,7 +60,8 @@
   outline: none;
 }
 
-.oe-person__avatar-wrap:hover .oe-person__avatar-upload {
+.oe-person__avatar-wrap:hover .oe-person__avatar-upload,
+.oe-person__avatar-upload:focus-visible {
   opacity: 1;
 }
 

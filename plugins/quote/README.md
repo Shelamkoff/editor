@@ -30,10 +30,10 @@ The registered block type is `quote`. Its factory is also exported by the comple
 
 | Field | Required | Meaning and constraints |
 | --- | --- | --- |
-| `text` | yes | Non-blank sanitized inline HTML. |
-| `caption` | yes | A string; it may be empty. |
+| `text` | yes | String containing sanitized inline HTML. It may be empty. |
+| `caption` | yes | String containing sanitized inline HTML. It may be empty. |
 
-Both fields participate in inline-widget marshaling. A new quote can be an empty draft, but strict validation requires non-blank `text` before persistence.
+Both fields support inline widgets. An empty quote draft retains both strings when saved and reloaded.
 
 ## Configuration
 

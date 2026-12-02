@@ -11,6 +11,7 @@
 }
 
 .oe-attaches--loading { opacity: 0.6; pointer-events: none; }
+.oe-attaches--loading .oe-attaches__action-btn--danger { pointer-events: auto; }
 
 /* ── Dropzone (empty state) ───────────────────────────────────────────────── */
 

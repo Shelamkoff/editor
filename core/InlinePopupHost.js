@@ -9,6 +9,7 @@ export class InlinePopupHost {
   #isReadOnly
   #popup=null
   #anchor=null
+  #measureAnchor=null
   #cleanup=null
   #outside=null
   #observer=null
@@ -28,7 +29,7 @@ export class InlinePopupHost {
     this.#observe=observe
   }
 
-  showPopup(owner,anchor,content,cleanup){
+  showPopup(owner,anchor,content,cleanup,measureAnchor){
     const ElementCtor=this.#view?.HTMLElement
     const contentAvailable=()=>content.ownerDocument===this.#document
       &&content!==this.#root&&!content.contains(this.#root)
@@ -38,6 +39,9 @@ export class InlinePopupHost {
       ||!contentAvailable()
       ||(cleanup!==undefined&&typeof cleanup!=='function')){
       throw new TypeError('Popup requires owning-document HTML elements and optional cleanup function')
+    }
+    if(measureAnchor!==undefined&&typeof measureAnchor!=='function'){
+      throw new TypeError('Popup anchor measurement must be a function')
     }
     const presentation={owner}
     const handle=Object.freeze({close:()=>{
@@ -96,6 +100,7 @@ export class InlinePopupHost {
 
       this.#popup=popup
       this.#anchor=anchor
+      this.#measureAnchor=measureAnchor??null
       this.#cleanup=cleanup??null
       this.#presentation=presentation
       claimed=true
@@ -183,8 +188,12 @@ export class InlinePopupHost {
   #position(remeasure=true){
     const popup=this.#popup,anchor=this.#anchor
     if(!popup||!anchor)return
+    const presentation=this.#presentation
+    const measureAnchor=this.#measureAnchor
     const margin=8,gap=4
-    const rect=anchor.getBoundingClientRect()
+    const measured=measureAnchor&&this.#observe(()=>synchronousResult(measureAnchor()))
+    const {left,top,bottom}=measured??anchor.getBoundingClientRect()
+    if(this.#presentation!==presentation)return
     const viewportWidth=Math.min(this.#view?.innerWidth??Infinity,this.#document.documentElement.clientWidth||Infinity)
     const viewportHeight=this.#view?.innerHeight??Infinity
     if(remeasure)popup.style.removeProperty('--oe-inline-popup-max-height')
@@ -193,8 +202,8 @@ export class InlinePopupHost {
     popup.style.left=margin+'px'
     if(remeasure)this.#naturalHeight=Math.max(popup.getBoundingClientRect().height,popup.scrollHeight)
     const naturalHeight=this.#naturalHeight
-    const below=Math.max(0,viewportHeight-rect.bottom-gap-margin)
-    const above=Math.max(0,rect.top-gap-margin)
+    const below=Math.max(0,viewportHeight-bottom-gap-margin)
+    const above=Math.max(0,top-gap-margin)
     const down=below>=naturalHeight||below>=above
     const viewportSpace=Math.max(0,viewportHeight-margin*2)
     const available=Math.min(viewportSpace,(down?below:above)||viewportSpace)
@@ -202,9 +211,9 @@ export class InlinePopupHost {
     popup.style.setProperty('--oe-inline-popup-max-height',available+'px')
     popup.style.overflow=naturalHeight>available||popup.scrollWidth>maxWidth?'auto':''
     const bounds=popup.getBoundingClientRect()
-    popup.style.left=Math.max(margin,Math.min(rect.left,viewportWidth-bounds.width-margin))+'px'
-    const top=down?rect.bottom+gap:rect.top-bounds.height-gap
-    popup.style.top=Math.max(margin,Math.min(top,viewportHeight-bounds.height-margin))+'px'
+    popup.style.left=Math.max(margin,Math.min(left,viewportWidth-bounds.width-margin))+'px'
+    const positionTop=down?bottom+gap:top-bounds.height-gap
+    popup.style.top=Math.max(margin,Math.min(positionTop,viewportHeight-bounds.height-margin))+'px'
   }
 
   #hide(){
@@ -222,6 +231,7 @@ export class InlinePopupHost {
     this.#outside=null
     this.#popup=null
     this.#anchor=null
+    this.#measureAnchor=null
     this.#cleanup=null
     this.#naturalHeight=0
     // Teardown steps are independent. A failing DOM observer or listener

@@ -323,6 +323,62 @@ test('Poll without a remote source still records one local vote and restores it 
  equal(editor.save().blocks,after)
 })
 
+test('Poll author results constrain a large voter avatar to its summary size', async () => {
+  const image = document.createElement('canvas')
+  image.width = 320
+  image.height = 240
+  const editor = mount(createPollPlugin(), { initialResults: {
+    total: 1,
+    options: [{ id: 'yes', votes: 1 }, { id: 'no', votes: 0 }],
+    voters: [{ id: 'voter', name: 'Ada', avatar: image.toDataURL() }],
+  } })
+  const before = editor.save().blocks
+  const avatar = blockElement(editor, 'a').querySelector('.oe-poll__voters img')
+  await avatar.decode()
+  equal([avatar.naturalWidth, avatar.naturalHeight], [320, 240])
+  const { width, height } = avatar.getBoundingClientRect()
+  equal([width, height], [24, 24], 'The voter avatar expanded the author results layout')
+  equal(editor.save().blocks, before)
+  equal(editor.canUndo, false)
+})
+
+test('Standalone Poll preserves keyboard focus through local selection and voting', async () => {
+  const holder = document.createElement('section')
+  document.body.appendChild(holder)
+  const renderer = new EditorRenderer({ blockTypes: ['poll'] })
+  const documentData = { version: '2.0.0', blocks: [{
+    id: 'a', type: 'poll', dataVersion: 1,
+    data: {
+      question: 'Choose the available days', type: 'multiple', resultsMode: 'afterVote',
+      options: [{ id: 'mon', text: 'Monday' }, { id: 'fri', text: 'Friday' }],
+    },
+  }] }
+  const before = structuredClone(documentData)
+  const markers = () => [...holder.querySelectorAll('button[aria-pressed]')]
+  const vote = () => holder.querySelector('.editor-poll__submit')
+
+  try {
+    renderer.renderTo(documentData, holder)
+    markers()[0].focus()
+    await dispatchKey(' ', 'Space', 32, 0, ' ')
+    equal(markers()[0].getAttribute('aria-pressed'), 'true')
+    equal(document.activeElement, markers()[0], 'Selecting a choice lost its keyboard focus')
+    await dispatchKey('Tab', 'Tab', 9)
+    equal(document.activeElement, markers()[1], 'Tab did not advance to the next choice')
+    await dispatchKey(' ', 'Space', 32, 0, ' ')
+    equal(markers().map(marker => marker.getAttribute('aria-pressed')), ['true', 'true'])
+    await dispatchKey('Tab', 'Tab', 9)
+    equal(document.activeElement, vote())
+    await dispatchKey(' ', 'Space', 32, 0, ' ')
+    equal(document.activeElement, vote(), 'Submitting a local vote lost its keyboard focus')
+    equal([...holder.querySelectorAll('.editor-poll__pct')].map(label => label.textContent), ['100%', '100%'])
+    equal(documentData, before)
+  } finally {
+    renderer.destroy()
+    holder.remove()
+  }
+})
+
 for(const mode of ['direct','registry','preset','async'])test('Poll renderer '+mode+' captures the service once and preserves its original receiver',async()=>{
  const reads={load:0,vote:0,subscribe:0},errors=[]
  let subscriber,stops=0,loads=0,votes=0

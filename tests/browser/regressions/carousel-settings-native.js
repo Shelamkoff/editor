@@ -4,7 +4,7 @@ import en from '../../../locale/en.js'
 import { waitForCarouselSettings } from '../carousel-settings-helpers.js'
 import { clickNative, dispatchKey } from '../native-input-helpers.js'
 import { pixel } from '../plugin-parity-fixtures.js'
-import { assert, blockElement, editorRoot, equal, make, para, test } from './harness.js'
+import { assert, blockElement, editorRoot, equal, make, para, pause, test } from './harness.js'
 
 function mount(options = {}, blocks) {
   const definition = createCarouselPlugin()
@@ -20,23 +20,25 @@ function mount(options = {}, blocks) {
   ], { injectStyles: true, inlineTools: [], locale: en, plugins: [definition, createParagraphPlugin()] })
 }
 
-async function openSettings(editor, location) {
-  let panel
-  if (location === 'inline') {
-    const block = blockElement(editor, 'main')
-    const trigger = [...block.querySelectorAll('button')].find(button => button.textContent.trim() === 'Settings')
-    await clickNative(trigger)
-    panel = block.querySelector('.oe-carousel-block__dropdown-panel')
-    assert(panel && !panel.inert, 'The Carousel inline Settings panel did not open')
-  } else {
-    editor.blocks.focus('main')
-    await clickNative(editorRoot(editor).querySelector('.oe-toolbar__drag'))
-    panel = editorRoot(editor).querySelector('.oe-settings-menu__panel')
-    assert(panel, 'The Carousel block settings panel did not open')
-  }
-  const settings = await waitForCarouselSettings(panel)
+function settingsButton(editor) {
+  return [...blockElement(editor, 'main').querySelectorAll('button')]
+    .find(button => button.textContent.trim() === 'Settings')
+}
+
+async function openBasicSettings(editor) {
+  const block = blockElement(editor, 'main')
+  const trigger = settingsButton(editor)
+  assert(trigger, 'The Carousel has no Settings button')
+  if (trigger.getAttribute('aria-expanded') !== 'true') await clickNative(trigger)
+  const panel = block.querySelector('.oe-carousel-block__dropdown-panel')
+  assert(panel && !panel.inert, 'The Carousel Settings panel did not open')
+  return waitForCarouselSettings(panel)
+}
+
+async function openSettings(editor) {
+  const settings = await openBasicSettings(editor)
   const summary = settings.querySelector('.oe-carousel-block__advanced > summary')
-  assert(summary, `Carousel advanced settings are missing from the ${location} menu`)
+  assert(summary, 'Carousel advanced settings are missing')
   await clickNative(summary)
   return summary.parentElement
 }
@@ -80,7 +82,7 @@ test('Carousel 2 settings: fractional slides from the inline menu survive native
   const editor = mount()
   const before = editor.save().blocks
   await clickNative(blockElement(editor, 'main').querySelector('.oe-carousel-block__nav--next'))
-  const panel = await openSettings(editor, 'inline')
+  const panel = await openSettings(editor)
   const input = await setting(panel, 'Slides per view')
   const outside = document.createElement('input')
   outside.value = 'Application draft'
@@ -117,16 +119,16 @@ test('Carousel 2 settings: fractional slides from the inline menu survive native
     equal(serialized.version, '2.0.0')
     const reloaded = mount({}, serialized.blocks)
     equal(reloaded.save().blocks, after)
-    equal((await setting(await openSettings(reloaded, 'block'), 'Slides per view')).value, '2.25')
+    equal((await setting(await openSettings(reloaded), 'Slides per view')).value, '2.25')
   } finally {
     stopObserving()
     outside.remove()
   }
 })
 
-test('Carousel 2 settings: block settings reject conflicting layout and commit the corrected draft once', async () => {
+test('Carousel 2 settings: Carousel Settings reject conflicting layout and commit the corrected draft once', async () => {
   const editor = mount({ layout: 'expand', slidesPerView: 1, plugins: { controls: { counter: true, progress: false } } })
-  const panel = await openSettings(editor, 'block')
+  const panel = await openSettings(editor)
   const visibleSlides = await setting(panel, 'Slides per view')
   const before = editor.save().blocks
   equal(before[0].data.options.layout, 'expand')
@@ -154,4 +156,116 @@ test('Carousel 2 settings: block settings reject conflicting layout and commit t
   equal(actions, ['commit'])
   await replay(editor, before, after, 'first')
   equal(actions, ['commit', 'undo', 'redo'])
+})
+
+test('Carousel block menu keeps its commands and an empty Carousel has its own Settings', async () => {
+  const definition = createCarouselPlugin()
+  const editor = mount({}, [
+    { id: 'main', type: 'carousel', dataVersion: definition.schema.currentVersion, data: definition.schema.createDefault() },
+    para('neighbor', 'Unchanged paragraph'),
+  ])
+  const before = editor.save().blocks
+
+  editor.blocks.focus('main')
+  const root = editorRoot(editor)
+  await clickNative(root.querySelector('.oe-toolbar__drag'))
+  const menu = root.querySelector('.oe-settings-menu--open')
+  assert(menu, 'The Carousel block menu did not open')
+  const commands = [...menu.querySelectorAll('[role="menuitem"]')].map(item => item.textContent.trim())
+  assert(commands.includes('Duplicate') && commands.includes('Delete'), 'The block menu lost its standard commands')
+  assert(!menu.querySelector('.oe-settings-menu__panel'), 'The block menu contains the Carousel editing form')
+  await dispatchKey('Escape', 'Escape', 27)
+
+  settingsButton(editor).focus()
+  await dispatchKey('Enter', 'Enter', 13)
+  const basic = await openBasicSettings(editor)
+  await dispatchKey('Tab', 'Tab', 9)
+  assert(basic.contains(document.activeElement), 'Keyboard navigation did not enter the empty Carousel Settings')
+  const panel = await openSettings(editor)
+  await enter(await setting(panel, 'Gap, px'), '18')
+  equal(editor.save().blocks, before, 'Draft settings changed an empty Carousel')
+  await apply(panel)
+  const after = structuredClone(before)
+  after[0].data.options.gap = 18
+  equal(editor.save().blocks, after)
+  await dispatchKey('z', 'KeyZ', 90, 2)
+  equal(editor.save().blocks, before, 'Undo did not restore the empty Carousel settings')
+  await dispatchKey('z', 'KeyZ', 90, 10)
+  equal(editor.save().blocks, after, 'Redo did not restore the empty Carousel setting')
+
+  await openSettings(editor)
+  editor.setReadOnly(true)
+  assert(!settingsButton(editor) && !root.querySelector('.oe-carousel-block__settings-panel'), 'Read-only mode retained an editing control')
+  equal(editor.save().blocks, after)
+})
+
+test('Carousel basic settings remain open across consecutive native edits', async () => {
+  const editor = mount()
+  const panel = await openBasicSettings(editor)
+  const before = editor.save().blocks
+  await enter(await setting(panel, 'Source URL'), '/carousel-replacement.png')
+  equal(editor.save().blocks[0].data.slides[0].src, '/carousel-replacement.png')
+  assert(panel.isConnected && settingsButton(editor).getAttribute('aria-expanded') === 'true',
+    'Updating the slide URL closed the Carousel Settings panel')
+
+  await enter(await setting(panel, 'Alternative text'), 'Replacement slide')
+  equal(editor.save().blocks[0].data.slides[0].alt, 'Replacement slide')
+  assert(panel.isConnected && settingsButton(editor).getAttribute('aria-expanded') === 'true',
+    'Updating the alternative text closed the Carousel Settings panel')
+
+  await clickNative(await setting(panel, 'Pagination'))
+  equal(editor.save().blocks[0].data.options.pagination, false)
+  assert(panel.isConnected && settingsButton(editor).getAttribute('aria-expanded') === 'true',
+    'Switching Pagination closed the Carousel Settings panel')
+  await clickNative(await setting(panel, 'Alternative text'))
+  await dispatchKey('Escape', 'Escape', 27)
+  equal(settingsButton(editor).getAttribute('aria-expanded'), 'false')
+  assert(!panel.isConnected, 'Escape left the Carousel Settings form mounted')
+
+  const outside = document.createElement('button')
+  outside.textContent = 'Application action'
+  outside.style.cssText = 'position:fixed;top:8px;right:8px'
+  document.body.append(outside)
+  try {
+    const reopened = await openBasicSettings(editor)
+    await clickNative(outside)
+    assert(!reopened.isConnected, 'Clicking an application control left Carousel Settings open')
+    equal(editor.undo(), true)
+    equal(editor.undo(), true)
+    equal(editor.undo(), true)
+    equal(editor.save().blocks, before)
+    equal(editor.canUndo, false)
+
+    const finalPanel = await openBasicSettings(editor)
+    const stop = editor.on('transaction:committed', () => outside.focus({ preventScroll: true }))
+    try { await clickNative(await setting(finalPanel, 'Pagination')) }
+    finally { stop() }
+    equal(editor.save().blocks[0].data.options.pagination, false)
+    assert(document.activeElement === outside && !finalPanel.isConnected,
+      'An application focus handoff did not dismiss Carousel Settings')
+  } finally { outside.remove() }
+})
+
+test('Carousel Settings stay available while authored autoplay is enabled', async () => {
+  const editor = mount({ loop: true, autoplayDelay: 250 })
+  const before = editor.save().blocks
+  const panel = await openBasicSettings(editor)
+  const counter = () => blockElement(editor, 'main').querySelector('.oe-carousel-block__counter').textContent
+  await clickNative(await setting(panel, 'Autoplay'))
+  equal(editor.save().blocks[0].data.options.autoplay, true)
+  await pause(450)
+  assert(panel.isConnected && settingsButton(editor).getAttribute('aria-expanded') === 'true',
+    'Autoplay closed the Carousel Settings while the author was using the form')
+  equal(counter(), '1 / 2', 'The edit stage should keep its slide during Settings')
+
+  await clickNative(await setting(panel, 'Alternative text'))
+  await dispatchKey('Escape', 'Escape', 27)
+  const deadline = performance.now() + 2000
+  while (counter() !== '2 / 2') {
+    assert(performance.now() < deadline, 'Autoplay did not resume after closing Settings')
+    await pause(16)
+  }
+  equal(editor.undo(), true)
+  equal(editor.save().blocks, before)
+  equal(editor.canUndo, false)
 })

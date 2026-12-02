@@ -5,6 +5,7 @@ import spoiler from '../renderers/spoiler/locale/ru.js'
 
 export default {
   'renderer.raw.content': 'HTML-содержимое',
+  'renderer.checklist.item': 'Пункт контрольного списка',
   'renderer.carousel.label': 'Карусель материалов',
   'renderer.carousel.video': 'Видеослайд',
   'renderer.carousel.html': 'HTML-слайд',

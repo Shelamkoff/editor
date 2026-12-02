@@ -11,6 +11,8 @@
   pointer-events: none;
 }
 
+.oe-gallery--loading .oe-gallery__action-btn--danger { pointer-events: auto; }
+
 /* ── Select state (empty) ─────────────────────────────────────────────────── */
 
 .oe-gallery__select {

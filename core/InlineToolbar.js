@@ -1136,12 +1136,8 @@ export class InlineToolbar {
         ) return
         if (bookmark.anchor.blockId !== bookmark.focus.blockId || bookmark.anchor.fieldKey !== bookmark.focus.fieldKey) this.#restoreSelection(bookmark)
         const focusVersion = this.#focusVersion
-        this.#runtime.interact('block.inline-control', () => this.#runtime.update(blockId, current => ({
-          data: prepared.apply(current.data, action.id, {
-            createId: prefix => this.#runtime.createDataId(prefix),
-            ownerDocument: this.#root.ownerDocument,
-          }),
-        })), () => bookmark)
+        this.#runtime.interact('block.inline-control', () =>
+          this.#runtime.applySettingsAction(blockId, action.id, prepared.apply), () => bookmark)
         if (!this.#canPresent(focusVersion)) return
         const settledRevision = this.#runtime.revision
         this.#view.reconcileInteraction()

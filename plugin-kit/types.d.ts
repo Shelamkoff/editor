@@ -408,7 +408,13 @@ export interface InlinePluginRuntimeContext {
   readonly signal: AbortSignal
   /** An own numeric params.count selects the locale plural form; other values use ordinary translation. */
   t(key: string, fallback?: string, params?: Record<string, string | number>): string
-  showPopup(anchor: HTMLElement, content: HTMLElement, cleanup?: () => void): InlinePopupHandle
+  /** Measure viewport geometry on placement. Returning null uses the owning anchor's bounds. */
+  showPopup(
+    anchor: HTMLElement,
+    content: HTMLElement,
+    cleanup?: () => void,
+    measureAnchor?: () => DOMRectReadOnly | null,
+  ): InlinePopupHandle
 }
 
 /** Per-editor inline runtime. */
@@ -503,6 +509,8 @@ export interface SettingsActionCapability<D extends object> {
   apply(data: Readonly<D>, actionId: string, context: DataOperationContext & {
     /** Supplied by host UI; optional for direct pure-data capability calls. */
     readonly ownerDocument?: Document
+    /** Read the current record's rich-text field, including inline widget labels. Available synchronously during apply. */
+    getFieldText?(fieldKey: string): string
   }): D
 }
 

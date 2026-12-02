@@ -187,13 +187,18 @@ Media slides use `type: 'image' | 'video'` and `src`. HTML slides use `type: 'ht
 ## Capabilities
 
 Upload images and videos, add slides by URL or from sanitized HTML, and reorder
-or remove slides. Open **Settings → Advanced settings** to configure responsive
+or remove slides. The Carousel's **Settings** button opens its editing panel,
+including on an empty Carousel. Select a slide in the panel to edit its source
+and metadata. You can make several basic changes in the open panel. Autoplay
+in the editor pauses while the panel is open. Use the block menu for moving,
+duplicating, converting or deleting the block.
+
+Open **Advanced settings** in the Carousel panel to configure responsive
 layout, transitions, playback, navigation and effects. Choose **Preview** to
 inspect the current draft and **Apply** to save it as one history step. The
-preview is available from the settings opened on the block itself. It shows
-formatted captions and displays inline widget references as document tokens.
-Previewing and navigating add no history entry. Close settings to resume
-editing the selected slide and its caption.
+preview shows formatted captions and displays inline widget references as
+document tokens. Previewing and navigating add no history entry. Close settings
+to resume editing the selected slide and its caption.
 
 ## Undo, lifecycle, and styles
 

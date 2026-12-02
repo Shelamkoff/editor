@@ -70,6 +70,31 @@ for(const spec of cases)test(`${spec.key} clear preserves a successor started du
   equal(h.editor.save().blocks,h.initial)
 })
 
+for (const spec of cases.filter(spec => spec.clear === 'Delete all')) {
+  test(`${spec.key} Delete all remains clickable while its source is pending`, async () => {
+    const h = mount(spec)
+    await pause()
+    h.fromSource('First')
+    const [request] = h.requests
+    assert(request && !request.signal.aborted, 'Expected one active source before Delete all')
+
+    await clickNative(h.button(spec.clear))
+    assert(request.signal.aborted, 'Delete all did not cancel its pending source')
+    equal(h.items(), [])
+    const cleared = h.editor.save().blocks
+    request.resolve([spec.next])
+    await pause()
+    equal(h.editor.save().blocks, cleared, 'A retired source restored deleted media')
+    equal(h.transactions.length, 1)
+
+    await dispatchKey('z', 'KeyZ', 90, 2)
+    equal(h.editor.save().blocks, h.initial)
+    assert(!h.editor.canUndo)
+    await dispatchKey('z', 'KeyZ', 90, 2 | 8)
+    equal(h.editor.save().blocks, cleared)
+  })
+}
+
 test('Attaches variant action preserves focus acquired by a committed observer',async()=>{
   const h=mount(cases[2])
   const outside=document.createElement('input')

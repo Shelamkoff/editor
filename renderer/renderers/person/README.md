@@ -46,9 +46,9 @@ rendererStyles.destroy()
 
 The complete persisted-data contract is defined by the matching [Person plugin](../../../plugins/person/README.md#field-reference).
 
-Profiles are available as a list before layout and stay in the list when they fit the container. A narrow container adds navigation and swiping, including in same-origin frames and documents that enforce Trusted Types.
+Profiles are available as a list before layout. When the container narrows, profiles switch to a swipeable carousel with navigation buttons. They return to the list when they fit again. Resizing preserves the rendered cards and inline widgets, including in same-origin frames and documents that enforce Trusted Types.
 
-Profile text uses the inline parser; avatars and links use the media and external URL policies. Multi-profile output owns a Carousel and navigation listeners, released in `destroy()`. The renderer declares profile and Carousel styles.
+Profile text uses the inline parser. Avatars and links use the media and external URL policies. The `destroy()` method releases the resize observer, Carousel and navigation listeners. The renderer declares profile and Carousel styles.
 
 When styles are declared, the explicit `EditorRenderer.injectStyles()` call shown above acquires them and its returned owner releases them.
 

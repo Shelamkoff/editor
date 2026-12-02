@@ -31,7 +31,7 @@ The registered block type is `spoiler`. Its factory is also exported by the comp
 | Field | Required | Meaning and constraints |
 | --- | --- | --- |
 | `label` | yes | String containing sanitized inline HTML; it may be empty. |
-| `content` | yes | Non-blank sanitized inline HTML. |
+| `content` | yes | String containing sanitized inline HTML. It may be empty. |
 
 The expanded state is transient and is not stored in block data. The renderer supplies keyboard and `aria-expanded` disclosure semantics.
 

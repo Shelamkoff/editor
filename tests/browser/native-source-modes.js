@@ -90,6 +90,21 @@ test('Raw returning from preview resumes native input at the retained selection'
   await assertContinuation(editor, variant, range, false, before)
 })
 
+test('Raw Escape leaves the source for keyboard navigation and preserves selection and history', async () => {
+  const variant = variants[1], range = ranges[3], editor = mount(variant)
+  const before = editor.save().blocks
+  const toggle = blockElement(editor, 'a').querySelector(variant.toggle)
+  await selectNative(editor, variant, range, true)
+  await dispatchKey('Escape', 'Escape', 27)
+  equal(document.activeElement, toggle, 'Escape left keyboard focus in the source field')
+  await assertPreview(editor, variant, true)
+  await dispatchKey('Tab', 'Tab', 9)
+  assert(document.activeElement !== field(editor), 'Tab re-entered the source field')
+  await activate(toggle, 'keyboard')
+  await assertPreview(editor, variant, false)
+  await assertContinuation(editor, variant, range, true, before)
+})
+
 for (const variant of variants) for (const locale of locales) for (const activation of ['mouse', 'keyboard']) for (const range of ranges) for (const backwards of range.start === range.end ? [false] : [false, true]) {
   test(variant.name + ' view/edit then typing/history / ' + locale.name + ' / ' + activation + ' / ' + range.name + ' / ' + (backwards ? 'backward' : 'forward'), async () => {
     const editor = mount(variant, locale), before = editor.save().blocks

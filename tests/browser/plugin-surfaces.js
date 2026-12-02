@@ -1,4 +1,5 @@
 import { waitForCarouselSettings } from './carousel-settings-helpers.js'
+import { waitForGallerySettings } from './gallery-settings-helpers.js'
 import { createEditor } from '../../core/index.js'
 import {
   createAttachesPlugin,
@@ -278,7 +279,7 @@ async function testSettingsPanels() {
     images: [{ id: 'img-1', url: pixel, caption: 'Pixel' }],
   }, 'gallery-settings')
   menu = await openSettings(gallery)
-  panel = menu.querySelector('.oe-settings-menu__panel .oe-gallery__style-form')
+  panel = await waitForGallerySettings(menu)
   assert(panel instanceof HTMLElement, 'gallery: v2 settings panel is missing')
   for (const label of ['Layout','Autoplay interval','Gap','Border radius','Height']) {
     assert(controlByLabel(panel, label), `gallery: setting "${label}" is missing`)
@@ -296,7 +297,10 @@ async function testSettingsPanels() {
     slides: [{ id: 'slide-1', type: 'image', src: pixel, alt: 'Pixel', caption: '' }],
   }, 'carousel-settings')
   menu = await openSettings(carousel)
-  panel = await waitForCarouselSettings(menu)
+  assert(!menu.querySelector('.oe-settings-menu__panel'), 'carousel: block menu contains an editing panel')
+  carousel.holder.querySelector('.oe-toolbar__drag').click()
+  carousel.block.querySelector('.oe-carousel-block__dropdown > button').click()
+  panel = await waitForCarouselSettings(carousel.block)
   assert(panel instanceof HTMLElement, 'carousel: v2 settings panel is missing')
   for (const label of ['Source URL','Alternative text','Autoplay delay','Aspect ratio']) {
     assert(controlByLabel(panel, label), `carousel: setting "${label}" is missing`)
@@ -354,8 +358,8 @@ async function run() {
     sourceEditors: ['image:url','gallery:url','carousel:url','carousel:html','attaches:url'],
     attachmentFilenameSources: 5,
     attachmentGroupSize: true,
-    settingsPanels: ['gallery','carousel'],
-    inlineSettings: ['image'],
+    settingsPanels: ['gallery'],
+    inlineSettings: ['image','carousel'],
     actionSettings: ['attaches'],
     history: true,
     dualSettingsApi: false,

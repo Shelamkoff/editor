@@ -13,6 +13,7 @@ import './regressions/native-derived-owner.js'
 import { test, make, editorRoot, blockElement, pause, assert, equal, run } from './regressions/harness.js'
 import { clickNative, dispatchKey, waitForStyles } from './native-input-helpers.js'
 import { waitForCarouselSettings } from './carousel-settings-helpers.js'
+import { waitForGallerySettings } from './gallery-settings-helpers.js'
 import { waitForEmbeddedDocument } from './embedded-html-helpers.js'
 import { createParagraphPlugin, createEmbedPlugin, createImagePlugin, createGalleryPlugin, createCarouselPlugin, createAttachesPlugin, createTogglePlugin, createSpoilerPlugin } from '../../plugins/index.js'
 import { pixel } from './plugin-parity-fixtures.js'
@@ -291,7 +292,8 @@ for (const layout of ['auto','1','2','3a','3b','3c','4a','4b','4c','5a','5b','5c
     const before = editor.save().blocks
     editor.blocks.focus('a', { fieldKey: 'image:first:caption', offset: 2 })
     await clickNative(blockElement(editor, 'a').querySelector('.oe-gallery__dropdown > button'))
-    await clickNative(blockElement(editor, 'a').querySelector(`button[data-layout="${layout}"]`))
+    const gallerySettings = await waitForGallerySettings(blockElement(editor, 'a'))
+    await clickNative(gallerySettings.querySelector(`button[data-layout="${layout}"]`))
     const after = editor.save().blocks
     equal(after[0].data, { ...before[0].data, layout })
     const grid = blockElement(editor, 'a').querySelector('.oe-gallery__grid')
@@ -480,6 +482,7 @@ for (const [name, factory, data, selector] of [
       await clickNative(button(editor, 'Settings'))
       const panel = blockElement(editor, 'a').querySelector(selector)
       if (name === 'Carousel') await waitForCarouselSettings(panel)
+      if (name === 'Gallery') await waitForGallerySettings(panel)
       const rect = panel.getBoundingClientRect()
       assert(rect.top >= 8 && rect.bottom <= 492 && rect.left >= 8 && rect.right <= 312, `Settings escapes the viewport: ${JSON.stringify({ panel: rect.toJSON(), anchor: panel.parentElement.getBoundingClientRect().toJSON(), css: panel.style.cssText })}`)
       assert(panel.scrollWidth <= Math.ceil(rect.width), 'Settings requires horizontal scrolling')
@@ -543,6 +546,7 @@ test(`${name} open Settings follows viewport resizing without changing author co
     const before = editor.save().blocks
     await clickNative(button(editor, 'Settings'))
     if (name === 'Carousel') await waitForCarouselSettings(blockElement(editor, 'a'))
+    if (name === 'Gallery') await waitForGallerySettings(blockElement(editor, 'a'))
     await window.__testInput('Viewport.set', { width: 320, height: 500 })
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     const rect = blockElement(editor, 'a').querySelector(selector).getBoundingClientRect()
@@ -561,6 +565,7 @@ test('Gallery open Settings follows viewport resizing without changing author co
     const editor = mount(createGalleryPlugin(), { images: [{ id: 'first', url: pixel, caption: 'Alpha' }], layout: '1' })
     const before = editor.save().blocks
     await clickNative(button(editor, 'Settings'))
+    await waitForGallerySettings(blockElement(editor, 'a'))
     await window.__testInput('Viewport.set', { width: 320, height: 300 })
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     const panel = blockElement(editor, 'a').querySelector('.oe-gallery__dropdown-panel')
@@ -586,7 +591,7 @@ test('Gallery Settings remains clickable above a previously focused neighboring 
     const before = editor.save().blocks
     await clickNative(blockElement(editor, 'before').querySelector('.oe-paragraph'))
     await clickNative(button(editor, 'Settings'))
-    const panel = blockElement(editor, 'a').querySelector('.oe-gallery__dropdown-panel')
+    const panel = await waitForGallerySettings(blockElement(editor, 'a'))
     const choice = panel.querySelector('.oe-gallery__layout-btn')
     const box = choice.getBoundingClientRect()
     const x = box.left + box.width / 2

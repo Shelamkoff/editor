@@ -4,6 +4,7 @@ import { invokeObserver } from '../../shared/invokeObserver.js'
 import { setSafeUrlAttribute } from '../../shared/sanitize/sanitizeUrl.js'
 import { mentionWidgetSchema } from '../../shared/inlineSchemas/mention.js'
 import { containedTextRange } from '../../shared/containedTextRange.js'
+import { findNodeAtOffset } from '../../shared/textOffset.js'
 import { decideMentionLabelEdit, mentionCharacterDeletion } from './labelEdit.js'
 
 const STYLES_URL=new URL('./styles.css',import.meta.url).href
@@ -18,6 +19,16 @@ const ICON='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewB
 function isElement(value,document){
   const Ctor=document.defaultView?.HTMLElement
   return !!Ctor&&value instanceof Ctor
+}
+
+/** @param {HTMLElement} field @param {number} offset */
+function caretRect(field,offset){
+  const point=findNodeAtOffset(field,offset,'end')
+  const range=field.ownerDocument.createRange()
+  range.setStart(point.node,point.offset)
+  range.collapse(true)
+  const rect=range.getClientRects()[0]
+  return rect&&rect.height>0?rect:null
 }
 
 function normalizeResult(raw){
@@ -737,6 +748,8 @@ export function createMentionPlugin(options={}){
         showLoading()
         const presentation={session,popup}
         popupPresentation=presentation
+        const measureAnchor=()=>session.editEntry?.span.getBoundingClientRect()
+          ??caretRect(session.anchor,session.range.end)
         const handle=runtimeContext.showPopup(session.anchor,popup,()=>{
           clearAria(session)
           if(popupPresentation===presentation){
@@ -748,7 +761,7 @@ export function createMentionPlugin(options={}){
             activeSession=null
             popup=null
           }
-        })
+        },measureAnchor)
         if(popupPresentation!==presentation){handle.close();return}
         popupHandle=handle
         syncAria()

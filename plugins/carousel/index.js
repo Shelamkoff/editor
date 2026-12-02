@@ -102,10 +102,6 @@ export function createCarouselPlugin(config={}){
       canImport:()=>false,
       import(){return carouselDataSchema.createDefault()},
     }),
-    settings:Object.freeze({
-      kind:/** @type {'panel'} */('panel'),
-      render:context=>loadCarouselSettings(context,{runtimePresets}),
-    }),
     paste:Object.freeze({
       accepts(input){
         return input.kind==='file'&&carouselFileType(input.file)!==null
@@ -176,6 +172,9 @@ export function createCarouselPlugin(config={}){
           const tasks=new Set()
           let autoplayTimer=null
           let viewController=null
+          let actions=null
+          let actionsController=null
+          let basicSettingsSignal=null
           const captionFields=new Map()
 
           const clearAutoplay=()=>{
@@ -186,7 +185,8 @@ export function createCarouselPlugin(config={}){
           }
           const scheduleAutoplay=()=>{
             clearAutoplay()
-            if(dead||data.slides.length<2||!data.options.autoplay)return
+            if(dead||data.slides.length<2||!data.options.autoplay
+              ||actions?.querySelector('.oe-carousel-block__dropdown--open'))return
             const delay=Math.max(250,Number(data.options.autoplayDelay)||3000)
             autoplayTimer=(document.defaultView??globalThis).setTimeout(()=>{
               autoplayTimer=null
@@ -195,7 +195,6 @@ export function createCarouselPlugin(config={}){
               // block owner before project() replaces any author DOM.
               try{context.getData()}catch{return}
               activate(activeIndex+1)
-              scheduleAutoplay()
             },delay)
           }
           const activate=index=>{
@@ -383,15 +382,109 @@ export function createCarouselPlugin(config={}){
             stage.appendChild(media)
           }
 
-          const project=()=>{
+          const project=(keepActions=false)=>{
             viewController?.abort()
             const Ctor=document.defaultView?.AbortController??AbortController
             viewController=new Ctor()
             const viewSignal=viewController.signal
             clearAutoplay()
             captionFields.clear()
-            wrapper.replaceChildren()
+            if(keepActions&&actions?.parentNode===wrapper){
+              for(const child of [...wrapper.childNodes])if(child!==actions)child.remove()
+            }else{
+              actionsController?.abort()
+              actionsController=null
+              actions=null
+              wrapper.replaceChildren()
+            }
             wrapper.classList.toggle('oe-carousel-block--filled',data.slides.length>0)
+
+            const actionSignal=()=>{
+              actionsController??=new Ctor()
+              return actionsController.signal
+            }
+            /** @param {string} label @param {() => void} [onClick] @param {string} [icon] */
+            const actionButton=(label,onClick,icon)=>{
+              const button=document.createElement('button')
+              button.type='button'
+              button.className='oe-carousel-block__action-btn'
+              if(icon)insertTrustedHtml(button,'afterbegin',icon)
+              button.append(document.createTextNode(label))
+              if(onClick)button.addEventListener('click',onClick,{signal:actionSignal()})
+              return button
+            }
+            const appendSettings=actions=>{
+              const signal=actionSignal()
+              const dropdown=document.createElement('div')
+              dropdown.className='oe-carousel-block__dropdown'
+              const settings=actionButton(runtimeContext.t('settings','Settings'),undefined,ICON_SETTINGS)
+              settings.setAttribute('aria-haspopup','true')
+              settings.setAttribute('aria-expanded','false')
+              const panel=document.createElement('div')
+              panel.className='oe-carousel-block__dropdown-panel'
+              panel.inert=true
+              const settingsLayer=createPluginLayer(wrapper,signal)
+              const positioner=createPluginPanelPositioner(panel,dropdown,{signal,preferAbove:true})
+              let settingsController
+              const setOpen=open=>{
+                if(panel.inert===!open)return
+                dropdown.classList.toggle('oe-carousel-block__dropdown--open',open)
+                settings.setAttribute('aria-expanded',String(open))
+                panel.inert=!open
+                if(open){
+                  clearAutoplay()
+                  const controller=new Ctor()
+                  const openSignal=controller.signal
+                  settingsController=controller
+                  signal.addEventListener('abort',()=>controller.abort(),{once:true,signal:openSignal})
+                  const updateBasicData=producer=>{
+                    const dismissOnFocus=event=>{if(!wrapper.contains(event.target))setOpen(false)}
+                    document.addEventListener('focusin',dismissOnFocus,true)
+                    try{
+                      context.updateData(current=>{
+                        const next=producer(current)
+                        if(next!==current&&!openSignal.aborted)basicSettingsSignal=openSignal
+                        return next
+                      })
+                    }finally{
+                      if(basicSettingsSignal===openSignal)basicSettingsSignal=null
+                      document.removeEventListener('focusin',dismissOnFocus,true)
+                    }
+                  }
+                  panel.replaceChildren(loadCarouselSettings({
+                    ownerDocument:document,
+                    getData:()=>context.getData(),
+                    t:label=>runtimeContext.t(label.key,label.fallback),
+                    updateData:producer=>context.updateData(producer),
+                  },{
+                    initialSlideId:settingsSlideId??data.slides[activeIndex]?.id,onSlideSelected:id=>{settingsSlideId=id},
+                    runtimePresets,signal:openSignal,onResize:positioner.open,focusOwner:wrapper,updateBasicData,
+                    preview:{
+                      contentStyles:runtimeContext.contentStyles,t:runtimeContext.t,
+                      injectStyles:runtimeContext.injectStyles!==false&&snapshot.injectStyles!==false,
+                    },
+                  }))
+                  settingsLayer.open()
+                  positioner.open()
+                  settings.focus({preventScroll:true})
+                }else{
+                  settingsController?.abort()
+                  panel.replaceChildren()
+                  settingsLayer.close()
+                  positioner.close()
+                  scheduleAutoplay()
+                }
+              }
+              settings.addEventListener('mousedown',event=>event.preventDefault(),{signal})
+              settings.addEventListener('click',()=>setOpen(settings.getAttribute('aria-expanded')!=='true'),{signal})
+              dropdown.addEventListener('keydown',event=>{
+                if(event.key==='Escape'){event.preventDefault();event.stopPropagation();setOpen(false);wrapper.focus({preventScroll:true})}
+              },{signal})
+              document.addEventListener('click',event=>{if(!dropdown.contains(event.target))setOpen(false)},{signal})
+              dropdown.append(settings,panel)
+              actions.appendChild(dropdown)
+              return setOpen
+            }
 
             if(data.slides.length===0){
               const empty=createMediaDropzone({ownerDocument:document,prefix:'oe-carousel-block',icon:ICON,
@@ -401,7 +494,13 @@ export function createCarouselPlugin(config={}){
                 actions:snapshot.actions.map(action=>({...action,onSelect:()=>void runAction(action)})),
               })
               empty.classList.add('oe-carousel-block__empty')
-              wrapper.appendChild(empty)
+              wrapper.insertBefore(empty,actions)
+              if(!readOnly&&!actions){
+                actions=document.createElement('div')
+                actions.className='oe-carousel-block__actions'
+                appendSettings(actions)
+                wrapper.appendChild(actions)
+              }
               preloadEditors()
               return
             }
@@ -460,10 +559,10 @@ export function createCarouselPlugin(config={}){
               })
               stage.appendChild(dots)
             }
-            wrapper.appendChild(stage)
+            wrapper.insertBefore(stage,actions)
 
-            if(!readOnly){
-              const actions=document.createElement('div')
+            if(!readOnly&&!actions){
+              actions=document.createElement('div')
               actions.className='oe-carousel-block__actions'
               const mainView=document.createElement('div')
               mainView.className='oe-carousel-block__actions-view'
@@ -471,16 +570,6 @@ export function createCarouselPlugin(config={}){
               sourceView.className='oe-carousel-block__actions-view'
               sourceView.hidden=true
               const showSources=open=>{mainView.hidden=open;sourceView.hidden=!open}
-              /** @param {string} label @param {() => void} [onClick] @param {string} [icon] */
-              const actionButton=(label,onClick,icon)=>{
-                const button=document.createElement('button')
-                button.type='button'
-                button.className='oe-carousel-block__action-btn'
-                if(icon)insertTrustedHtml(button,'afterbegin',icon)
-                button.append(document.createTextNode(label))
-                if(onClick)button.addEventListener('click',onClick,{signal:viewSignal})
-                return button
-              }
               const sourceButton=(label,icon,callback)=>actionButton(label,()=>{
                 showSources(false)
                 callback?.()
@@ -489,58 +578,7 @@ export function createCarouselPlugin(config={}){
                 sourceButton(runtimeContext.t('back','Back'),ICON_BACK,null),
                 sourceButton(runtimeContext.t('upload','Upload'),ICON_UPLOAD,chooseFiles),
               )
-              const dropdown=document.createElement('div')
-              dropdown.className='oe-carousel-block__dropdown'
-              const settings=actionButton(runtimeContext.t('settings','Settings'),undefined,ICON_SETTINGS)
-              settings.setAttribute('aria-haspopup','true')
-              settings.setAttribute('aria-expanded','false')
-              const panel=document.createElement('div')
-              panel.className='oe-carousel-block__dropdown-panel'
-              panel.inert=true
-              const settingsLayer=createPluginLayer(wrapper,viewSignal)
-              const positioner=createPluginPanelPositioner(panel,dropdown,{signal:viewSignal,preferAbove:true})
-              let settingsController
-              const setOpen=open=>{
-                if(panel.inert===!open)return
-                dropdown.classList.toggle('oe-carousel-block__dropdown--open',open)
-                settings.setAttribute('aria-expanded',String(open))
-                panel.inert=!open
-                if(open){
-                  const controller=new Ctor()
-                  const signal=controller.signal
-                  settingsController=controller
-                  viewSignal.addEventListener('abort',()=>controller.abort(),{once:true,signal})
-                  panel.replaceChildren(loadCarouselSettings({
-                    ownerDocument:document,
-                    getData:()=>context.getData(),
-                    t:label=>runtimeContext.t(label.key,label.fallback),
-                    updateData:producer=>context.updateData(producer),
-                  },{
-                    initialSlideId:settingsSlideId??slide.id,onSlideSelected:id=>{settingsSlideId=id},
-                    runtimePresets,signal,onResize:positioner.open,focusOwner:wrapper,
-                    preview:{
-                      contentStyles:runtimeContext.contentStyles,t:runtimeContext.t,
-                      injectStyles:runtimeContext.injectStyles!==false&&snapshot.injectStyles!==false,
-                    },
-                  }))
-                  settingsLayer.open()
-                  positioner.open()
-                  settings.focus({preventScroll:true})
-                }else{
-                  settingsController?.abort()
-                  panel.replaceChildren()
-                  settingsLayer.close()
-                  positioner.close()
-                }
-              }
-              settings.addEventListener('mousedown',event=>event.preventDefault(),{signal:viewSignal})
-              settings.addEventListener('click',()=>setOpen(settings.getAttribute('aria-expanded')!=='true'),{signal:viewSignal})
-              dropdown.addEventListener('keydown',event=>{
-                if(event.key==='Escape'){event.preventDefault();event.stopPropagation();setOpen(false);wrapper.focus({preventScroll:true})}
-              },{signal:viewSignal})
-              document.addEventListener('click',event=>{if(!dropdown.contains(event.target))setOpen(false)},{signal:viewSignal})
-              dropdown.append(settings,panel)
-              mainView.appendChild(dropdown)
+              const setOpen=appendSettings(mainView)
               const add=actionButton(runtimeContext.t('add','Add'),()=>{
                 setOpen(false)
                 showSources(true)
@@ -646,6 +684,10 @@ export function createCarouselPlugin(config={}){
               // Select an added slide in its canonical projection, before
               // committed listeners can make a newer navigation choice.
               const activeId=pendingAddedSlideId??data.slides[activeIndex]?.id
+              const keepActions=basicSettingsSignal&&!basicSettingsSignal.aborted
+                &&next.slides.length===data.slides.length&&activeId===next.slides[activeIndex]?.id
+              // Only the projection of this basic settings update may retain its actions.
+              basicSettingsSignal=null
               if(pendingAddedSlideId!==null)settingsSlideId=null
               pendingAddedSlideId=null
               // The locally projected active caption can be older than the
@@ -683,7 +725,7 @@ export function createCarouselPlugin(config={}){
               }
               const nextIndex=activeId?data.slides.findIndex(slide=>slide.id===activeId):-1
               activeIndex=nextIndex>=0?nextIndex:Math.min(activeIndex,Math.max(0,data.slides.length-1))
-              project()
+              project(keepActions)
             },
             editableFields:()=>Object.freeze([...captionFields].map(([id,element])=>Object.freeze({
               key:'slide:'+id+':caption',
@@ -702,7 +744,7 @@ export function createCarouselPlugin(config={}){
               if(index>=0&&index!==activeIndex)activate(index)
               ;(captionFields.get(data.slides[activeIndex]?.id)??wrapper.querySelector('button'))?.focus()
             },
-            destroy(){dead=true;viewController?.abort();clearAutoplay();cancelMediaTasks(tasks);captionFields.clear()},
+            destroy(){dead=true;viewController?.abort();actionsController?.abort();clearAutoplay();cancelMediaTasks(tasks);captionFields.clear()},
           }
         },
         destroy(){

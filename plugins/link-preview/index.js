@@ -6,6 +6,7 @@ import { sanitizeUrl } from '../../shared/sanitize/sanitizeUrl.js'
 import { setTrustedHtml } from '../../shared/sanitize/sanitizeHtml.js'
 import { TEMPLATE_ICONS } from './templateIcons.js'
 import { createPluginLayer } from '../shared/layer.js'
+import { retainControlFocus } from '../shared/retainControlFocus.js'
 
 const editorStyles=new URL('./link-preview.css',import.meta.url).href
 const ICON='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 15l6-6"/><path d="M11 6l.463-.536a5 5 0 0 1 7.071 7.072L18 13"/><path d="M13 18l-.397.534a5.068 5.068 0 0 1-7.127 0 4.972 4.972 0 0 1 0-7.071L6 11"/></svg>'
@@ -165,8 +166,7 @@ export function createLinkPreviewPlugin(config={}){
             button.addEventListener('mousedown',event=>event.preventDefault(),{signal:context.signal})
             button.addEventListener('click',()=>{
               if(readOnly||dead)return
-              context.updateData(current=>({...current,template}))
-              input.focus()
+              withInputFocus(()=>context.updateData(current=>({...current,template})))
             },{signal:context.signal})
             templateButtons.set(template,button)
             templateGrid.appendChild(button)
@@ -199,6 +199,9 @@ export function createLinkPreviewPlugin(config={}){
           let composing=false
           // The instance scope retires before its DOM listeners are removed.
           const canSubmitUrl=()=>!readOnly&&!dead&&!context.signal.aborted&&!context.isReadOnly()
+          const withInputFocus=operation=>retainControlFocus(wrapper,operation,undefined,()=>{
+            if(canSubmitUrl())input.focus()
+          })
           const timerHost=document.defaultView??globalThis
           const clearInputTimer=()=>{
             if(inputTimer!==null)timerHost.clearTimeout(inputTimer)
@@ -338,13 +341,14 @@ export function createLinkPreviewPlugin(config={}){
           remove.addEventListener('mousedown',event=>event.preventDefault(),{signal:context.signal})
           remove.addEventListener('click',()=>{
             if(readOnly||dead)return
-            clearInputTimer()
-            currentTask?.cancel()
-            currentTask=null
-            ++generation
-            setOpen(false)
-            context.updateData(()=>linkPreviewDataSchema.createDefault())
-            input.focus()
+            withInputFocus(()=>{
+              clearInputTimer()
+              currentTask?.cancel()
+              currentTask=null
+              ++generation
+              setOpen(false)
+              context.updateData(()=>linkPreviewDataSchema.createDefault())
+            })
           },{signal:context.signal})
 
           input.addEventListener('compositionstart',()=>{

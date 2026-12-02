@@ -181,7 +181,7 @@ async function waitForDemoValue(client, expression, description) {
   throw new Error(`Timed out waiting for ${description}`)
 }
 
-async function verifyTocDemo(client, language) {
+async function verifyTocDemo(client, language, { reducedMotion = false } = {}) {
   async function reloadDemo() {
     const startedAt = await evaluate(client, 'performance.timeOrigin')
     await client.send('Page.reload', { ignoreCache: true })
@@ -189,10 +189,25 @@ async function verifyTocDemo(client, language) {
     await waitForHydratedDemo(client)
   }
 
-  async function click(selector) {
+  async function click(selector, { observeMotion = false } = {}) {
     const point = await evaluate(client, `(() => {
       const element = document.querySelector(${JSON.stringify(selector)})
       if (!element) throw new Error('Missing demo control: ' + ${JSON.stringify(selector)})
+      if (${observeMotion}) {
+        element.addEventListener('click', event => {
+          if (!event.isTrusted) return
+          const start = scrollY
+          const startHash = location.hash
+          const positions = []
+          const record = () => positions.push({ y: scrollY, hash: location.hash })
+          window.addEventListener('scroll', record, { passive: true })
+          window.__readDemoTocMotion = () => {
+            window.removeEventListener('scroll', record)
+            delete window.__readDemoTocMotion
+            return { start, startHash, positions, end: scrollY }
+          }
+        }, { capture: true, once: true })
+      }
       element.scrollIntoView({ block: 'center', behavior: 'instant' })
       const rect = element.getBoundingClientRect()
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
@@ -201,7 +216,21 @@ async function verifyTocDemo(client, language) {
     await client.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point })
   }
 
+  async function verifyMotion(view) {
+    const motion = await evaluate(client, 'window.__readDemoTocMotion?.()')
+    assert(motion && Math.abs(motion.end - motion.start) > 120, `${language} ${view} TOC click did not scroll a measurable distance`)
+    const lower = Math.min(motion.start, motion.end)
+    const upper = Math.max(motion.start, motion.end)
+    const between = motion.positions.filter(({ y }) => y > lower + 2 && y < upper - 2)
+    assert(reducedMotion ? between.length === 0 : between.length > 0,
+      `${language} ${view} TOC scroll disregarded motion preference: ${JSON.stringify(motion)}`)
+    assert(between.every(({ hash }) => hash === motion.startHash), `${language} ${view} TOC changed the URL during motion`)
+    return between.length
+  }
+
   await reloadDemo()
+  assert(await evaluate(client, `matchMedia('(prefers-reduced-motion: reduce)').matches === ${reducedMotion}`),
+    `${language} TOC motion preference was not applied`)
   const editor = '.live-demo .ld-editor'
   const preview = '.live-demo .ld-preview'
   const heading = `${editor} [data-block-id="shortcuts"]`
@@ -209,6 +238,17 @@ async function verifyTocDemo(client, language) {
   const editorLink = `${editor} .rector-toc ul ul ${target}`
   const previewLink = `${preview} .rector-toc ul ul ${target}`
   const select = selector => `document.querySelector(${JSON.stringify(selector)})`
+  const atHeading = expression => `(() => {
+    const heading = (${expression})
+    const scrollport = document.scrollingElement
+    if (!heading?.checkVisibility() || !scrollport) return false
+    const rect = heading.getBoundingClientRect()
+    const nav = document.querySelector('.VPNav').getBoundingClientRect()
+    const margin = parseFloat(getComputedStyle(heading).scrollMarginTop) || 0
+    const padding = parseFloat(getComputedStyle(scrollport).scrollPaddingTop) || 0
+    const wanted = Math.max(0, Math.min(scrollY + rect.top - margin - padding, scrollport.scrollHeight - scrollport.clientHeight))
+    return Math.abs(scrollY - wanted) <= 2 && rect.top >= nav.bottom - 2 && rect.bottom <= innerHeight
+  })()`
   const initial = await waitForDemoValue(client, `(() => {
     const link = ${select(editorLink)}, field = ${select(`${heading} [contenteditable="true"]`)}
     if (!link || !field) return null
@@ -241,12 +281,9 @@ async function verifyTocDemo(client, language) {
   await waitForDemoValue(client, `${select(editorLink)}?.textContent === ${JSON.stringify(initial.text)}`, `${language} TOC after one Undo`)
 
   const oldHash = await evaluate(client, 'location.hash')
-  await click(editorLink)
-  await waitForDemoValue(client, `(() => {
-    const rect = ${select(heading)}.getBoundingClientRect()
-    const nav = document.querySelector('.VPNav').getBoundingClientRect()
-    return rect.top >= nav.bottom - 2 && rect.bottom <= innerHeight
-  })()`, `${language} editor TOC heading is visible below the site header`)
+  await click(editorLink, { observeMotion: true })
+  await waitForDemoValue(client, atHeading(select(heading)), `${language} editor TOC scroll endpoint`)
+  const editorMotion = await verifyMotion('editor')
   assert(await evaluate(client, `location.hash === ${JSON.stringify(oldHash)}`), 'Editor TOC changed the documentation URL')
 
   await click('.live-demo .ld-view-switch__btn:last-child')
@@ -258,17 +295,18 @@ async function verifyTocDemo(client, language) {
   })()`, `${language} rendered TOC and real fragment target`)
   assert(published.id === 'shortcuts' && published.text === initial.text && published.targetText === initial.heading,
     `${language} rendered TOC points at the wrong heading: ${JSON.stringify(published)}`)
-  await click(previewLink)
-  await waitForDemoValue(client, `location.hash === ${JSON.stringify(published.href)}`, `${language} native preview fragment navigation`)
+  const previewTarget = `document.getElementById(${JSON.stringify(published.href.slice(1))})`
+  await evaluate(client, `window.addEventListener('hashchange', event => {
+    window.__tocFragmentChange = { trusted: event.isTrusted, hash: new URL(event.newURL).hash }
+  }, { once: true })`)
+  await click(previewLink, { observeMotion: true })
+  await waitForDemoValue(client, `location.hash === ${JSON.stringify(published.href)}
+    && window.__tocFragmentChange?.trusted && window.__tocFragmentChange.hash === location.hash
+    && ${previewTarget}?.matches(':target') && ${atHeading(previewTarget)}`, `${language} native preview fragment navigation and scroll endpoint`)
+  const previewMotion = await verifyMotion('preview')
   await reloadDemo()
-  await waitForDemoValue(client, `(() => {
-    const article = ${select(preview)}
-    const heading = document.getElementById(${JSON.stringify(published.href.slice(1))})
-    if (!article?.contains(heading) || !heading.checkVisibility()) return false
-    const targetRect = heading.getBoundingClientRect()
-    const nav = document.querySelector('.VPNav').getBoundingClientRect()
-    return location.hash === ${JSON.stringify(published.href)} && targetRect.top >= nav.bottom - 2 && targetRect.bottom <= innerHeight
-  })()`, `${language} directly loaded preview fragment is visible below the site header`)
+  await waitForDemoValue(client, `location.hash === ${JSON.stringify(published.href)}
+    && ${select(preview)}?.contains(${previewTarget}) && ${atHeading(previewTarget)}`, `${language} directly loaded preview fragment scroll endpoint`)
   await click('.live-demo .ld-view-switch__btn:first-child')
   assert(await evaluate(client, `${select(preview)}.childElementCount === 0 && ${select(editorLink)}?.textContent === ${JSON.stringify(initial.text)}`),
     'Closing Preview did not retire the rendered TOC while preserving the editable document')
@@ -283,6 +321,7 @@ async function verifyTocDemo(client, language) {
   assert(json.title === initial.label && JSON.stringify(json.fields) === JSON.stringify(['maxLevel', 'minLevel', 'numbered', 'title']),
     `${language} derived links were persisted in the TOC JSON: ${JSON.stringify(json)}`)
   await click('.live-demo .ld-output__toggle')
+  return { editor: editorMotion, preview: previewMotion }
 }
 
 async function verifyHeadingLevelMenu(client, language, theme) {
@@ -775,10 +814,10 @@ try {
   )
 
   const mentionPrepared = await evaluate(client, `(() => {
-    const editable = [...document.querySelectorAll('.live-demo [contenteditable="true"]')]
-      .find(element => element.textContent?.includes('Rector'))
+    const editable = document.querySelector('.live-demo [data-block-id="intro"] [contenteditable="true"]')
     if (!(editable instanceof HTMLElement)) return false
-    editable.focus()
+    editable.scrollIntoView({ block: 'center', behavior: 'instant' })
+    editable.focus({ preventScroll: true })
     const selection = getSelection()
     const range = document.createRange()
     range.selectNodeContents(editable)
@@ -788,18 +827,47 @@ try {
     return true
   })()`)
   assert(mentionPrepared, 'Could not focus a text block for mention QA')
-  await client.send('Input.insertText', { text: ' ' })
+  const lineBreak = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, modifiers: 8 }
+  await client.send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', ...lineBreak })
+  await client.send('Input.dispatchKeyEvent', { type: 'keyUp', ...lineBreak })
+  await client.send('Input.insertText', { text: 'Пригласите участника проекта ' })
   await client.send('Input.insertText', { text: '@' })
   await client.send('Input.insertText', { text: 'Ада' })
-  await delay(300)
 
-  const mentionResults = await evaluate(client, `(() => ({
-    active: Boolean(document.querySelector('.oe-mention-dropdown--active')),
-    items: [...document.querySelectorAll('.oe-mention-item[data-index]')]
-      .map(item => item.textContent?.replace(/\\s+/g, ' ').trim() ?? ''),
-  }))()`)
-  assert(mentionResults.active, 'Mention suggestions did not open for a known person')
-  assert(mentionResults.items.some(item => item.includes('Ада Лавлейс')), `Known mention was not found: ${mentionResults.items.join(', ')}`)
+  const readMention = `(() => {
+    const field = document.querySelector('.live-demo [data-block-id="intro"] [contenteditable="true"]')
+    const popup = document.querySelector('.live-demo .oe-mention-dropdown--active')
+    const selection = getSelection()
+    if (!field || !popup || ![...popup.querySelectorAll('.oe-mention-item[data-index]')].some(item => item.textContent.includes('Ада Лавлейс'))
+      || !selection?.isCollapsed || !selection.rangeCount || !field.contains(selection.focusNode)) return null
+    const caret = selection.getRangeAt(0).getBoundingClientRect()
+    const rect = popup.getBoundingClientRect()
+    const bounds = field.getBoundingClientRect()
+    return { fieldLeft: bounds.left, fieldTop: bounds.top, caretLeft: caret.left, caretTop: caret.top, caretBottom: caret.bottom,
+      popupLeft: rect.left, popupTop: rect.top, popupRight: rect.right, popupBottom: rect.bottom,
+      popupWidth: rect.width, popupHeight: rect.height, width: document.documentElement.clientWidth, height: innerHeight }
+  })()`
+  const mention = await waitForDemoValue(client, readMention, 'known Mention suggestion at a native caret')
+  assert(mention.caretLeft - mention.fieldLeft >= 120 && mention.caretTop - mention.fieldTop >= 16,
+    `Mention fixture did not reach a later line away from the field edge: ${JSON.stringify(mention)}`)
+  const expectedLeft = Math.max(8, Math.min(mention.caretLeft, mention.width - mention.popupWidth - 8))
+  assert(Math.abs(mention.popupLeft - expectedLeft) <= 4,
+    `Mention popup followed the field edge instead of the caret: ${JSON.stringify(mention)}`)
+  assert(mention.popupTop >= mention.caretBottom && mention.popupRight <= mention.width - 7,
+    `Mention popup did not fit below its caret: ${JSON.stringify(mention)}`)
+
+  // Keep the same live query and move its caret near the bottom of the viewport.
+  const bottomGap = Math.floor(mention.popupHeight / 2)
+  await evaluate(client, `window.scrollBy({ top: ${mention.caretBottom - mention.height + bottomGap}, behavior: 'instant' })`)
+  const flipped = await waitForDemoValue(client, `(() => {
+    const position = ${readMention}
+    return position && position.height - position.caretBottom < position.popupHeight
+      && position.popupBottom <= position.caretTop && position
+  })()`, 'Mention popup to flip above the scrolled caret')
+  assert(flipped.popupTop >= 7 && flipped.popupLeft >= 7 && flipped.popupRight <= flipped.width - 7,
+    `Flipped Mention popup escaped the viewport: ${JSON.stringify(flipped)}`)
+  assert(Math.abs(flipped.popupLeft - mention.popupLeft) <= 4,
+    `Flipped Mention popup lost its horizontal anchor: ${JSON.stringify(flipped)}`)
 
   const mentionCommitted = await evaluate(client, `(() => {
     const item = [...document.querySelectorAll('.oe-mention-item[data-index]')]
@@ -1122,7 +1190,8 @@ try {
     await captureScreenshot(client, join(qaRoot, 'carousel-implementation-dark.png'))
 
     const carouselSettingsStyled = await evaluate(client, `(() => {
-      const panel = document.querySelector('.live-demo .oe-carousel-block__dropdown-panel')
+      const carousel = [...document.querySelectorAll('.live-demo .oe-carousel-block')].at(-1)
+      const panel = carousel?.querySelector('.oe-carousel-block__dropdown-panel:not([inert])')
       const field = panel?.querySelector('.oe-carousel-block__field input')
       const toggle = panel?.querySelector('.oe-carousel-block__switch input')
       if (!(panel instanceof HTMLElement)
@@ -1193,7 +1262,7 @@ try {
     )
   }
 
-  await verifyTocDemo(client, 'ru')
+  const russianTocMotion = await verifyTocDemo(client, 'ru')
 
   const englishUrl = new URL('../', pageUrl).href
   await client.send('Page.navigate', { url: englishUrl })
@@ -1204,7 +1273,10 @@ try {
   }
   await waitForHydratedDemo(client)
   await verifyDemoTooltips(client, 'en')
-  await verifyTocDemo(client, 'en')
+  await client.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+  let englishTocMotion
+  try { englishTocMotion = await verifyTocDemo(client, 'en', { reducedMotion: true }) }
+  finally { await client.send('Emulation.setEmulatedMedia', { features: [] }) }
 
   assert(missingRequests.length === 0, `VitePress requested missing assets: ${[...new Set(missingRequests)].join(', ')}`)
 
@@ -1217,9 +1289,13 @@ try {
     heroCentered: true,
     navAbovePluginBlocks: true,
     localSearchShortcut: true,
-    tableOfContents: { languages: ['ru', 'en'], editing: true, undo: true, nativeFragment: true, directLoad: true, canonicalJson: true },
+    tableOfContents: {
+      languages: ['ru', 'en'], editing: true, undo: true, nativeFragment: true, directLoad: true, canonicalJson: true, reducedMotion: true,
+      intermediateScrollPositions: { ru: russianTocMotion, enReduced: englishTocMotion },
+    },
     searchKeyAlignedRight: true,
     mentionAutocomplete: true,
+    mentionPopup: { caretAnchor: true, flipsAboveCaret: true, staysInViewport: true },
     localizedTooltips: { languages: ['ru', 'en'], themes: ['light', 'dark'], shortcuts: true },
     headingLevelMenu: { languages: ['ru', 'en'], themes: ['light', 'dark'], keyboard: true, selection: true },
     conversionMenu: { languages: ['ru', 'en'], themes: ['light', 'dark'], outsideToolbar: true, searchSelection: true },

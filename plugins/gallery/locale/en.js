@@ -22,6 +22,8 @@ export default {
   'plugin.gallery.slot': 'Slot',
   'plugin.gallery.layout': 'Layout',
   'plugin.gallery.settings': 'Settings',
+  'plugin.gallery.loadingSettings': 'Loading settings…',
+  'plugin.gallery.settingsLoadError': 'Could not load settings.',
   'plugin.gallery.lightbox': 'Lightbox',
   'plugin.gallery.optNavigation': 'Navigation',
   'plugin.gallery.optLoop': 'Loop',

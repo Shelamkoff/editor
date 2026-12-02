@@ -8,6 +8,11 @@ import { createDerivedRendererClassName, registerBundledRendererStyle } from '..
 
 const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.url).href)
 const carouselStyles = carouselStylesUrl
+const CARD_WIDTH = 300
+const CARD_GAP = 16
+
+/** @typedef {{ instance: Carousel, slidesPerView: number, destroy: () => void }} PersonCarousel */
+/** @typedef {{ stopObserving: (() => void) | null, carousel: PersonCarousel | null }} PersonResources */
 
 const ICON_LEFT = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6l6 6"/></svg>'
 const ICON_RIGHT = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6l-6 6"/></svg>'
@@ -30,11 +35,12 @@ const SOCIAL_ICONS = Object.assign(Object.create(null), {
 export function createPersonRenderer(classPrefix, /** @type {Record<string, import('../../../shared/localeTypes').LocaleValue>} */ locale) {
     const t = (/** @type {string} */ key, /** @type {string} */ fallback) => localeText(locale, key, fallback)
     const p = `${classPrefix}-person`
+    /** @type {WeakMap<HTMLElement, PersonResources>} */
     const mounted = new WeakMap()
 
     return {
         type: 'person',
-    schema: personDataSchema,
+        schema: personDataSchema,
         styles: [styles, carouselStyles],
 
         /**
@@ -49,8 +55,8 @@ export function createPersonRenderer(classPrefix, /** @type {Record<string, impo
 
             const wrapper = ownerDocument.createElement('div')
             wrapper.className = p
-            /** @type {{ observer: ResizeObserver | null, carousel: Carousel | null }} */
-            const resources = { observer: null, carousel: null }
+            /** @type {PersonResources} */
+            const resources = { stopObserving: null, carousel: null }
             mounted.set(wrapper, resources)
 
             if (persons.length <= 1) {
@@ -61,8 +67,7 @@ export function createPersonRenderer(classPrefix, /** @type {Record<string, impo
                 carouselContainer.className = `${p}__carousel`
                 wrapper.appendChild(carouselContainer)
 
-                // Detached render output must already contain every profile.
-                // Measurement only upgrades this readable list to a carousel.
+                // Render complete profiles before measuring their container.
                 const list = ownerDocument.createElement('div')
                 list.className = `${p}__list`
                 const cards = persons.map(person => renderCard(person, parseInline, p, t, ownerDocument))
@@ -71,70 +76,122 @@ export function createPersonRenderer(classPrefix, /** @type {Record<string, impo
 
                 // Carousel 2 owns its target realm. Person supplies existing
                 // DOM cards and its own Trusted Types-compatible controls.
-                if (ownerDocument.defaultView === null) return wrapper
+                const view = ownerDocument.defaultView
+                if (view === null) return wrapper
 
+                const ownsContainer = () => mounted.get(wrapper) === resources
+                    && wrapper.ownerDocument === ownerDocument && carouselContainer.parentNode === wrapper
+                const ownsList = () => list.parentNode === carouselContainer
+                /** @param {HTMLElement | null} focus */
+                const restoreCardFocus = focus => {
+                    if (ownsContainer() && focus?.isConnected && wrapper.contains(focus)
+                        && ownerDocument.activeElement === ownerDocument.body) focus.focus({ preventScroll: true })
+                }
                 const slides = cards.map(card => ({
                     content: () => {
-                        if (mounted.get(wrapper) !== resources || list.parentNode !== carouselContainer || card.parentNode !== list) {
+                        if (!ownsContainer() || !ownsList() || card.parentNode !== list) {
                             throw new Error('Person card left its renderer before carousel mounting')
                         }
                         return card
                     },
                 }))
 
-                const CARD_W = 300
-                const GAP = 16
-                const ResizeObserverCtor = ownerDocument.defaultView?.ResizeObserver ?? globalThis.ResizeObserver
+                const totalWidth = cards.length * CARD_WIDTH + (cards.length - 1) * CARD_GAP
+                const ResizeObserverCtor = view?.ResizeObserver ?? globalThis.ResizeObserver
                 if (!ResizeObserverCtor) return wrapper
-                const ro = new ResizeObserverCtor(() => {
-                    if (mounted.get(wrapper) !== resources) return
-                    if (carouselContainer.parentNode !== wrapper || list.parentNode !== carouselContainer || cards.some(card => card.parentNode !== list)) return
-                    if (!carouselContainer.offsetWidth) return
-                    ro.disconnect()
+                const updateLayout = () => {
+                    if (!ownsContainer()) return
+                    const width = carouselContainer.offsetWidth
+                    if (!width) return
+                    const slidesPerView = width >= totalWidth ? 0
+                        : Math.max(1, Math.floor((width + CARD_GAP) / (CARD_WIDTH + CARD_GAP)))
+                    const current = resources.carousel
+                    if (slidesPerView === (current?.slidesPerView ?? 0)) return
 
-                    const totalW = persons.length * CARD_W + (persons.length - 1) * GAP
+                    if (current && slidesPerView) {
+                        current.slidesPerView = slidesPerView
+                        current.instance.update({ slidesPerView })
+                        return
+                    }
+                    const activeElement = ownerDocument.activeElement
+                    const focusedIndex = cards.findIndex(card => card.contains(activeElement))
+                    const focused = /** @type {HTMLElement | null} */ (focusedIndex >= 0 ? activeElement : null)
+                    if (current) {
+                        const slides = cards.map((_, index) => current.instance.getSlideElement(index))
+                        if (cards.some((card, index) => card.parentNode !== slides[index])) return
 
-                    if (totalW <= carouselContainer.offsetWidth) {
+                        resources.carousel = null
+                        current.destroy()
+                        if (!ownsContainer()) return
+                        cards.forEach((card, index) => {
+                            if (card.parentNode === slides[index]) list.appendChild(card)
+                        })
+                        if (ownsContainer()) carouselContainer.appendChild(list)
+                        restoreCardFocus(focused)
                         return
                     }
 
-                    const slidesPerView = Math.max(1, Math.floor(carouselContainer.offsetWidth / (CARD_W + GAP)))
+                    if (!ownsList() || cards.some(card => card.parentNode !== list)) return
                     const carousel = new Carousel(carouselContainer, slides, {
                         slidesPerView,
-                        gap: GAP,
-                        loop: persons.length > slidesPerView,
+                        gap: CARD_GAP,
+                        loop: true,
+                        startIndex: Math.max(focusedIndex, 0),
                         plugins: [createSwipe()],
                     })
-                    if (mounted.get(wrapper) !== resources || carouselContainer.parentNode !== wrapper || list.parentNode !== carouselContainer) {
+                    if (!ownsContainer() || !ownsList()) {
                         carousel.destroy()
                         return
                     }
-                    resources.carousel = carousel
-                    list.remove()
 
                     const className = createDerivedRendererClassName(wrapper, classPrefix, 'person')
                     const nav = ownerDocument.createElement('div')
                     nav.className = className('__nav')
-                    const prevBtn = ownerDocument.createElement('button')
-                    prevBtn.type = 'button'
-                    prevBtn.className = className('__nav-btn')
-                    setTrustedHtml(prevBtn, ICON_LEFT)
-                    prevBtn.setAttribute('aria-label', t('renderer.person.previous', 'Previous person'))
-                    prevBtn.querySelector('svg')?.setAttribute('aria-hidden', 'true')
-                    prevBtn.addEventListener('click', () => carousel.prev())
-                    const nextBtn = ownerDocument.createElement('button')
-                    nextBtn.type = 'button'
-                    nextBtn.className = className('__nav-btn')
-                    setTrustedHtml(nextBtn, ICON_RIGHT)
-                    nextBtn.setAttribute('aria-label', t('renderer.person.next', 'Next person'))
-                    nextBtn.querySelector('svg')?.setAttribute('aria-hidden', 'true')
-                    nextBtn.addEventListener('click', () => carousel.next())
-                    nav.appendChild(prevBtn)
-                    nav.appendChild(nextBtn)
-                    wrapper.appendChild(nav)
+                    /** @param {'prev' | 'next'} direction @param {string} icon @param {string} label */
+                    const button = (direction, icon, label) => {
+                        const element = ownerDocument.createElement('button')
+                        element.type = 'button'
+                        element.className = className('__nav-btn')
+                        setTrustedHtml(element, icon)
+                        element.setAttribute('aria-label', label)
+                        element.querySelector('svg')?.setAttribute('aria-hidden', 'true')
+                        element.onclick = () => {
+                            if (ownsContainer() && resources.carousel?.instance === carousel) carousel[direction]()
+                        }
+                        return element
+                    }
+                    const prev = button('prev', ICON_LEFT, t('renderer.person.previous', 'Previous person'))
+                    const next = button('next', ICON_RIGHT, t('renderer.person.next', 'Next person'))
+                    resources.carousel = {
+                        instance: carousel,
+                        slidesPerView,
+                        destroy() {
+                            prev.onclick = next.onclick = null
+                            nav.remove()
+                            carousel.destroy()
+                        },
+                    }
+                    nav.append(prev, next)
+                    list.remove()
+                    if (ownsContainer()) wrapper.appendChild(nav)
+                    restoreCardFocus(focused)
+                }
+
+                /** @type {number | null} */
+                let frame = null
+                const observer = new ResizeObserverCtor(() => {
+                    if (!ownsContainer() || frame !== null) return
+                    // Layout changes can change the observed container's height.
+                    frame = view.requestAnimationFrame(() => {
+                        frame = null
+                        updateLayout()
+                    })
                 })
-                resources.observer = ro
-                ro.observe(carouselContainer)
+                resources.stopObserving = () => {
+                    observer.disconnect()
+                    if (frame !== null) view.cancelAnimationFrame(frame)
+                }
+                observer.observe(carouselContainer)
             }
 
             return wrapper
@@ -142,9 +199,9 @@ export function createPersonRenderer(classPrefix, /** @type {Record<string, impo
         destroy(element) {
             const resources = mounted.get(element)
             if (!resources) return
-            resources.observer?.disconnect()
-            resources.carousel?.destroy()
             mounted.delete(element)
+            resources.stopObserving?.()
+            resources.carousel?.destroy()
         },
     }
 }

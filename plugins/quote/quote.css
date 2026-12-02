@@ -37,8 +37,8 @@
 }
 
 /* Placeholders */
-.oe-quote__text:empty::before,
-.oe-quote__caption:empty::before {
+.oe-quote__text[contenteditable="true"]:empty::before,
+.oe-quote__caption[contenteditable="true"]:empty::before {
   content: attr(data-placeholder);
   color: var(--oe-text-3, #908c8c);
   pointer-events: none;

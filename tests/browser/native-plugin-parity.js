@@ -1,4 +1,5 @@
 import { waitForCarouselSettings } from './carousel-settings-helpers.js'
+import { waitForGallerySettings } from './gallery-settings-helpers.js'
 import './regressions/carousel-structure-native.js'
 import './regressions/attaches-filename-native.js'
 import './regressions/compound-rich-siblings-native.js'
@@ -1378,9 +1379,18 @@ test('Attaches retired file controls cannot mutate authoring data after a view r
 })
 
 
+async function prepareHiddenGallerySettings(editor) {
+  const block = blockElement(editor, 'a')
+  const button = block.querySelector('.oe-gallery__dropdown > button')
+  button.click()
+  await waitForGallerySettings(block)
+  button.click()
+}
+
 test('Gallery style-only update preserves native caption caret and history', async () => {
   const fixture = pluginParityFixtures.find(entry => entry.name === 'Gallery')
   const editor = pluginEditor(fixture)
+  await prepareHiddenGallerySettings(editor)
   const field = focusedField(editor, { key: 'image:first:caption' }, 2)
   const before = editor.save().blocks
   const originalGallery = blockElement(editor, 'a').querySelector('.oe-gallery')
@@ -1426,6 +1436,7 @@ test('Gallery identical and style-removal updates do not replace the focused cap
   const editor = pluginEditor({ ...fixture, data: {
     ...fixture.data, styles: { gap: '12px', borderRadius: '8px' },
   } })
+  await prepareHiddenGallerySettings(editor)
   const field = focusedField(editor, { key: 'image:first:caption' }, 2)
   const initial = editor.save().blocks
   editor.blocks.update('a', current => ({ data: structuredClone(current.data) }))
@@ -1448,7 +1459,8 @@ test('Gallery identical and style-removal updates do not replace the focused cap
 
 async function openCarouselSettings(editor) {
   const block = blockElement(editor, 'a')
-  await clickNative(block.querySelector('.oe-carousel-block__dropdown > button'))
+  const trigger = block.querySelector('.oe-carousel-block__dropdown > button')
+  if (trigger.getAttribute('aria-expanded') !== 'true') await clickNative(trigger)
   return waitForCarouselSettings(block)
 }
 
@@ -2298,6 +2310,7 @@ test('Image retired settings inputs cannot overwrite canonical styles or toggles
 test('Gallery retired settings controls cannot mutate refreshed canonical data', async () => {
   const fixture = pluginParityFixtures.find(item => item.name === 'Gallery')
   const editor = pluginEditor(fixture)
+  await prepareHiddenGallerySettings(editor)
   const root = () => blockElement(editor, 'a')
   const gapField = () => [...root().querySelectorAll('.oe-gallery__style-form label')]
     .find(label => label.querySelector('span')?.textContent === 'Gap')
@@ -2314,6 +2327,7 @@ test('Gallery retired settings controls cannot mutate refreshed canonical data',
     styles: { ...current.data.styles, gap: '12px' },
   } }))
   const afterHostUpdate = editor.save().blocks
+  await prepareHiddenGallerySettings(editor)
   equal(gapField()?.value, '12px')
   assert(gapField() !== oldGap, 'Gallery full projection did not retire its previous settings')
   oldGap.value = '999px'

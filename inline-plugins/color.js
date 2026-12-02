@@ -72,10 +72,21 @@ export function createColorSwatchPlugin(){
             span.tabIndex=readOnly?-1:0
           }
 
+          const readCanonical=()=>{
+            try{
+              return context.getData()
+            }catch(error){
+              // Scope retirement can precede DOM listener and popup cleanup.
+              if(error?.name!=='AbortError')throw error
+              return null
+            }
+          }
+
           const open=()=>{
             if(readOnly||dead)return
             popupHandle?.close()
-            const canonical=context.getData().value
+            const canonical=readCanonical()
+            if(!canonical)return
             let committed=false
             let handle=null
             const picker=createOwnedColorPicker(document,{
@@ -109,7 +120,7 @@ export function createColorSwatchPlugin(){
             surface.style.display=''
             surface.style.position='static'
             surface.style.transform='none'
-            picker.open(canonical)
+            picker.open(canonical.value)
             const onKeyDown=event=>{
               if(event.key!=='Escape')return
               event.preventDefault()
@@ -122,7 +133,10 @@ export function createColorSwatchPlugin(){
               if(popupHandle===handle)popupHandle=null
               surface.removeEventListener('keydown',onKeyDown,true)
               try{
-                if(!committed&&!dead&&!context.signal.aborted)project(context.getData())
+                if(!committed&&!dead&&!context.signal.aborted){
+                  const current=readCanonical()
+                  if(current)project(current)
+                }
               }finally{picker.destroy()}
             })
             popupHandle=handle

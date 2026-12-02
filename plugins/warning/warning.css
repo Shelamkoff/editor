@@ -34,7 +34,7 @@
   line-height: 1.4;
 }
 
-.oe-warning__title:empty::before {
+.oe-warning__title[contenteditable="true"]:empty::before {
   content: attr(data-placeholder);
   color: var(--oe-text-3, #6e6e78);
   opacity: 0.5;
@@ -48,7 +48,7 @@
   color: var(--oe-text-2, #9898a0);
 }
 
-.oe-warning__message:empty::before {
+.oe-warning__message[contenteditable="true"]:empty::before {
   content: attr(data-placeholder);
   color: var(--oe-text-3, #6e6e78);
   opacity: 0.5;

@@ -100,6 +100,8 @@ class Node {
   insertAdjacentHTML() { /* Trusted icons do not affect panel lifecycle. */ }
   setAttribute(name, value) { this.attributes.set(name, String(value)) }
   getAttribute(name) { return this.attributes.get(name) ?? null }
+  removeAttribute(name) { this.attributes.delete(name) }
+  get firstElementChild() { return this.children[0] ?? null }
   querySelectorAll(selector) {
     const selectors = selector.split(',').map(item => item.trim())
     const found = []
@@ -120,12 +122,17 @@ class Node {
     return false
   }
   focus() { this.ownerDocument.activeElement = this }
-  getClientRects() { return [] }
+  getBoundingClientRect() { return { left: 100, right: 140, top: 100, bottom: 120, width: 40, height: 20 } }
+  getClientRects() { return this.isConnected ? [this.getBoundingClientRect()] : [] }
   closest() { return null }
 }
 function setup() {
   const doc = Object.assign(new EventTarget(), {
-    defaultView: { AbortController, addEventListener() {}, removeEventListener() {} },
+    defaultView: { AbortController, innerWidth: 1024, innerHeight: 768,
+      addEventListener() {}, removeEventListener() {}, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+      getComputedStyle: () => ({ maxHeight: '384px' }),
+    },
+    documentElement: { clientWidth: 1024 },
     activeElement: null,
     createElement(tag) { return new Node(tag, doc) },
     createTextNode(value) {
@@ -163,11 +170,13 @@ function setup() {
   const runtime = definition.setup({ t: (_key, fallback) => fallback })
   instance = runtime.create(canonical, context)
   const form = () => instance.element.querySelector('.oe-gallery__style-form')
-  const gapInput = root => root.querySelectorAll('label').find(row =>
+  const gapInput = root => root?.querySelectorAll('label').find(row =>
     row.children.some(child => child.tagName === 'SPAN' && child.textContent === 'Gap'))
     ?.children.find(child => child.tagName === 'INPUT')
   return {
     definition, doc, owner, instance, form, gapInput,
+    button: () => instance.element.querySelector('.oe-gallery__dropdown').firstElementChild,
+    dropdownPanel: () => instance.element.querySelector('.oe-gallery__dropdown-panel'),
     model: () => canonical, changes,
     external(next) { canonical = structuredClone(next); instance.update(canonical) },
     standalone() {
@@ -186,19 +195,67 @@ function setup() {
   }
 }
 
-test('retired Gallery style input is inert after a full block projection', () => {
+async function waitForGap(h, root = h.form) {
+  const deadline = Date.now() + 1500
+  for (;;) {
+    const gap = h.gapInput(root())
+    if (gap) return gap
+    assert.ok(Date.now() < deadline, 'Gallery settings did not load')
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+}
+
+test('lazy Gallery inline settings show a loading shell and discard pending work on close', async () => {
   const h = setup()
   try {
-    const oldGap = h.gapInput(h.form())
-    assert.ok(oldGap)
+    assert.ok(!h.form(), 'Gallery mounted settings during image projection')
+    const button = h.button()
+    button.fire('click')
+    const retired = h.dropdownPanel().firstElementChild
+    assert.equal(button.getAttribute('aria-expanded'), 'true')
+    assert.equal(retired.getAttribute('aria-busy'), 'true')
+    assert.equal(h.gapInput(retired), undefined)
+    button.fire('click')
+    assert.equal(button.getAttribute('aria-expanded'), 'false')
+    assert.equal(retired.isConnected, false)
+    h.external({ ...h.model(), styles: { gap: '12px' } })
+    button.fire('click')
+    assert.notEqual(h.dropdownPanel().firstElementChild, retired)
+    assert.equal((await waitForGap(h)).value, '12px')
+    assert.equal(h.gapInput(retired), undefined)
+    assert.equal(h.changes.length, 0)
+  } finally { h.destroy() }
+})
+
+test('lazy Gallery standalone panel returns its shell immediately and skips a detached request', async () => {
+  const h = setup()
+  try {
+    const retired = h.standalone()
+    assert.equal(retired.getAttribute('aria-busy'), 'true')
+    retired.remove()
+    const current = h.standalone()
+    assert.equal(current.getAttribute('aria-busy'), 'true')
+    assert.equal((await waitForGap(h, () => current)).value, '8px')
+    assert.equal(current.getAttribute('aria-busy'), null)
+    assert.equal(h.gapInput(retired), undefined)
+    assert.equal(h.changes.length, 0)
+  } finally { h.destroy() }
+})
+
+test('retired Gallery style input is inert after a full block projection', async () => {
+  const h = setup()
+  try {
+    h.button().fire('click')
+    const oldGap = await waitForGap(h)
     h.external({
       ...h.model(),
       images: h.model().images.map(image => image.id === 'second'
         ? { ...image, url: 'https://example.test/changed.png' } : image),
       styles: { gap: '12px' },
     })
-    const currentGap = h.gapInput(h.form())
-    assert.ok(currentGap && currentGap !== oldGap)
+    h.button().fire('click')
+    const currentGap = await waitForGap(h)
+    assert.notEqual(currentGap, oldGap)
     assert.equal(currentGap.value, '12px')
     oldGap.value = '999px'
     oldGap.fire('change')
@@ -212,11 +269,11 @@ test('retired Gallery style input is inert after a full block projection', () =>
   } finally { h.destroy() }
 })
 
-test('standalone Gallery panel revokes the input it replaced during its own refresh', () => {
+test('standalone Gallery panel revokes the input it replaced during its own refresh', async () => {
   const h = setup()
   try {
     const panel = h.standalone()
-    const oldGap = h.gapInput(panel)
+    const oldGap = await waitForGap(h, () => panel)
     assert.equal(oldGap.value, '8px')
     oldGap.value = '12px'
     oldGap.fire('change')
@@ -238,9 +295,10 @@ test('standalone Gallery panel revokes the input it replaced during its own refr
   } finally { h.destroy() }
 })
 
-test('Gallery settings listeners are revoked with the block owner', () => {
+test('Gallery settings listeners are revoked with the block owner', async () => {
   const h = setup()
-  const oldGap = h.gapInput(h.form())
+  h.button().fire('click')
+  const oldGap = await waitForGap(h)
   const originalGap = h.model().styles.gap
   h.destroy()
   oldGap.value = '1000px'

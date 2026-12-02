@@ -1,12 +1,12 @@
 .editor-person{padding:1rem 0}
 
 /* ── Multi-person list (default: flex row centered) ── */
-.editor-person__list{display:flex;gap:1rem;justify-content:center;flex-wrap:wrap}
+.editor-person__list{display:flex;gap:16px;justify-content:center;flex-wrap:wrap}
 
 /* ── Carousel container ── */
 .editor-person__carousel .carousel__slide .editor-person__card{width:100%;padding:1.25rem;border:1px solid var(--er-border,#1e1e24);border-radius:8px;box-sizing:border-box}
 
-.editor-person__list .editor-person__card{flex-shrink:0;width:300px;padding:1.25rem;border:1px solid var(--er-border,#1e1e24);border-radius:8px}
+.editor-person__list .editor-person__card{flex-shrink:0;width:min(300px,100%);padding:1.25rem;border:1px solid var(--er-border,#1e1e24);border-radius:8px;box-sizing:border-box}
 
 /* ── Nav buttons (below carousel) ── */
 .editor-person__nav{display:flex;justify-content:center;gap:0.5rem;margin-top:1rem}
@@ -18,11 +18,13 @@
 
 .editor-person__avatar-wrap{position:relative;flex-shrink:0;width:10rem;height:10rem;border-radius:50%;overflow:hidden}
 
-.editor-person__list .editor-person__avatar-wrap{width:5rem;height:5rem}
+.editor-person__list .editor-person__avatar-wrap{width:min(5rem,40%);height:auto;aspect-ratio:1}
+
+.editor-person__carousel .carousel__slide .editor-person__avatar-wrap{width:min(10rem,40%);height:auto;aspect-ratio:1}
 
 .editor-person__avatar-img{width:100%;height:100%;object-fit:cover;display:block}
 
-.editor-person__info{flex:1;min-width:0;display:flex;flex-direction:column;gap:0.125rem}
+.editor-person__info{flex:1;min-width:0;display:flex;flex-direction:column;gap:0.125rem;overflow-wrap:anywhere}
 
 .editor-person__name{font-weight:600;font-size:1rem;color:var(--er-text-1);line-height:1.4}
 

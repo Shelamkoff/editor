@@ -5,6 +5,7 @@ import spoiler from '../renderers/spoiler/locale/en.js'
 
 export default {
   'renderer.raw.content': 'HTML content',
+  'renderer.checklist.item': 'Checklist item',
   'renderer.carousel.label': 'Content carousel',
   'renderer.carousel.video': 'Video slide',
   'renderer.carousel.html': 'HTML slide',

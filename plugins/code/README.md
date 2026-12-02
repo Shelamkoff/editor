@@ -30,10 +30,10 @@ The registered block type is `code`. Its factory is also exported by the complet
 
 | Field | Required | Meaning and constraints |
 | --- | --- | --- |
-| `code` | yes | Non-blank source text. It is never executed as HTML. |
-| `language` | no | Language identifier used for highlighting. Saving a new block writes `auto` until the user selects another language. Unknown strings remain valid data and fall back to plain text when the highlighter cannot resolve them. |
+| `code` | yes | Source string. The block displays it as literal text. |
+| `language` | no | Language identifier used for highlighting. An omitted or empty value becomes `auto`. Unknown identifiers are preserved. The block displays the source as plain text if the highlighter cannot resolve the identifier. |
 
-An empty code block is allowed as an editing draft but fails strict persisted-data validation.
+An empty code draft can be saved and reloaded with an empty `code` string.
 
 ## Configuration
 

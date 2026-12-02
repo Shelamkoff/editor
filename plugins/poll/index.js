@@ -5,6 +5,8 @@ import { synchronousResult } from '../../shared/synchronousResult.js'
 import { pollDataSchema } from '../../shared/blockSchemas/poll.js'
 import { retainControlFocus } from '../shared/retainControlFocus.js'
 import { sanitizeHtml, setSanitizedHtml } from '../../shared/sanitize/sanitizeHtml.js'
+import { setSafeUrlAttribute } from '../../shared/sanitize/sanitizeUrl.js'
+import { getRichTextPlainText } from '../../shared/richTextOperations.js'
 import { createTextSelectionSlice } from '../shared/textSelectionSlice.js'
 import { createTextClipboardSlice } from '../shared/textClipboardSlice.js'
 import {
@@ -95,8 +97,18 @@ export function createPollPlugin(config={}){
           Object.freeze({id:'sort',label:Object.freeze({key:'sort',fallback:'Sort'})}),
         ]
       },
-      apply(data,actionId){
-        if(actionId==='sort')return {...data,options:[...data.options].sort((a,b)=>a.text.localeCompare(b.text))}
+      apply(data,actionId,context=undefined){
+        if(actionId==='sort'){
+          const ownerDocument=context?.ownerDocument??globalThis.document
+          const options=data.options.map(option=>{
+            const label=context?.getFieldText?.('option:'+option.id)??(ownerDocument
+              ?getRichTextPlainText(option.text,undefined,ownerDocument,id=>'{{'+id+'}}')
+              :option.text)
+            return {option,label:label.trim()}
+          })
+          options.sort((a,b)=>a.label.localeCompare(b.label))
+          return {...data,options:options.map(({option})=>option)}
+        }
         if(actionId==='single'||actionId==='multiple'){
           const next={...data,type:actionId}
           const previous=data.initialResults?.currentUserVote??[]
@@ -150,9 +162,11 @@ export function createPollPlugin(config={}){
           // Authoring markers can survive a runtime-only projection, but the
           // submit/actions surface is regenerated on every projection.
           const ViewAbortController=document.defaultView?.AbortController??AbortController
+          const optionPlaceholder=runtimeContext.t('optionPlaceholder','Option')
+          const selectOptionLabel=runtimeContext.t('selectOption','Select option')
           let authorViewController=null
           let runtimeViewController=null
-          /** @type {Map<string,{field:HTMLElement,row:HTMLElement,list:HTMLElement,completedHtml:string|null}>} */
+          /** @type {Map<string,{field:HTMLElement,choice:HTMLButtonElement,placeholder:string,row:HTMLElement,list:HTMLElement,completedHtml:string|null}>} */
           const optionViews=new Map()
           /** @type {Map<string,{label:HTMLElement,row:HTMLElement,results:HTMLElement}>} */
           const resultViews=new Map()
@@ -247,6 +261,7 @@ export function createPollPlugin(config={}){
               list.className='oe-poll__options'
 
               data.options.forEach((option,index)=>{
+                const placeholder=optionPlaceholder+' '+(index+1)
                 const row=document.createElement('div')
                 row.className='oe-poll__option'
                 row.dataset.optionId=option.id
@@ -256,6 +271,7 @@ export function createPollPlugin(config={}){
                 choice.className='oe-poll__choice oe-poll__option-marker oe-poll__option-marker--'+data.type
                 choice.dataset.optionId=option.id
                 choice.setAttribute('aria-pressed',String(selected.has(option.id)))
+                choice.setAttribute('aria-label',selectOptionLabel+': '+placeholder)
                 choice.textContent=selected.has(option.id)?'✓':'○'
                 choice.classList.toggle('oe-poll__option-marker--selected',selected.has(option.id))
                 choice.disabled=readOnly||loading||submitting
@@ -266,6 +282,7 @@ export function createPollPlugin(config={}){
                 text.contentEditable=readOnly?'false':'true'
                 setSanitizedHtml(text,option.text)
                 text.dataset.optionId=option.id
+                text.dataset.placeholder=placeholder
                 text.setAttribute('data-oe-document-input','text')
                 row.append(choice,text)
 
@@ -284,7 +301,7 @@ export function createPollPlugin(config={}){
 
 
                 list.appendChild(row)
-                optionViews.set(option.id,{field:text,row,list,completedHtml:null})
+                optionViews.set(option.id,{field:text,choice,placeholder,row,list,completedHtml:null})
               })
               wrapper.appendChild(list)
 
@@ -331,15 +348,12 @@ export function createPollPlugin(config={}){
                 for(const voter of runtime.voters){
                   const item=document.createElement('li')
                   if(voter.avatar){
-                    try{
-                      const url=new URL(voter.avatar,document.baseURI)
-                      if(['http:','https:','data:','blob:'].includes(url.protocol)){
-                        const avatar=document.createElement('img')
-                        avatar.src=url.href
-                        avatar.alt=''
-                        item.appendChild(avatar)
-                      }
-                    }catch{}
+                    const avatar=document.createElement('img')
+                    setSafeUrlAttribute(avatar,'src',voter.avatar,'media')
+                    avatar.alt=''
+                    avatar.width=24
+                    avatar.height=24
+                    item.appendChild(avatar)
                   }
                   const name=document.createElement('span')
                   name.textContent=voter.name||runtimeContext.t('anonymousVoter','Anonymous voter')
@@ -393,7 +407,7 @@ export function createPollPlugin(config={}){
                 const modes=['always','afterVote','hidden']
                 return capabilities.settings.apply(current,'results-'+modes[(modes.indexOf(current.resultsMode)+1)%modes.length])
               })
-              actionButton('sort',runtimeContext.t('sort','Sort'),current=>capabilities.settings.apply(current,'sort'))
+              actionButton('sort',runtimeContext.t('sort','Sort'),current=>capabilities.settings.apply(current,'sort',context))
               actionButton('reset',runtimeContext.t('delete','Delete'),()=>pollDataSchema.createDefault())
               wrapper.appendChild(actions)
             }
@@ -652,6 +666,10 @@ export function createPollPlugin(config={}){
               // Provider-only refreshes reuse this completed value; they do
               // not admit arbitrary author DOM between core completions.
               view.completedHtml=html
+              if(view.choice.parentNode===view.row){
+                const label=container.textContent?.trim()||view.placeholder
+                view.choice.setAttribute('aria-label',selectOptionLabel+': '+label)
+              }
               if(resultViews.get(id)===target&&ownsResult(target))completeResult(id)
             },
             setReadOnly(value){

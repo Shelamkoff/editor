@@ -34,7 +34,7 @@ rendererStyles.destroy()
 }
 ```
 
-Every item text uses the shared inline parser and checked state uses a native disabled checkbox. The renderer declares one stylesheet and creates no listeners or external instances.
+The shared inline parser renders item text. A disabled indicator with `role="checkbox"` exposes the saved state through `aria-checked`. Its accessible name comes from the rendered item text, with a localized fallback for blank items. The renderer declares one stylesheet and creates no listeners or external instances.
 
 When styles are declared, the explicit `EditorRenderer.injectStyles()` call shown above acquires them and its returned owner releases them.
 

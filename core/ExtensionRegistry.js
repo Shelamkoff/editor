@@ -527,12 +527,12 @@ export class ExtensionRegistry {
             ownerDocument,
             signal: this.#abortController.signal,
             t: (key, fallback = '', params = undefined) => translate(`inlinePlugin.${definition.type}.${key}`, fallback, params),
-            showPopup: (anchor, content, cleanup) => {
+            showPopup: (anchor, content, cleanup, measureAnchor) => {
               // A saved plugin context must not mount another popup after its
               // registry has been retired. Declining the presentation still
               // releases the caller's provisional resource exactly once.
               if (!this.#destroyed && showPopupHost) {
-                return Reflect.apply(showPopupHost, options, [popupOwner, anchor, content, cleanup])
+                return Reflect.apply(showPopupHost, options, [popupOwner, anchor, content, cleanup, measureAnchor])
               }
               invokeObserver(cleanup)
               return Object.freeze({ close() {} })

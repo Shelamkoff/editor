@@ -13,6 +13,7 @@ import { carouselLabel } from './settingsFields.js'
  * signal?:AbortSignal,
  * onResize?:()=>void,
  * focusOwner?:HTMLElement,
+ * updateBasicData?:import('../../plugin-kit/types').SettingsPanelContext<any>['updateData'],
  * runtimePresets?:import('../../renderer/types.js').CarouselRendererConfig['runtimePresets'],
  * preview?:{contentStyles?:readonly string[],t?:(key:string,fallback?:string)=>string,injectStyles?:boolean},
  * }} CarouselSettingsOptions */
@@ -36,14 +37,17 @@ export function renderCarouselSettings(context, options = {}){
   const commit=(producer, source)=>{
     if(signal?.aborted)return
     let rejected=false
-    const update=()=>context.updateData(current=>{
-      const next=producer(current)
-      try{return carouselDataSchema.encode(next).data}
-      catch{rejected=true;return current}
-    })
+    const update=()=>{
+      const persist=options.updateBasicData??(change=>context.updateData(change))
+      persist(current=>{
+        const next=producer(current)
+        try{return carouselDataSchema.encode(next).data}
+        catch{rejected=true;return current}
+      })
+      render()
+    }
     if(options.focusOwner)retainControlFocus(options.focusOwner,update,source)
     else update()
-    render()
     if(rejected&&!signal?.aborted){
       const status=document.createElement('div')
       status.className='oe-carousel-block__settings-message'

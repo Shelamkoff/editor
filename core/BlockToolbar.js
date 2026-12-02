@@ -206,6 +206,8 @@ export class BlockToolbar {
     if (ResizeObserverCtor) {
       this.#resizeObserver = new ResizeObserverCtor(() => this.refresh())
       this.#resizeObserver.observe(root)
+      // Deferred custom controls can resize the menu without resizing its root.
+      this.#resizeObserver.observe(this.#settings)
     }
   }
 
@@ -646,12 +648,8 @@ export class BlockToolbar {
             action.icon ?? '',
             () => {
               if (revision !== this.#runtime.revision || this.#runtime.get(id)?.type !== record.type) return
-              const { focusVersion } = this.#mutate('block.settings', () => this.#runtime.update(id, current => ({
-                data: prepared.apply(current.data, action.id, {
-                  createId: prefix => this.#runtime.createDataId(prefix),
-                  ownerDocument: document,
-                }),
-              })), () => id)
+              const { focusVersion } = this.#mutate('block.settings', () =>
+                this.#runtime.applySettingsAction(id, action.id, prepared.apply), () => id)
               if (!this.#canPresent(focusVersion)) return
               const generation = this.#runtime.generation
               const settledRevision = this.#runtime.revision

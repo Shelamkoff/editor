@@ -1,3 +1,5 @@
+import { waitForGallerySettings } from './gallery-settings-helpers.js'
+
 function installLifecycleTracker() {
   const originalAdd = EventTarget.prototype.addEventListener
   const originalRemove = EventTarget.prototype.removeEventListener
@@ -420,11 +422,13 @@ async function run() {
     const settings = () => [...holder.querySelectorAll('button')].find(button => button.textContent.trim() === 'Settings')
     settings().click()
     assert(settings().getAttribute('aria-expanded') === 'true', `${type} settings did not open`)
+    if (type === 'gallery') await waitForGallerySettings(holder)
     trackHeap(`media-panel:${type}`, holder.querySelector(selector))
     editor.setReadOnly(true)
     assert(!holder.querySelector('[aria-expanded="true"]'), `${type} left author settings open in read-only mode`)
     editor.setReadOnly(false)
     settings().click()
+    if (type === 'gallery') await waitForGallerySettings(holder)
     trackHeap(`reopened-media-panel:${type}`, holder.querySelector(selector))
     assert(JSON.stringify(editor.save().blocks) === JSON.stringify(before), `${type} settings lifecycle changed author data`)
     editor.destroy()
@@ -750,6 +754,7 @@ async function run() {
   assert(carouselContainer, 'person renderer carousel container is missing')
   Object.defineProperty(carouselContainer, 'offsetWidth', { configurable: true, value: 320 })
   tracker.triggerObservers('ResizeObserver')
+  await new Promise(resolve => requestAnimationFrame(resolve))
   assert(personContainer.querySelector('.carousel'), 'person renderer did not initialize Carousel')
   personRenderer.destroy(personContainer)
   personRenderer.destroy()

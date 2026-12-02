@@ -102,7 +102,7 @@
   word-break: break-word;
 }
 
-.oe-poll__option-text:empty::before {
+.oe-poll__option-text[contenteditable="true"]:empty::before {
   content: attr(data-placeholder);
   color: var(--oe-text-3, #6e6e78);
   opacity: 0.5;

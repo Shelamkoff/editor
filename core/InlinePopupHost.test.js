@@ -70,6 +70,27 @@ function fixture() {
   return { root, anchor, host, listeners, create: () => ownerDocument.createElement('div') }
 }
 
+test('popup placement tracks measured caret geometry and falls back to the owning field', () => {
+  const { root, anchor, host, listeners, create } = fixture()
+  let caret = { left: 380, top: 140, bottom: 160 }
+  const handle = host.showPopup('mention', anchor, create(), undefined, () => caret)
+  const surface = root.children[1]
+  assert.equal(surface.style.left, '380px')
+  assert.equal(surface.style.top, '164px')
+
+  caret = { left: 1187, top: 760, bottom: 780 }
+  listeners.get('scroll')()
+  assert.equal(surface.style.left, '1112px')
+  assert.equal(surface.style.top, '736px')
+
+  caret = null
+  listeners.get('resize')()
+  assert.equal(surface.style.left, '8px')
+  assert.equal(surface.style.top, '64px')
+  handle.close()
+  assert.deepEqual(root.children, [anchor])
+})
+
 test('failed initial popup measurement detaches surface and invokes cleanup once', () => {
   const { root, anchor, host, create } = fixture()
   let released = 0

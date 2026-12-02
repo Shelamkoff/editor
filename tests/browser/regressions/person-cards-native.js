@@ -3,7 +3,7 @@ import { createParagraphPlugin } from '../../../plugins/paragraph/index.js'
 import { createMentionPlugin } from '../../../inline-plugins/mention/index.js'
 import { createColorSwatchPlugin } from '../../../inline-plugins/color.js'
 import { getTextOffset } from '../../../shared/textOffset.js'
-import { clickNative, dispatchKey, printable } from '../native-input-helpers.js'
+import { clickNative, dispatchKey, printable, waitForStyles } from '../native-input-helpers.js'
 import { test, make, para, blockElement, equal, assert, pause } from './harness.js'
 
 function records(widgets = false) {
@@ -46,6 +46,21 @@ function bioCaret(wrapper, offset) {
   assert(selection.isCollapsed && field.contains(selection.anchorNode))
   equal(getTextOffset(field, selection.anchorNode, selection.anchorOffset), offset, 'Native history restored the wrong biography caret')
 }
+
+test('Person shows the avatar upload action with keyboard focus', async () => {
+  const { editor } = fixture(records())
+  await waitForStyles(document)
+  await window.__testInput('Input.hover', { x: 2, y: 2 })
+  await dispatchKey('Tab', 'Tab', 9)
+  const avatar = blockElement(editor, 'person').querySelector('.oe-person__avatar-upload')
+  assert(avatar && avatar.tabIndex === 0, 'Avatar upload is missing from the keyboard path')
+  avatar.style.transition = 'none'
+  avatar.focus({ preventScroll: true })
+  assert(avatar.matches(':focus-visible'), 'Native keyboard focus did not reach the avatar button')
+  assert(!avatar.parentElement.matches(':hover'), 'The keyboard case cannot depend on mouse hover')
+  equal(getComputedStyle(avatar).opacity, '1', 'The focused avatar upload action is invisible')
+  equal(editor.canUndo, false)
+})
 
 for (const widgets of [false, true]) test(`Person card removal keeps keyboard history for the active ${widgets ? 'widget' : 'literal'} profile and its preceding native edit`, async () => {
   const original = records(widgets), caller = structuredClone(original)

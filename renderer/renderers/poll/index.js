@@ -48,6 +48,8 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
    *   ownerDocument: Document,
    * }>} */
   const states = new WeakMap()
+  /** @type {WeakMap<Element, { wrapper: HTMLElement, key: string | null }>} */
+  const controlOwners = new WeakMap()
 
   /** @param {string} key @param {string} fallback */
   const t = (key, fallback) => localeText(locale, `renderer.poll.${key}`, fallback)
@@ -96,12 +98,40 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
 
   /** @param {HTMLElement} wrapper @param {any} state */
   function build(wrapper, state) {
+    const document = state.ownerDocument
+    const active = document.activeElement
+    const control = active && controlOwners.get(active)
+    if (control?.wrapper !== wrapper || !wrapper.contains(active)) {
+      buildView(wrapper, state)
+      return
+    }
+
+    const parent = wrapper.parentNode
+    const version = state.buildVersion + 1
+    let focusClaimed = false
+    const trackFocus = () => { focusClaimed = true }
+    document.addEventListener('focusin', trackFocus, true)
+    let nextControl
+    try { nextControl = buildView(wrapper, state, control.key) }
+    finally { document.removeEventListener('focusin', trackFocus, true) }
+    if (!focusClaimed && nextControl && !nextControl.disabled
+      && document.activeElement === document.body && wrapper.ownerDocument === document
+      && wrapper.isConnected && wrapper.parentNode === parent && wrapper.contains(nextControl)
+      && states.get(wrapper) === state && state.buildVersion === version) {
+      nextControl.focus({ preventScroll: true })
+    }
+  }
+
+  /** @param {HTMLElement} wrapper @param {any} state @param {string | null} [focusedKey] */
+  function buildView(wrapper, state, focusedKey) {
     if (states.get(wrapper) !== state) return
     const buildVersion = ++state.buildVersion
     const isCurrent = () => states.get(wrapper) === state && state.buildVersion === buildVersion
     wrapper.replaceChildren()
     if (!isCurrent()) return
     const contentStyleScope = wrapper.getAttribute(CONTENT_STYLE_OWNER)
+    /** @type {HTMLButtonElement | undefined} */
+    let nextControl
 
     if (state.data.question) {
       const question = state.ownerDocument.createElement('div')
@@ -124,6 +154,8 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
       row.className = classes('__option')
       const marker = state.ownerDocument.createElement('button')
       marker.type = 'button'
+      controlOwners.set(marker, { wrapper, key: option.id })
+      if (focusedKey === option.id) nextControl = marker
       marker.className = `${classes('__marker')} ${classes(`__marker--${state.data.type}`)}`
       const selected = state.selected.has(option.id)
       marker.setAttribute('aria-pressed', String(selected))
@@ -222,6 +254,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
 
     const submit = state.ownerDocument.createElement('button')
     submit.type = 'button'
+    controlOwners.set(submit, { wrapper, key: null })
     submit.className = classes('__submit')
     submit.disabled = state.loading || state.submitting || state.selected.size === 0
     const submitText = state.submitting ? t('submitting', 'Submitting…') : t('vote', 'Vote')
@@ -229,6 +262,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
     submit.textContent = submitText
     submit.addEventListener('click', () => { if (isCurrent()) vote(wrapper, state) })
     wrapper.appendChild(submit)
+    return focusedKey === null ? submit : nextControl
   }
 
   /** @param {HTMLElement} wrapper @param {any} state */

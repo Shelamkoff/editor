@@ -113,6 +113,16 @@ export function createRawPlugin(config = {}) {
 
           textarea.addEventListener('input', resize, { signal: context.signal })
           textarea.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && !readOnly && !event.isComposing) {
+              event.preventDefault()
+              event.stopPropagation()
+              toggle.focus({ preventScroll: true })
+              if (!instanceDestroyed && !readOnly && !context.signal.aborted) {
+                showPreview = true
+                renderPreview()
+              }
+              return
+            }
             if (event.key === 'Enter') event.stopPropagation()
             if (event.key !== 'Tab' || readOnly) return
             event.preventDefault()

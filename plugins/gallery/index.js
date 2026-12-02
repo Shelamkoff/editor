@@ -3,14 +3,13 @@ import { snapshotConfigRecords } from '../shared/configRecords.js'
 import { setSafeUrlAttribute, setSanitizedHtml } from '../../plugin-kit/index.js'
 import { insertTrustedHtml } from '../../shared/sanitize/sanitizeHtml.js'
 import { galleryDataSchema } from '../../shared/blockSchemas/gallery.js'
-import { GALLERY_LAYOUTS } from '../../shared/blockOptions.js'
 import { sanitizeMediaUrl } from '../../shared/sanitize/sanitizeUrl.js'
 import { isSupportedImageFile, triggerFileInput } from '../shared/fileInput.js'
 import { openSourceEditor, preloadSourceEditor } from '../shared/sourceEditor.js'
 import { createMediaDropzone } from '../shared/mediaDropzone.js'
 import { CSS } from './css.js'
 import { uploadGalleryFiles } from './remoteUpload.js'
-import { ICON, LAYOUT_ICONS, ICON_SETTINGS, ICON_ADD_IMAGE, ICON_CHEVRON_RIGHT, ICON_BACK, ICON_UPLOAD, ICON_URL } from './icons.js'
+import { ICON, ICON_SETTINGS, ICON_ADD_IMAGE, ICON_CHEVRON_RIGHT, ICON_BACK, ICON_UPLOAD, ICON_URL } from './icons.js'
 import { gallerySlotCount, autoGalleryLayout, galleryOrientation } from '../../shared/galleryLayout.js'
 import { createTextSelectionSlice } from '../shared/textSelectionSlice.js'
 import { createTextClipboardSlice } from '../shared/textClipboardSlice.js'
@@ -36,135 +35,29 @@ async function resolveGalleryFiles(files,onAdded,signal,ownerDocument,uploadFile
   return new GalleryUploader({}).handle(files,onAdded,signal,ownerDocument)
 }
 
-function galleryLabel(key,fallback){return Object.freeze({key,fallback})}
-
 /** @param {import('../../plugin-kit/types').SettingsPanelContext<any>} context
- * @param {{visualLayouts?:boolean,signal?:AbortSignal}} [options]
- */
-function renderGallerySettings(context, { visualLayouts = false,signal } = {}){
-  const document=context.ownerDocument
-  const root=document.createElement('div')
-  root.className='oe-gallery__style-form'
-  const optionKeys=['loop','zoom','navigation','captions','fullscreen','thumbnails']
-  const AbortControllerCtor=document.defaultView?.AbortController??AbortController
-  let fieldsController=null
-  signal?.addEventListener('abort',()=>fieldsController?.abort(),{once:true})
-  const commit=producer=>{
-    if(signal?.aborted)return
-    context.updateData(producer)
-    if(!signal?.aborted)render()
-  }
-  const line=(label,control)=>{
-    const wrapper=document.createElement('label')
-    wrapper.className='oe-gallery__style-label'
-    const text=document.createElement('span')
-    text.textContent=label
-    wrapper.append(text,control)
-    return wrapper
-  }
-  const input=(value,onChange,{type='text',placeholder=''}={})=>{
-    const element=document.createElement('input')
-    element.type=type
-    element.className='oe-gallery__style-input'
-    element.value=value??''
-    if(placeholder)element.placeholder=placeholder
-    element.addEventListener('change',()=>onChange(element.value,element),{signal:fieldsController.signal})
-    return element
-  }
-  const checkbox=(checked,onChange)=>{
-    const element=document.createElement('input')
-    element.type='checkbox'
-    element.checked=checked
-    element.className=CSS.switch+(checked?' '+CSS.switchActive:'')
-    element.addEventListener('change',()=>onChange(element.checked),{signal:fieldsController.signal})
-    return element
-  }
-
-  const render=()=>{
-    fieldsController?.abort()
-    if(signal?.aborted)return
-    fieldsController=new AbortControllerCtor()
-    const data=context.getData()
-    root.replaceChildren()
-
-    const layoutSelect=document.createElement('select')
-    layoutSelect.className='oe-gallery__style-input'
-    for(const value of GALLERY_LAYOUTS){
-      const option=document.createElement('option')
-      option.value=value
-      option.textContent=value
-      option.selected=value===data.layout
-      layoutSelect.appendChild(option)
-    }
-    layoutSelect.addEventListener('change',()=>commit(current=>({...current,layout:layoutSelect.value})),{signal:fieldsController.signal})
-    if(visualLayouts){
-      const grid=document.createElement('div')
-      grid.className=CSS.layoutGrid
-      for(const layout of GALLERY_LAYOUTS){
-        const button=document.createElement('button')
-        button.type='button'
-        button.className=CSS.layoutBtn
-        button.classList.toggle(CSS.layoutBtnActive,layout===data.layout)
-        button.dataset.layout=layout
-        const labelKey=layout==='auto'?'layoutAuto':layout==='masonry'?'layoutMasonry':layout==='triptych'?'layoutTriptych':'layoutTemplate'
-        button.title=context.t(galleryLabel(labelKey,'Layout'))+(labelKey==='layoutTemplate'?' '+layout:'')
-        button.setAttribute('aria-label',button.title)
-        button.setAttribute('aria-pressed',String(layout===data.layout))
-        insertTrustedHtml(button,'afterbegin',LAYOUT_ICONS[layout]??'')
-        button.addEventListener('mousedown',event=>event.preventDefault(),{signal:fieldsController.signal})
-        button.addEventListener('click',()=>commit(current=>({...current,layout})),{signal:fieldsController.signal})
-        grid.appendChild(button)
-      }
-      root.appendChild(grid)
-    }else root.appendChild(line(context.t(galleryLabel('layout','Layout')),layoutSelect))
-
-    const switches=document.createElement('div')
-    for(const key of optionKeys){
-      const option=line(
-        context.t(galleryLabel('opt'+key[0].toUpperCase()+key.slice(1),key[0].toUpperCase()+key.slice(1))),
-        checkbox(data.options[key]===true,value=>commit(current=>({
-          ...current,
-          options:{...current.options,[key]:value},
-        }))),
-      )
-      option.className=CSS.switchRow
-      option.querySelector('span').className=CSS.switchLabel
-      switches.appendChild(option)
-    }
-    root.appendChild(switches)
-
-    root.appendChild(line(context.t(galleryLabel('optAutoplay','Autoplay interval, ms')),input(
-      data.options.autoplayInterval?String(data.options.autoplayInterval):'',
-      (value,element)=>{
-        const numeric=Number(value)
-        if(String(value).trim()&&(!Number.isFinite(numeric)||numeric<=0)){
-          element.value=data.options.autoplayInterval?String(data.options.autoplayInterval):''
-          return
-        }
-        commit(current=>{
-          const options={...current.options}
-          if(String(value).trim())options.autoplayInterval=Math.floor(numeric)
-          else delete options.autoplayInterval
-          return {...current,options}
-        })
-      },
-      {type:'number',placeholder:'3000'},
-    )))
-
-    for(const [key,labelKey,label] of [['gap','styleGap','Gap'],['borderRadius','styleRadius','Border radius'],['height','styleHeight','Height']]){
-      const control=input(data.styles[key]??'',value=>commit(current=>{
-        const styles={...current.styles}
-        if(String(value).trim())styles[key]=String(value).trim()
-        else delete styles[key]
-        return {...current,styles}
-      }))
-      control.dataset.galleryStyle=key
-      root.appendChild(line(context.t(galleryLabel(labelKey,label)),control))
-    }
-  }
-
-  render()
-  return root
+ * @param {import('./settings.js').GallerySettingsOptions} [options] */
+function loadGallerySettings(context,options={}){
+  const shell=context.ownerDocument.createElement('div')
+  shell.setAttribute('role','status')
+  shell.setAttribute('aria-busy','true')
+  shell.textContent=context.t({key:'loadingSettings',fallback:'Loading settings…'})
+  const isCurrent=()=>!options.signal?.aborted&&shell.isConnected&&shell.getClientRects().length>0
+  void import('./settings.js').then(({renderGallerySettings})=>{
+    if(!isCurrent())return
+    const form=renderGallerySettings(context,options)
+    if(!isCurrent())return
+    shell.removeAttribute('role')
+    shell.replaceChildren(form)
+    shell.removeAttribute('aria-busy')
+    options.onReady?.()
+  }).catch(()=>{
+    if(!isCurrent())return
+    shell.removeAttribute('aria-busy')
+    shell.setAttribute('role','alert')
+    shell.textContent=context.t({key:'settingsLoadError',fallback:'Could not load settings.'})
+  })
+  return shell
 }
 
 /**
@@ -180,7 +73,6 @@ export function createGalleryPlugin(config={}){
   if(snapshot.injectStyles!==false)styles.push(editorStyles,sourceEditorStyles)
   if(snapshot.css)styles.push(snapshot.css)
 
-  const optionKeys=['loop','zoom','navigation','captions','fullscreen','thumbnails']
   const capabilities=Object.freeze({
     selectionSlice:createTextSelectionSlice(galleryDataSchema),
     clipboard:createTextClipboardSlice(galleryDataSchema),
@@ -194,7 +86,7 @@ export function createGalleryPlugin(config={}){
     }),
     settings:Object.freeze({
       kind:/** @type {'panel'} */('panel'),
-      render:renderGallerySettings,
+      render:loadGallerySettings,
     }),
     paste:Object.freeze({
       accepts(input){return input.kind==='file'&&isSupportedImageFile(input.file)},
@@ -468,7 +360,7 @@ export function createGalleryPlugin(config={}){
             return slot
           }
 
-          const renderCurrentSettings=()=>renderGallerySettings({
+          const renderCurrentSettings=onReady=>loadGallerySettings({
             ownerDocument:document,
             getData:()=>context.getData(),
             t:label=>runtimeContext.t(label.key,label.fallback),
@@ -476,7 +368,7 @@ export function createGalleryPlugin(config={}){
               wrapper.focus({preventScroll:true})
               return retainControlFocus(wrapper,()=>context.updateData(producer))
             },
-          },{visualLayouts:true,signal:viewController.signal})
+          },{visualLayouts:true,signal:viewController.signal,onReady})
 
           const project=next=>{
             // A detached image slot cannot complete its old drag session.
@@ -603,17 +495,19 @@ export function createGalleryPlugin(config={}){
               panel.className=CSS.dropdownPanel
               panel.setAttribute('role','group')
               panel.setAttribute('aria-label',settings.textContent)
-              panel.appendChild(renderCurrentSettings())
               const settingsLayer=createPluginLayer(wrapper,viewSignal)
               const positioner=createPluginPanelPositioner(panel,dropdown,{signal:viewSignal,preferAbove:true})
               const setOpen=open=>{
                 dropdown.classList.toggle(CSS.dropdownOpen,open)
                 settings.setAttribute('aria-expanded',String(open))
                 if(open){
+                  if(!panel.firstElementChild)panel.appendChild(renderCurrentSettings(positioner.open))
                   settingsLayer.open()
                   positioner.open()
                   settings.focus({preventScroll:true})
                 }else{
+                  const shell=panel.firstElementChild
+                  if(shell?.getAttribute('aria-busy')==='true'||shell?.getAttribute('role')==='alert')shell.remove()
                   settingsLayer.close()
                   positioner.close()
                 }

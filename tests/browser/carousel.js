@@ -68,11 +68,9 @@ function mount(config = {}, data = { slides: [], options }, readOnly = false) {
 }
 
 async function openSettings(entry) {
-  entry.editor.blocks.focus('carousel')
-  await tick()
-  const button = entry.holder.querySelector('.oe-toolbar__drag')
-  assert(button instanceof HTMLButtonElement, 'core block settings trigger is missing')
-  button.click()
+  const button = entry.element.querySelector('.oe-carousel-block__dropdown > button')
+  assert(button instanceof HTMLButtonElement, 'carousel Settings button is missing')
+  if (button.getAttribute('aria-expanded') !== 'true') button.click()
   await waitFor(() => entry.holder.querySelector('.oe-carousel-block__settings-panel'), 'carousel model-first settings panel is missing')
   const panel = entry.holder.querySelector('.oe-carousel-block__settings-panel')
   assert(panel instanceof HTMLElement, 'carousel model-first settings panel is missing')
@@ -569,7 +567,7 @@ async function run() {
   sourceInput.dispatchEvent(new Event('change', { bubbles: true }))
   assert(entry.editor.save().blocks[0].data.slides[0].src === beforeInvalid, 'invalid source URL replaced valid media')
 
-  panel = entry.holder.querySelector('.oe-carousel-block__settings-panel')
+  panel = await openSettings(entry)
   const currentSource = [...panel.querySelectorAll('.oe-carousel-block__field')]
     .find(label => label.textContent?.includes('Source URL'))?.querySelector('input')
   currentSource.value = 'https://example.com/replaced.png'
@@ -577,7 +575,7 @@ async function run() {
   await tick()
   assert(entry.editor.save().blocks[0].data.slides[0].src === 'https://example.com/replaced.png', 'source URL replacement did not update canonical data')
 
-  panel = entry.holder.querySelector('.oe-carousel-block__settings-panel')
+  panel = await openSettings(entry)
   const pagination = [...panel.querySelectorAll('.oe-carousel-block__switch')]
     .find(label => label.textContent?.toLowerCase().includes('pagination'))?.querySelector('input')
   assert(pagination instanceof HTMLInputElement, 'pagination setting is missing')
@@ -586,7 +584,7 @@ async function run() {
   await tick()
   assert(entry.editor.save().blocks[0].data.options.pagination === false, 'pagination setting did not update canonical data')
 
-  panel = entry.holder.querySelector('.oe-carousel-block__settings-panel')
+  panel = await openSettings(entry)
   const delayInput = [...panel.querySelectorAll('.oe-carousel-block__field')]
     .find(label => label.textContent?.includes('Autoplay delay'))?.querySelector('input')
   assert(delayInput instanceof HTMLInputElement, 'autoplay delay setting is missing')
@@ -595,7 +593,7 @@ async function run() {
   await tick()
   assert(entry.editor.save().blocks[0].data.options.autoplayDelay === 4500, 'autoplay delay setting did not persist')
 
-  panel = entry.holder.querySelector('.oe-carousel-block__settings-panel')
+  panel = await openSettings(entry)
   const aspectInput = [...panel.querySelectorAll('.oe-carousel-block__field')]
     .find(label => label.textContent?.includes('Aspect ratio'))?.querySelector('input')
   assert(aspectInput instanceof HTMLInputElement, 'aspect ratio setting is missing')
