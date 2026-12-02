@@ -66,15 +66,18 @@ function findFontSizeSpan(rangeHint, ownerDocument = rangeHint?.startContainer?.
 }
 
 /**
- * Get current font size in px from selection or a saved range.
+ * Read the authored size without interpreting a relative or fractional value as whole pixels.
  * @param {Range | null} [rangeHint]
  * @param {Document | null} [ownerDocument]
- * @returns {number}
+ * @returns {string}
  */
 function getCurrentFontSize(rangeHint, ownerDocument) {
-  const span = findFontSizeSpan(rangeHint, ownerDocument)
-  if (span) return parseInt(span.style.fontSize, 10) || FONT_SIZE_DEFAULT
-  return FONT_SIZE_DEFAULT
+  return findFontSizeSpan(rangeHint, ownerDocument)?.style.fontSize || `${FONT_SIZE_DEFAULT}px`
+}
+
+/** @param {number} size */
+function isCustomSize(size) {
+  return Number.isInteger(size) && size >= FONT_SIZE_MIN && size <= FONT_SIZE_MAX
 }
 
 /**
@@ -193,7 +196,8 @@ export function createFontSizeTool(label) {
   function updateLabel() {
     if (!sizeLabel) return
     const range = cbs.range
-    sizeLabel.textContent = getCurrentFontSize(range, documentFor(range)) + 'px'
+    const size = getCurrentFontSize(range, documentFor(range))
+    sizeLabel.textContent = size.includes('(') ? label : size
   }
 
   function openDropdown() {
@@ -205,7 +209,9 @@ export function createFontSizeTool(label) {
     isOpen = true
     dropdownEl.style.display = ''
     updateActiveItem()
-    inputEl.value = String(getCurrentFontSize(range, documentFor(range)))
+    const size = getCurrentFontSize(range, documentFor(range))
+    const pixels = size.endsWith('px') ? Number(size.slice(0, -2)) : NaN
+    inputEl.value = isCustomSize(pixels) ? String(pixels) : ''
     cancelFocusFrame()
 
     const input = inputEl, dropdown = dropdownEl, bookmark = savedBookmark
@@ -248,10 +254,10 @@ export function createFontSizeTool(label) {
   function updateActiveItem() {
     if (!dropdownEl) return
     const range = cbs.range
-    const currentPx = getCurrentFontSize(range, documentFor(range))
+    const size = getCurrentFontSize(range, documentFor(range))
     for (const item of dropdownEl.querySelectorAll('[data-size]')) {
-      const val = Number(/** @type {HTMLElement} */ (item).dataset.size)
-      item.classList.toggle('oe-font-size-item--active', val === currentPx)
+      const pixels = /** @type {HTMLElement} */ (item).dataset.size
+      item.classList.toggle('oe-font-size-item--active', `${pixels}px` === size)
     }
   }
 
@@ -259,7 +265,7 @@ export function createFontSizeTool(label) {
    * @param {number} sizePx
    */
   function applySize(sizePx) {
-    if (!Number.isInteger(sizePx) || sizePx < FONT_SIZE_MIN || sizePx > FONT_SIZE_MAX) return
+    if (!isCustomSize(sizePx)) return
     if (sizePx === FONT_SIZE_DEFAULT) {
       removeSize()
       return
@@ -376,7 +382,7 @@ export function createFontSizeTool(label) {
     const isCurrent = () => dropdownEl === dropdown && inputEl === input
 
     dropdownEl.addEventListener('keydown', (event) => {
-      if (!isCurrent() || event.key !== 'Escape' || !isOpen) return
+      if (!isCurrent() || event.key !== 'Escape' || !isOpen || event.isComposing || event.keyCode === 229) return
       event.preventDefault()
       event.stopPropagation()
       closeDropdown()
@@ -403,6 +409,7 @@ export function createFontSizeTool(label) {
       // Stop ALL key events from reaching KeyboardManager (which would
       // interpret Delete/Backspace as block merge, arrows as navigation, etc.)
       e.stopPropagation()
+      if (e.isComposing || e.keyCode === 229) return
       if (e.key === 'Enter') {
         e.preventDefault()
         const val = Number(input.value)

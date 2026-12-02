@@ -197,6 +197,78 @@ test('A retained panel cannot return focus or close its same-ID successor after 
 })
 
 
+async function openNativeFormatInput(editor, tool) {
+  const root = editorRoot(editor)
+  await sourceSelection(editor, false, false)
+  const button = root.querySelector(`[data-tool="${tool}"]`)
+  await clickNative(button)
+  const control = controls.find(entry => entry.tool === tool)
+  const input = root.querySelector(control.input)
+  assert(input?.checkVisibility(), 'The current author selection did not open its format input')
+  return { button, input }
+}
+
+for (const size of ['1.5em', '16.5px']) test(`Font Size preserves imported ${size} until an explicit pixel size is entered`, async () => {
+  const editor = make([para('a', `<span style="font-size:${size}">Alpha</span>`)], {
+    injectStyles: true, inlineTools: createDefaultInlineTools(),
+  })
+  const before = editor.save().blocks
+  const { button, input } = await openNativeFormatInput(editor, 'fontSize')
+  equal(button.querySelector('.oe-font-size-select__value').textContent, size)
+  equal(input.value, '')
+  await clickNative(input)
+  await dispatchKey('Enter', 'Enter', 13)
+  equal(editor.save().blocks, before)
+  equal(editor.canUndo, false)
+  assert(input.checkVisibility())
+
+  await window.__testInput('Input.insertText', { text: '24' })
+  await dispatchKey('Enter', 'Enter', 13)
+  const after = editor.save().blocks
+  assert(after[0].data.text.includes('font-size: 24px'))
+  assertDirection(editor, false, false)
+  await dispatchKey('z', 'KeyZ', 90, 2)
+  equal(editor.save().blocks, before)
+  equal(editor.canUndo, false)
+  await dispatchKey('z', 'KeyZ', 90, 10)
+  equal(editor.save().blocks, after)
+})
+
+for (const [tool, value, mark] of [
+  ['link', 'https://example.test/日本', '<a '],
+  ['fontSize', '24', 'font-size: 24px'],
+]) test(`Inline ${tool} leaves its draft unchanged during native IME keys`, async () => {
+  const editor = make([para('a', 'Alpha')], { injectStyles: true, inlineTools: createDefaultInlineTools() })
+  const before = editor.save().blocks
+  const { input } = await openNativeFormatInput(editor, tool)
+  await clickNative(input)
+  await dispatchKey('a', 'KeyA', 65, 2)
+  await window.__testInput('Input.insertText', { text: value })
+  for (const name of ['Escape', 'Enter']) {
+    let trustedCompositionKey = false
+    input.addEventListener('keydown', event => {
+      trustedCompositionKey = event.isTrusted && event.key === name && event.keyCode === 229
+    }, { once: true })
+    const key = { key: name, code: name, windowsVirtualKeyCode: 229, nativeVirtualKeyCode: 229 }
+    await window.__testInput('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key })
+    await window.__testInput('Input.dispatchKeyEvent', { type: 'keyUp', ...key })
+    assert(trustedCompositionKey)
+    assert(input.checkVisibility())
+    equal(input.value, value)
+    equal(editor.save().blocks, before)
+    equal(editor.canUndo, false)
+  }
+
+  await dispatchKey('Enter', 'Enter', 13)
+  const after = editor.save().blocks
+  assert(after[0].data.text.includes(mark))
+  await dispatchKey('z', 'KeyZ', 90, 2)
+  equal(editor.save().blocks, before)
+  equal(editor.canUndo, false)
+  await dispatchKey('z', 'KeyZ', 90, 10)
+  equal(editor.save().blocks, after)
+})
+
 for (const theme of ['light', 'dark']) test('Background swatch remains visible against the toolbar surface / ' + theme, async () => {
   const editor = make([para('a', 'Alpha')], { injectStyles: true, theme, inlineTools: createDefaultInlineTools() })
   const root = editorRoot(editor)

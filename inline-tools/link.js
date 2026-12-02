@@ -212,6 +212,7 @@ export function createLinkTool(linkPlaceholder, linkLabel, actionLabels = {}) {
       }, ownerDocument))
       input.addEventListener('keydown', (e) => {
         e.stopPropagation()
+        if (e.isComposing || e.keyCode === 229) return
         if (e.key === 'Enter') {
           e.preventDefault()
           applyLink()
