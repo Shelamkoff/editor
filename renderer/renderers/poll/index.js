@@ -256,11 +256,14 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
     submit.type = 'button'
     controlOwners.set(submit, { wrapper, key: null })
     submit.className = classes('__submit')
-    submit.disabled = state.loading || state.submitting || state.selected.size === 0
+    const unavailable = state.loading || state.submitting || state.selected.size === 0
+    // Keep an owned submit control focusable when its availability changes.
+    submit.disabled = unavailable && focusedKey !== null
+    if (unavailable && !submit.disabled) submit.setAttribute('aria-disabled', 'true')
     const submitText = state.submitting ? t('submitting', 'Submitting…') : t('vote', 'Vote')
     if (!isCurrent()) return
     submit.textContent = submitText
-    submit.addEventListener('click', () => { if (isCurrent()) vote(wrapper, state) })
+    submit.addEventListener('click', () => { if (!unavailable && isCurrent()) vote(wrapper, state) })
     wrapper.appendChild(submit)
     return focusedKey === null ? submit : nextControl
   }

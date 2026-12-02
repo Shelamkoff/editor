@@ -379,6 +379,56 @@ test('Standalone Poll preserves keyboard focus through local selection and votin
   }
 })
 
+for (const handoff of [false, true]) test(`Standalone remote Poll preserves keyboard ownership ${handoff ? 'after Tab to a host control' : 'through vote completion'}`, async () => {
+  const holder = document.createElement('section')
+  const outside = document.createElement('button')
+  outside.type = 'button'
+  outside.textContent = 'Continue reading'
+  document.body.append(holder, outside)
+  let resolveVote
+  let requests = 0
+  const renderer = new EditorRenderer({ blockTypes: ['poll'], blockConfigs: { poll: { dataSource: {
+    load: async () => ({ total: 0, options: [{ id: 'yes', votes: 0 }, { id: 'no', votes: 0 }] }),
+    vote: () => {
+      requests++
+      return new Promise(resolve => { resolveVote = resolve })
+    },
+  } } } })
+  const documentData = { version: '2.0.0', blocks: [{
+    id: 'a', type: 'poll', dataVersion: 1,
+    data: {
+      pollId: 'native-focus', question: 'Choose one', type: 'single', resultsMode: 'always',
+      options: [{ id: 'yes', text: 'Yes' }, { id: 'no', text: 'No' }],
+    },
+  }] }
+  const vote = () => holder.querySelector('.editor-poll__submit')
+
+  try {
+    renderer.renderTo(documentData, holder)
+    await pause(30)
+    holder.querySelector('.editor-poll__marker').focus()
+    await dispatchKey(' ', 'Space', 32, 0, ' ')
+    await dispatchKey('Tab', 'Tab', 9)
+    await dispatchKey('Tab', 'Tab', 9)
+    equal(document.activeElement, vote())
+    await dispatchKey(' ', 'Space', 32, 0, ' ')
+    equal(document.activeElement, vote(), 'Submission dropped keyboard focus while the vote was pending')
+    equal(vote().getAttribute('aria-disabled'), 'true')
+    await dispatchKey(' ', 'Space', 32, 0, ' ')
+    equal(requests, 1, 'A focused pending control accepted a duplicate vote')
+    if (handoff) {
+      await dispatchKey('Tab', 'Tab', 9)
+      equal(document.activeElement, outside, 'Tab could not leave the pending vote')
+    }
+    resolveVote({ total: 1, options: [{ id: 'yes', votes: 1 }, { id: 'no', votes: 0 }], currentUserVote: ['yes'] })
+    await pause(30)
+    equal(document.activeElement, handoff ? outside : vote(), 'Vote completion lost or reclaimed keyboard focus')
+    equal(vote().disabled, false)
+    equal(vote().getAttribute('aria-disabled'), null)
+    equal([...holder.querySelectorAll('.editor-poll__pct')].map(label => label.textContent), ['100%', '0%'])
+  } finally { renderer.destroy(); holder.remove(); outside.remove() }
+})
+
 for(const mode of ['direct','registry','preset','async'])test('Poll renderer '+mode+' captures the service once and preserves its original receiver',async()=>{
  const reads={load:0,vote:0,subscribe:0},errors=[]
  let subscriber,stops=0,loads=0,votes=0
