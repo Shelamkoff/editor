@@ -60,7 +60,7 @@ function loadCarouselSettings(context,options){
   const pending=context.ownerDocument.createElement('div')
   pending.setAttribute('aria-busy','true')
   pending.textContent=context.t({key:'loadingSettings',fallback:'Loading settings…'})
-  const isCurrent=()=>!options.signal?.aborted&&pending.isConnected&&pending.getClientRects().length>0
+  const isCurrent=()=>!options.signal?.aborted&&pending.isConnected
   void import('./settings.js').then(({renderCarouselSettings})=>{
     if(!isCurrent())return
     const form=renderCarouselSettings(context,options)

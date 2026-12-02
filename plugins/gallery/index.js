@@ -42,7 +42,7 @@ function loadGallerySettings(context,options={}){
   shell.setAttribute('role','status')
   shell.setAttribute('aria-busy','true')
   shell.textContent=context.t({key:'loadingSettings',fallback:'Loading settings…'})
-  const isCurrent=()=>!options.signal?.aborted&&shell.isConnected&&shell.getClientRects().length>0
+  const isCurrent=()=>!options.signal?.aborted&&shell.isConnected
   void import('./settings.js').then(({renderGallerySettings})=>{
     if(!isCurrent())return
     const form=renderGallerySettings(context,options)

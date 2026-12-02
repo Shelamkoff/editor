@@ -639,6 +639,38 @@ test('Gallery open Settings follows viewport resizing without changing author co
   } finally { await window.__testInput('Viewport.reset') }
 })
 
+for (const [name, factory, load, waitForSettings] of [
+  ['Gallery', createGalleryPlugin, () => import('../../plugins/gallery/settings.js'), waitForGallerySettings],
+  ['Carousel', createCarouselPlugin, () => import('../../plugins/carousel/settings.js'), waitForCarouselSettings],
+]) {
+  test(`${name} Settings finishes loading in a temporarily hidden editor host`, async () => {
+    const editor = mount(factory())
+    const holder = editorHolder(editor)
+    const trigger = button(editor, 'Settings')
+    const before = editor.save().blocks
+    const hideOnOpen = new MutationObserver(() => {
+      if (trigger.getAttribute('aria-expanded') !== 'true') return
+      holder.hidden = true
+      hideOnOpen.disconnect()
+    })
+    hideOnOpen.observe(trigger, { attributes: true, attributeFilter: ['aria-expanded'] })
+    try {
+      await clickNative(trigger)
+      assert(holder.hidden, 'The host must be hidden while the lazy form resolves')
+      await load()
+      await pause()
+    } finally {
+      hideOnOpen.disconnect()
+      holder.hidden = false
+    }
+    equal(trigger.getAttribute('aria-expanded'), 'true')
+    const form = await waitForSettings(blockElement(editor, 'a'))
+    assert(form.checkVisibility(), 'The current form must be usable when the host reappears')
+    equal(editor.save().blocks, before)
+    equal(editor.canUndo, false)
+  })
+}
+
 test('Gallery Settings remains clickable above a previously focused neighboring block', async () => {
   await window.__testInput('Viewport.set', { width: 900, height: 900 })
   try {
