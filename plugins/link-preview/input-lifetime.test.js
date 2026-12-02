@@ -122,6 +122,7 @@ function mount(config = {}, initialOverrides = {}, options = {}) {
       return node
     },
     addEventListener() {},
+    removeEventListener() {},
   }
   const owner = new AbortController()
   const definition = createLinkPreviewPlugin({ ...config, injectStyles: false })
@@ -581,6 +582,24 @@ test('LinkPreview refresh preserves a newer metadata request started by an abort
     await Promise.resolve()
     assert.equal(h.model().title, 'Newest title')
     assert.equal(h.model().description, 'Newest description')
+  } finally { h.destroy() }
+})
+
+test('LinkPreview removes its URL before an obsolete metadata request can restart', () => {
+  const requests = []
+  let h
+  h = mount({ fetchMeta(url, { signal }) {
+    requests.push({ url, signal })
+    if (requests.length === 1) signal.addEventListener('abort', () => h.input.dispatch('keydown'), { once: true })
+    return new Promise(() => {})
+  } })
+  try {
+    h.input.dispatch('keydown')
+    assert.equal(requests.length, 1)
+    h.instance.element.querySelector('.oe-lp__action-btn--danger').dispatch('click')
+    assert.equal(h.model().url, '')
+    assert.deepEqual(requests.map(request => request.signal.aborted), [true],
+      'An abort observer submitted metadata for the removed URL')
   } finally { h.destroy() }
 })
 

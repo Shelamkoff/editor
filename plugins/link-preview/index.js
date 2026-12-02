@@ -351,11 +351,13 @@ export function createLinkPreviewPlugin(config={}){
             if(readOnly||dead)return
             withInputFocus(()=>{
               clearInputTimer()
-              currentTask?.cancel()
+              const retiredTask=currentTask
               currentTask=null
               ++generation
-              setOpen(false)
-              context.updateData(()=>linkPreviewDataSchema.createDefault())
+              try{
+                setOpen(false)
+                context.updateData(()=>linkPreviewDataSchema.createDefault())
+              }finally{retiredTask?.cancel()}
             })
           },{signal:context.signal})
 
