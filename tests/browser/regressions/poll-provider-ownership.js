@@ -17,7 +17,7 @@ export async function pollProviderFixture({ deferLoad = false, observeError = ()
         const entry = { ...request }; loads.push(entry)
         return deferLoad ? new Promise(resolve => { entry.resolve = resolve }) : Promise.resolve(results('1'))
       },
-      vote(request) { return new Promise(resolve => { votes.push({ ...request, resolve }) }) },
+      vote(request) { return new Promise((resolve, reject) => { votes.push({ ...request, resolve, reject }) }) },
       subscribe(request) {
         const subscription = { ...request, releases: 0 }
         subscriptions.push(subscription)
@@ -58,6 +58,46 @@ test('Poll provider ownership: a current subscription refresh preserves author f
     equal(h.editor.save().blocks, before)
     equal({ events: h.transactions.length, undo: h.editor.canUndo, redo: h.editor.canRedo }, { events: 0, undo: false, redo: false })
     equal(h.errors, [])
+  } finally { h.editor.destroy() }
+})
+
+test('Poll live results keep a pending choice before submission and after a failed vote', async () => {
+  const h = await pollProviderFixture()
+  const selectedIds = () => [...h.wrapper.querySelectorAll('.oe-poll__option-marker[aria-pressed="true"]')]
+    .map(choice => choice.dataset.optionId)
+  try {
+    const stored = h.editor.save().blocks
+    const subscription = h.subscriptions[0]
+    subscription.onUpdate({ ...results('2', 6, 4), currentUserVote: ['first'] })
+    equal(selectedIds(), ['first'])
+
+    h.wrapper.querySelector('.oe-poll__option-marker[data-option-id="second"]').click()
+    equal(selectedIds(), ['second'])
+    subscription.onUpdate({ ...results('3', 8, 2), currentUserVote: ['first'] })
+    equal(selectedIds(), ['second'], 'The subscription replaced a pending choice')
+    equal([...h.wrapper.querySelectorAll('.oe-poll__result-pct')].map(node => node.textContent), ['80%', '20%'])
+
+    h.wrapper.querySelector('.oe-poll__submit').click()
+    equal(h.votes.map(vote => vote.optionIds), [['second']])
+    const failure = new Error('Try again')
+    h.votes[0].reject(failure)
+    await pause()
+    subscription.onUpdate({ ...results('4', 8, 2), currentUserVote: ['first'] })
+    equal(selectedIds(), ['second'], 'The failed vote lost the choice before a retry')
+
+    h.wrapper.querySelector('.oe-poll__submit').click()
+    equal(h.votes.map(vote => vote.optionIds), [['second'], ['second']])
+    h.votes[1].resolve({ ...results('5', 7, 3), currentUserVote: ['second'] })
+    await pause()
+    subscription.onUpdate({ ...results('6', 8, 2), currentUserVote: ['first'] })
+    equal(selectedIds(), ['first'], 'Acknowledged votes must still follow the provider')
+    h.wrapper.querySelector('.oe-poll__option-marker[data-option-id="second"]').click()
+    h.wrapper.querySelector('.oe-poll__option-marker[data-option-id="first"]').click()
+    subscription.onUpdate({ ...results('7', 7, 3), currentUserVote: ['second'] })
+    equal(selectedIds(), ['second'], 'Returning to an acknowledged choice cancels the draft')
+    equal(h.editor.save().blocks, stored)
+    equal(h.transactions.length, 0)
+    equal(h.errors, [failure])
   } finally { h.editor.destroy() }
 })
 

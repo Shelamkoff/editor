@@ -150,6 +150,7 @@ export function createPollPlugin(config={}){
           const canAuthor=()=>!readOnly&&!dead&&!context.isReadOnly()
           let runtime=normalizePollResults(data.initialResults,data.options.map(option=>option.id),maxVoters,data.type)
           let selected=new Set(runtime.currentUserVote??[])
+          let hasPendingSelection=false
           let hasVoted=(runtime.currentUserVote?.length??0)>0
           let loading=false
           let failed=false
@@ -208,14 +209,19 @@ export function createPollPlugin(config={}){
             observeError(error)
           }
 
-          const acceptResults=next=>{
+          const acceptResults=(next,fromVote=false)=>{
             const previous=runtime
             const normalized=normalizePollResults(next,data.options.map(option=>option.id),maxVoters,data.type)
             const accepted=shouldAcceptPollRevision(normalized.revision,previous.revision,snapshot.compareRevisions)
-            if(!accepted||runtime!==previous||dead||context.signal.aborted)return false
+            if(runtime!==previous||dead||context.signal.aborted)return false
+            if(fromVote)hasPendingSelection=false
+            if(!accepted)return false
             failed=false
             runtime=normalized
-            selected=new Set(normalized.currentUserVote??selected)
+            if((!hasPendingSelection||submitting)&&normalized.currentUserVote){
+              selected=new Set(normalized.currentUserVote)
+              hasPendingSelection=false
+            }
             hasVoted ||= (normalized.currentUserVote?.length??0)>0
             return true
           }
@@ -522,6 +528,8 @@ export function createPollPlugin(config={}){
               next.add(optionId)
             }
             selected=next
+            const confirmed=runtime.currentUserVote??[]
+            hasPendingSelection=next.size!==confirmed.length||confirmed.some(id=>!next.has(id))
             refreshRuntime()
           }
 
@@ -536,6 +544,7 @@ export function createPollPlugin(config={}){
             if(!snapshot.dataSource){
               runtime=applyLocalPollVote(runtime,previous,optionIds,data.options.map(option=>option.id))
               selected=new Set(optionIds)
+              hasPendingSelection=false
               hasVoted=true
               retainControlFocus(wrapper,()=>{
                 context.updateData(current=>({...current,initialResults:runtime}))
@@ -567,7 +576,7 @@ export function createPollPlugin(config={}){
               })
               if(!dead&&!pendingVote.signal.aborted&&voteController===pendingVote){
                 hasVoted=true
-                acceptResults(results)
+                acceptResults(results,true)
               }
             }catch(error){
               if(!dead&&!pendingVote.signal.aborted&&voteController===pendingVote)voteFailure={error}
@@ -625,8 +634,10 @@ export function createPollPlugin(config={}){
               selected=new Set(resetResults
                 ? (runtime.currentUserVote??[])
                 : data.type==='single'?pending.slice(0,1):pending)
-              if(resetResults)hasVoted=(runtime.currentUserVote?.length??0)>0
-              else hasVoted=(runtime.currentUserVote?.length??0)>0||hasVoted
+              if(resetResults){
+                hasPendingSelection=false
+                hasVoted=(runtime.currentUserVote?.length??0)>0
+              }else hasVoted=(runtime.currentUserVote?.length??0)>0||hasVoted
               if(reconnect)connect()
               project()
             },

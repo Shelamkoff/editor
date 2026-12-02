@@ -34,6 +34,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
    *   data: import('../../../shared/blockDataTypes.js').PollData,
    *   results: import('../../../shared/blockDataTypes.js').PollResults,
    *   selected: Set<string>,
+   *   selectionPending: boolean,
    *   hasVoted: boolean,
    *   loading: boolean,
    *   submitting: boolean,
@@ -65,9 +66,11 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
       fail(wrapper, state, error)
       return
     }
-    if (states.get(wrapper) !== state) return
-    if (origin === 'vote') state.hasVoted = true
-    if (state.results !== previous) return
+    if (states.get(wrapper) !== state || state.results !== previous) return
+    if (origin === 'vote') {
+      state.hasVoted = true
+      state.selectionPending = false
+    }
     if (origin === 'subscription') {
       if (!accepted) return
       state.loadVersion++
@@ -75,7 +78,10 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
     }
     if (accepted) {
       state.results = next
-      state.selected = new Set(next.currentUserVote || state.selected)
+      if ((!state.selectionPending || state.submitting) && next.currentUserVote) {
+        state.selected = new Set(next.currentUserVote)
+        state.selectionPending = false
+      }
       state.hasVoted ||= (next.currentUserVote?.length || 0) > 0
     }
     state.error = false
@@ -166,6 +172,8 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
         if (state.data.type === 'single') state.selected = new Set([option.id])
         else if (state.selected.has(option.id)) state.selected.delete(option.id)
         else state.selected.add(option.id)
+        const confirmed = state.results.currentUserVote ?? []
+        state.selectionPending = state.selected.size !== confirmed.length || confirmed.some(id => !state.selected.has(id))
         build(wrapper, state)
       })
       row.appendChild(marker)
@@ -279,6 +287,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
         selected,
         state.data.options.map(option => option.id),
       )
+      state.selectionPending = false
       state.hasVoted = true
       build(wrapper, state)
       return
@@ -399,6 +408,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
         data,
         results,
         selected: new Set(results.currentUserVote || []),
+        selectionPending: false,
         hasVoted: (results.currentUserVote?.length || 0) > 0,
         loading: false,
         submitting: false,

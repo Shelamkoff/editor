@@ -63,6 +63,8 @@ The third argument of `createPollRenderer(classPrefix, locale, config)` accepts 
 
 An accepted subscription snapshot supersedes the initial load. An equal revision or one rejected by `compareRevisions` leaves the initial load eligible to finish. If another snapshot is accepted during comparison, that snapshot stays current. Only the current set of controls can select options or submit a vote.
 
+Live results continue to update while a new selection awaits submission. The selection remains available to retry after a failed vote. Once a vote succeeds, accepted results can update the selection through `currentUserVote`.
+
 Question and option text use the inline parser; voter avatars use the media URL policy. Live results are runtime state and do not change the document passed to `renderTo()`. The renderer owns vote state, cancellation, subscriptions, and controls and releases them in `destroy()`. It declares one stylesheet.
 
 When styles are declared, the explicit `EditorRenderer.injectStyles()` call shown above acquires them and its returned owner releases them.

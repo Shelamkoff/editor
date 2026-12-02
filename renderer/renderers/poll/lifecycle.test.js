@@ -258,6 +258,63 @@ test('a replaced renderer Poll ballot cannot change selection or vote', async t 
   assert.deepEqual(votes, [['no']])
 })
 
+test('renderer Poll keeps a chosen option before submission and after a failed vote', async t => {
+  let publish, finishVote, rejectVote
+  const votes = []
+  const poll = mounted({
+    compareRevisions: (next, current) => Number(next) - Number(current),
+    dataSource: {
+      async load() { return { ...revisionResult('1', 3, 1), currentUserVote: ['yes'] } },
+      vote({ optionIds, revision }) {
+        votes.push({ optionIds, revision })
+        return new Promise((resolve, reject) => {
+          finishVote = resolve
+          rejectVote = reject
+        })
+      },
+      subscribe({ onUpdate }) { publish = onUpdate },
+    },
+  })
+  t.after(() => poll.renderer.destroy(poll.element))
+  const markers = () => poll.element.querySelectorAll('.test-poll__marker')
+  const selection = () => markers().map(option => option.getAttribute('aria-pressed'))
+  const percentages = () => poll.element.querySelectorAll('.test-poll__pct').map(node => node.textContent)
+  await settle()
+
+  publish({ ...revisionResult('2', 2, 2), currentUserVote: ['no'] })
+  assert.deepEqual(selection(), ['false', 'true'])
+  markers()[0].listeners.get('click')()
+  publish({ ...revisionResult('3', 1, 3), currentUserVote: ['no'] })
+  assert.deepEqual(percentages(), ['25%', '75%'])
+  assert.deepEqual(selection(), ['true', 'false'])
+
+  poll.find('test-poll__submit').listeners.get('click')()
+  assert.deepEqual(votes, [{ optionIds: ['yes'], revision: '3' }])
+  publish(revisionResult('4', 2, 6))
+  assert.deepEqual(selection(), ['true', 'false'])
+  rejectVote(new Error('Vote temporarily unavailable'))
+  await settle()
+  publish({ ...revisionResult('5', 3, 6), currentUserVote: ['no'] })
+  assert.deepEqual(selection(), ['true', 'false'])
+
+  poll.find('test-poll__submit').listeners.get('click')()
+  assert.deepEqual(votes, [
+    { optionIds: ['yes'], revision: '3' },
+    { optionIds: ['yes'], revision: '5' },
+  ])
+  finishVote({ ...revisionResult('6', 5, 5), currentUserVote: ['no'] })
+  await settle()
+  assert.deepEqual(percentages(), ['50%', '50%'])
+  assert.deepEqual(selection(), ['false', 'true'])
+
+  publish({ ...revisionResult('7', 7, 3), currentUserVote: ['yes'] })
+  assert.deepEqual(selection(), ['true', 'false'])
+  markers()[1].listeners.get('click')()
+  markers()[0].listeners.get('click')()
+  publish({ ...revisionResult('8', 6, 4), currentUserVote: ['no'] })
+  assert.deepEqual(selection(), ['false', 'true'])
+})
+
 test('editor Poll does not start deferred load after destruction', async () => {
   let loads = 0
   const f = editorPoll({ dataSource: {
