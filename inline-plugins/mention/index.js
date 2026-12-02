@@ -262,33 +262,37 @@ export function createMentionPlugin(options={}){
 
       const render=()=>{
         retireRows()
-        if(!popup)return
+        const surface=popup
+        if(!surface)return
         const Ctor=runtimeContext.ownerDocument.defaultView?.AbortController??AbortController
         const controller=new Ctor()
         rowController=controller
         const signal=controller.signal,session=activeSession
         runtimeContext.signal.addEventListener('abort',()=>controller.abort(),{once:true,signal})
-        popup.replaceChildren()
+        surface.replaceChildren()
+        if(signal.aborted)return
         if(items.length===0){
           const text=snapshot.noResultsText??runtimeContext.t('noResults','No results')
           const custom=snapshot.renderNoResults?.(text)
+          if(signal.aborted)return
           if(isElement(custom,runtimeContext.ownerDocument)){
             custom.classList.add('oe-mention-no-results')
             custom.setAttribute('role','status')
-            popup.appendChild(custom)
+            surface.appendChild(custom)
           }else{
             const empty=runtimeContext.ownerDocument.createElement('div')
             empty.className='oe-mention-item oe-mention-no-results'
             empty.setAttribute('role','status')
             empty.textContent=text
-            popup.appendChild(empty)
+            surface.appendChild(empty)
           }
-          syncAria()
+          if(!signal.aborted)syncAria()
           return
         }
 
-        items.forEach((item,index)=>{
+        for(const [index,item] of items.entries()){
           let row=snapshot.renderItem?.(item,index,index===selected)
+          if(signal.aborted)return
           if(!isElement(row,runtimeContext.ownerDocument)){
             const button=runtimeContext.ownerDocument.createElement('button')
             button.type='button'
@@ -332,25 +336,29 @@ export function createMentionPlugin(options={}){
             selected=index
             commitSelected()
           },{signal})
-          popup.appendChild(row)
-        })
+          surface.appendChild(row)
+          if(signal.aborted)return
+        }
         syncAria()
-        const active=popup.querySelector('.oe-mention-item--active')
+        const active=surface.querySelector('.oe-mention-item--active')
         queueMicrotask(()=>{
           if(!signal.aborted&&active?.isConnected&&popup?.contains(active))active.scrollIntoView({block:'nearest'})
         })
       }
 
       const showLoading=()=>{
-        if(!popup)return
+        const surface=popup
+        if(!surface)return false
         let loader=snapshot.renderLoading?.()
+        if(popup!==surface)return false
         if(!isElement(loader,runtimeContext.ownerDocument)){
           loader=runtimeContext.ownerDocument.createElement('div')
           loader.className='oe-mention-loading'
           loader.textContent=runtimeContext.t('loading','Loading...')
         }
         loader.classList.add('oe-mention-loading')
-        popup.appendChild(loader)
+        surface.appendChild(loader)
+        return popup===surface
       }
 
       const commitSelected=()=>{
@@ -379,14 +387,11 @@ export function createMentionPlugin(options={}){
         searchController=controller
         const abort=()=>controller.abort(runtimeContext.signal.reason)
         runtimeContext.signal.addEventListener('abort',abort,{once:true,signal:controller.signal})
-        if(append)loadingMore=true
-        else{
-          items=[]
-          selected=0
-          render()
-        }
-        showLoading()
         try{
+          if(append){
+            loadingMore=true
+            if(!showLoading())return
+          }
           const raw=await snapshot.searchFunction(query,nextPageUrl,{signal:controller.signal})
           if(controller.signal.aborted||session!==activeSession)return
           const normalized=normalizeResult(raw)
@@ -396,8 +401,10 @@ export function createMentionPlugin(options={}){
           render()
         }catch{
           if(!controller.signal.aborted&&session===activeSession){
-            items=[]
-            cursor=null
+            if(!append){
+              items=[]
+              cursor=null
+            }
             render()
           }
         }finally{
@@ -745,7 +752,7 @@ export function createMentionPlugin(options={}){
           },{signal:runtimeContext.signal})
         }
         popup.replaceChildren()
-        showLoading()
+        if(!showLoading())return
         const presentation={session,popup}
         popupPresentation=presentation
         const measureAnchor=()=>session.editEntry?.span.getBoundingClientRect()

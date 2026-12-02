@@ -83,7 +83,7 @@ class Element {
   }
 }
 
-function fixture() {
+function fixture(options = {}) {
   const pendingTimers = new Map()
   const listeners=new Map()
   const native={
@@ -137,7 +137,7 @@ function fixture() {
   root.appendChild(anchor)
   const host = new InlinePopupHost({ root })
   const controller = new AbortController()
-  const runtime = createMentionPlugin({ debounceDelay: 20 }).setup({
+  const runtime = createMentionPlugin({ debounceDelay: 20, ...options }).setup({
     ownerDocument,
     signal: controller.signal,
     t: (_key, fallback) => fallback,
@@ -183,6 +183,147 @@ test('Mention replacement does not retain a stale presentation during teardown',
   }
   assert.equal(root.children.length, 1)
 })
+
+test('Mention shows an empty result only after the first page resolves', async () => {
+  let resolveSearch
+  let emptyRenders = 0
+  const search = new Promise(resolve => { resolveSearch = resolve })
+  const h = fixture({
+    searchFunction: () => search,
+    renderNoResults() { emptyRenders++ },
+  })
+  try {
+    h.runtime.onTriggerQuery({ anchor: h.anchor, query: 'Ada' })
+    const popup = h.root.children[1]
+    assert.equal(popup.textContent, 'Loading...')
+    const [timer, runSearch] = h.pendingTimers.entries().next().value
+    h.pendingTimers.delete(timer)
+    runSearch()
+    assert.equal(popup.textContent, 'Loading...')
+    assert.equal(emptyRenders, 0)
+
+    resolveSearch([])
+    await search
+    assert.equal(popup.textContent, 'No results')
+    assert.equal(emptyRenders, 1)
+  } finally {
+    h.runtime.destroy()
+    h.host.destroy()
+    h.controller.abort()
+  }
+})
+
+test('Mention preserves visible candidates when a later page fails', async () => {
+  const requests = []
+  const commits = []
+  const candidate = { id: 'ada', name: 'Ada' }
+  const h = fixture({
+    async searchFunction(query, cursor) {
+      requests.push([query, cursor])
+      if (cursor) throw new Error('Second page is unavailable')
+      return { items: [candidate], nextPageUrl: 'page-2' }
+    },
+    renderItem(item) {
+      const row = h.ownerDocument.createElement('span')
+      row.textContent = item.name
+      return row
+    },
+  })
+  const session = {
+    anchor: h.anchor,
+    query: 'Ada',
+    commit(data) { commits.push(data); return true },
+  }
+  try {
+    h.runtime.onTriggerQuery(session)
+    const [timer, runSearch] = h.pendingTimers.entries().next().value
+    h.pendingTimers.delete(timer)
+    runSearch()
+    await Promise.resolve()
+
+    const popup = h.root.children[1]
+    assert.equal(popup.textContent, 'Ada')
+    assert.equal(h.runtime.onTriggerKeydown({ key: 'ArrowDown' }, session), 'handled')
+    assert.equal(popup.textContent, 'AdaLoading...')
+    await Promise.resolve()
+
+    assert.equal(popup.textContent, 'Ada')
+    assert.deepEqual(requests, [['Ada', null], ['Ada', 'page-2']])
+    assert.equal(h.runtime.onTriggerKeydown({ key: 'Enter' }, session), 'handled')
+    assert.deepEqual(commits, [candidate])
+  } finally {
+    h.runtime.destroy()
+    h.host.destroy()
+    h.controller.abort()
+  }
+})
+
+for (const action of ['destroy', 'replace']) {
+  test(`Mention loading renderer can ${action} its own search`, () => {
+    let replaced = false
+    const h = fixture({
+      renderLoading() {
+        const loader = h.ownerDocument.createElement('span')
+        loader.textContent = replaced ? 'Successor loading' : 'Original loading'
+        if (!replaced) {
+          replaced = true
+          if (action === 'replace') h.runtime.onTriggerQuery({ anchor: h.anchor, query: 'new' })
+          else h.runtime.destroy()
+        }
+        return loader
+      },
+    })
+    try {
+      h.runtime.onTriggerQuery({ anchor: h.anchor, query: 'old' })
+      if (action === 'replace') {
+        assert.equal(h.root.children.length, 2)
+        assert.equal(h.root.children[1].textContent, 'Successor loading')
+        assert.equal(h.pendingTimers.size, 1)
+        assert.equal(h.anchor.getAttribute('aria-expanded'), 'true')
+      } else {
+        assert.equal(h.root.children.length, 1)
+        assert.equal(h.pendingTimers.size, 0)
+        assert.equal(h.anchor.getAttribute('aria-expanded'), null)
+      }
+    } finally {
+      h.runtime.destroy()
+      h.host.destroy()
+      h.controller.abort()
+    }
+  })
+}
+
+for (const results of [[], [{ id: 'ada', name: 'Ada' }]]) {
+  test(`Mention ${results.length ? 'candidate' : 'empty'} renderer cannot populate a successor search`, async () => {
+    const replaceSearch = () => {
+      h.runtime.onTriggerQuery({ anchor: h.anchor, query: 'second' })
+      const staleRow = h.ownerDocument.createElement('span')
+      staleRow.textContent = 'Previous query'
+      return staleRow
+    }
+    const h = fixture({
+      async searchFunction() { return results },
+      renderItem: replaceSearch,
+      renderNoResults: replaceSearch,
+    })
+    try {
+      h.runtime.onTriggerQuery({ anchor: h.anchor, query: 'first' })
+      const [timer, runSearch] = h.pendingTimers.entries().next().value
+      h.pendingTimers.delete(timer)
+      runSearch()
+      await Promise.resolve()
+
+      assert.equal(h.root.children.length, 2)
+      assert.equal(h.root.children[1].textContent, 'Loading...')
+      assert.equal(h.pendingTimers.size, 1)
+      assert.equal(h.anchor.getAttribute('aria-expanded'), 'true')
+    } finally {
+      h.runtime.destroy()
+      h.host.destroy()
+      h.controller.abort()
+    }
+  })
+}
 
 for(const action of ['backspace','paste','composition']){
   for(const transfer of action==='composition'?['none','outside','field','queued-field']:['none','outside','field']){
