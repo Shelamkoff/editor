@@ -263,9 +263,12 @@ function renderCard(person, parseInline, p, t, ownerDocument) {
         for (const link of validLinks) {
             const a = ownerDocument.createElement('a')
             a.className = `${p}__link`
-            setSafeUrlAttribute(a, 'href', link.url, 'external')
-            a.target = '_blank'
-            a.rel = 'noopener noreferrer'
+            const url = setSafeUrlAttribute(a, 'href', link.url, 'link')
+            if (!url) continue
+            if (!/^(mailto|tel):/i.test(url)) {
+                a.target = '_blank'
+                a.rel = 'noopener noreferrer'
+            }
             a.title = link.type || t('renderer.person.link', 'Link')
 
             const iconSpan = ownerDocument.createElement('span')
@@ -275,12 +278,12 @@ function renderCard(person, parseInline, p, t, ownerDocument) {
 
             const urlSpan = ownerDocument.createElement('span')
             urlSpan.className = `${p}__link-url`
-            urlSpan.textContent = link.url.replace(/^https?:\/\//, '')
+            urlSpan.textContent = url.replace(/^https?:\/\//, '')
             a.appendChild(urlSpan)
 
             linksEl.appendChild(a)
         }
-        info.appendChild(linksEl)
+        if (linksEl.children.length) info.appendChild(linksEl)
     }
 
     card.appendChild(info)

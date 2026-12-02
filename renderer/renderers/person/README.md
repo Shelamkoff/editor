@@ -48,7 +48,7 @@ The complete persisted-data contract is defined by the matching [Person plugin](
 
 Profiles are available as a list before layout. When the container narrows, profiles switch to a swipeable carousel with navigation buttons. They return to the list when they fit again. Resizing preserves the rendered cards and inline widgets, including in same-origin frames and documents that enforce Trusted Types.
 
-Profile text uses the inline parser. Avatars and links use the media and external URL policies. The `destroy()` method releases the resize observer, Carousel and navigation listeners. The renderer declares profile and Carousel styles.
+Profile text uses the inline parser. Avatars follow the media URL policy. Profile links follow the link URL policy, including `mailto:` and `tel:`. The `destroy()` method releases the resize observer, Carousel and navigation listeners. The renderer declares profile and Carousel styles.
 
 When styles are declared, the explicit `EditorRenderer.injectStyles()` call shown above acquires them and its returned owner releases them.
 

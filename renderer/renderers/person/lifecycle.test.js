@@ -8,10 +8,17 @@ class FakeElement {
     this.ownerDocument = ownerDocument
     this.className = ''
     this.children = []
+    this.attributes = new Map()
     this.offsetWidth = 1000
   }
   appendChild(child) { this.children.push(child); child.parentNode = this; return child }
   append(...children) { children.forEach(child => this.appendChild(child)) }
+  setAttribute(name, value) { this.attributes.set(name, String(value)) }
+  getAttribute(name) { return this.attributes.get(name) ?? null }
+  removeAttribute(name) { this.attributes.delete(name) }
+  descendants(tagName) {
+    return this.children.flatMap(child => child.tagName === tagName ? [child] : child.descendants(tagName))
+  }
 }
 
 class FakeResizeObserver {
@@ -67,4 +74,29 @@ test('person renderer ignores a queued resize callback after destroy', () => {
     globalThis.document = previousDocument
     FakeResizeObserver.latest = null
   }
+})
+
+test('person renderer preserves the destinations of saved contact and website links', () => {
+  const ownerDocument = { createElement: tag => new FakeElement(tag, ownerDocument) }
+  const renderer = createPersonRenderer('test', {})
+  const initial = renderer.schema.createDefault()
+  const person = {
+    ...initial.persons[0],
+    links: [
+      { id: 'mail', type: 'website', url: 'mailto:author@example.test' },
+      { id: 'phone', type: 'website', url: 'tel:+1555010101' },
+      { id: 'web', type: 'website', url: 'https://example.test/author' },
+      { id: 'empty', type: 'website', url: '' },
+    ],
+  }
+  const saved = renderer.schema.encode({ persons: [person] })
+  const block = { id: 'profile', type: 'person', ...renderer.schema.decode(saved) }
+  const output = renderer.render(block, () => { throw new Error('Empty fields have no inline text') }, { ownerDocument })
+
+  try {
+    const anchors = output.descendants('A')
+    assert.deepEqual(anchors.map(target => target.getAttribute('href')), person.links.slice(0, 3).map(link => link.url))
+    assert.deepEqual(anchors.map(target => target.target), [undefined, undefined, '_blank'])
+    assert.equal(anchors[2].rel, 'noopener noreferrer')
+  } finally { renderer.destroy(output) }
 })
