@@ -2,6 +2,7 @@ import { test, make, blockElement, editorRoot, editorHolder, assert, equal, run 
 import { clickNative, dispatchKey, printable, waitForStyles } from './native-input-helpers.js'
 import { waitForEmbeddedDocument } from './embedded-html-helpers.js'
 import { createParagraphPlugin } from '../../plugins/index.js'
+import { EditorRenderer } from '../../renderer/index.js'
 import { getTextOffset } from '../../shared/textOffset.js'
 import { pluginParityFixtures, pixel } from './plugin-parity-fixtures.js'
 import en from '../../locale/en.js'
@@ -182,6 +183,41 @@ if (new URL(location.href).searchParams.has('visual')) {
   controls.addEventListener('change', render)
   render()
 } else {
+  for (const theme of ['light', 'dark']) test(`Rendered Person and Spoiler show keyboard focus in ${theme}`, async () => {
+    const holder = document.createElement('section')
+    holder.style.width = '280px'
+    document.body.append(holder)
+    const renderer = new EditorRenderer({ theme, blockTypes: ['person', 'spoiler'] })
+    const data = { version: '2.0.0', blocks: [
+      { id: 'profiles', type: 'person', dataVersion: 2, data: { persons: [
+        { id: 'ada', name: 'Ada', role: '', bio: '', avatar: '', links: [] },
+        { id: 'lin', name: 'Lin', role: '', bio: '', avatar: '', links: [] },
+      ] } },
+      { id: 'details', type: 'spoiler', dataVersion: 1, data: { label: 'Details', content: 'Additional text' } },
+    ] }
+    const checkFocus = control => {
+      assert(document.activeElement === control && control.matches(':focus-visible'), 'Tab missed the renderer control')
+      const style = getComputedStyle(control)
+      const label = control.getAttribute('aria-label')
+      equal(style.outlineStyle, 'solid', `${label} has no visible focus ring`)
+      assert(parseFloat(style.outlineWidth) >= 2, `${label} has a weak focus ring`)
+    }
+    try {
+      renderer.renderTo(data, holder)
+      await waitForStyles(document)
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      const [previous, next] = holder.querySelectorAll('.editor-person__nav-btn')
+      assert(previous && next, 'Narrow Person output did not mount navigation controls')
+      previous.focus()
+      await dispatchKey('Tab', 'Tab', 9)
+      checkFocus(next)
+      const spoiler = holder.querySelector('.editor-spoiler__toggle')
+      await dispatchKey('Tab', 'Tab', 9)
+      checkFocus(spoiler)
+      await dispatchKey(' ', 'Space', 32, 0, ' ')
+      equal(spoiler.getAttribute('aria-expanded'), 'true')
+    } finally { renderer.destroy(); holder.remove() }
+  })
   for (const width of [640,288]) for (const theme of ['light','dark']) for (const fixture of pluginParityFixtures) {
     test(`${fixture.name}: ${theme} theme at ${width}px keeps v1 design in filled, empty and read-only states`, async () => {
       await window.__testInput('Viewport.set', { width: width + 40, height: 1000 })

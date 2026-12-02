@@ -33,6 +33,11 @@
     background: color-mix(in srgb, var(--er-accent) 10%, transparent);
 }
 
+.editor-spoiler__toggle:focus-visible {
+    outline: 2px solid var(--er-focus-ring, var(--er-accent, #4357b4));
+    outline-offset: 2px;
+}
+
 .editor-spoiler--open .editor-spoiler__toggle {
     color: var(--er-accent);
 }

@@ -12,6 +12,10 @@
 .editor-person__nav{display:flex;justify-content:center;gap:0.5rem;margin-top:1rem}
 .editor-person__nav-btn{width:2rem;height:2rem;border-radius:50%;border:1px solid var(--er-border,#1e1e24);background:transparent;color:var(--er-text-3,#6e6e78);display:flex;align-items:center;justify-content:center;cursor:pointer;transition:border-color 0.15s,color 0.15s;outline:none}
 .editor-person__nav-btn:hover{border-color:var(--er-accent,#4357b4);color:var(--er-accent,#4357b4)}
+.editor-person__nav-btn:focus-visible {
+    outline: 2px solid var(--er-focus-ring, var(--er-accent, #4357b4));
+    outline-offset: 2px;
+}
 
 /* ── Card ── */
 .editor-person__card{display:flex;gap:1rem;align-items:flex-start}
