@@ -1,4 +1,6 @@
 // @ts-check
+import { createPluginPanelPositioner } from '../shared/positionPluginPanel.js'
+
 const LANGUAGES = Object.freeze([
   ['auto', 'Auto'], ['javascript', 'JavaScript'], ['typescript', 'TypeScript'], ['php', 'PHP'],
   ['python', 'Python'], ['html', 'HTML'], ['css', 'CSS'], ['scss', 'SCSS'], ['json', 'JSON'],
@@ -32,6 +34,7 @@ export function createLanguageMenu(context, translate, select) {
   const panel = document.createElement('div')
   panel.className = 'oe-code-dropdown__panel'
   panel.inert = true
+  const positioner = createPluginPanelPositioner(panel, dropdown, { signal: context.signal })
   const search = document.createElement('input')
   search.type = 'text'
   search.className = 'oe-code-dropdown__search'
@@ -73,6 +76,7 @@ export function createLanguageMenu(context, translate, select) {
   }
   const close = (restoreFocus = false) => {
     open = false
+    positioner.close()
     dropdown.classList.remove('oe-code-dropdown--open')
     trigger.setAttribute('aria-expanded', 'false')
     search.setAttribute('aria-expanded', 'false')
@@ -96,7 +100,8 @@ export function createLanguageMenu(context, translate, select) {
     panel.inert = false
     trigger.setAttribute('aria-expanded', 'true')
     search.setAttribute('aria-expanded', 'true')
-    search.focus()
+    positioner.open()
+    search.focus({ preventScroll: true })
   }
   function choose(value) {
     if (!editable || dead || context.isReadOnly()) return
