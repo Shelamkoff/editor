@@ -312,6 +312,48 @@ test('Russian history shortcuts work when editor chrome owns focus', async () =>
   equal(editor.save().blocks[0].data.text, 'AlXpha')
 })
 
+for (const replacesDocument of [false, true]) {
+  test(`Native click-area append ${replacesDocument ? 'retires after focus replaces the document' : 'retains its own Undo step'}`, async () => {
+    const before = [para('a', 'Alpha'), para('b', 'Bravo')]
+    const editor = make(before, { injectStyles: true })
+    const replacement = [para('new', 'Current document')]
+    const outside = document.createElement('button')
+    document.body.append(outside)
+    const commits = []
+    let inspectedOldBlock = false
+    const stopCurrent = editor.on('currentBlock:changed', () => {
+      if (editor.blocks.currentId !== 'b') return
+      inspectedOldBlock = true
+      if (replacesDocument) editor.render({ version: '2.0.0', blocks: replacement })
+    })
+    const stopCommit = editor.on('transaction:committed', event => commits.push(event.name))
+    try {
+      outside.focus()
+      window.getSelection().removeAllRanges()
+      const clickArea = editorRoot(editor).querySelector('.oe-click-area')
+      let nativeClick = false
+      clickArea.addEventListener('click', event => { nativeClick = event.isTrusted }, { once: true })
+      await clickNative(clickArea)
+      assert(nativeClick && inspectedOldBlock, 'The fixture needs a native click and the original history focus')
+    } finally {
+      stopCurrent()
+      stopCommit()
+      outside.remove()
+    }
+
+    if (replacesDocument) {
+      equal(commits, ['document.render'])
+      equal(editor.save().blocks, replacement)
+    } else {
+      equal(commits, ['block.append'])
+      equal(editor.save().blocks.map(block => block.data.text), ['Alpha', 'Bravo', ''])
+    }
+    assert(editor.undo())
+    equal(editor.save().blocks, before)
+    equal(editor.canUndo, false)
+  })
+}
+
 test('native block drag preserves DOM identity and the caret through Undo/Redo', async () => {
   const editor = make([para('a', 'Alpha'), para('b', 'Bravo'), para('c', 'Charlie')], { injectStyles: true })
   await clickNative(editableField(editor, 'a'))

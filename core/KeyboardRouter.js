@@ -419,20 +419,33 @@ export class KeyboardRouter {
     if (this.#controller.signal.aborted || this.#runtime.readOnly
       || this.#runtime.health !== 'ready') return false
     const modeEpoch = this.#runtime.modeEpoch
+    const generation = this.#runtime.generation
+    const revision = this.#runtime.revision
+    const ownsAppend = () => this.#canPresent()
+      && this.#runtime.modeEpoch === modeEpoch
+      && this.#runtime.generation === generation
+      && this.#runtime.revision === revision
     const lastId = this.#runtime.idAt(this.#runtime.size - 1)
     const last = lastId ? this.#runtime.get(lastId) : null
     this.#crossSelection?.clear()
-    // Clearing the old range can synchronously destroy the editor or switch
-    // control mode. Do not continue into a retired toolbar or focus operation.
-    if (!this.#canPresent() || this.#runtime.modeEpoch !== modeEpoch) return false
+    // Selection and focus observations can replace the source document
+    // before the append enters its transaction.
+    if (!ownsAppend()) return false
     this.#inlineToolbar?.hide()
-    if (!this.#canPresent() || this.#runtime.modeEpoch !== modeEpoch) return false
-    if (last?.type === this.#registry.defaultBlockType && this.#runtime.isEmpty(lastId)) {
+    if (!ownsAppend()) return false
+    const lastIsEmpty = last?.type === this.#registry.defaultBlockType && this.#runtime.isEmpty(lastId)
+    if (!ownsAppend()) return false
+    if (lastIsEmpty) {
       this.#view.focus(lastId, { offset: 'start' })
       return true
     }
     // Give an initially unfocused editor a valid history restore point.
-    if (!this.#selection.capture() && lastId) this.#view.focus(lastId, { offset: 'end' })
+    const selection = this.#selection.capture()
+    if (!ownsAppend()) return false
+    if (!selection && lastId) {
+      this.#view.focus(lastId, { offset: 'end' })
+      if (!ownsAppend()) return false
+    }
     const { result: id, canPresent } = this.#mutate('block.append',
       () => this.#runtime.insert(this.#registry.defaultBlockType), result => ({ blockId: result, offset: 'start' }))
     if (!id) return false
