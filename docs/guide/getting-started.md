@@ -39,7 +39,7 @@ Rector owns the contents of the holder for the lifetime of the editor instance. 
 
 ## Create the editor
 
-Register the block types you want to edit. The default `injectStyles: true` mode loads the editor, plugin, and dependency styles automatically.
+Register the block types you want to edit. The editor uses the dark Graphite palette by default. The `injectStyles: true` mode loads the editor, plugin, and dependency styles automatically.
 
 ```js
 import { createEditor } from '@shelamkoff/rector'

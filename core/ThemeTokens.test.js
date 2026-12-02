@@ -24,7 +24,7 @@ function contrastRatio(foreground, background) {
   return (lighter + 0.05) / (darker + 0.05)
 }
 
-test('built-in themes preserve the editor accent color', async () => {
+test('explicit light and dark themes preserve the previous editor accent color', async () => {
   const [variables, dark, light] = await Promise.all([
     readFile(new URL('./themes/variables.css', import.meta.url), 'utf8'),
     readFile(new URL('./themes/dark.css', import.meta.url), 'utf8'),
@@ -37,6 +37,22 @@ test('built-in themes preserve the editor accent color', async () => {
   assert.equal(readToken(light, 'oe-accent-text'), CANONICAL_ACCENT)
   assert.equal(readToken(light, 'oe-border-focus'), CANONICAL_ACCENT)
   assert.equal(readToken(light, 'oe-code-inline-text'), CANONICAL_ACCENT)
+})
+
+test('Graphite keeps the Calyth palette and usable contrast for its editor roles', async () => {
+  const css = await readFile(new URL('./themes/graphite.css', import.meta.url), 'utf8')
+  const token = name => readToken(css, `oe-${name}`)
+  for (const [name, value] of Object.entries({
+    bg: '#191919', card: '#1f1f1f', surface: '#272727', 'surface-elevated': '#303030',
+    'input-bg': '#343434', 'text-1': '#f0f0f0', 'text-2': '#c5c5c5',
+    accent: '#2b549b', 'accent-text': '#9bbcff', 'border-focus': '#6d9afb', danger: '#f88d93',
+  })) assert.equal(token(name), value, name)
+
+  for (const [text, background] of [
+    ['text-1', 'bg'], ['text-2', 'card'], ['text-3', 'input-bg'],
+    ['accent-text', 'surface'], ['danger', 'card'], ['text-on-accent', 'accent'],
+  ]) assert.ok(contrastRatio(token(text), token(background)) >= 4.5, `${text} against ${background}`)
+  assert.ok(contrastRatio(token('border-focus'), token('input-bg')) >= 3, 'focus against control')
 })
 
 test('light theme tertiary text keeps accessible contrast', async () => {

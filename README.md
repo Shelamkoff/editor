@@ -85,7 +85,9 @@ Use the same inline definitions in Rector and the TOC source when headings conta
 
 ## Styles
 
-Rector loads styles for the registered extensions by default and releases them on destruction. With a CSS-aware bundler, set `injectStyles: false` on the editor and renderer and import `@shelamkoff/rector/styles.css`. The styling guide lists individual CSS entry points and dark-mode setup. [Styling](https://shelamkoff.github.io/editor/guide/styling)
+The editor uses the dark Graphite palette by default. Choose `theme: 'light'` or `theme: 'dark'` to use another built-in palette. Pass `theme: 'graphite'` to `EditorRenderer` to match the editor.
+
+Rector loads styles for registered extensions and releases them on destruction. With a CSS-aware bundler, set `injectStyles: false` on the editor and renderer and import `@shelamkoff/rector/styles.css`. [Styling](https://shelamkoff.github.io/editor/guide/styling)
 
 ## Development
 

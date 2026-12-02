@@ -97,6 +97,7 @@ const staticStylePaths = [
   '../../core/themes/variables.css',
   '../../core/themes/light.css',
   '../../core/themes/dark.css',
+  '../../core/themes/graphite.css',
   '../../inline-plugins/mention/styles.css',
   '../../renderer/styles/base.css',
   ...blockEntries.map(([folder]) => `../../plugins/${folder}/${pluginCss[folder]}`),

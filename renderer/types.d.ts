@@ -85,7 +85,7 @@ export interface RendererConfig {
     /** Throw for an unregistered block instead of rendering a placeholder. Default: true. */
     throwOnUnknown?: boolean
     /** Theme for the rendered output. Default: 'dark'. */
-    theme?: 'dark' | 'light'
+    theme?: 'dark' | 'light' | 'graphite'
     /** Content-free notification for malformed built-in block data. */
     onValidationError?: (issue: import('../shared/documentTypes.js').DocumentValidationIssue & {
         readonly type: string

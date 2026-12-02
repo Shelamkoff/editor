@@ -37,6 +37,7 @@ const CORE_STYLE_URLS=Object.freeze([
   new URL('./themes/variables.css',import.meta.url).href,
   new URL('./themes/light.css',import.meta.url).href,
   new URL('./themes/dark.css',import.meta.url).href,
+  new URL('./themes/graphite.css',import.meta.url).href,
 ])
 
 function initI18n(config){
@@ -213,7 +214,7 @@ export function createEditorRuntime(input){
   const document=holder.ownerDocument
   const root=document.createElement('div')
   lifecycle.register({destroy(){root.remove()}})
-  root.className='oe-editor oe-theme-'+(config.theme??'dark')
+  root.className='oe-editor oe-theme-'+(config.theme??'graphite')
   const contentStyleScope=config.contentStyles.length?createContentStyleScope():null
   if(contentStyleScope)root.setAttribute(CONTENT_STYLE_OWNER,contentStyleScope.id)
   root.tabIndex=-1

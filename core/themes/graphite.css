@@ -1,0 +1,101 @@
+.oe-editor.oe-theme-graphite {
+  color-scheme: dark;
+  --oe-bg: #191919;
+  --oe-card: #1f1f1f;
+  --oe-card-hover: #272727;
+  --oe-surface: #272727;
+  --oe-surface-2: #242424;
+  --oe-surface-elevated: #303030;
+  --oe-surface-hover: #2e2e2e;
+  --oe-border: #383838;
+  --oe-border-hover: #484848;
+  --oe-text-1: #f0f0f0;
+  --oe-text-2: #c5c5c5;
+  --oe-text-3: #a0a0a0;
+  --oe-accent: #2b549b;
+  --oe-accent-alpha: #222f46;
+  --oe-accent-text: #9bbcff;
+  --oe-border-focus: #6d9afb;
+  --oe-focus-ring: var(--oe-border-focus);
+  --oe-input-bg: #343434;
+  --oe-input-bg-hover: #404040;
+  --oe-selection-bg: var(--oe-accent);
+  --oe-success: #4dc58a;
+  --oe-success-alpha: #173629;
+  --oe-danger: #f88d93;
+  --oe-danger-light: #ffadb0;
+  --oe-danger-alpha: #3b2424;
+  --oe-text-on-accent: #fff;
+  --oe-code-inline-bg: var(--oe-surface-elevated);
+  --oe-code-inline-text: var(--oe-accent-text);
+
+  background-color: var(--oe-bg);
+  accent-color: var(--oe-accent);
+}
+
+.editor-content.editor-content--graphite {
+  color-scheme: dark;
+  --er-bg: #191919;
+  --er-surface: #1f1f1f;
+  --er-surface-hover: #343434;
+  --er-border: #383838;
+  --er-border-hover: #484848;
+  --er-text-1: #f0f0f0;
+  --er-text-2: #c5c5c5;
+  --er-text-3: #a0a0a0;
+  --er-accent: #2b549b;
+  --er-accent-text: #9bbcff;
+  --er-focus-ring: #6d9afb;
+  --er-text-on-accent: #fff;
+  --er-danger: #f88d93;
+  --er-code-bg: var(--er-surface);
+  --er-code-border: var(--er-border);
+  --er-code-text: var(--er-text-1);
+  --er-code-bar-bg: #272727;
+  --er-code-copy-color: var(--er-text-2);
+  --er-code-success: #4dc58a;
+  --er-code-inline-bg: #303030;
+  --er-code-inline-text: var(--er-accent-text);
+  --er-quote-bg: #222f46;
+  --er-quote-border: #314264;
+  --er-quote-accent: var(--er-accent-text);
+  --er-warning-bg: #382d1e;
+  --er-warning-border: #5b492d;
+  --er-warning-accent: #e6c064;
+
+  background-color: var(--er-bg);
+  accent-color: var(--er-accent);
+}
+
+.oe-editor.oe-theme-graphite :where(button, input, select, textarea, a[href], [role='button']):focus-visible {
+  outline: 2px solid var(--oe-focus-ring);
+  outline-offset: 2px;
+}
+
+.editor-content.editor-content--graphite :where(button, summary, a[href], [role='button']):focus-visible {
+  outline: 2px solid var(--er-focus-ring);
+  outline-offset: 2px;
+}
+
+.oe-editor.oe-theme-graphite .oe-checklist__checkbox[aria-pressed='false'],
+.editor-content.editor-content--graphite .editor-checklist__checkbox[aria-checked='false'] {
+  border-color: #8c8c8c;
+}
+
+/* Accent fills and accented foregrounds have different contrast requirements. */
+.oe-editor.oe-theme-graphite :is(
+  .oe-image__select-link, .oe-gallery__select-link, .oe-carousel-block__select-link, .oe-attaches__select-link,
+  .oe-gallery__action-btn--active, .oe-gallery__layout-btn--active, .oe-code-dropdown__item--active,
+  .oe-lp__tpl-btn--active, .oe-poll__action-btn--active, .oe-ip--mention,
+  .oe-spoiler--open .oe-spoiler__toggle, .oe-spoiler__toggle:hover, .oe-toggle__chevron:hover,
+  .oe-person__link-add:hover, .oe-poll__option-add:hover
+) {
+  color: var(--oe-accent-text);
+}
+
+.editor-content.editor-content--graphite :is(
+  .editor-attaches__download, .editor-attaches__material-dl:not(:hover), .editor-person__nav-btn:hover,
+  .editor-spoiler--open .editor-spoiler__toggle, .editor-spoiler__toggle:hover
+) {
+  color: var(--er-accent-text);
+}

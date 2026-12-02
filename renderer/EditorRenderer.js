@@ -15,6 +15,7 @@ import { synchronousResult } from '../shared/synchronousResult.js'
 import { EMPTY_CONTENT_STYLES } from '../shared/contentStyles.js'
 
 const baseCssUrl = new URL('./styles/base.css', import.meta.url).href
+const graphiteCssUrl = new URL('../core/themes/graphite.css', import.meta.url).href
 const validationSourceKey = Symbol.for('@shelamkoff/rector/renderer-validation-source')
 const liveRenderedElements = new WeakMap()
 
@@ -123,7 +124,7 @@ function stableJsonSignature(value) {
  * Renders Rector document blocks to DOM elements.
  */
 export class EditorRenderer {
-  /** @type {{ injectStyles: boolean, contentStyles: readonly string[], classPrefix: string, throwOnUnknown: boolean, theme: 'dark' | 'light', onValidationError?: (issue: import('../shared/documentTypes').DocumentValidationIssue & {type:string}) => void | Promise<void> }} */
+  /** @type {{ injectStyles: boolean, contentStyles: readonly string[], classPrefix: string, throwOnUnknown: boolean, theme: NonNullable<import('./types').RendererConfig['theme']>, onValidationError?: (issue: import('../shared/documentTypes').DocumentValidationIssue & {type:string}) => void | Promise<void> }} */
   #config
   /** @type {Map<string, import('./types').BlockRendererDefinition>} */
   #renderers
@@ -834,14 +835,14 @@ export class EditorRenderer {
     return className + ' editor-' + className.slice(sourcePrefix.length)
   }
 
-  /** @param {'dark' | 'light'} theme */
+  /** @param {NonNullable<import('./types').RendererConfig['theme']>} theme */
   #contentClassName(theme) {
     const prefix = this.#config.classPrefix
     const classes = [`${prefix}-content`]
     if (prefix !== 'editor') classes.push('editor-content')
-    if (theme === 'light') {
-      classes.push(`${prefix}-content--light`)
-      if (prefix !== 'editor') classes.push('editor-content--light')
+    if (theme !== 'dark') {
+      classes.push(`${prefix}-content--${theme}`)
+      if (prefix !== 'editor') classes.push(`editor-content--${theme}`)
     }
     return classes.join(' ')
   }
@@ -881,6 +882,7 @@ export class EditorRenderer {
   getStyleUrls() {
     /** @type {Set<string>} */
     const urls = new Set([baseCssUrl])
+    if (this.#config.theme === 'graphite') urls.add(graphiteCssUrl)
 
     for (const renderer of new Set([...this.#renderers.values(), ...this.#liveRenderers.keys()])) {
       if (renderer.styles) {

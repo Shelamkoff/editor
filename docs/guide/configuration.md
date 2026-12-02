@@ -53,7 +53,7 @@ interface EditorConfig {
 | `autofocus` | no | `false` | Focus the first editable field after successful creation. |
 | `injectStyles` | no | `true` | Acquire core and registered definition styles through the shared style registry. |
 | `contentStyles` | no | `[]` | Application-owned CSS text for rich text, derived author views, Raw and HTML Carousel content. Copied once; independent of automatic UI style injection. |
-| `theme` | no | `dark` | Non-empty theme identifier. `light` and `dark` are built in; custom `oe-theme-*` classes may be styled by the host. |
+| `theme` | no | `graphite` | Non-empty theme identifier. The built-in palettes are `graphite`, `light`, and `dark`. Style any custom `oe-theme-*` class in the host. |
 | `minHeight` | no | CSS default | Finite non-negative minimum editor height in pixels. |
 | `locale` | no | built-in English | Flat message dictionary used by core and definitions. |
 | `changeDebounceMs` | no | `250` | Delay before the detached `onChange` snapshot is delivered. |

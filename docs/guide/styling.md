@@ -6,7 +6,7 @@ Rector v2 treats styles as owned resources. Core CSS and every extension stylesh
 
 With the default `injectStyles: true`, `createEditor()` acquires:
 
-- core variables and the selected light/dark theme;
+- core variables and built-in Graphite, Light, and Dark palettes;
 - each block definition's `styles` URLs;
 - each inline definition's `styles` URLs.
 
@@ -19,7 +19,7 @@ import { createParagraphPlugin } from '@shelamkoff/rector/plugins/paragraph'
 const editor = createEditor({
   holder,
   plugins: [createParagraphPlugin()],
-  theme: 'dark',
+  theme: 'graphite',
 })
 ```
 
@@ -95,13 +95,17 @@ Do not persist or query a block DOM node as application state. Public host code 
 
 ## Themes
 
-The editor root receives either `.oe-theme-light` or `.oe-theme-dark`. Theme variables are declared in `core/themes/variables.css`; the light/dark files supply values.
+The editor defaults to `theme: 'graphite'` and adds `.oe-theme-graphite` to its root. Choose `theme: 'light'` or `theme: 'dark'` to apply the other built-in palettes. An application can supply its own theme name and style the resulting `.oe-theme-<name>` class.
+
+`@shelamkoff/rector/styles/editor.css` bundles the editor palettes. The Graphite palette is also available on its own at `@shelamkoff/rector/styles/themes/graphite.css` for integrations that assemble their own base CSS.
 
 Extension CSS should consume the `--oe-*` variables instead of duplicating theme colors.
 
 ## Renderer styles
 
 Editor and renderer style ownership are independent. `EditorRenderer` acquires the `styles` URLs of registered block and inline renderers unless its own `injectStyles` is disabled. Destroy the renderer or rendered owner to release those references.
+
+The renderer defaults to `dark`. Set `theme: 'graphite'` to match the editor palette. With automatic styles disabled, `@shelamkoff/rector/styles/renderer.css` provides the base and Graphite styles.
 
 ## CSS safety
 

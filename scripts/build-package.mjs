@@ -72,11 +72,13 @@ async function writeStyleEntrypoints(distRoot) {
     "@import '../core/themes/variables.css';",
     "@import '../core/themes/light.css';",
     "@import '../core/themes/dark.css';",
+    "@import '../core/themes/graphite.css';",
     '',
   ].join('\n'), 'utf8')
 
   await writeFile(join(stylesRoot, 'renderer.css'), [
     "@import '../renderer/styles/base.css';",
+    "@import '../core/themes/graphite.css';",
     '',
   ].join('\n'), 'utf8')
 

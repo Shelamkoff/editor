@@ -28,7 +28,7 @@ interface RendererConfig {
   contentStyles?: readonly string[]
   classPrefix?: string
   throwOnUnknown?: boolean
-  theme?: 'dark' | 'light'
+  theme?: 'dark' | 'light' | 'graphite'
   onValidationError?: (issue: { readonly blockId?: string; readonly type: string; readonly reason: 'unsupported-document-version' | 'unsupported-data-version' | 'invalid-input' | 'invalid-data' }) => void | Promise<void>
   locale?: Record<string, LocaleValue>
   blockTypes?: BlockType[]
@@ -46,7 +46,7 @@ interface RendererConfig {
 | `contentStyles` | `[]` | скопированный CSS-текст приложения для rich text, производных представлений авторского текста, Raw и HTML-слайдов Carousel; не зависит от автоматических стилей интерфейса |
 | `classPrefix` | `editor` | пространство имён классов результата |
 | `throwOnUnknown` | `true` | выбросить исключение для незарегистрированного блока вместо вывода заглушки |
-| `theme` | `dark` | тема рендерера |
+| `theme` | `dark` | тема рендерера. Выберите `graphite`, чтобы повторить палитру редактора, или задайте `light` либо `dark` |
 | `onValidationError` | нет | получить неизменяемое уведомление `{ blockId?, type, reason }` без пользовательского содержимого для ошибочных данных зарегистрированного блока |
 | `locale` | встроенный английский | плоский словарь сообщений `renderer.*` |
 | `blockTypes` | все встроенные | создать только выбранные встроенные рендереры |

@@ -56,8 +56,8 @@ function validateRendererConfig(config) {
   if (config.throwOnUnknown !== undefined && typeof config.throwOnUnknown !== 'boolean') {
     throw new TypeError('EditorRenderer throwOnUnknown must be a boolean')
   }
-  if (config.theme !== undefined && config.theme !== 'dark' && config.theme !== 'light') {
-    throw new TypeError('EditorRenderer theme must be "dark" or "light"')
+  if (config.theme !== undefined && !['dark', 'light', 'graphite'].includes(config.theme)) {
+    throw new TypeError('EditorRenderer theme must be "dark", "light", or "graphite"')
   }
   if (config.onValidationError !== undefined && typeof config.onValidationError !== 'function') {
     throw new TypeError('EditorRenderer onValidationError must be a function')

@@ -28,7 +28,7 @@ interface RendererConfig {
   contentStyles?: readonly string[]
   classPrefix?: string
   throwOnUnknown?: boolean
-  theme?: 'dark' | 'light'
+  theme?: 'dark' | 'light' | 'graphite'
   onValidationError?: (issue: { readonly blockId?: string; readonly type: string; readonly reason: 'unsupported-document-version' | 'unsupported-data-version' | 'invalid-input' | 'invalid-data' }) => void | Promise<void>
   locale?: Record<string, LocaleValue>
   blockTypes?: BlockType[]
@@ -46,7 +46,7 @@ interface RendererConfig {
 | `contentStyles` | `[]` | copied application-owned CSS text for rich text, derived author views, Raw and HTML Carousel content; independent of automatic UI styles |
 | `classPrefix` | `editor` | namespace used by generated renderer classes |
 | `throwOnUnknown` | `true` | throw for an unregistered block instead of rendering a placeholder |
-| `theme` | `dark` | renderer theme tokens |
+| `theme` | `dark` | choose `graphite` to match the editor, or select `light` or `dark` |
 | `onValidationError` | none | receive an immutable, content-free `{ blockId?, type, reason }` notice for invalid registered block data |
 | `locale` | built-in English | flat `renderer.*` message dictionary |
 | `blockTypes` | all built-ins | construct only selected built-in renderers |

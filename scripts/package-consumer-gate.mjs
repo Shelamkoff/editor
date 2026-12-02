@@ -85,6 +85,7 @@ try {
     'package/dist/styles.css',
     'package/dist/styles/editor.css',
     'package/dist/styles/renderer.css',
+    'package/dist/core/themes/graphite.css',
     'package/dist/styles/inline-plugins/color.css',
     'package/dist/styles/inline-plugins/mention.css',
     ...blockReadmes.map(type => `package/dist/styles/plugins/${type}.css`),
@@ -184,6 +185,8 @@ import { Cropper, cropperStylesUrl } from '@shelamkoff/cropper'
 import { Expose, exposeStylesUrl } from '@shelamkoff/expose'
 import '@shelamkoff/rector/styles.css'
 import '@shelamkoff/rector/styles/editor.css'
+import '@shelamkoff/rector/styles/renderer.css'
+import '@shelamkoff/rector/styles/themes/graphite.css'
 import '@shelamkoff/rector/plugins/person/styles.css'
 import '@shelamkoff/rector/inline-plugins/color/styles.css'
 import '@shelamkoff/rector/renderer/renderers/carousel/styles.css'

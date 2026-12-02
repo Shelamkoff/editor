@@ -6,7 +6,7 @@ Rector v2 рассматривает стили как ресурсы с явн�
 
 При стандартном `injectStyles: true` `createEditor()` подключает:
 
-- переменные ядра и выбранную light/dark тему;
+- переменные ядра и встроенные палитры `Graphite`, `Light` и `Dark`;
 - URL из `styles` каждого block definition;
 - URL из `styles` каждого inline definition.
 
@@ -19,7 +19,7 @@ import { createParagraphPlugin } from '@shelamkoff/rector/plugins/paragraph'
 const editor = createEditor({
   holder,
   plugins: [createParagraphPlugin()],
-  theme: 'dark',
+  theme: 'graphite',
 })
 ```
 
@@ -95,13 +95,17 @@ export function createCalloutPlugin() {
 
 ## Темы
 
-Корень редактора получает `.oe-theme-light` либо `.oe-theme-dark`. Переменные объявлены в `core/themes/variables.css`, а light/dark файлы задают значения.
+По умолчанию редактор использует `theme: 'graphite'` и добавляет к корню класс `.oe-theme-graphite`. Другие встроенные палитры можно выбрать через `theme: 'light'` или `theme: 'dark'`. Приложение может передать своё имя темы и оформить класс `.oe-theme-<name>`.
+
+Файл `@shelamkoff/rector/styles/editor.css` включает палитры редактора. Палитру `Graphite` можно подключить отдельно через `@shelamkoff/rector/styles/themes/graphite.css`, если приложение собирает базовый CSS самостоятельно.
 
 CSS расширения должен использовать переменные `--oe-*`, а не дублировать цвета темы.
 
 ## Стили renderer
 
 Владение стилями editor и renderer независимо. `EditorRenderer` подключает URL `styles` зарегистрированных block/inline renderers, пока его собственный `injectStyles` не отключён. Уничтожение renderer или owner освобождает ссылки.
+
+Тема рендерера по умолчанию — `dark`. Чтобы использовать палитру редактора, задайте `theme: 'graphite'`. В ручном режиме файл `@shelamkoff/rector/styles/renderer.css` включает базовые стили и палитру `Graphite`.
 
 ## Безопасность CSS
 
