@@ -8,7 +8,7 @@ import { retainControlFocus } from '../shared/retainControlFocus.js'
 import { beginMediaTask, cancelMediaTasks, finishMediaTask } from '../shared/cancelMediaTasks.js'
 import { formatSize, getExtension, getFileIcon, EXT_COLORS } from '../../shared/fileUtils.js'
 import { triggerFileInput } from '../shared/fileInput.js'
-import { openSourceEditor, preloadSourceEditor } from '../shared/sourceEditor.js'
+import { closeSourceEditor, openSourceEditor, preloadSourceEditor } from '../shared/sourceEditor.js'
 import { createMediaDropzone } from '../shared/mediaDropzone.js'
 import { createPluginLayer } from '../shared/layer.js'
 import { createPluginPanelPositioner } from '../shared/positionPluginPanel.js'
@@ -538,6 +538,7 @@ export function createAttachesPlugin(config={}){
             setReadOnly(value){
               settingsController?.abort()
               readOnly=value
+              if(readOnly)closeSourceEditor(wrapper)
               // The source file-name field may have committed a native edit
               // without refreshing this detached local data snapshot.
               project(context.getData())

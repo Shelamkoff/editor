@@ -9,7 +9,7 @@ import { createTextSelectionSlice } from '../shared/textSelectionSlice.js'
 import { createTextClipboardSlice } from '../shared/textClipboardSlice.js'
 import { sanitizeMediaUrl } from '../../shared/sanitize/sanitizeUrl.js'
 import { isSupportedImageFile, triggerFileInput } from '../shared/fileInput.js'
-import { openSourceEditor, preloadSourceEditor } from '../shared/sourceEditor.js'
+import { closeSourceEditor, openSourceEditor, preloadSourceEditor } from '../shared/sourceEditor.js'
 import { uploadImageFile } from './remoteUpload.js'
 import { CSS } from './css.js'
 import { ICON, ICON_SELECT, ICON_SETTINGS, ICON_REPLACE, ICON_TRASH, ICON_UPLOAD, ICON_URL, ICON_BACK, ICON_CHEVRON_RIGHT } from './icons.js'
@@ -296,6 +296,7 @@ export function createImagePlugin(config={}){
             if(settings.getAttribute('aria-expanded')==='true'){closeSettings();return}
             layer.open();dropdown.classList.add(CSS.dropdownOpen);settings.setAttribute('aria-expanded','true')
             positioner.open()
+            settings.focus({preventScroll:true})
           },{signal:context.signal})
           document.addEventListener('click',event=>{if(!dropdown.contains(event.target))closeSettings()},{signal:context.signal})
           dropdown.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeSettings();settings.focus()}},{signal:context.signal})
@@ -528,7 +529,10 @@ export function createImagePlugin(config={}){
             },
             setReadOnly(value){
               readOnly=value
-              if(readOnly)cancelSource()
+              if(readOnly){
+                closeSourceEditor(wrapper)
+                cancelSource()
+              }
               // Native source input can commit a newer caption without an
               // instance.update() while the browser caret remains mounted.
               const canonical=context.getData()

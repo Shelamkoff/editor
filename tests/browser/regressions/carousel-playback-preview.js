@@ -84,7 +84,7 @@ for (const disabled of ['editor', 'plugin']) test(`Carousel Playback Preview res
     plugins: [plugin], injectStyles: disabled !== 'editor',
   })
   const wrapper = blockElement(editor, 'carousel')
-  const settings = wrapper.querySelector('.oe-carousel-block__dropdown > button')
+  const settings = wrapper.querySelector('.oe-carousel-block__settings-toggle')
   settings.click()
   const advanced = await waitFor(() => wrapper.querySelector('.oe-carousel-block__advanced > summary'), 'Advanced Carousel settings did not mount')
   advanced.click()

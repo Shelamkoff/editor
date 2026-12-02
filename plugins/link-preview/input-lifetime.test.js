@@ -111,6 +111,7 @@ function mount(config = {}, initialOverrides = {}, options = {}) {
     activeElement: null,
     defaultView: {
       AbortController,
+      addEventListener() {},
       setTimeout(callback) { const id = nextTimer++; timers.set(id, callback); return id },
       clearTimeout(id) { timers.delete(id) },
     },

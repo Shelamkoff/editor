@@ -6,6 +6,7 @@ import { sanitizeUrl } from '../../shared/sanitize/sanitizeUrl.js'
 import { setTrustedHtml } from '../../shared/sanitize/sanitizeHtml.js'
 import { TEMPLATE_ICONS } from './templateIcons.js'
 import { createPluginLayer } from '../shared/layer.js'
+import { createPluginPanelPositioner } from '../shared/positionPluginPanel.js'
 import { retainControlFocus } from '../shared/retainControlFocus.js'
 
 const editorStyles=new URL('./link-preview.css',import.meta.url).href
@@ -150,7 +151,7 @@ export function createLinkPreviewPlugin(config={}){
           panel.className='oe-lp__dropdown-panel'
           panel.setAttribute('role','group')
           panel.setAttribute('aria-label',runtimeContext.t('template','Template'))
-          panel.style.top='100%'
+          const positioner=createPluginPanelPositioner(panel,dropdown,{signal:context.signal})
           const templateGrid=document.createElement('div')
           templateGrid.className='oe-lp__tpl-grid'
           const templateButtons=new Map()
@@ -240,6 +241,7 @@ export function createLinkPreviewPlugin(config={}){
             wrapper.classList.toggle('oe-lp--filled',filled)
             card.hidden=!filled
             actions.hidden=readOnly||!filled
+            if(!filled)setOpen(false)
             urlBar.hidden=false
             card.className='oe-lp__card oe-lp__card--'+data.template
             for(const [template,button] of templateButtons){
@@ -325,10 +327,16 @@ export function createLinkPreviewPlugin(config={}){
           }
 
           const setOpen=open=>{
-            if(open)dropdownLayer.open()
-            else dropdownLayer.close()
             dropdown.classList.toggle('oe-lp__dropdown--open',open)
             settings.setAttribute('aria-expanded',String(open))
+            if(open){
+              dropdownLayer.open()
+              positioner.open()
+              settings.focus({preventScroll:true})
+            }else{
+              dropdownLayer.close()
+              positioner.close()
+            }
           }
           settings.addEventListener('mousedown',event=>event.preventDefault(),{signal:context.signal})
           settings.addEventListener('click',()=>{if(!readOnly)setOpen(settings.getAttribute('aria-expanded')!=='true')},{signal:context.signal})
@@ -418,7 +426,7 @@ export function createLinkPreviewPlugin(config={}){
               project(context.getData())
             },
             focus(){if(!dead&&!readOnly)input.focus()},
-            destroy(){dead=true;composing=false;clearInputTimer();dropdownLayer.close();currentTask?.cancel();currentTask=null},
+            destroy(){dead=true;composing=false;clearInputTimer();setOpen(false);currentTask?.cancel();currentTask=null},
           }
         },
         destroy(){destroyed=true},

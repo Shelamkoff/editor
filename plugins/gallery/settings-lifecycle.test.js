@@ -175,22 +175,10 @@ function setup() {
     ?.children.find(child => child.tagName === 'INPUT')
   return {
     definition, doc, owner, instance, form, gapInput,
-    button: () => instance.element.querySelector('.oe-gallery__dropdown').firstElementChild,
+    button: () => instance.element.querySelector('.oe-gallery__dropdown')?.firstElementChild,
     dropdownPanel: () => instance.element.querySelector('.oe-gallery__dropdown-panel'),
     model: () => canonical, changes,
     external(next) { canonical = structuredClone(next); instance.update(canonical) },
-    standalone() {
-      const ctx = {
-        ownerDocument: doc,
-        t: ({ fallback }) => fallback,
-        getData: () => canonical,
-        updateData(producer) {
-          canonical = producer(structuredClone(canonical))
-          changes.push(structuredClone(canonical))
-        },
-      }
-      return definition.capabilities.settings.render(ctx)
-    },
     destroy() { instance.destroy(); owner.abort(); runtime.destroy() },
   }
 }
@@ -227,17 +215,17 @@ test('lazy Gallery inline settings show a loading shell and discard pending work
   } finally { h.destroy() }
 })
 
-test('lazy Gallery standalone panel returns its shell immediately and skips a detached request', async () => {
+test('empty Gallery has its own lazy settings trigger', async () => {
   const h = setup()
   try {
-    const retired = h.standalone()
-    assert.equal(retired.getAttribute('aria-busy'), 'true')
-    retired.remove()
-    const current = h.standalone()
+    h.external({ ...h.model(), images: [] })
+    assert.ok(h.button(), 'Empty Gallery has no plugin settings trigger')
+    assert.ok(!h.form())
+    h.button().fire('click')
+    const current = h.dropdownPanel().firstElementChild
     assert.equal(current.getAttribute('aria-busy'), 'true')
-    assert.equal((await waitForGap(h, () => current)).value, '8px')
+    assert.equal((await waitForGap(h)).value, '8px')
     assert.equal(current.getAttribute('aria-busy'), null)
-    assert.equal(h.gapInput(retired), undefined)
     assert.equal(h.changes.length, 0)
   } finally { h.destroy() }
 })
@@ -269,24 +257,25 @@ test('retired Gallery style input is inert after a full block projection', async
   } finally { h.destroy() }
 })
 
-test('standalone Gallery panel revokes the input it replaced during its own refresh', async () => {
+test('Gallery dropdown revokes the input it replaced during its own refresh', async () => {
   const h = setup()
   try {
-    const panel = h.standalone()
-    const oldGap = await waitForGap(h, () => panel)
+    h.button().fire('click')
+    const oldGap = await waitForGap(h)
     assert.equal(oldGap.value, '8px')
     oldGap.value = '12px'
     oldGap.fire('change')
     assert.equal(h.model().styles.gap, '12px')
     assert.equal(h.changes.length, 1)
-    const updatedGap = h.gapInput(panel)
+    h.button().fire('click')
+    const updatedGap = await waitForGap(h)
     assert.notEqual(updatedGap, oldGap)
     assert.equal(updatedGap.value, '12px')
 
     oldGap.value = '999px'
     oldGap.fire('change')
     assert.equal(h.model().styles.gap, '12px',
-      'retired standalone Gallery setting remained authoritative')
+      'retired Gallery setting remained authoritative')
     assert.equal(h.changes.length, 1)
     updatedGap.value = '20px'
     updatedGap.fire('change')

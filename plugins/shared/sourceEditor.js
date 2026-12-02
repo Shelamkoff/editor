@@ -16,7 +16,7 @@ import { createPluginLayer } from './layer.js'
  * @property {() => void} destroy
  */
 
-/** @type {WeakMap<HTMLElement, { close: () => void, surface: SourceEditorSurface }>} */
+/** @type {WeakMap<HTMLElement, { close: (restoreFocus?: boolean) => void, surface: SourceEditorSurface }>} */
 const activeEditors = new WeakMap()
 
 /** @type {WeakMap<HTMLElement, Map<'url' | 'html', SourceEditorSurface>>} */
@@ -49,6 +49,15 @@ const surfaces = new WeakMap()
 export function preloadSourceEditor(wrapper, signal, kinds) {
   if (signal.aborted) return
   for (const kind of new Set(kinds)) ensureSurface(wrapper, signal, kind)
+}
+
+/**
+ * Retire a source dialog after its block leaves authoring mode.
+ * @param {HTMLElement} wrapper
+ * @returns {void}
+ */
+export function closeSourceEditor(wrapper) {
+  activeEditors.get(wrapper)?.close(false)
 }
 
 /**
@@ -87,7 +96,7 @@ export function openSourceEditor(config) {
   surface.layer.open()
 
   let closed = false
-  const close = () => {
+  const close = (restoreFocus = true) => {
     if (closed) return
     closed = true
     if (activeEditors.get(config.wrapper)?.close === close) activeEditors.delete(config.wrapper)
@@ -95,21 +104,27 @@ export function openSourceEditor(config) {
     // An abort observer can reopen the same cached surface while closing.
     if (activeEditors.get(config.wrapper)?.surface === surface) return
     surface.layer.close()
-    if (!config.signal.aborted && config.wrapper.isConnected && root.contains(config.wrapper.ownerDocument.activeElement)) {
-      const target = returnFocus?.isConnected && config.wrapper.contains(returnFocus)
-        && !returnFocus.closest('[hidden],[inert]') && returnFocus.getClientRects().length
-        ? returnFocus : config.wrapper
-      if ('focus' in target && typeof target.focus === 'function') target.focus({ preventScroll: true })
-      else config.wrapper.focus({ preventScroll: true })
+    const focused = config.wrapper.ownerDocument.activeElement
+    if (focused && root.contains(focused)) {
+      if (!restoreFocus) {
+        if ('blur' in focused && typeof focused.blur === 'function') focused.blur()
+      } else if (!config.signal.aborted && config.wrapper.isConnected) {
+        const target = returnFocus?.isConnected && config.wrapper.contains(returnFocus)
+          && !returnFocus.closest('[hidden],[inert]') && returnFocus.getClientRects().length
+          ? returnFocus : config.wrapper
+        if ('focus' in target && typeof target.focus === 'function') target.focus({ preventScroll: true })
+        else config.wrapper.focus({ preventScroll: true })
+      }
     }
     // Restoring focus can also reopen the surface for a new session.
     if (activeEditors.get(config.wrapper)?.surface !== surface) setSurfaceVisible(surface, false)
   }
   activeEditors.set(config.wrapper, { close, surface })
 
-  config.signal.addEventListener('abort', close, { once: true, signal: controller.signal })
-  backdrop.addEventListener('click', close, { signal: controller.signal })
-  cancel.addEventListener('click', close, { signal: controller.signal })
+  const dismiss = () => close()
+  config.signal.addEventListener('abort', dismiss, { once: true, signal: controller.signal })
+  backdrop.addEventListener('click', dismiss, { signal: controller.signal })
+  cancel.addEventListener('click', dismiss, { signal: controller.signal })
   root.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       event.preventDefault()

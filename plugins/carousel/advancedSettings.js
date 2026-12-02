@@ -220,9 +220,8 @@ function addPlugin(context, parent, definition, initial) {
   }
 }
 
-/** @param {SettingsContext} context @param {HTMLFormElement} form @param {Patch | undefined} initial
- * @param {() => void} [onResize] */
-function addBreakpoints(context, form, initial, onResize) {
+/** @param {SettingsContext} context @param {HTMLFormElement} form @param {Patch | undefined} initial */
+function addBreakpoints(context, form, initial) {
   const document = context.ownerDocument
   const container = group(form, context.t(carouselLabel('breakpoints', 'Responsive breakpoints')))
   const add = document.createElement('button')
@@ -251,17 +250,13 @@ function addBreakpoints(context, form, initial, onResize) {
     remove.addEventListener('click', () => {
       entries.splice(entries.indexOf(entry), 1)
       row.remove()
-      onResize?.()
     })
     row.appendChild(remove)
     container.insertBefore(row, add)
     return /** @type {HTMLInputElement} */ (row.querySelector('[name="breakpointWidth"]'))
   }
   for (const [width, overrides] of Object.entries(initial || {})) addRow(width, overrides)
-  add.addEventListener('click', () => {
-    addRow('', {}).focus()
-    onResize?.()
-  })
+  add.addEventListener('click', () => addRow('', {}).focus())
   return (/** @type {Patch | undefined} */ current) => {
     const responsive = { ...current }
     const retained = new Set(entries.map(entry => entry.original))
@@ -338,7 +333,6 @@ export function appendAdvancedSettings(outer, context, options, parentSignal, sl
       form = renderAdvancedSettings(context, options, controller.signal, slideId, onCommit)
       details.appendChild(form)
     }
-    options.onResize?.()
   }, { signal: parentSignal })
 }
 
@@ -368,7 +362,7 @@ function renderAdvancedSettings(context, options, signal, slideId, onCommit) {
       pluginReads.set(definition.name, addPlugin(context, section, definition, initial.options.plugins?.[definition.name]))
     }
   }
-  const readBreakpoints = addBreakpoints(context, form, initial.options.breakpoints, options.onResize)
+  const readBreakpoints = addBreakpoints(context, form, initial.options.breakpoints)
   core.push(addRuntimePreset(context, form, Object.keys(options.runtimePresets ?? {}), initial.options.runtimePreset))
   const selected = initial.slides.find(slide => slide.id === slideId)
   const slideReads = selected ? installFields(context,
@@ -391,7 +385,6 @@ function renderAdvancedSettings(context, options, signal, slideId, onCommit) {
   actions.appendChild(apply)
   form.append(feedback, actions)
   const active = () => !signal.aborted && form.isConnected && form.getClientRects().length > 0
-  form.addEventListener('toggle', () => options.onResize?.(), { capture: true, signal })
 
   const draft = (/** @type {Readonly<import('../../shared/blockDataTypes.js').CarouselData>} */ current) => {
     const options = patch(current.options, { ...readFields(core, current.options), ...readBreakpoints(current.options.breakpoints) })
@@ -458,10 +451,7 @@ function renderAdvancedSettings(context, options, signal, slideId, onCommit) {
       retired?.abort()
       if (previewController) return
       host.replaceChildren()
-      if (!signal.aborted) {
-        button.textContent = context.t(show)
-        options.onResize?.()
-      }
+      if (!signal.aborted) button.textContent = context.t(show)
     }
     signal.addEventListener('abort', closePreview, { once: true })
     button.addEventListener('click', async () => {
@@ -484,7 +474,6 @@ function renderAdvancedSettings(context, options, signal, slideId, onCommit) {
         }
         preview = candidate
         feedback.hidden = true
-        options.onResize?.()
       } catch {
         if (!active() || controller.signal.aborted) return
         closePreview()

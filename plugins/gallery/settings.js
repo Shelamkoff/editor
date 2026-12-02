@@ -3,17 +3,17 @@ import { insertTrustedHtml } from '../../shared/sanitize/sanitizeHtml.js'
 import { GALLERY_LAYOUTS } from '../../shared/blockOptions.js'
 import { CSS } from './css.js'
 
-/** @typedef {{visualLayouts?:boolean,signal?:AbortSignal,onReady?:()=>void}} GallerySettingsOptions */
+/** @typedef {{signal?:AbortSignal,onReady?:()=>void}} GallerySettingsOptions */
 
 function galleryLabel(key,fallback){return Object.freeze({key,fallback})}
 
 /**
- * Create the settings form for the block menu or the inline layout picker.
+ * Create the settings form for the Gallery dropdown.
  * @param {import('../../plugin-kit/types').SettingsPanelContext<any>} context
  * @param {GallerySettingsOptions} [options]
  * @returns {HTMLDivElement} The detached settings form ready to mount.
  */
-export function renderGallerySettings(context, { visualLayouts = false,signal } = {}){
+export function renderGallerySettings(context, { signal } = {}){
   const document=context.ownerDocument
   const root=document.createElement('div')
   root.className='oe-gallery__style-form'
@@ -59,36 +59,24 @@ export function renderGallerySettings(context, { visualLayouts = false,signal } 
     const data=context.getData()
     root.replaceChildren()
 
-    const layoutSelect=document.createElement('select')
-    layoutSelect.className='oe-gallery__style-input'
-    for(const value of GALLERY_LAYOUTS){
-      const option=document.createElement('option')
-      option.value=value
-      option.textContent=value
-      option.selected=value===data.layout
-      layoutSelect.appendChild(option)
+    const grid=document.createElement('div')
+    grid.className=CSS.layoutGrid
+    for(const layout of GALLERY_LAYOUTS){
+      const button=document.createElement('button')
+      button.type='button'
+      button.className=CSS.layoutBtn
+      button.classList.toggle(CSS.layoutBtnActive,layout===data.layout)
+      button.dataset.layout=layout
+      const labelKey=layout==='auto'?'layoutAuto':layout==='masonry'?'layoutMasonry':layout==='triptych'?'layoutTriptych':'layoutTemplate'
+      button.title=context.t(galleryLabel(labelKey,'Layout'))+(labelKey==='layoutTemplate'?' '+layout:'')
+      button.setAttribute('aria-label',button.title)
+      button.setAttribute('aria-pressed',String(layout===data.layout))
+      insertTrustedHtml(button,'afterbegin',LAYOUT_ICONS[layout]??'')
+      button.addEventListener('mousedown',event=>event.preventDefault(),{signal:fieldsController.signal})
+      button.addEventListener('click',()=>commit(current=>({...current,layout})),{signal:fieldsController.signal})
+      grid.appendChild(button)
     }
-    layoutSelect.addEventListener('change',()=>commit(current=>({...current,layout:layoutSelect.value})),{signal:fieldsController.signal})
-    if(visualLayouts){
-      const grid=document.createElement('div')
-      grid.className=CSS.layoutGrid
-      for(const layout of GALLERY_LAYOUTS){
-        const button=document.createElement('button')
-        button.type='button'
-        button.className=CSS.layoutBtn
-        button.classList.toggle(CSS.layoutBtnActive,layout===data.layout)
-        button.dataset.layout=layout
-        const labelKey=layout==='auto'?'layoutAuto':layout==='masonry'?'layoutMasonry':layout==='triptych'?'layoutTriptych':'layoutTemplate'
-        button.title=context.t(galleryLabel(labelKey,'Layout'))+(labelKey==='layoutTemplate'?' '+layout:'')
-        button.setAttribute('aria-label',button.title)
-        button.setAttribute('aria-pressed',String(layout===data.layout))
-        insertTrustedHtml(button,'afterbegin',LAYOUT_ICONS[layout]??'')
-        button.addEventListener('mousedown',event=>event.preventDefault(),{signal:fieldsController.signal})
-        button.addEventListener('click',()=>commit(current=>({...current,layout})),{signal:fieldsController.signal})
-        grid.appendChild(button)
-      }
-      root.appendChild(grid)
-    }else root.appendChild(line(context.t(galleryLabel('layout','Layout')),layoutSelect))
+    root.appendChild(grid)
 
     const switches=document.createElement('div')
     for(const key of optionKeys){

@@ -3,17 +3,18 @@ import './regressions/poll-native-owner-blur.js'
 import './native-link-preview-derived.js'
 import { test, make, para, editorHolder, editorRoot, blockElement, pause, assert, equal, run } from './regressions/harness.js'
 import { clickNative, dispatchKey, printable, waitForStyles } from './native-input-helpers.js'
+import { waitForCarouselSettings } from './carousel-settings-helpers.js'
 import { waitForGallerySettings } from './gallery-settings-helpers.js'
 import { pluginParityFixtures, pixel } from './plugin-parity-fixtures.js'
 import { createParagraphPlugin, createGalleryPlugin, createAttachesPlugin, createImagePlugin, createLinkPreviewPlugin, createPollPlugin, createPersonPlugin } from '../../plugins/index.js'
 import { createMentionPlugin } from '../../inline-plugins/mention/index.js'
 import { createColorSwatchPlugin } from '../../inline-plugins/color.js'
 
-function pluginEditor(name, data) {
+function pluginEditor(name, data, { injectStyles = false } = {}) {
   const fixture = pluginParityFixtures.find(entry => entry.name === name)
   const definition = fixture.factory()
   return make([{ id: 'a', type: definition.type, dataVersion: definition.schema.currentVersion,
-    data: { ...definition.schema.createDefault(), ...(data ?? fixture.data) } }], { plugins: [createParagraphPlugin(), definition] })
+    data: { ...definition.schema.createDefault(), ...(data ?? fixture.data) } }], { plugins: [createParagraphPlugin(), definition], injectStyles })
 }
 async function history(editor, before, after) {
   const focusBefore=document.activeElement?.outerHTML.slice(0,250)
@@ -104,6 +105,123 @@ for (const template of ['horizontal','compact','large-top','minimal','twitter','
     if (['large-top','twitter'].includes(template)) equal(getComputedStyle(card).flexDirection, 'column')
   })
 }
+for (const [name, field, menu, data] of [
+  ['Image', '.oe-image__caption', '.oe-image__dropdown', { styles: { height: '140px' } }],
+  ['LinkPreview', '.oe-lp__url-input', '.oe-lp__dropdown'],
+]) {
+  test(`${name} Settings can be dismissed immediately after a pointer opens it from an author field`, async () => {
+    const fixture = pluginParityFixtures.find(entry => entry.name === name)
+    const editor = pluginEditor(name, { ...fixture.data, ...data }, { injectStyles: true })
+    const block = blockElement(editor, 'a')
+    const trigger = block.querySelector(`${menu} > button`)
+    const before = editor.save().blocks
+    const source = block.querySelector(field)
+    await clickNative(source)
+    assert(document.activeElement === source)
+
+    await clickNative(trigger)
+    equal(trigger.getAttribute('aria-expanded'), 'true')
+    await dispatchKey('Escape', 'Escape', 27)
+    equal(trigger.getAttribute('aria-expanded'), 'false', 'Pointer-opened Settings ignored native Escape')
+    assert(document.activeElement === trigger, 'Settings did not return focus to its trigger')
+    assert(!block.hasAttribute('data-oe-layer-open'), 'A closed Settings panel still raises its block')
+    equal(editor.save().blocks, before)
+    assert(!editor.canUndo)
+  })
+}
+
+test('LinkPreview Settings fits the lower edge and stays usable after a viewport resize', async () => {
+  await window.__testInput('Viewport.set', { width: 320, height: 420 })
+  try {
+    const editor = pluginEditor('LinkPreview')
+    const before = editor.save().blocks
+    const block = blockElement(editor, 'a')
+    const trigger = block.querySelector('.oe-lp__dropdown > button')
+    const panel = block.querySelector('.oe-lp__dropdown-panel')
+    const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    await waitForStyles(document)
+    editorHolder(editor).style.marginTop = `${388 - trigger.getBoundingClientRect().bottom}px`
+    await paint()
+    const edge = trigger.getBoundingClientRect().bottom
+    assert(edge >= 365 && edge < 412, 'Fixture did not place the trigger near the lower viewport edge')
+    await clickNative(trigger)
+    for (const [width, height] of [[320, 420], [288, 400]]) {
+      if (width !== innerWidth) await window.__testInput('Viewport.set', { width, height })
+      await paint()
+      const { left, right, top, bottom } = panel.getBoundingClientRect()
+      assert(left >= 8 && right <= width - 8 && top >= 8 && bottom <= height - 8,
+        `LinkPreview Settings escapes the viewport: ${JSON.stringify({ left, right, top, bottom, width, height })}`)
+      assert(bottom - top >= 48, 'Settings collapsed instead of remaining usable')
+    }
+    equal(editor.save().blocks, before)
+    assert(!editor.canUndo)
+  } finally { await window.__testInput('Viewport.reset') }
+})
+
+test('LinkPreview Settings releases its layer if the host clears the source', async () => {
+  const editor = pluginEditor('LinkPreview')
+  const block = blockElement(editor, 'a')
+  const trigger = block.querySelector('.oe-lp__dropdown > button')
+  const panel = block.querySelector('.oe-lp__dropdown-panel')
+  const before = editor.save().blocks
+  await clickNative(trigger)
+  assert(panel.checkVisibility() && block.hasAttribute('data-oe-layer-open'))
+
+  editor.blocks.update('a', current => ({ data: { ...current.data, url: '' } }))
+  equal(trigger.getAttribute('aria-expanded'), 'false')
+  assert(!block.hasAttribute('data-oe-layer-open'), 'A cleared LinkPreview still raises its block')
+  assert(editor.undo())
+  equal(editor.save().blocks, before)
+  assert(!panel.checkVisibility(), 'Undo brought back the retired panel')
+})
+
+for (const [name, labels] of [
+  ['Image', ['Replace', 'URL']],
+  ['Gallery', ['Add', 'URL']],
+  ['Embed', ['Cover', 'URL']],
+  ['Attaches', ['Insert a URL']],
+]) {
+  test(`${name} Source URL dialog closes on Escape and retires when entered read-only`, async () => {
+    const editor = pluginEditor(name, undefined, { injectStyles: true })
+    const before = editor.save().blocks
+    const block = blockElement(editor, 'a')
+    const visibleSource = '.oe-source-editor[aria-hidden="false"]'
+    const openSource = async () => {
+      for (const label of labels) {
+        const button = [...block.querySelectorAll('button')]
+          .find(element => element.textContent.trim() === label && element.checkVisibility())
+        await clickNative(button)
+      }
+      const source = block.querySelector(visibleSource)
+      assert(source?.checkVisibility() && source.contains(document.activeElement))
+      assert(block.hasAttribute('data-oe-layer-open'))
+      return source
+    }
+
+    await openSource()
+    await dispatchKey('Escape', 'Escape', 27)
+    assert(!block.querySelector(visibleSource) && !block.hasAttribute('data-oe-layer-open'))
+
+    const source = await openSource()
+    const retiredForm = source.querySelector('form')
+    editor.setReadOnly(true)
+    assert(!block.querySelector(visibleSource)?.checkVisibility(), 'Read-only block still exposes a source editor')
+    assert(!source.contains(document.activeElement), 'Read-only block still focuses a retired source field')
+    assert(!block.hasAttribute('data-oe-layer-open'), 'Read-only block keeps a retired source layer')
+
+    editor.setReadOnly(false)
+    retiredForm.querySelector('input').value = 'https://example.test/retired-source'
+    retiredForm.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }))
+    equal(editor.save().blocks, before)
+    assert(!block.querySelector(visibleSource), 'The retired source editor resurfaced when editing resumed')
+    assert(!editor.canUndo)
+
+    await openSource()
+    await dispatchKey('Escape', 'Escape', 27)
+    assert(!block.querySelector(visibleSource) && !block.hasAttribute('data-oe-layer-open'))
+  })
+}
+
 test('LinkPreview filled Delete clears the card while keeping the block and one history action', async () => {
   const editor = pluginEditor('LinkPreview')
   const before = editor.save().blocks
@@ -509,13 +627,29 @@ for(const action of ['add-person','remove-person','remove-link']){
   })
 }
 for(const action of ['remove','forward','backward']){
-  test(`Carousel ${action} button keeps slide identities and one native Undo/Redo`,async()=>{
-    const editor=pluginEditor('Carousel',{slides:[{id:'first',type:'image',src:pixel,caption:'Alpha'},{id:'second',type:'image',src:pixel,caption:'Bravo'}],options:{autoplay:false}})
+  test(`Carousel ${action} control keeps slide identities and one native Undo/Redo`,async()=>{
+    const editor=pluginEditor('Carousel',{slides:[{id:'first',type:'image',src:pixel,caption:'Alpha'},{id:'second',type:'image',src:pixel,caption:'Bravo'}],options:{autoplay:false}},{injectStyles:true})
     const before=editor.save().blocks
     if(action==='backward')await clickNative(blockElement(editor,'a').querySelector('.oe-carousel-block__nav--next'))
     editor.blocks.focus('a',{offset:2})
-    const selector=action==='remove'?'.oe-carousel-block__action-btn--danger':action==='forward'?'[aria-label="Move slide forward"]':'[aria-label="Move slide backward"]'
-    await clickNative(blockElement(editor,'a').querySelector(selector))
+    const block=blockElement(editor,'a')
+    if(action==='remove'){
+      const remove=block.querySelector('[aria-label="Delete slide"]')
+      assert(remove?.querySelector('svg path'),'Delete slide is missing its trash icon')
+      await clickNative(remove)
+    }else{
+      await clickNative(block.querySelector('.oe-carousel-block__settings-toggle'))
+      const panel=await waitForCarouselSettings(block)
+      const position=panel.querySelector('select[name="slidePosition"]')
+      const changes=[]
+      position.addEventListener('change',event=>changes.push(event.isTrusted))
+      await clickNative(position)
+      if(action==='forward')await dispatchKey('ArrowDown','ArrowDown',40)
+      else await dispatchKey('ArrowUp','ArrowUp',38)
+      await dispatchKey('Enter','Enter',13)
+      equal(changes,[true],'Slide position did not change through the native picker')
+      assert(panel.isConnected,'Moving a slide closed the Settings drawer')
+    }
     const after=editor.save().blocks
     equal(after[0].data.slides,action==='remove'?[before[0].data.slides[1]]:[before[0].data.slides[1],before[0].data.slides[0]])
     await history(editor,before,after)
@@ -595,42 +729,63 @@ test('Gallery filled Settings exposes visual layout selectors and one native Und
   await history(editor,before,after)
 })
 
-test('Gallery block Settings return an immediate panel and fit after loading near the lower viewport edge', async () => {
-  await window.__testInput('Viewport.set', { width: 900, height: 640 })
+test('Gallery settings retain focus and selection handed to the host during a commit', async () => {
+  const editor = pluginEditor('Gallery', undefined, { injectStyles: true })
+  const block = blockElement(editor, 'a')
+  const outside = document.createElement('input')
+  outside.value = 'Host inspector'
+  document.body.append(outside)
+  const unsubscribe = editor.on('transaction:committed', () => {
+    outside.focus()
+    outside.setSelectionRange(2, 6, 'backward')
+  })
   try {
-    const plugin = createGalleryPlugin()
-    const editor = make([{ id: 'a', type: 'gallery', dataVersion: 2, data: {
-      ...plugin.schema.createDefault(),
-      images: [{ id: 'image', url: pixel, caption: 'An image' }],
-      styles: { height: '90px' },
-    } }], { plugins: [plugin], defaultBlock: 'gallery', injectStyles: true })
-    editorHolder(editor).style.marginTop = '332px'
-    await waitForStyles(document)
-    editor.blocks.focus('a')
-    const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    await paint()
+    await clickNative(block.querySelector('.oe-gallery__dropdown > button'))
+    const form = await waitForGallerySettings(block)
+    await clickNative(form.querySelector('[data-layout="3b"]'))
+    equal(editor.save().blocks[0].data.layout, '3b')
+    assert(document.activeElement === outside, 'The layout update reclaimed the host input')
+    equal([outside.selectionStart, outside.selectionEnd, outside.selectionDirection], [2, 6, 'backward'])
+  } finally { unsubscribe(); outside.remove() }
+})
 
+for (const state of ['empty', 'filled']) {
+  test(`Gallery ${state} Settings stays in its own dropdown and generic block actions still work`, async () => {
+    const plugin = createGalleryPlugin()
+    const images = state === 'empty' ? [] : [{ id: 'image', url: pixel, caption: 'An image' }]
+    const editor = make([para('before', 'Neighbor'), { id: 'a', type: 'gallery', dataVersion: 2,
+      data: { ...plugin.schema.createDefault(), images } }],
+    { plugins: [createParagraphPlugin(), plugin], injectStyles: true })
+    editor.blocks.focus('a')
     const root = editorRoot(editor)
     const handle = root.querySelector('.oe-toolbar__drag')
     const menu = root.querySelector('.oe-settings-menu')
     const before = editor.save().blocks
-    handle.click()
-    const loading = menu.querySelector('[aria-busy="true"]')
-    equal(loading?.getAttribute('role'), 'status')
-    assert(!loading.querySelector('input'), 'Gallery exposed controls while the panel was still loading')
-    const pending = menu.getBoundingClientRect()
-    assert(pending.top >= 8 && pending.bottom <= innerHeight - 8, 'Loading panel escapes the viewport')
-
-    await waitForGallerySettings(menu)
-    await paint()
-    const filled = menu.getBoundingClientRect()
-    assert(filled.height > pending.height, 'Gallery fixture must expand after loading')
-    assert(filled.top >= 8 && filled.bottom <= innerHeight - 8,
-      `Gallery settings escape after loading: ${JSON.stringify(filled.toJSON())}`)
+    await clickNative(handle)
+    assert(menu.checkVisibility())
+    assert(!menu.querySelector('.oe-settings-menu__panel'), 'Gallery settings are duplicated in the block menu')
+    const actions = [...menu.querySelectorAll('[role="menuitem"]')]
+    for (const label of ['Move up', 'Move down', 'Delete']) {
+      assert(actions.some(button => button.textContent.trim() === label), `Missing structural action ${label}`)
+    }
+    await clickNative(actions.find(button => button.textContent.trim() === 'Move up'))
+    equal(editor.save().blocks.map(block => block.id), ['a', 'before'])
+    assert(editor.undo())
     equal(editor.save().blocks, before)
-    equal(editor.canUndo, false)
-  } finally { await window.__testInput('Viewport.reset') }
-})
+
+    const block = blockElement(editor, 'a')
+    const trigger = block.querySelector('.oe-gallery__dropdown > button')
+    await clickNative(trigger)
+    const form = await waitForGallerySettings(block)
+    assert(form.closest('.oe-gallery__dropdown-panel').checkVisibility())
+    equal(form.querySelectorAll('.oe-gallery__layout-btn').length, 21)
+    await clickNative(form.querySelector('[data-layout="3b"]'))
+    equal(editor.save().blocks[1].data, { ...before[1].data, layout: '3b' })
+    assert(editor.undo())
+    equal(editor.save().blocks, before)
+    assert(!editor.canUndo)
+  })
+}
 
 for(const action of ['type','results','sort','reset']){
   test(`Poll inline ${action} action matches v1 and retains one native Undo/Redo`,async()=>{

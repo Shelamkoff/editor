@@ -30,7 +30,7 @@ async function openBasicSettings(editor) {
   const trigger = settingsButton(editor)
   assert(trigger, 'The Carousel has no Settings button')
   if (trigger.getAttribute('aria-expanded') !== 'true') await clickNative(trigger)
-  const panel = block.querySelector('.oe-carousel-block__dropdown-panel')
+  const panel = block.querySelector('.oe-settings-drawer__dialog')
   assert(panel && !panel.inert, 'The Carousel Settings panel did not open')
   return waitForCarouselSettings(panel)
 }
@@ -77,6 +77,33 @@ async function replay(editor, before, after, slideId) {
   await dispatchKey('z', 'KeyZ', 90, 10)
   equal(editor.save().blocks, after, 'Native Redo did not reproduce the whole settings action')
 }
+
+test('Carousel Settings opens a keyboard-accessible drawer on the right', async () => {
+  await window.__testInput('Viewport.set', { width: 1000, height: 720 })
+  try {
+    const editor = mount()
+    const before = editor.save().blocks
+    const trigger = settingsButton(editor)
+    await clickNative(trigger)
+    const dialog = blockElement(editor, 'main').querySelector('.oe-settings-drawer__dialog')
+    assert(dialog?.getAttribute('role') === 'dialog', 'Carousel Settings did not open a separate dialog')
+    const panel = await waitForCarouselSettings(dialog)
+    const rect = dialog.getBoundingClientRect()
+    assert(rect.top === 0 && rect.right === document.documentElement.clientWidth
+      && rect.bottom === document.documentElement.clientHeight && rect.left > 300,
+      'Carousel Settings is not docked to the right viewport edge ' + JSON.stringify(rect.toJSON()))
+    const close = dialog.querySelector('button[aria-label="Close settings"]')
+    assert(close && document.activeElement === close, 'Opening Settings did not focus the Close button')
+    await dispatchKey('Tab', 'Tab', 9, 8)
+    assert(panel.contains(document.activeElement), 'Reverse Tab escaped the drawer focus order')
+    await dispatchKey('Tab', 'Tab', 9)
+    assert(document.activeElement === close, 'Tab did not cycle to the Close button')
+    await clickNative(dialog.parentElement.querySelector('.oe-settings-drawer__backdrop'))
+    assert(!dialog.isConnected && document.activeElement === trigger, 'Backdrop dismissal did not restore the drawer trigger')
+    equal(editor.save().blocks, before)
+    equal(editor.canUndo, false)
+  } finally { await window.__testInput('Viewport.reset') }
+})
 
 test('Carousel 2 settings: fractional slides from the inline menu survive native history and reload', async () => {
   const editor = mount()
@@ -224,12 +251,11 @@ test('Carousel basic settings remain open across consecutive native edits', asyn
 
   const outside = document.createElement('button')
   outside.textContent = 'Application action'
-  outside.style.cssText = 'position:fixed;top:8px;right:8px'
   document.body.append(outside)
   try {
     const reopened = await openBasicSettings(editor)
-    await clickNative(outside)
-    assert(!reopened.isConnected, 'Clicking an application control left Carousel Settings open')
+    await clickNative(blockElement(editor, 'main').querySelector('.oe-settings-drawer__backdrop'))
+    assert(!reopened.isConnected, 'Clicking the backdrop left Carousel Settings open')
     equal(editor.undo(), true)
     equal(editor.undo(), true)
     equal(editor.undo(), true)

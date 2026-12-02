@@ -174,7 +174,7 @@ test('Carousel source projection failure remounts original records and preserves
   equal(h.editor.save().blocks, edited)
 })
 
-test('Carousel source task revoked by Remove all cannot select or append after Undo and newer navigation', async () => {
+test('Carousel source task revoked by deleting the last slide cannot select or append after Undo and newer navigation', async () => {
   let finish, signal
   const h = structureEditor(createCarouselPlugin({ actions: [{ label: 'Append delayed slide', handler: context => {
     signal = context.signal
@@ -183,11 +183,16 @@ test('Carousel source task revoked by Remove all cannot select or append after U
   await clickNative(h.button('Add'))
   await clickNative(h.button('Append delayed slide'))
   assert(typeof finish === 'function' && signal && !signal.aborted, 'The source task did not start')
-  await clickNative(h.root().querySelector('[aria-label="Remove all slides"]'))
-  assert(signal.aborted, 'Remove all must revoke its pending source task')
+  const slideCount = h.before[1].data.slides.length
+  for (let remaining = slideCount; remaining > 0; remaining--) {
+    await clickNative(h.root().querySelector('[aria-label="Delete slide"]'))
+    if (remaining > 1) assert(!signal.aborted, 'Deleting one of several slides canceled the source task')
+  }
+  assert(signal.aborted, 'Deleting the last slide must revoke its pending source task')
   equal(h.editor.save().blocks[1].data.slides, [])
-  await dispatchKey('z', 'KeyZ', 90, 2)
+  for (let step = 0; step < slideCount; step++) await dispatchKey('z', 'KeyZ', 90, 2)
   equal(h.editor.save().blocks, h.before)
+  h.editor.blocks.focus('carousel', { fieldKey: 'slide:alpha:caption', offset: 'start' })
   await clickNative(h.root().querySelector('[aria-label="Next slide"]'))
   equal(h.field().dataset.slideId, 'bravo')
   finish([controlSlide])
@@ -199,7 +204,7 @@ test('Carousel source task revoked by Remove all cannot select or append after U
 
 test('Carousel source activation replaces the previous manual settings target with the added slide', async () => {
   const h = structureEditor(createCarouselPlugin({ actions: [{ label: 'Append proof slide', handler: async () => [controlSlide] }] }))
-  const picker = () => h.root().querySelector('.oe-carousel-block__dropdown-panel .oe-carousel-block__slide-select')
+  const picker = () => h.root().querySelector('.oe-settings-drawer__dialog .oe-carousel-block__slide-select')
   await clickNative(h.button('Settings'))
   await waitForCarouselSettings(h.root())
   await clickNative(picker())
@@ -207,11 +212,12 @@ test('Carousel source activation replaces the previous manual settings target wi
   await dispatchKey('Enter', 'Enter', 13)
   equal(picker().value, 'bravo', 'The native picker must select an existing inactive slide before adding')
   equal(h.field().dataset.slideId, 'alpha', 'A manual settings target must not navigate the media stage')
+  await dispatchKey('Escape', 'Escape', 27)
   await clickNative(h.button('Add'))
   await clickNative(h.button('Append proof slide'))
   equal(h.field().dataset.slideId, 'delta')
   await clickNative(h.button('Settings'))
   await waitForCarouselSettings(h.root())
   equal(picker().value, 'delta', 'Added-slide navigation left settings editing a different old slide')
-  equal(h.root().querySelector('.oe-carousel-block__dropdown-panel textarea')?.value, '<p>Delta HTML</p>')
+  equal(h.root().querySelector('.oe-settings-drawer__dialog textarea')?.value, '<p>Delta HTML</p>')
 })

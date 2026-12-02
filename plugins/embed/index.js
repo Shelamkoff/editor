@@ -9,7 +9,7 @@ import { createTextClipboardSlice } from '../shared/textClipboardSlice.js'
 import { retainControlFocus } from '../shared/retainControlFocus.js'
 import { createPluginPanelPositioner } from '../shared/positionPluginPanel.js'
 import { createPluginLayer } from '../shared/layer.js'
-import { openSourceEditor, preloadSourceEditor } from '../shared/sourceEditor.js'
+import { closeSourceEditor, openSourceEditor, preloadSourceEditor } from '../shared/sourceEditor.js'
 import { sanitizeMediaUrl } from '../../shared/sanitize/sanitizeUrl.js'
 import { isSupportedImageFile, triggerFileInput } from '../shared/fileInput.js'
 import { buildPlayer } from './player.js'
@@ -592,6 +592,7 @@ export function createEmbedPlugin(config = {}) {
               if (value) composing = false
               readOnly = value
               if (value) {
+                closeSourceEditor(wrapper)
                 coverTask?.cancel()
                 coverTask = null
               }

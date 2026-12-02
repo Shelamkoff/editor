@@ -68,7 +68,7 @@ function mount(config = {}, data = { slides: [], options }, readOnly = false) {
 }
 
 async function openSettings(entry) {
-  const button = entry.element.querySelector('.oe-carousel-block__dropdown > button')
+  const button = entry.element.querySelector('.oe-carousel-block__settings-toggle')
   assert(button instanceof HTMLButtonElement, 'carousel Settings button is missing')
   if (button.getAttribute('aria-expanded') !== 'true') button.click()
   await waitFor(() => entry.holder.querySelector('.oe-carousel-block__settings-panel'), 'carousel model-first settings panel is missing')
@@ -602,13 +602,14 @@ async function run() {
   await tick()
   assert(entry.editor.save().blocks[0].data.options.aspectRatio === '4 / 3', 'aspect ratio setting did not persist')
 
-  const moveForward = entry.element.querySelector('[aria-label="Move slide forward"]')
-  assert(moveForward instanceof HTMLButtonElement, 'slide forward control is missing')
-  moveForward.click()
+  const position = panel.querySelector('select[name="slidePosition"]')
+  assert(position instanceof HTMLSelectElement, 'slide position control is missing')
+  position.value = '2'
+  position.dispatchEvent(new Event('change', { bubbles: true }))
   await tick()
   assert(entry.editor.save().blocks[0].data.slides[0].id !== 'first', 'slide reorder failed')
 
-  const remove = buttonByText(entry.element, '.oe-carousel-block__action-btn--danger', 'Remove slide')
+  const remove = entry.element.querySelector('[aria-label="Delete slide"]')
   assert(remove instanceof HTMLButtonElement, 'remove slide control is missing')
   const countBeforeRemove = entry.editor.save().blocks[0].data.slides.length
   remove.click()

@@ -11,8 +11,8 @@ import { carouselLabel } from './settingsFields.js'
  * initialSlideId?:string,
  * onSlideSelected?:(id:string)=>void,
  * signal?:AbortSignal,
- * onResize?:()=>void,
  * focusOwner?:HTMLElement,
+ * basicFocusOwner?:HTMLElement,
  * updateBasicData?:import('../../plugin-kit/types').SettingsPanelContext<any>['updateData'],
  * runtimePresets?:import('../../renderer/types.js').CarouselRendererConfig['runtimePresets'],
  * preview?:{contentStyles?:readonly string[],t?:(key:string,fallback?:string)=>string,injectStyles?:boolean},
@@ -46,7 +46,8 @@ export function renderCarouselSettings(context, options = {}){
       })
       render()
     }
-    if(options.focusOwner)retainControlFocus(options.focusOwner,update,source)
+    const focusOwner=options.basicFocusOwner??options.focusOwner
+    if(focusOwner)retainControlFocus(focusOwner,update,source)
     else update()
     if(rejected&&!signal?.aborted){
       const status=document.createElement('div')
@@ -54,7 +55,6 @@ export function renderCarouselSettings(context, options = {}){
       status.setAttribute('role','alert')
       status.textContent=context.t(carouselLabel('invalidSettings','Check the carousel settings.'))
       root.appendChild(status)
-      options.onResize?.()
     }
   }
 
@@ -75,6 +75,15 @@ export function renderCarouselSettings(context, options = {}){
     input.addEventListener('change',()=>onChange(input.value,input),{signal:controls.signal})
     wrapper.append(text,input)
     return {wrapper,input}
+  }
+
+  const picker=(label,select)=>{
+    const wrapper=document.createElement('label')
+    wrapper.className='oe-carousel-block__field'
+    const text=document.createElement('span')
+    text.textContent=context.t(label)
+    wrapper.append(text,select)
+    return wrapper
   }
 
   const render=()=>{
@@ -98,10 +107,6 @@ export function renderCarouselSettings(context, options = {}){
       slideTitle.textContent=context.t(carouselLabel('currentSlide','Slide'))
       root.appendChild(slideTitle)
 
-      const slidePicker=document.createElement('label')
-      slidePicker.className='oe-carousel-block__field'
-      const pickerLabel=document.createElement('span')
-      pickerLabel.textContent=context.t(carouselLabel('selectedSlide','Selected slide'))
       const select=document.createElement('select')
       select.className='oe-carousel-block__slide-select'
       data.slides.forEach((item,index)=>{
@@ -111,9 +116,38 @@ export function renderCarouselSettings(context, options = {}){
         option.selected=item.id===slide.id
         select.appendChild(option)
       })
-      select.addEventListener('change',()=>{selectedId=select.value;onSlideSelected?.(selectedId);render()},{signal:controls.signal})
-      slidePicker.append(pickerLabel,select)
-      root.appendChild(slidePicker)
+      select.addEventListener('change',()=>{
+        const wasFocused=document.activeElement===select
+        selectedId=select.value
+        onSlideSelected?.(selectedId)
+        render()
+        if(wasFocused&&document.activeElement===document.body){
+          const current=/** @type {HTMLSelectElement | null} */ (root.querySelector('.oe-carousel-block__slide-select'))
+          current?.focus({preventScroll:true})
+        }
+      },{signal:controls.signal})
+      root.appendChild(picker(carouselLabel('selectedSlide','Selected slide'),select))
+
+      if(data.slides.length>1){
+        const position=document.createElement('select')
+        position.name='slidePosition'
+        data.slides.forEach((item,index)=>{
+          const option=document.createElement('option')
+          option.value=option.textContent=String(index+1)
+          option.selected=item.id===slide.id
+          position.appendChild(option)
+        })
+        position.addEventListener('change',()=>commit(current=>{
+          const from=current.slides.findIndex(item=>item.id===slide.id)
+          const to=Number(position.value)-1
+          if(!Number.isInteger(to)||from<0||from===to||to<0||to>=current.slides.length)return current
+          const slides=current.slides.slice()
+          const [moved]=slides.splice(from,1)
+          slides.splice(to,0,moved)
+          return {...current,slides}
+        },position),{signal:controls.signal})
+        root.appendChild(picker(carouselLabel('slidePosition','Slide position'),position))
+      }
 
       const updateSlide=(update, source)=>commit(current=>({
         ...current,
@@ -239,7 +273,6 @@ export function renderCarouselSettings(context, options = {}){
     )
     root.appendChild(aspect.wrapper)
     appendAdvancedSettings(root,context,options,controls.signal,selectedId,render)
-    options.onResize?.()
   }
 
   render()

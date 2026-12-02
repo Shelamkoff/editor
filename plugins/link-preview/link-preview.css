@@ -186,8 +186,10 @@
 .oe-lp__dropdown { position: relative; }
 
 .oe-lp__dropdown-panel {
+  box-sizing: border-box;
   display: none; position: absolute; left: 0;
-  width: 14rem; padding: 10px;
+  width: min(calc(14rem + 22px), calc(100vw - 2rem)); padding: 10px;
+  overflow-y: auto;
   background: var(--oe-card, #111);
   border: 1px solid var(--oe-border-hover, #2a2a2a);
   border-radius: 8px;

@@ -253,11 +253,13 @@ test('Carousel inline Settings changes thumbnails visibly and preserves native h
   equal(blockElement(editor, 'a').querySelectorAll('.oe-carousel-block__thumbnail img').length, 2)
   await history(editor, before, after)
 })
-test('Carousel Remove all slides retains the block and one keyboard Undo/Redo', async () => {
-  const editor = mount(createCarouselPlugin(), carouselData)
+test('Carousel deleting its last slide retains the block and one keyboard Undo/Redo', async () => {
+  const editor = mount(createCarouselPlugin(), { ...carouselData, slides: [carouselData.slides[0]] })
   await pause(120)
   const before = editor.save().blocks
-  await clickNative(blockElement(editor, 'a').querySelector('[aria-label="Remove all slides"]'))
+  const block = blockElement(editor, 'a')
+  assert(!block.querySelector('[aria-label="Remove all slides"]'), 'Carousel still exposes a bulk delete action')
+  await clickNative(block.querySelector('[aria-label="Delete slide"]'))
   const after = editor.save().blocks
   equal(after, [{ ...before[0], data: { ...before[0].data, slides: [] } }])
   await history(editor, before, after)
@@ -285,6 +287,52 @@ for (const [kind, value, selector] of [['HTML', '<h3>Authored HTML slide</h3>', 
     await history(editor, before, after)
   })
 }
+
+test('Carousel URL insertion from Add is editable and mounts a loaded image', async () => {
+  const editor = mount(createCarouselPlugin(), carouselData)
+  const before = editor.save().blocks
+  const block = blockElement(editor, 'a')
+  await clickNative(button(editor, 'Add'))
+  await clickNative(button(editor, 'URL'))
+  const surface = block.querySelector('.oe-source-editor[aria-hidden="false"]')
+  const input = surface?.querySelector('input[type="url"]')
+  assert(input && document.activeElement === input, 'The Add URL dialog did not focus a URL field')
+  await dispatchKey('Enter', 'Enter', 13)
+  assert(input.getAttribute('aria-invalid') === 'true' && document.activeElement === input,
+    'Empty URL submission did not keep the form open with validation feedback')
+  equal(editor.save().blocks, before)
+  await enterText(input, pixel)
+  await dispatchKey('Enter', 'Enter', 13)
+  const after = editor.save().blocks
+  equal(after[0].data.slides.slice(0, 2), before[0].data.slides)
+  equal(after[0].data.slides[2].src, pixel)
+  const image = block.querySelector('.oe-carousel-block__media img')
+  await image.decode()
+  assert(image.naturalWidth > 0, 'The new URL slide did not display the loaded image')
+  await history(editor, before, after)
+})
+
+test('Carousel retires its open URL form when authoring becomes read-only', async () => {
+  const editor = mount(createCarouselPlugin())
+  const block = blockElement(editor, 'a')
+  const before = editor.save().blocks
+  await clickNative(button(editor, 'Add URL'))
+  const surface = block.querySelector('.oe-source-editor[aria-hidden="false"]')
+  const form = surface?.querySelector('form')
+  assert(form, 'The empty Carousel did not open its URL form')
+  await enterText(form.querySelector('input'), pixel)
+  equal(block.getAttribute('data-oe-layer-open'), 'true')
+  editor.setReadOnly(true)
+  assert(!surface.isConnected && !block.hasAttribute('data-oe-layer-open'), 'Read-only kept a live URL form or raised layer')
+  form.requestSubmit()
+  editor.setReadOnly(false)
+  equal(editor.save().blocks, before)
+  equal(editor.canUndo, false)
+  await clickNative(button(editor, 'Add URL'))
+  assert(block.querySelector('.oe-source-editor[aria-hidden="false"] input') === document.activeElement,
+    'The retired URL editor prevented opening a current form')
+})
+
 for (const layout of ['auto','1','2','3a','3b','3c','4a','4b','4c','5a','5b','5c','6a','6b','6c','triptych','masonry','poly-5','poly-3arch','poly-5flat','poly-3steps']) {
   test(`Gallery native layout ${layout} applies its actual geometry without changing assets`, async () => {
     const editor = mount(createGalleryPlugin(), { images: [{ id: 'first', url: pixel, caption: 'Alpha' }, { id: 'second', url: pixel, caption: 'Bravo' }], layout: 'auto' })
@@ -469,7 +517,7 @@ test('Image inline Settings edits actual dimensions and preserves one native Und
 for (const [name, factory, data, selector] of [
   ['Image', createImagePlugin, { file: { url: pixel }, styles: { height: '260px' } }, '.oe-image__dropdown-panel'],
   ['Gallery', createGalleryPlugin, { images: [{ id: 'first', url: pixel, caption: 'Alpha' }], layout: '1' }, '.oe-gallery__dropdown-panel'],
-  ['Carousel', createCarouselPlugin, carouselData, '.oe-carousel-block__dropdown-panel'],
+  ['Carousel', createCarouselPlugin, carouselData, '.oe-settings-drawer__dialog'],
   ['Embed', () => createEmbedPlugin({ resolvePreview: false }), filled, '.oe-embed__dropdown-panel'],
 ]) {
   test(`${name} Settings fits a short narrow viewport and keeps every input inside its panel`, async () => {
@@ -484,7 +532,10 @@ for (const [name, factory, data, selector] of [
       if (name === 'Carousel') await waitForCarouselSettings(panel)
       if (name === 'Gallery') await waitForGallerySettings(panel)
       const rect = panel.getBoundingClientRect()
-      assert(rect.top >= 8 && rect.bottom <= 492 && rect.left >= 8 && rect.right <= 312, `Settings escapes the viewport: ${JSON.stringify({ panel: rect.toJSON(), anchor: panel.parentElement.getBoundingClientRect().toJSON(), css: panel.style.cssText })}`)
+      const fits = name === 'Carousel'
+        ? rect.top === 0 && rect.bottom === document.documentElement.clientHeight && rect.left === 0 && rect.right === document.documentElement.clientWidth
+        : rect.top >= 8 && rect.bottom <= 492 && rect.left >= 8 && rect.right <= 312
+      assert(fits, `Settings escapes the viewport: ${JSON.stringify({ panel: rect.toJSON(), anchor: panel.parentElement.getBoundingClientRect().toJSON(), css: panel.style.cssText })}`)
       assert(panel.scrollWidth <= Math.ceil(rect.width), 'Settings requires horizontal scrolling')
       for (const input of panel.querySelectorAll('input,textarea,select')) {
         const box = input.getBoundingClientRect()
@@ -535,7 +586,7 @@ test(`${name} Settings closes with native Escape immediately after mouse opening
 
 for (const [name, factory, data, selector] of [
   ['Image', createImagePlugin, { file: { url: pixel }, styles: { height: '260px' } }, '.oe-image__dropdown-panel'],
-  ['Carousel', createCarouselPlugin, { ...carouselData, options: { ...carouselData.options, aspectRatio: '16/9' } }, '.oe-carousel-block__dropdown-panel'],
+  ['Carousel', createCarouselPlugin, { ...carouselData, options: { ...carouselData.options, aspectRatio: '16/9' } }, '.oe-settings-drawer__dialog'],
   ['Embed', () => createEmbedPlugin({ resolvePreview: false }), filled, '.oe-embed__dropdown-panel'],
   ['Attaches', createAttachesPlugin, { files: [{ id: 'first', url: '/a.txt', name: 'Alpha', extension: 'txt', size: 5 }], variant: 'a' }, '.oe-attaches__dropdown-panel'],
 ]) {
@@ -550,7 +601,10 @@ test(`${name} open Settings follows viewport resizing without changing author co
     await window.__testInput('Viewport.set', { width: 320, height: 500 })
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     const rect = blockElement(editor, 'a').querySelector(selector).getBoundingClientRect()
-    assert(rect.top >= 8 && rect.bottom <= 492 && rect.left >= 8 && rect.right <= 312,
+    const fits = name === 'Carousel'
+      ? rect.top === 0 && rect.bottom === document.documentElement.clientHeight && rect.left === 0 && rect.right === document.documentElement.clientWidth
+      : rect.top >= 8 && rect.bottom <= 492 && rect.left >= 8 && rect.right <= 312
+    assert(fits,
       `Open Settings escapes the resized viewport: ${JSON.stringify(rect.toJSON())}`)
     assert(rect.height >= 48, 'Open Settings collapsed instead of remaining usable')
     equal(editor.save().blocks, before)

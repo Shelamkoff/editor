@@ -11,7 +11,7 @@ const other = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcS
 const cases = [
   { factory:createGalleryPlugin, selector:'.oe-gallery', key:'images', clear:'Delete all', sourceMenu:'Add', urlKey:'url',
     seed:{id:'old',url:photo,caption:'Old'}, next:{id:'new',url:other,caption:'New'} },
-  { factory:createCarouselPlugin, selector:'.oe-carousel-block', key:'slides', clear:'Remove all slides', sourceMenu:'Add', urlKey:'src',
+  { factory:createCarouselPlugin, selector:'.oe-carousel-block', key:'slides', clear:'Delete', sourceMenu:'Add', urlKey:'src',
     seed:{id:'old',type:'image',src:photo,alt:'Old',caption:'Old'}, next:{id:'new',type:'image',src:other,alt:'New',caption:'New'} },
   { factory:createAttachesPlugin, selector:'.oe-attaches', key:'files', clear:'Delete all', urlKey:'url',
     seed:{id:'old',url:'https://example.test/old.txt',name:'Old.txt',size:3,extension:'txt'},

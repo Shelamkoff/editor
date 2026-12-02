@@ -411,7 +411,7 @@ async function run() {
   for (const [type, factory, data, selector] of [
     ['image', createImagePlugin, { file: { url: pixel } }, '.oe-image__dropdown-panel'],
     ['gallery', createGalleryPlugin, { images: [{ id: 'first', url: pixel, caption: 'Alpha' }], layout: '1' }, '.oe-gallery__dropdown-panel'],
-    ['carousel', createCarouselPlugin, { slides: [{ id: 'first', type: 'image', src: pixel, caption: 'Alpha', alt: '' }] }, '.oe-carousel-block__dropdown-panel'],
+    ['carousel', createCarouselPlugin, { slides: [{ id: 'first', type: 'image', src: pixel, caption: 'Alpha', alt: '' }] }, '.oe-settings-drawer__dialog'],
     ['attaches', createAttachesPlugin, { files: [{ id: 'first', url: '/a.txt', name: 'Alpha', extension: 'txt', size: 5 }], variant: 'a' }, '.oe-attaches__dropdown-panel'],
     ['embed', createEmbedPlugin, { service: 'youtube', videoId: 'dQw4w9WgXcQ', caption: 'Alpha' }, '.oe-embed__dropdown-panel'],
   ]) {

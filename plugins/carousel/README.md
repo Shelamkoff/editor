@@ -182,18 +182,21 @@ const carousel = createCarouselPlugin({
 
 Media slides use `type: 'image' | 'video'` and `src`. HTML slides use `type: 'html'` and `html`. Supply stable `id` values that are unique among the returned and existing slides. The plugin preserves these identifiers and rejects the selection if a duplicate remains after validation. For JavaScript inputs with a missing identifier, it generates one. Unusable entries are ignored. Return `null` when selection is cancelled. The complete selection becomes one undo/redo step. See [File sources and media libraries](https://shelamkoff.github.io/editor/guide/file-sources) for upload, cancellation, validation, and reusable adapter guidance.
 
-**Remove all slides** clears the carousel and cancels source requests already in progress. A new request in the current block can still add slides. Removing the block also discards pending results.
+**Delete** removes the active slide. Deleting the last slide also cancels source requests already in progress. A new request in the current block can still add slides. Removing the block discards its pending results.
 
 ## Capabilities
 
-Upload images and videos, add slides by URL or from sanitized HTML, and reorder
-or remove slides. The Carousel's **Settings** button opens its editing panel,
-including on an empty Carousel. Select a slide in the panel to edit its source
-and metadata. You can make several basic changes in the open panel. Autoplay
-in the editor pauses while the panel is open. Use the block menu for moving,
-duplicating, converting or deleting the block.
+Use **Add URL** or **Add HTML** on an empty Carousel. On a populated Carousel,
+open **Add** to upload files or insert a slide by URL, sanitized HTML, or a
+configured media library.
 
-Open **Advanced settings** in the Carousel panel to configure responsive
+**Settings** opens the drawer on the right, including on an empty Carousel.
+Select a slide to edit its source and metadata or change its **Slide position**.
+You can make several basic changes in the open drawer. Autoplay in the editor
+pauses while the drawer is open. Use the block menu for moving, duplicating,
+converting or deleting the block.
+
+Open **Advanced settings** in the drawer to configure responsive
 layout, transitions, playback, navigation and effects. Choose **Preview** to
 inspect the current draft and **Apply** to save it as one history step. The
 preview shows formatted captions and displays inline widget references as

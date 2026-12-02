@@ -100,6 +100,8 @@ Return `null` when selection is cancelled. The optional `alt` value initializes 
 
 Multi-file upload; image-file paste with an async transaction; layout/style controls; drag reordering; custom media actions.
 
+Open **Settings** on the Gallery block to choose a layout, adjust its appearance, and configure the viewer. Settings are available before and after adding images. Use the block menu to move or delete the Gallery.
+
 ## Undo, lifecycle, and styles
 
 Each mounted block receives a scoped context. Use `context.updateData(producer)` for data changes, `context.commitDomMutation(operation)` for protected rich-text edits, and `context.beginTask()` for asynchronous results. Each completed action creates one history step. The block instance and its per-editor runtime release their resources through `destroy()`; Rector releases owned styles when their final owner is removed.

@@ -1317,9 +1317,10 @@ test('Carousel retains newer selection after moving the previously active slide'
     options: { autoplay: false, navigation: true },
   } })
   const caption = () => blockElement(editor, 'a').querySelector('.oe-carousel-block__caption')
-  const next = blockElement(editor, 'a').querySelector('[aria-label="Move slide forward"]')
-  assert(next && !next.disabled, 'the active slide cannot be moved forward')
-  next.click()
+  const position = (await openCarouselSettings(editor)).querySelector('select[name="slidePosition"]')
+  assert(position?.value === '1', 'the active slide has the wrong position')
+  position.value = '2'
+  position.dispatchEvent(new Event('change', { bubbles: true }))
   equal(editor.save().blocks[0].data.slides.map(slide => slide.id), ['second', 'first'])
   // A previous move must not override a newer synchronous focus choice.
   editor.blocks.focus('a', { fieldKey: 'slide:second:caption', offset: 'start' })
@@ -1459,7 +1460,7 @@ test('Gallery identical and style-removal updates do not replace the focused cap
 
 async function openCarouselSettings(editor) {
   const block = blockElement(editor, 'a')
-  const trigger = block.querySelector('.oe-carousel-block__dropdown > button')
+  const trigger = block.querySelector('.oe-carousel-block__settings-toggle')
   if (trigger.getAttribute('aria-expanded') !== 'true') await clickNative(trigger)
   return waitForCarouselSettings(block)
 }
@@ -1522,7 +1523,7 @@ test('Carousel settings edit the currently active slide after navigation', async
     ],
   } })
   focusedField(editor, { key: 'slide:second:caption' }, 2)
-  const settingsPanel = () => blockElement(editor, 'a').querySelector('.oe-carousel-block__dropdown-panel')
+  const settingsPanel = () => blockElement(editor, 'a').querySelector('.oe-settings-drawer__dialog')
   await openCarouselSettings(editor)
   const picker = settingsPanel().querySelector('.oe-carousel-block__slide-select')
   equal(picker.value, 'second', 'Carousel settings selected the first instead of the active slide')

@@ -279,9 +279,12 @@ async function testSettingsPanels() {
     images: [{ id: 'img-1', url: pixel, caption: 'Pixel' }],
   }, 'gallery-settings')
   menu = await openSettings(gallery)
-  panel = await waitForGallerySettings(menu)
-  assert(panel instanceof HTMLElement, 'gallery: v2 settings panel is missing')
-  for (const label of ['Layout','Autoplay interval','Gap','Border radius','Height']) {
+  assert(!menu.querySelector('.oe-settings-menu__panel'), 'gallery: settings duplicate the block menu')
+  gallery.holder.querySelector('.oe-toolbar__drag').click()
+  gallery.block.querySelector('.oe-gallery__dropdown > button').click()
+  panel = await waitForGallerySettings(gallery.block)
+  assert(panel.querySelectorAll('.oe-gallery__layout-btn').length === 21, 'gallery: layout picker is missing')
+  for (const label of ['Autoplay interval','Gap','Border radius','Height']) {
     assert(controlByLabel(panel, label), `gallery: setting "${label}" is missing`)
   }
   changeValue(controlByLabel(panel, 'Gap'), '12px')
@@ -299,7 +302,7 @@ async function testSettingsPanels() {
   menu = await openSettings(carousel)
   assert(!menu.querySelector('.oe-settings-menu__panel'), 'carousel: block menu contains an editing panel')
   carousel.holder.querySelector('.oe-toolbar__drag').click()
-  carousel.block.querySelector('.oe-carousel-block__dropdown > button').click()
+  carousel.block.querySelector('.oe-carousel-block__settings-toggle').click()
   panel = await waitForCarouselSettings(carousel.block)
   assert(panel instanceof HTMLElement, 'carousel: v2 settings panel is missing')
   for (const label of ['Source URL','Alternative text','Autoplay delay','Aspect ratio']) {
@@ -358,8 +361,8 @@ async function run() {
     sourceEditors: ['image:url','gallery:url','carousel:url','carousel:html','attaches:url'],
     attachmentFilenameSources: 5,
     attachmentGroupSize: true,
-    settingsPanels: ['gallery'],
-    inlineSettings: ['image','carousel'],
+    settingsPanels: [],
+    inlineSettings: ['image','gallery','carousel'],
     actionSettings: ['attaches'],
     history: true,
     dualSettingsApi: false,

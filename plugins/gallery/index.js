@@ -5,7 +5,7 @@ import { insertTrustedHtml } from '../../shared/sanitize/sanitizeHtml.js'
 import { galleryDataSchema } from '../../shared/blockSchemas/gallery.js'
 import { sanitizeMediaUrl } from '../../shared/sanitize/sanitizeUrl.js'
 import { isSupportedImageFile, triggerFileInput } from '../shared/fileInput.js'
-import { openSourceEditor, preloadSourceEditor } from '../shared/sourceEditor.js'
+import { closeSourceEditor, openSourceEditor, preloadSourceEditor } from '../shared/sourceEditor.js'
 import { createMediaDropzone } from '../shared/mediaDropzone.js'
 import { CSS } from './css.js'
 import { uploadGalleryFiles } from './remoteUpload.js'
@@ -83,10 +83,6 @@ export function createGalleryPlugin(config={}){
       // Captions can be exported, but text cannot create media assets.
       canImport:()=>false,
       import(){return galleryDataSchema.createDefault()},
-    }),
-    settings:Object.freeze({
-      kind:/** @type {'panel'} */('panel'),
-      render:loadGallerySettings,
     }),
     paste:Object.freeze({
       accepts(input){return input.kind==='file'&&isSupportedImageFile(input.file)},
@@ -368,7 +364,49 @@ export function createGalleryPlugin(config={}){
               wrapper.focus({preventScroll:true})
               return retainControlFocus(wrapper,()=>context.updateData(producer))
             },
-          },{visualLayouts:true,signal:viewController.signal,onReady})
+          },{signal:viewController.signal,onReady})
+
+          /** @param {AbortSignal} viewSignal */
+          const createSettingsDropdown=viewSignal=>{
+            const dropdown=document.createElement('div')
+            dropdown.className=CSS.dropdown
+            const settings=document.createElement('button')
+            settings.type='button'
+            settings.className=CSS.actionBtn
+            insertTrustedHtml(settings,'afterbegin',ICON_SETTINGS)
+            settings.append(document.createTextNode(runtimeContext.t('settings','Settings')))
+            settings.setAttribute('aria-haspopup','true')
+            settings.setAttribute('aria-expanded','false')
+            const panel=document.createElement('div')
+            panel.className=CSS.dropdownPanel
+            panel.setAttribute('role','group')
+            panel.setAttribute('aria-label',settings.textContent)
+            const settingsLayer=createPluginLayer(wrapper,viewSignal)
+            const positioner=createPluginPanelPositioner(panel,dropdown,{signal:viewSignal,preferAbove:true})
+            const setOpen=open=>{
+              dropdown.classList.toggle(CSS.dropdownOpen,open)
+              settings.setAttribute('aria-expanded',String(open))
+              if(open){
+                if(!panel.firstElementChild)panel.appendChild(renderCurrentSettings(positioner.open))
+                settingsLayer.open()
+                positioner.open()
+                settings.focus({preventScroll:true})
+              }else{
+                const shell=panel.firstElementChild
+                if(shell?.getAttribute('aria-busy')==='true'||shell?.getAttribute('role')==='alert')shell.remove()
+                settingsLayer.close()
+                positioner.close()
+              }
+            }
+            settings.addEventListener('mousedown',event=>event.preventDefault(),{signal:viewSignal})
+            settings.addEventListener('click',()=>setOpen(settings.getAttribute('aria-expanded')!=='true'),{signal:viewSignal})
+            dropdown.addEventListener('keydown',event=>{
+              if(event.key==='Escape'){event.preventDefault();event.stopPropagation();setOpen(false);settings.focus()}
+            },{signal:viewSignal})
+            document.addEventListener('click',event=>{if(!dropdown.contains(event.target))setOpen(false)},{signal:viewSignal})
+            dropdown.append(settings,panel)
+            return {element:dropdown,close:()=>setOpen(false)}
+          }
 
           const project=next=>{
             // A detached image slot cannot complete its old drag session.
@@ -397,6 +435,12 @@ export function createGalleryPlugin(config={}){
                 actions:snapshot.actions.map(action=>({...action,onSelect:()=>void runAction(action)})),
               })
               wrapper.appendChild(empty)
+              if(!readOnly){
+                const actions=document.createElement('div')
+                actions.className=CSS.actions
+                actions.appendChild(createSettingsDropdown(viewSignal).element)
+                wrapper.appendChild(actions)
+              }
               preloadEditors()
               return
             }
@@ -482,51 +526,15 @@ export function createGalleryPlugin(config={}){
                 sourceButton(runtimeContext.t('back','Back'),ICON_BACK,()=>{}),
                 sourceButton(runtimeContext.t('upload','Upload'),ICON_UPLOAD,chooseFiles),
               )
-              const dropdown=document.createElement('div')
-              dropdown.className=CSS.dropdown
-              const settings=document.createElement('button')
-              settings.type='button'
-              settings.className=CSS.actionBtn
-              insertTrustedHtml(settings,'afterbegin',ICON_SETTINGS)
-              settings.append(document.createTextNode(runtimeContext.t('settings','Settings')))
-              settings.setAttribute('aria-haspopup','true')
-              settings.setAttribute('aria-expanded','false')
-              const panel=document.createElement('div')
-              panel.className=CSS.dropdownPanel
-              panel.setAttribute('role','group')
-              panel.setAttribute('aria-label',settings.textContent)
-              const settingsLayer=createPluginLayer(wrapper,viewSignal)
-              const positioner=createPluginPanelPositioner(panel,dropdown,{signal:viewSignal,preferAbove:true})
-              const setOpen=open=>{
-                dropdown.classList.toggle(CSS.dropdownOpen,open)
-                settings.setAttribute('aria-expanded',String(open))
-                if(open){
-                  if(!panel.firstElementChild)panel.appendChild(renderCurrentSettings(positioner.open))
-                  settingsLayer.open()
-                  positioner.open()
-                  settings.focus({preventScroll:true})
-                }else{
-                  const shell=panel.firstElementChild
-                  if(shell?.getAttribute('aria-busy')==='true'||shell?.getAttribute('role')==='alert')shell.remove()
-                  settingsLayer.close()
-                  positioner.close()
-                }
-              }
-              settings.addEventListener('mousedown',event=>event.preventDefault(),{signal:viewSignal})
-              settings.addEventListener('click',()=>setOpen(settings.getAttribute('aria-expanded')!=='true'),{signal:viewSignal})
-              dropdown.addEventListener('keydown',event=>{
-                if(event.key==='Escape'){event.preventDefault();event.stopPropagation();setOpen(false);settings.focus()}
-              },{signal:viewSignal})
-              document.addEventListener('click',event=>{if(!dropdown.contains(event.target))setOpen(false)},{signal:viewSignal})
-              dropdown.append(settings,panel)
-              mainView.appendChild(dropdown)
+              const settings=createSettingsDropdown(viewSignal)
+              mainView.appendChild(settings.element)
               const add=document.createElement('button')
               add.type='button'
               add.className=CSS.actionBtn
               insertTrustedHtml(add,'afterbegin',ICON_ADD_IMAGE)
               add.append(document.createTextNode(runtimeContext.t('addMore','Add')))
               insertTrustedHtml(add,'beforeend',ICON_CHEVRON_RIGHT)
-              add.addEventListener('click',()=>{setOpen(false);showSources(true)},{signal:viewSignal})
+              add.addEventListener('click',()=>{settings.close();showSources(true)},{signal:viewSignal})
               mainView.appendChild(add)
               const url=document.createElement('button')
               url.type='button'
@@ -633,6 +641,7 @@ export function createGalleryPlugin(config={}){
             },
             setReadOnly(value){
               readOnly=value
+              if(readOnly)closeSourceEditor(wrapper)
               // A native source edit may have advanced canonical data without
               // updating this instance's cached model to preserve the caret.
               project(context.getData())
