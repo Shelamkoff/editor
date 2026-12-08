@@ -31,6 +31,7 @@ import { EditorBlocksApi, EditorHandle } from './PublicEditorApi.js'
 import { ChangeNotifier } from './ChangeNotifier.js'
 import { BlockToolbar } from './BlockToolbar.js'
 import { ClipboardController } from './ClipboardController.js'
+import { TemporaryObjectUrls } from './TemporaryObjectUrls.js'
 import { DragController } from './DragController.js'
 import { InlineToolbar } from './InlineToolbar.js'
 
@@ -258,7 +259,14 @@ export function createEditorRuntime(input){
     observe:operation=>runtime?runtime.observeExtension(operation):operation(),
   }))
 
+  const objectUrls=lifecycle.register(new TemporaryObjectUrls({
+    retains:url=>runtime?.retainsObjectURL(url)??true,
+    onError:error=>reportDiagnostic('cleanup.failed','object-url.release',error),
+  }))
+  const adoptObjectURL=(url,owner)=>objectUrls.adopt(url,owner)
+
   const registry=lifecycle.register(new ExtensionRegistry({
+    adoptObjectURL,
     ownerDocument:document,
     blocks:config.plugins,
     inline:config.inlinePlugins??[],
@@ -327,6 +335,7 @@ export function createEditorRuntime(input){
       }
       // Revoke stale clipboard work before fallible UI refresh/notifications.
       complete(()=>clipboard?.handleTransaction(event),'clipboard')
+      complete(()=>objectUrls.scheduleSweep(),'object-urls')
       complete(()=>nativeInput?.handleTransaction(),'native-input')
       complete(()=>interaction?.reconcile(),'interaction')
       complete(()=>toolbar?.refresh(),'toolbar')
@@ -464,6 +473,7 @@ export function createEditorRuntime(input){
   }))
 
   clipboard=lifecycle.register(new ClipboardController({
+    adoptObjectURL,
     readNativeFocusVersion,
     root,
     runtime,

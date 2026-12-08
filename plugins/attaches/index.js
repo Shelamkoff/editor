@@ -73,7 +73,7 @@ export function createAttachesPlugin(config={}){
     capabilities,
     setup(runtimeContext){
       let destroyed=false
-      const objectUrls=createObjectUrlLedger()
+      const objectUrls=createObjectUrlLedger(runtimeContext.adoptObjectURL)
       return {
         create(initial,context){
           if(destroyed)throw new Error('Attaches runtime is destroyed')
@@ -180,10 +180,9 @@ export function createAttachesPlugin(config={}){
               // as an unhandled rejection or retain its uncommitted blob URLs.
               if(!task.signal.aborted)console.warn('[Attaches] File batch failed',error)
             }finally{
-              if(!committed){
-                for(const url of createdObjectUrls){
-                  objectUrls.release(url)
-                }
+              for(const url of createdObjectUrls){
+                if(committed)objectUrls.commit(url)
+                else objectUrls.release(url)
               }
               finishMediaTask(tasks,task,syncLoading)
             }

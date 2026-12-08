@@ -91,7 +91,7 @@ export function createEmbedPlugin(config = {}) {
 
     setup(runtimeContext) {
       let destroyed = false
-      const objectUrls = createObjectUrlLedger()
+      const objectUrls = createObjectUrlLedger(runtimeContext.adoptObjectURL)
 
       return {
         create(initial, context) {
@@ -380,7 +380,10 @@ export function createEmbedPlugin(config = {}) {
               } catch {
                 // Upload failure is contained.
               } finally {
-                if (!committed && objectUrl) objectUrls.release(objectUrl)
+                if (objectUrl) {
+                  if (committed) objectUrls.commit(objectUrl)
+                  else objectUrls.release(objectUrl)
+                }
                 task.cancel()
                 if (coverTask === task) coverTask = null
               }

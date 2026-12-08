@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 import { ClipboardController } from './ClipboardController.js'
 
-function fixture({ resolve, apply, createObjectURL, reconcile, revokeFailure = null, onRevoke = null, diagnostics = null, capture = null, AbortControllerCtor = AbortController } = {}) {
+function fixture({ resolve, apply, createObjectURL, reconcile, revokeFailure = null, onRevoke = null, diagnostics = null, capture = null, AbortControllerCtor = AbortController, adoptObjectURL = null } = {}) {
   const events = new Map()
   const created = [], revoked = [], applied = []
   const URLCtor = {
@@ -78,7 +78,7 @@ function fixture({ resolve, apply, createObjectURL, reconcile, revokeFailure = n
   root.ownerDocument.addEventListener('focusin', () => { nativeFocusVersion++ })
   const controller = new ClipboardController({
     readNativeFocusVersion: () => nativeFocusVersion,
-    root, runtime, diagnostics,
+    root, runtime, diagnostics, adoptObjectURL,
     registry: { blockTypes: ['video'], getBlockDefinition: () => plugin },
     reconciler: {
       resolveEditableTarget: () => owner,
@@ -712,4 +712,19 @@ test('throwing owner abort after dispatch does not cancel a reentrant replacemen
     f.controller.destroy()
   }
   assert.deepEqual(f.revoked, ['blob:clipboard-owned-1', 'blob:clipboard-owned-2'])
+})
+
+test('accepted media paste transfers resource ownership to the editor-wide port', async () => {
+  const adopted = new Map()
+  const f = fixture({ adoptObjectURL: (url, owner) => adopted.set(url, owner) })
+  try {
+    f.paste()
+    await f.settle()
+    assert.deepEqual([...adopted.keys()], f.created)
+    assert.equal(adopted.size, 1)
+    f.controller.destroy()
+    assert.deepEqual(f.revoked, [])
+    for (const [url, owner] of adopted) owner.revokeObjectURL(url)
+    assert.deepEqual(f.revoked, f.created)
+  } finally { f.controller.destroy() }
 })

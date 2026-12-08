@@ -96,7 +96,7 @@ class Element {
   querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null }
 }
 
-function fixture(factory, file, { onCreate, onRevoke, commitSuccess = false } = {}) {
+function fixture(factory, file, { onCreate, onRevoke, commitSuccess = false, adoptObjectURL } = {}) {
   const created = []
   const revoked = []
   const failures = []
@@ -125,7 +125,7 @@ function fixture(factory, file, { onCreate, onRevoke, commitSuccess = false } = 
   const failure = new Error('Simulated canonical transaction failure')
   const definition = factory({ injectStyles: false })
   const defaults = definition.schema.createDefault()
-  const runtime = definition.setup({ t: (_key, fallback) => fallback })
+  const runtime = definition.setup({ t: (_key, fallback) => fallback, adoptObjectURL })
   const instance = runtime.create(defaults, {
     ownerDocument: doc,
     signal: owner.signal,
@@ -216,6 +216,22 @@ for (const [name, factory, file] of [
       assert.equal(h.cancelled, 1)
     } finally { h.dispose() }
     assert.equal(h.revoked.length, 1)
+  })
+
+  test(`${name}: accepted local media hands ownership to the editor, not the block runtime`, async () => {
+    const adopted = new Map()
+    const h = fixture(factory, file, { commitSuccess: true, adoptObjectURL: (url, owner) => adopted.set(url, owner) })
+    try {
+      h.instance.element.dispatch('drop', { dataTransfer: { types: ['Files'], files: [file, file] } })
+      await Promise.resolve()
+      assert.deepEqual([...adopted.keys()], h.created)
+      assert.equal(adopted.size, 2)
+      h.runtime.destroy()
+      assert.deepEqual(h.revoked, [], 'block runtime no longer owns accepted resources')
+      for (const [url, owner] of adopted) owner.revokeObjectURL(url)
+      assert.deepEqual(h.revoked, h.created)
+    } finally { h.dispose() }
+    assert.equal(h.revoked.length, 2)
   })
 
   test(`${name}: failed canonical batch commit releases all created blob URLs`, async () => {

@@ -38,7 +38,7 @@ External previews, mentions, uploads, polls, and embeds should receive structure
 
 Client MIME types and extensions are hints, not proof. Before upload, enforce application limits for count and size. On the server, validate actual file content, generate safe names, isolate storage, and serve with correct content headers.
 
-Release object URLs created by an extension when it disposes of the view that uses them. The editor owns URLs returned by the paste context's `createObjectURL()`. It releases them on cancellation or failure and keeps committed URLs until disposal so Undo and Redo can restore the media reference.
+Release view-only object URLs when their view is disposed. For persisted media, the editor owns URLs returned by the paste context's `createObjectURL()`; built-in media blocks transfer accepted local URLs through `runtimeContext.adoptObjectURL(url, owner)`. Cancelled or failed work releases provisional URLs. Accepted URLs remain valid while literally referenced in the current canonical document or retained Undo/Redo history; otherwise the editor revokes them after the transaction settles. All remaining owned URLs are released on disposal. These are editor-local temporary resources, not durable URLs for saved documents, clipboard transfers to other editors or independently mounted renderers. Use persistent upload URLs for that purpose. Custom extensions that encode or otherwise hide URL references must manage those resources themselves.
 
 ## Clipboard
 

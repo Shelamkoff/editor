@@ -152,7 +152,7 @@ export function createCarouselPlugin(config={}){
     capabilities,
     setup(runtimeContext){
       let destroyed=false
-      const objectUrls=createObjectUrlLedger()
+      const objectUrls=createObjectUrlLedger(runtimeContext.adoptObjectURL)
       return {
         create(initial,context){
           if(destroyed)throw new Error('Carousel runtime is destroyed')
@@ -313,10 +313,9 @@ export function createCarouselPlugin(config={}){
               // operation without awaiting its Promise.
               if(!task.signal.aborted)console.warn('[Carousel] File batch failed',error)
             }finally{
-              if(!committed){
-                for(const url of createdObjectUrls){
-                  objectUrls.release(url)
-                }
+              for(const url of createdObjectUrls){
+                if(committed)objectUrls.commit(url)
+                else objectUrls.release(url)
               }
               finishMediaTask(tasks,task)
             }

@@ -37,6 +37,11 @@ export interface BlockPluginRuntimeContext {
   readonly ownerDocument: Document
   readonly signal: AbortSignal
   readonly isDefaultBlock: boolean
+  /** Transfer an accepted temporary blob URL to the editor. It remains valid
+   * while referenced literally by the canonical document or retained history.
+   * The original URL owner supplies revocation; do not revoke after handoff.
+   * Optional for standalone plugin hosts. */
+  adoptObjectURL?(url: string, owner: Pick<typeof URL, 'revokeObjectURL'>): void
   readonly editorPlaceholder?: string
   /** Whether the editor enables automatic UI styles, including lazy block previews. */
   readonly injectStyles?: boolean
@@ -537,8 +542,8 @@ export interface PasteResolveContext extends DataOperationContext {
   readonly signal: AbortSignal
   readonly ownerDocument: Document
   /** Create a temporary media URL owned by the clipboard transaction. The
-   * host releases it on cancellation/failure and retains a committed URL
-   * until editor disposal so Undo/Redo can restore its media reference. */
+   * host releases it on cancellation/failure. Accepted URLs stay valid
+   * while literally referenced by the document or retained Undo/Redo history. */
   createObjectURL(file: Blob): string
 }
 

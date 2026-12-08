@@ -453,6 +453,7 @@ export class ExtensionRegistry {
     // rather than consulting mutable editor options on every future popup.
     const suppliedShowPopup = inlines.length ? options.showPopup : undefined
     const showPopupHost = typeof suppliedShowPopup === 'function' ? suppliedShowPopup : undefined
+    const adoptObjectURL = options.adoptObjectURL
 
     for (const definition of blocks) {
       if (this.#blockDefinitions.has(definition.type)) {
@@ -501,6 +502,7 @@ export class ExtensionRegistry {
             ownerDocument,
             signal: this.#abortController.signal,
             isDefaultBlock: definition.type === defaultBlock,
+            ...(typeof adoptObjectURL === 'function' ? { adoptObjectURL } : {}),
             editorPlaceholder: definition.type === defaultBlock ? options.placeholder : undefined,
             injectStyles: acquireStyles,
             contentStyles,

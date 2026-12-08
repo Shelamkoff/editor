@@ -1,11 +1,12 @@
 // @ts-check
 
-/** Own temporary URLs in the runtime which created them. Committed URLs
- * intentionally survive block disposal for Undo/Redo. Revocation is isolated:
- * a failed or reentrant URL adapter cannot strand the rest of the ledger.
- * @returns {Readonly<{create(owner:typeof URL, file:Blob):string, release(url:string):void, destroy():void}>}
+/** Own provisional URLs locally, transferring accepted ones to the editor
+ * when its ownership port is available. Standalone hosts retain their URLs
+ * until runtime destruction. Failed cleanup cannot strand the rest of the ledger.
+ * @param {import('../../plugin-kit/types').BlockPluginRuntimeContext['adoptObjectURL']} [adopt]
+ * @returns {Readonly<{create(owner:typeof URL, file:Blob):string, commit(url:string):void, release(url:string):void, destroy():void}>}
  */
-export function createObjectUrlLedger() {
+export function createObjectUrlLedger(adopt) {
   /** @type {Map<string, typeof URL>} */
   let urls = new Map()
   let closed = false
@@ -33,6 +34,16 @@ export function createObjectUrlLedger() {
       if (urls.has(url)) throw new Error('Object URL provider returned an already owned URL')
       urls.set(url, owner)
       return url
+    },
+
+    /** Transfer only after a successful canonical commit.
+     * @param {string} url
+     */
+    commit(url) {
+      const owner = urls.get(url)
+      if (!owner || !adopt) return
+      urls.delete(url)
+      adopt(url, owner)
     },
 
     /** @param {string} url */

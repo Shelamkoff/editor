@@ -252,12 +252,13 @@ export class ClipboardController {
   #pasteTurn = null
   #destroyed = false
   #applyingPasteTask = null
-  // Persisted blob-backed Paste results can be restored by Redo; own their
-  // temporary resources until this editor's clipboard lifetime ends.
+  // Standalone controller hosts may omit the editor-wide ownership port.
+  // In that case retain accepted URLs locally until controller disposal.
   #ownedObjectUrls = new Map()
+  #adoptObjectURL
   #diagnostics
 
-  constructor({ root, runtime, registry, reconciler, selection, view, crossSelection = null, inlineCommands = null, diagnostics = null, isComposing = () => false, readNativeFocusVersion = () => 0 }) {
+  constructor({ root, runtime, registry, reconciler, selection, view, crossSelection = null, inlineCommands = null, diagnostics = null, isComposing = () => false, readNativeFocusVersion = () => 0, adoptObjectURL = null }) {
     this.#root = root
     this.#readNativeFocusVersion = readNativeFocusVersion
     this.#runtime = runtime
@@ -268,6 +269,7 @@ export class ClipboardController {
     this.#crossSelection = crossSelection
     this.#inlineCommands = inlineCommands
     this.#diagnostics = diagnostics
+    this.#adoptObjectURL = adoptObjectURL
     this.#isComposing = typeof isComposing === 'function' ? isComposing : () => false
     const AbortControllerCtor = root.ownerDocument?.defaultView?.AbortController ?? AbortController
     this.#controller = new AbortControllerCtor()
@@ -1129,7 +1131,13 @@ export class ClipboardController {
         releasePending()
         return
       }
-      for (const { url, owner } of pendingObjectUrls.splice(0)) this.#ownedObjectUrls.set(url, owner)
+      for (const { url, owner } of pendingObjectUrls.splice(0)) {
+        if (this.#controller.signal.aborted || this.#destroyed) {
+          try { owner.revokeObjectURL(url) } catch (error) { this.#reportResourceReleaseError(error) }
+        } else if (this.#adoptObjectURL) {
+          this.#adoptObjectURL(url, owner)
+        } else this.#ownedObjectUrls.set(url, owner)
+      }
     }
 
     void (async () => {
