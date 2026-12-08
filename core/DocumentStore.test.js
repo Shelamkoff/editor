@@ -329,3 +329,20 @@ test('a reentrant commit during external document cloning revokes the incoming d
   assert.equal(store.get('a').data.text, 'successor')
   assert.equal(store.revision, 1)
 })
+
+
+test('terminal store disposal releases canonical records and revokes pending plans without authoring', () => {
+  const store = new DocumentStore({ version: '2.0.0', blocks: [block('a', 'base')] })
+  const draft = store.createDraft()
+  draft.update('a', block('a', 'pending'))
+  const prepared = store.prepareCommit(draft)
+  const revision = store.revision
+  store.destroy()
+  store.destroy()
+  assert.deepEqual(store.export().blocks, [])
+  assert.equal(store.revision, revision)
+  assert.throws(() => store.createDraft(), /destroyed/)
+  assert.throws(() => store.prepareCommit(draft), /destroyed/)
+  assert.throws(() => prepared.commit(), /destroyed/)
+  assert.equal(store.peek('a'), undefined)
+})

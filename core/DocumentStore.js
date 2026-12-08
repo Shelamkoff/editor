@@ -381,6 +381,7 @@ export class DocumentStore {
   #blocks
   #generation = 1
   #revision = 0
+  #destroyed = false
 
   constructor(document) {
     const state = stateFromDocument(document)
@@ -445,7 +446,20 @@ export class DocumentStore {
     })
   }
 
+  #assertLive() {
+    if (this.#destroyed) throw new Error('DocumentStore is destroyed')
+  }
+
+  /** Release canonical records without publishing a document edit. */
+  destroy() {
+    if (this.#destroyed) return
+    this.#destroyed = true
+    this.#order = []
+    this.#blocks = new PersistentBlockMap()
+  }
+
   createDraft() {
+    this.#assertLive()
     return new DocumentDraft(this, {
       version: this.#version,
       order: this.#order,
@@ -454,10 +468,12 @@ export class DocumentStore {
   }
 
   createDraftFrom(document) {
+    this.#assertLive()
     return new DocumentDraft(this, document)
   }
 
   prepareCommit(draft, { newGeneration = false } = {}) {
+    this.#assertLive()
     if (!(draft instanceof DocumentDraft) || !draft.isOwnedBy(this)) {
       throw new TypeError('Cannot commit a draft owned by another DocumentStore')
     }
@@ -466,6 +482,7 @@ export class DocumentStore {
       throw new Error('Document draft is stale')
     }
     const state = draft.preparedState(this, privateCommitToken)
+    this.#assertLive()
     // A monkey-patched draft method must not be able to change the store
     // while a prepared snapshot is being captured.
     if (this.#revision !== expectedRevision) {
@@ -480,6 +497,7 @@ export class DocumentStore {
       revision,
       commit: () => {
         if (committed) return
+        this.#assertLive()
         if (this.#revision !== expectedRevision) {
           throw new Error('Prepared document commit is stale')
         }

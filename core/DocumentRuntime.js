@@ -183,6 +183,7 @@ export class DocumentRuntime {
         })
       : (options.projector ?? null)
 
+    const onCommit = options.onCommit
     this.#engine = new TransactionEngine({
       store: this.#store,
       history: this.#history,
@@ -193,7 +194,7 @@ export class DocumentRuntime {
         // provisional projection or failed transaction can affect references.
         try { this.#objectUrls.applyDocumentChanges(event.changes) }
         catch { this.#objectUrls.invalidate() }
-        if (typeof options.onCommit === 'function') options.onCommit(Object.freeze({
+        if (typeof onCommit === 'function') onCommit(Object.freeze({
           ...event,
           history: Object.freeze({
             canUndo: this.canUndo,
@@ -1475,7 +1476,21 @@ export class DocumentRuntime {
     // deferred selection callback must not access this retired DOM owner.
     this.#engine?.destroy()
     this.#clipboardHandles = new WeakMap()
-    this.#projector?.destroy?.()
+    // Keep accepted state available to synchronous transaction recovery and
+    // publication until that stack unwinds. The retired runtime can no longer
+    // author, and queued selection continuations have already lost authority.
+    const releaseModel = () => {
+      this.#history.clear()
+      this.#objectUrls.clear()
+      this.#store.destroy()
+      this.#allocateId = () => { throw new Error('DocumentRuntime is destroyed') }
+    }
+    try { this.#projector?.destroy?.() }
+    finally {
+      const phase = this.#engine?.phase
+      if (!phase || phase === 'idle' || phase === 'failed') releaseModel()
+      else queueMicrotask(releaseModel)
+    }
   }
 
   #planningServices() {

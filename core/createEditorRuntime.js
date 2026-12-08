@@ -372,6 +372,9 @@ export function createEditorRuntime(input){
     },
   }))
 
+  // The model owns a detached canonical snapshot. Do not retain the caller's
+  // original document through callbacks that share this configuration.
+  config.data=undefined
   logicalSelection=new LogicalSelection({root,reconciler})
   // Capture native handoffs even when a host stops the bubbling focus event.
   // The existing interaction listener still owns current-block publication.
@@ -583,7 +586,8 @@ export function createEditorRuntime(input){
     destroyed=true
     ready=false
     lifecycle.destroy()
-    emit('editor:destroyed')
+    try{emit('editor:destroyed')}
+    finally{events.clear()}
   }
   const setReadOnly=value=>runtime.setReadOnly(value,discardProjectionEdits=>{
     // The projection has already accepted this transition. Independently

@@ -1990,3 +1990,50 @@ test('live resource reachability follows accepted edits, Undo, Redo and history 
     assert.equal(runtime.retainsObjectURL(url), false)
   } finally { runtime.destroy() }
 })
+
+
+test('destroy releases the retained model and history even when projection teardown throws', () => {
+  let store
+  const failure = new Error('projection teardown failed')
+  const runtime = new DocumentRuntime({
+    registry: registry([paragraphDefinition()]),
+    data: { version: '2.0.0', blocks: [block('a')] },
+    projectorFactory(context) {
+      store = context.store
+      return { mount() {}, prepare() { return { apply() {}, recover() {}, finalize() {}, discard() {} } }, destroy() { throw failure } }
+    },
+  })
+  runtime.update('a', () => ({ data: { text: 'edited' } }))
+  assert.equal(runtime.canUndo, true)
+  assert.throws(() => runtime.destroy(), error => error === failure)
+  assert.equal(store.size, 0)
+  assert.equal(runtime.health, 'destroyed')
+  assert.equal(runtime.canUndo, false)
+  assert.doesNotThrow(() => runtime.destroy())
+})
+
+test('reentrant destruction during commit publication releases the model after the accepted transaction unwinds', async () => {
+  let runtime, store
+  const accepted = []
+  runtime = new DocumentRuntime({
+    registry: registry([paragraphDefinition()]),
+    data: { version: '2.0.0', blocks: [block('a')] },
+    projectorFactory(context) {
+      store = context.store
+      return { mount() {}, prepare() { return { apply() {}, recover() {}, finalize() {}, discard() {} } }, destroy() {} }
+    },
+    onCommit(event) {
+      accepted.push(event)
+      runtime.destroy()
+      assert.equal(store.peek('a').data.text, 'accepted')
+    },
+  })
+  runtime.update('a', () => ({ data: { text: 'accepted' } }))
+  assert.equal(accepted.length, 1)
+  assert.equal(store.revision, 1)
+  assert.equal(runtime.health, 'destroyed')
+  await Promise.resolve()
+  assert.equal(store.size, 0)
+  assert.equal(store.revision, 1)
+  assert.equal(runtime.canUndo, false)
+})
