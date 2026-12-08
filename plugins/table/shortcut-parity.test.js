@@ -54,3 +54,19 @@ test('Table Enter with a stale or unregistered field gracefully declines the sho
   assert.equal(result, null, 'Table dereferenced a missing rich-text slice')
   assert.deepEqual(data.rows[0].cells.map(c => c.text), ['<b>Alpha</b>', 'Bravo'])
 })
+
+test('Table Tab does not enumerate unrelated cells when navigating inside an addressed row', () => {
+  const grid = {
+    withHeadings: false,
+    rows: [
+      { id: 'r', get cells() { throw new Error('unrelated row cells were inspected') } },
+      { id: 'r:1', cells: [{ id: 'c%0', text: '' }, { id: 'second', text: '' }] },
+      { id: 'r:10', get cells() { throw new Error('unrelated row cells were inspected') } },
+    ],
+  }
+  assert.deepEqual(shortcuts.handle(input('Tab', 'cell:r%3A1:c%250'), grid, {}),
+    { kind: 'focus', target: { fieldKey: 'cell:r%3A1:second', offset: 'start' } })
+  assert.deepEqual(shortcuts.handle(input('Tab', 'cell:r%3A1:second', { shiftKey: true }), grid, {}),
+    { kind: 'focus', target: { fieldKey: 'cell:r%3A1:c%250', offset: 'end' } })
+  assert.equal(shortcuts.handle(input('Tab', 'cell:r%3A1:unknown'), grid, {}), null)
+})

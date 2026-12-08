@@ -127,3 +127,21 @@ test('Table settings append columns and rows with unique stable identities and p
   assert.equal(new Set(expanded.rows.map(row => row.id)).size, expanded.rows.length)
   assert.deepEqual(data.rows.map(row => row.cells.map(cell => cell.text)), [['Name', 'Value'], ['A', '1']])
 })
+
+test('a selection of 160000 Table cells avoids argument limits and reads each field once', () => {
+  const size = 400
+  const data = matrix(Array.from({ length: size }, () => Array(size).fill('X')))
+  const selected = full('X')
+  let reads = 0
+  const result = capability.slice(data, { field() { reads++; return selected } })
+  assert.equal(reads, size * size)
+  const copied = result.parts[0].data.rows
+  assert.equal(copied.length, size)
+  assert.ok(copied.every(row => row.cells.length === size && row.cells.every(cell => cell.text === 'X')))
+  assert.ok(result.remaining.rows.every(row => row.cells.length === size && row.cells.every(cell => cell.text === '')))
+  assert.ok(data.rows.every(row => row.cells.every(cell => cell.text === 'X')))
+})
+
+test('Table clipboard rejects an empty selection even for a nonempty grid', () => {
+  assert.throws(() => capability.slice(matrix([['A', 'B']]), context([])), /selection is empty/)
+})

@@ -49,11 +49,24 @@ export function createTablePlugin(config = {}) {
         }
         if(input.key==='Enter')return {kind:'native'}
         if(input.key!=='Tab')return null
-        const ordered=data.rows.flatMap(row=>row.cells.map(cell=>tableFieldKey(row.id,cell.id)))
-        const index=ordered.indexOf(input.fieldKey)
-        if(index<0)return null
-        const next=ordered[index+(input.shiftKey?-1:1)]
-        return next?{kind:'focus',target:{fieldKey:next,offset:input.shiftKey?'end':'start'}}:null
+        const fieldKey=input.fieldKey
+        if(typeof fieldKey!=='string')return null
+        // Escaped row prefixes cannot overlap. Locate only the addressed row
+        // and its cells; do not allocate a key for every cell on each Tab.
+        const rowIndex=data.rows.findIndex(row=>fieldKey.startsWith(tableFieldKey(row.id,'')))
+        if(rowIndex<0)return null
+        const sourceRow=data.rows[rowIndex]
+        const columnIndex=sourceRow.cells.findIndex(cell=>tableFieldKey(sourceRow.id,cell.id)===fieldKey)
+        if(columnIndex<0)return null
+        const step=input.shiftKey?-1:1
+        let nextRow=rowIndex,nextColumn=columnIndex+step
+        while(nextRow>=0&&nextRow<data.rows.length){
+          const row=data.rows[nextRow],cell=row.cells[nextColumn]
+          if(cell)return {kind:'focus',target:{fieldKey:tableFieldKey(row.id,cell.id),offset:input.shiftKey?'end':'start'}}
+          nextRow+=step
+          nextColumn=step===1?0:(data.rows[nextRow]?.cells.length??0)-1
+        }
+        return null
       },
     })),
     conversion:Object.freeze({
@@ -66,38 +79,38 @@ export function createTablePlugin(config = {}) {
     }),
     clipboard:Object.freeze({
       slice(data,context){
-        const hits=[]
-        for(let rowIndex=0;rowIndex<data.rows.length;rowIndex++){
-          const row=data.rows[rowIndex]
-          for(let columnIndex=0;columnIndex<row.cells.length;columnIndex++){
-            const cell=row.cells[columnIndex]
-            const field=context.field(tableFieldKey(row.id,cell.id))
-            if(field)hits.push({rowIndex,columnIndex,field})
-          }
-        }
-        if(!hits.length)throw new Error('Table clipboard selection is empty')
-        const minRow=Math.min(...hits.map(hit=>hit.rowIndex))
-        const maxRow=Math.max(...hits.map(hit=>hit.rowIndex))
-        const minColumn=Math.min(...hits.map(hit=>hit.columnIndex))
-        const maxColumn=Math.max(...hits.map(hit=>hit.columnIndex))
-        const selectedRows=[]
-        for(let rowIndex=minRow;rowIndex<=maxRow;rowIndex++){
-          const sourceRow=data.rows[rowIndex]
-          selectedRows.push({
-            id:sourceRow.id,
-            cells:sourceRow.cells.slice(minColumn,maxColumn+1).map((cell,offset)=>{
-              const field=context.field(tableFieldKey(sourceRow.id,cell.id))
-              return {...cell,text:field?.selected??''}
-            }),
-          })
-        }
-        const remainingRows=data.rows.map(row=>({
+        let minRow=Infinity,maxRow=-1,minColumn=Infinity,maxColumn=-1
+        // Capture each field once while building the residual grid. Compute
+        // bounds incrementally: spreading large hit arrays into Math.min/max
+        // can exceed the engine's argument limit for otherwise valid tables.
+        /** @type {Map<number, Map<number, string>>} */
+        const selected=new Map()
+        const remainingRows=data.rows.map((row,rowIndex)=>({
           ...row,
-          cells:row.cells.map(cell=>{
+          cells:row.cells.map((cell,columnIndex)=>{
             const field=context.field(tableFieldKey(row.id,cell.id))
-            return field?{...cell,text:field.whole?'':field.before+field.after}:{...cell}
+            if(!field)return {...cell}
+            minRow=Math.min(minRow,rowIndex)
+            maxRow=Math.max(maxRow,rowIndex)
+            minColumn=Math.min(minColumn,columnIndex)
+            maxColumn=Math.max(maxColumn,columnIndex)
+            let rowSelection=selected.get(rowIndex)
+            if(!rowSelection){rowSelection=new Map();selected.set(rowIndex,rowSelection)}
+            rowSelection.set(columnIndex,field.selected??'')
+            return {...cell,text:field.whole?'':field.before+field.after}
           }),
         }))
+        if(maxRow===-1)throw new Error('Table clipboard selection is empty')
+        const selectedRows=[]
+        for(let rowIndex=minRow;rowIndex<=maxRow;rowIndex++){
+          const sourceRow=data.rows[rowIndex],rowSelection=selected.get(rowIndex)
+          selectedRows.push({
+            id:sourceRow.id,
+            cells:sourceRow.cells.slice(minColumn,maxColumn+1).map((cell,offset)=>({
+              ...cell,text:rowSelection?.get(minColumn+offset)??'',
+            })),
+          })
+        }
         return {
           parts:[{kind:/** @type {'local-block'} */ ('local-block'),data:{
             withHeadings:data.withHeadings&&minRow===0,
