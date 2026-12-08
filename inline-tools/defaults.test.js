@@ -48,3 +48,19 @@ test('default inline preset exposes unique complete tool instances', () => {
     assert.equal(typeof tool.toggle, 'function')
   }
 })
+
+test('default inline tool types use the initial dense indexed snapshot, not an overridden iterator', () => {
+  const types = ['bold']
+  Object.defineProperty(types, '0', { get() { types.push('italic'); return 'bold' } })
+  types[Symbol.iterator] = () => { throw new Error('caller iterator must not run') }
+  assert.deepEqual(createDefaultInlineTools({ types }).map(tool => tool.type), ['bold'])
+  for (const length of [-1, 0.5, NaN, Infinity, '0', 0x100000000]) {
+    const invalid = new Proxy(['bold'], {
+      get(target, key, receiver) {
+        if (key === 'length') return length
+        return Reflect.get(target, key, receiver)
+      },
+    })
+    assert.throws(() => createDefaultInlineTools({ types: invalid }), /valid array length/)
+  }
+})

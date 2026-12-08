@@ -1,3 +1,4 @@
+import { snapshotArrayLength } from './jsonData.js'
 import { compileContentClassSheets } from './contentClassStyles.js'
 
 /** Reference-counted stylesheet ownership, isolated per DOM document. */
@@ -113,7 +114,7 @@ export function acquireStyleUrls(urls, ownerDocument = globalThis.document) {
     // snapshot, and must not consult an overridden Array iterator.
     const seen = new Set()
     const selectedUrls = []
-    const length = urls.length
+    const length = snapshotArrayLength(urls, 'Stylesheet URLs')
     for (let index = 0; index < length; index++) {
       if (!Object.hasOwn(urls, index)) {
         throw new TypeError('Stylesheet URLs must be a dense array')

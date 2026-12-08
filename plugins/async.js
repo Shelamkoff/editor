@@ -1,4 +1,5 @@
 // @ts-check
+import { snapshotArrayLength } from '../shared/jsonData.js'
 import { BLOCK_TYPES } from '../shared/blockTypes.js'
 import { decodeCurrentBlock, snapshotCurrentDocumentEnvelope } from '../shared/DocumentSchema.js'
 import { getBuiltInBlockDataSchema } from '../shared/blockSchemas/index.js'
@@ -45,7 +46,7 @@ function requestedTypes(source) {
   if (source === undefined) return [...BLOCK_TYPES]
   if (Array.isArray(source)) {
     const types = []
-    const length = source.length
+    const length = snapshotArrayLength(source, 'Editor block plugin types')
     for (let index = 0; index < length; index++) {
       if (!Object.hasOwn(source, index)) throw new RangeError('Unknown editor block plugin type: undefined')
       const type = source[index]

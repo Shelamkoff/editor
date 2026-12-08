@@ -316,3 +316,46 @@ test('inline tool teardown examines returned thenables while observation is stil
     'Extension operation must complete synchronously',
   ])
 })
+
+test('inline mount captures indexed sources exactly once without caller iterator or map', () => {
+  const first = tool('first'), second = tool('second')
+  const sources = [first, second]
+  let reads = 0
+  Object.defineProperty(sources, '0', { get() { reads++; return first } })
+  sources[Symbol.iterator] = () => { throw new Error('iterator must not run') }
+  sources.map = () => { throw new Error('map must not run') }
+  const mounts = new InlineToolMounts(sources, runtime)
+  assert.deepEqual(mounts.tools.map(item => item.type), ['first', 'second'])
+  assert.equal(reads, 1)
+  mounts.destroy()
+})
+
+test('inline mount cannot overwrite ownership acquired while reading a later array entry', () => {
+  const first = tool('first'), second = tool('second')
+  const sources = [first, second]
+  let other
+  Object.defineProperty(sources, '1', { get() {
+    other = new InlineToolMounts([first], runtime)
+    return second
+  } })
+  try {
+    assert.throws(() => new InlineToolMounts(sources, runtime), /already mounted/)
+    assert.throws(() => new InlineToolMounts([first], runtime), /already mounted/)
+    assert.deepEqual(other.tools.map(item => item.type), ['first'])
+  } finally { other?.destroy() }
+  new InlineToolMounts([first, second], runtime).destroy()
+})
+
+test('inline mounts reject invalid array lengths before acquiring any source', () => {
+  const source = tool('first')
+  for (const length of [-1, 0.5, NaN, Infinity, '0', 0x100000000]) {
+    const sources = new Proxy([source], {
+      get(target, key, receiver) {
+        if (key === 'length') return length
+        return Reflect.get(target, key, receiver)
+      },
+    })
+    assert.throws(() => new InlineToolMounts(sources, runtime), /valid array length/)
+  }
+  new InlineToolMounts([source], runtime).destroy()
+})

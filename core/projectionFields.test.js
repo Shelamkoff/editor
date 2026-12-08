@@ -27,3 +27,15 @@ test('field capture rejects a descriptor removed during capture', () => {
 
   assert.throws(() => captureEditableFields(fields), /dense array/)
 })
+
+test('editable descriptor capture rejects invalid reported array lengths', () => {
+  for (const length of [-1, 0.5, NaN, Infinity, '0', 0x100000000]) {
+    const fields = new Proxy([{ key: 'text', element: {}, mode: 'rich-text' }], {
+      get(target, key, receiver) {
+        if (key === 'length') return length
+        return Reflect.get(target, key, receiver)
+      },
+    })
+    assert.throws(() => captureEditableFields(fields), /valid array length/)
+  }
+})

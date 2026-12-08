@@ -1,3 +1,4 @@
+import { snapshotArrayLength } from '../shared/jsonData.js'
 import { createBoldTool } from './bold.js'
 import { createItalicTool } from './italic.js'
 import { createStrikethroughTool } from './strikethrough.js'
@@ -54,13 +55,16 @@ export function createDefaultInlineTools(options = {}) {
   ]
 
   const explicitTypes = ownOptions.types
+  let requested = null
   if (explicitTypes !== undefined) {
     if (!Array.isArray(explicitTypes)) throw new TypeError('types must be an array')
-    for (let index = 0; index < explicitTypes.length; index++) {
+    const length = snapshotArrayLength(explicitTypes, 'Inline tool types')
+    requested = new Set()
+    for (let index = 0; index < length; index++) {
       if (!Object.hasOwn(explicitTypes, index)) throw new TypeError('types must be a dense array')
+      requested.add(explicitTypes[index])
     }
   }
-  const requested = explicitTypes ? new Set(explicitTypes) : null
   return factories
     .filter(([type]) => !requested || requested.has(type))
     .map(([, create]) => create())

@@ -1,4 +1,5 @@
 // @ts-check
+import { snapshotArrayLength } from '../shared/jsonData.js'
 import { cloneEditorData } from '../shared/cloneEditorData.js'
 
 /** Enumerate schema fields without allowing ambiguous addresses. */
@@ -29,7 +30,7 @@ export function captureEditableFields(source) {
   const keys = new Set()
   const elements = new Set()
   const fields = []
-  const length = source.length
+  const length = snapshotArrayLength(source, 'Editable fields')
   for (let index = 0; index < length; index++) {
     if (!Object.hasOwn(source, index)) throw new TypeError('Editable fields must be a dense array')
     const field = source[index]

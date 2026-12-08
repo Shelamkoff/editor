@@ -1,4 +1,5 @@
 // @ts-check
+import { snapshotArrayLength } from '../shared/jsonData.js'
 import { cloneEditorData } from '../shared/cloneEditorData.js'
 import { decodeCurrentInlineMap } from '../shared/DocumentSchema.js'
 
@@ -34,7 +35,7 @@ export function assertClipboardTransferFields(value) {
 
 function dense(parts){
   if(!Array.isArray(parts))throw new TypeError('Clipboard fragment parts must be a dense non-empty array')
-  const length=parts.length
+  const length=snapshotArrayLength(parts, 'Clipboard fragment parts')
   if(length===0)throw new TypeError('Clipboard fragment parts must be a dense non-empty array')
   for(let i=0;i<length;i++)if(!Object.hasOwn(parts,i))throw new TypeError('Clipboard fragment parts must be dense')
   return length
@@ -69,6 +70,7 @@ export function createClipboardFragment(parts){
   /** @type {ClipboardFragmentPart[]} */
   const owned=[]
   for(let index=0;index<length;index++){
+    if(!Object.hasOwn(parts,index))throw new TypeError('Clipboard fragment parts must be dense')
     const source=object(parts[index],`Clipboard fragment part[${index}]`)
     const kind=source.kind
     if(kind==='rich-text'){

@@ -59,3 +59,23 @@ test('async loaders reject nonstring type keys before coercion', async () => {
     assert.equal(reads, 0)
   }
 })
+
+test('async loaders reject invalid reported array lengths without loading or coercing entries', async () => {
+  for (const length of [-1, 0.5, NaN, Infinity, '0', 0x100000000]) {
+    const types = new Proxy(['paragraph'], {
+      get(target, key, receiver) {
+        if (key === 'length') return length
+        if (key === '0') throw new Error('invalid length must fail before reading entries')
+        return Reflect.get(target, key, receiver)
+      },
+    })
+    for (const load of [
+      () => preloadBlockPluginDefinitions(types),
+      () => createBlockPluginsAsync(types),
+      () => preloadRendererFactories(types),
+      () => createDefaultRenderersAsync('test', {}, types),
+    ]) {
+      await assert.rejects(load, /valid array length/)
+    }
+  }
+})

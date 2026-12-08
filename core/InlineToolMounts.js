@@ -1,4 +1,5 @@
 // @ts-check
+import { snapshotArrayLength } from '../shared/jsonData.js'
 import { synchronousResult } from '../shared/synchronousResult.js'
 
 const owners = new WeakMap()
@@ -45,16 +46,29 @@ export class InlineToolMounts {
     this.#error = onError
     this.#observe = typeof runtime.observeExtension === 'function'
       ? operation => runtime.observeExtension(operation) : operation => operation()
-    const seen = new Set()
-    const names = new Set()
-    for (const source of sources) {
-      if (!source || typeof source !== 'object' || Array.isArray(source)) throw new TypeError('Inline tools must be objects')
-      if (seen.has(source)) throw new Error('Inline tool instance occurs more than once')
+    const captured = runtime.prepareExtensionValue(() => {
+      if (!Array.isArray(sources)) throw new TypeError('Inline tools must be an array')
+      const length = snapshotArrayLength(sources, 'Inline tools')
+      const seen = new Set()
+      const result = []
+      for (let index = 0; index < length; index++) {
+        if (!Object.hasOwn(sources, index)) throw new TypeError('Inline tools must be a dense array')
+        const source = sources[index]
+        if (!source || typeof source !== 'object' || Array.isArray(source)) throw new TypeError('Inline tools must be objects')
+        if (seen.has(source)) throw new Error('Inline tool instance occurs more than once')
+        seen.add(source)
+        result.push(source)
+      }
+      return result
+    })
+    // An entry getter can acquire an earlier instance in another toolbar.
+    // Recheck all ownership only after the caller-owned input is captured.
+    for (const source of captured) {
       if (owners.has(source)) throw new Error('Inline tool instance is already mounted')
-      seen.add(source)
     }
+    const names = new Set()
     /** @type {Array<{source:any,tool:any,started:boolean,revoke:(()=>void)|null,owner:InlineToolMounts}>} */
-    const staged = sources.map(source => ({
+    const staged = captured.map(source => ({
       source, tool: null, started: false, revoke: null, owner: this,
     }))
     // Reserve every source before running author-defined metadata getters.

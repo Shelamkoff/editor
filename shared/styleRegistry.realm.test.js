@@ -276,3 +276,21 @@ test('failed overlapping stylesheet acquisition rolls back after the previous ow
   borrower.destroy()
   assert.equal(links[2].removed, true)
 })
+
+test('stylesheet URL acquisition rejects invalid reported lengths without acquiring a lease', () => {
+  const { doc, links } = fakeDocument('invalid-length')
+  for (const length of [-1, 0.5, NaN, Infinity, '0', 0x100000000]) {
+    const urls = new Proxy(['/valid.css'], {
+      get(target, key, receiver) {
+        if (key === 'length') return length
+        return Reflect.get(target, key, receiver)
+      },
+    })
+    assert.throws(() => acquireStyleUrls(urls, doc), /valid array length/)
+    assert.equal(links.length, 0)
+  }
+  const lease = acquireStyleUrls(['/valid.css'], doc)
+  assert.equal(links.length, 1)
+  lease.destroy()
+  assert.equal(links[0].removed, true)
+})

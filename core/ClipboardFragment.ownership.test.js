@@ -53,3 +53,25 @@ test('clipboard block type must be an actual non-empty string, never coerced', (
     }), /block type must be/)
   }
 })
+
+test('clipboard fragments reject invalid reported array lengths instead of creating empty fragments', () => {
+  for (const length of [-1, 0.5, NaN, Infinity, '0', 0x100000000]) {
+    const parts = new Proxy([{ kind: 'rich-text', html: 'Content' }], {
+      get(target, key, receiver) {
+        if (key === 'length') return length
+        return Reflect.get(target, key, receiver)
+      },
+    })
+    assert.throws(() => createClipboardFragment(parts), /valid array length/)
+  }
+})
+
+test('clipboard part capture does not read an inherited entry after an earlier getter removed it', () => {
+  const part = { kind: 'rich-text', html: 'Content' }
+  const parts = [part, part]
+  const prototype = Object.create(Array.prototype)
+  Object.defineProperty(prototype, '1', { get() { throw new Error('inherited part read') } })
+  Object.setPrototypeOf(parts, prototype)
+  Object.defineProperty(parts, '0', { get() { delete parts[1]; return part } })
+  assert.throws(() => createClipboardFragment(parts), /dense/)
+})
