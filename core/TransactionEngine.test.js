@@ -1224,13 +1224,8 @@ test('failed final store-plan preparation leaves the accepted model, history and
 
 test('failed final journal capture never strands the engine in the building phase', t => {
   const { store, history, engine, projections } = harness()
-  const createDraft = store.createDraft.bind(store)
   const failure = new Error('journal capture rejected')
-  const method = t.mock.method(store, 'createDraft', () => {
-    const draft = createDraft()
-    Object.defineProperty(draft, 'changes', { get() { throw failure } })
-    return draft
-  })
+  const method = t.mock.method(store, 'captureJournal', () => { throw failure })
   try {
     assert.throws(() => engine.execute({ origin: 'user', name: 'block.update' }, tx =>
       tx.update('a', block('a', 'rejected'))), error => error === failure)
@@ -1243,4 +1238,31 @@ test('failed final journal capture never strands the engine in the building phas
   engine.execute({ origin: 'user', name: 'block.update' }, tx => tx.update('a', block('a', 'accepted')))
   assert.equal(store.get('a').data.text, 'accepted')
   assert.equal(engine.undo(), true)
+})
+
+
+test('projection and immutable event share the owned journal, without giving projection mutable history', () => {
+  const store = new DocumentStore({ version: '2.0.0', blocks: [block('a')] })
+  const history = new HistoryStore()
+  let captured, published
+  const engine = new TransactionEngine({
+    store, history,
+    projector: { prepare({ changes }) {
+      captured = changes
+      assert.throws(() => { changes[0].after.data.text = 'injected' }, TypeError)
+      assert.throws(() => changes.push({}), TypeError)
+      return { apply() {}, recover() {}, finalize() {}, discard() {} }
+    } },
+    onCommit(event) { published = event },
+  })
+  engine.execute({ origin: 'user', name: 'edit' }, tx => tx.update('a', block('a', 'accepted')))
+  assert.equal(published.changes, captured)
+  assert.equal(store.get('a').data.text, 'accepted')
+  assert.equal(history.peekUndo().changes[0].after.data.text, 'accepted')
+  const publicHistory = history.peekUndo()
+  publicHistory.changes[0].after.data.text = 'caller'
+  assert.equal(published.changes[0].after.data.text, 'accepted')
+  assert.equal(engine.undo(), true)
+  assert.equal(published.changes, captured)
+  assert.equal(store.get('a').data.text, 'a')
 })

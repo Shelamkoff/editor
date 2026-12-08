@@ -174,6 +174,15 @@ export class DocumentDraft {
     return this.#changes.map(change => cloneEditorData(change))
   }
 
+  /** Private publication snapshot, separate from mutable journal reads. */
+  captureJournal(owner, token) {
+    if (owner !== this.#owner || token !== privateCommitToken) throw new TypeError('Draft owner mismatch')
+    // Clone each change independently. Adjacent journal entries can share a
+    // frozen canonical endpoint; that internal sharing must not be mistaken
+    // for amplification in an external JSON graph.
+    return Object.freeze(this.#changes.map(change => freezeJson(cloneEditorData(change))))
+  }
+
   get(id) {
     const block = this.#blocks.get(id)
     return block ? cloneEditorData(block) : undefined
@@ -470,6 +479,15 @@ export class DocumentStore {
   createDraftFrom(document) {
     this.#assertLive()
     return new DocumentDraft(this, document)
+  }
+
+  /** Capture the store-owned journal exactly once for transaction publication. */
+  captureJournal(draft) {
+    this.#assertLive()
+    if (!(draft instanceof DocumentDraft) || !draft.isOwnedBy(this) || !draft.isBasedOn(this.#revision)) {
+      throw new Error('Document draft is stale or belongs to another store')
+    }
+    return draft.captureJournal(this, privateCommitToken)
   }
 
   prepareCommit(draft, { newGeneration = false } = {}) {

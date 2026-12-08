@@ -214,7 +214,7 @@ export class TransactionEngine {
         return result
       }
 
-      const ownedChanges = cloneEditorData(draft.changes)
+      const ownedChanges = this.#store.captureJournal(draft)
       const replacesDocument = ownedChanges.some(change => change.kind === 'document.replace')
       const storeCommit = this.#store.prepareCommit(draft, { newGeneration: replacesDocument })
       this.#assertHealthy()
@@ -319,7 +319,7 @@ export class TransactionEngine {
     const draft = this.#store.createDraft()
     const direction = action === 'undo' ? 'backward' : 'forward'
     draft.applyChanges(record.changes, direction)
-    const appliedChanges = replayChanges(record.changes, direction)
+    const appliedChanges = deepFreeze(replayChanges(record.changes, direction))
     const replacesDocument = appliedChanges.some(change => change.kind === 'document.replace')
     const storeCommit = this.#store.prepareCommit(draft, { newGeneration: replacesDocument })
     let prepared = null
@@ -481,14 +481,16 @@ export class TransactionEngine {
   }
 
   #event(input) {
-    return deepFreeze(cloneEditorData({
+    // Both call sites supply the immutable private journal (or an owned,
+    // frozen replay journal). No external Object.freeze grants provenance.
+    return Object.freeze({
       sequence: input.sequence,
       origin: input.origin,
       action: input.action,
       name: input.name,
       changes: input.changes,
-      history: input.history,
-    }))
+      history: Object.freeze({ canUndo: input.history.canUndo, canRedo: input.history.canRedo }),
+    })
   }
 
   #publish(event) {
