@@ -247,3 +247,27 @@ test('JSON ownership admits its last supported container', () => {
   assert.equal(snapshot, 42)
   assert.throws(() => cloneEditorData([value]), /maximum JSON nesting depth/)
 })
+
+
+test('shared-reference expansion rejects exponentially growing acyclic graphs before fully expanding them', () => {
+  let reads = 0
+  let value = { get leaf() { reads++; return 1 } }
+  for (let i = 0; i < 25; i++) value = { left: value, right: value }
+  assert.throws(() => cloneEditorData(value), { name: 'RangeError', message: /shared-reference expansion budget/ })
+  assert.ok(reads < 65_536, 'all graph branches were evaluated before rejection')
+})
+
+test('the amplification budget does not cap independent JSON nodes or silently share cloned values', () => {
+  const ordinary = Array.from({ length: 70_000 }, (_, i) => ({ index: i }))
+  assert.deepEqual(cloneEditorData(ordinary), ordinary)
+  const shared = { nested: { value: 1 } }
+  const result = cloneEditorData([shared, shared])
+  assert.notStrictEqual(result[0], result[1])
+  assert.notStrictEqual(result[0].nested, result[1].nested)
+})
+
+test('shared-reference expansion accounts for duplicated string payloads as well as node count', () => {
+  const shared = { text: 'x'.repeat(9 * 1024 * 1024) }
+  assert.doesNotThrow(() => cloneEditorData([shared, shared]))
+  assert.throws(() => cloneEditorData([shared, shared, shared]), /shared-reference expansion budget/)
+})

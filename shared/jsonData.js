@@ -6,6 +6,9 @@ const objectConstructorSource = Function.prototype.toString.call(Object)
 // document, clipboard, transaction and history envelopes.
 export const MAX_BLOCK_JSON_DEPTH = 256
 const MAX_JSON_DEPTH = 512
+// Bound only graph amplification, not the size of an ordinary JSON tree.
+const MAX_DUPLICATE_VALUES = 65_536
+const MAX_DUPLICATE_TEXT = 16 * 1024 * 1024
 
 /** Snapshot a genuine array length before reading any indexed property.
  * A Proxy can report an arbitrary value even for an Array target. Do not
@@ -81,9 +84,22 @@ export function equalJsonValue(left, right) {
 export function cloneJsonValue(value, path = '$', maxDepth = MAX_JSON_DEPTH) {
   /** @type {Set<object>} */
   const ancestors = new Set()
+  const seen = new WeakSet()
+  let duplicateValues = 0
+  let duplicateText = 0
 
-  /** @param {unknown} current @param {string} currentPath @returns {unknown} */
-  const visit = (current, currentPath) => {
+  /** @param {number} values @param {number} text */
+  const chargeExpansion = (values, text) => {
+    duplicateValues += values
+    duplicateText += text
+    if (duplicateValues > MAX_DUPLICATE_VALUES || duplicateText > MAX_DUPLICATE_TEXT) {
+      throw new RangeError(`${path} exceeds maximum JSON shared-reference expansion budget`)
+    }
+  }
+
+  /** @param {unknown} current @param {string} currentPath @param {boolean} [duplicating] @returns {unknown} */
+  const visit = (current, currentPath, duplicating = false) => {
+    if (duplicating) chargeExpansion(1, typeof current === 'string' ? current.length : 0)
     if (current === null || typeof current === 'string' || typeof current === 'boolean') return current
     if (typeof current === 'number') {
       if (!Number.isFinite(current)) throw new TypeError(`${currentPath} must contain a finite JSON number`)
@@ -95,6 +111,12 @@ export function cloneJsonValue(value, path = '$', maxDepth = MAX_JSON_DEPTH) {
     if (ancestors.has(current)) throw new TypeError(`${currentPath} contains a circular reference`)
 
     if (ancestors.size >= maxDepth) throw new RangeError(`${currentPath} exceeds maximum JSON nesting depth ${maxDepth}`)
+
+    if (!duplicating && seen.has(current)) {
+      duplicating = true
+      chargeExpansion(1, 0)
+    }
+    seen.add(current)
 
     const prototype = Object.getPrototypeOf(current)
     if (!Array.isArray(current) && !isPlainObjectPrototype(prototype)) {
@@ -112,7 +134,7 @@ export function cloneJsonValue(value, path = '$', maxDepth = MAX_JSON_DEPTH) {
         const length = snapshotArrayLength(current, currentPath)
         for (let index = 0; index < length; index++) {
           if (!Object.hasOwn(current, index)) throw new TypeError(`${currentPath}[${index}] is an array hole`)
-          result.push(visit(current[index], `${currentPath}[${index}]`))
+          result.push(visit(current[index], `${currentPath}[${index}]`, duplicating))
         }
         return result
       }
@@ -138,10 +160,11 @@ export function cloneJsonValue(value, path = '$', maxDepth = MAX_JSON_DEPTH) {
       /** @type {Record<string, unknown>} */
       const result = {}
       for (const key of stringKeys) {
+        if (duplicating) chargeExpansion(0, key.length)
         // defineProperty keeps JSON's ordinary own-property semantics even for
         // the special "__proto__" key without invoking Object.prototype's setter.
         Object.defineProperty(result, key, {
-          value: visit(current[key], `${currentPath}.${key}`),
+          value: visit(current[key], `${currentPath}.${key}`, duplicating),
           enumerable: true,
           configurable: true,
           writable: true,
