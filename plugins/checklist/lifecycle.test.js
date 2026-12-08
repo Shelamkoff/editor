@@ -27,6 +27,7 @@ class FakeElement {
     this.parentNode = null
     this.parentElement = null
     this.listeners = new Map()
+    this.listenerSignals = new Map()
     this.attributes = new Map()
     this.dataset = {}
     this.style = {}
@@ -38,7 +39,8 @@ class FakeElement {
   }
   setAttribute(name, value) { this.attributes.set(name, String(value)) }
   getAttribute(name) { return this.attributes.get(name) ?? null }
-  addEventListener(type, handler) {
+  addEventListener(type, handler, options) {
+    this.listenerSignals.set(type, options?.signal)
     let handlers = this.listeners.get(type)
     if (!handlers) this.listeners.set(type, handlers = [])
     handlers.push(handler)
@@ -110,4 +112,59 @@ test('Checklist destroy makes retained checkbox controls inert', () => {
   checkbox.dispatch('click')
   assert.equal(mutations, 0)
   runtime.destroy()
+})
+
+test('Checklist retires removed controls even when Undo restores the same item ID', () => {
+  const ownerDocument = { createElement: tag => new FakeElement(tag, ownerDocument) }
+  const controller = new AbortController()
+  let mutations = 0
+  const runtime = createChecklistPlugin().setup({
+    ownerDocument, signal: new AbortController().signal,
+    isDefaultBlock: false, t: (_key, fallback = '') => fallback,
+  })
+  const first = { id: 'first', text: '', checked: false }
+  const second = { id: 'second', text: '', checked: false }
+  let data = { items: [first, second] }
+  const instance = runtime.create(data, {
+    ownerDocument, signal: controller.signal,
+    getData: () => data,
+    updateData(producer) {
+      mutations++
+      const previous = data
+      data = producer(data)
+      instance.update(data, previous)
+    },
+    isReadOnly: () => false,
+  })
+  const update = next => {
+    const previous = data
+    data = next
+    instance.update(data, previous)
+  }
+  const old = instance.element.children[0].children[0]
+  const sibling = instance.element.children[1].children[0]
+  try {
+    update({ items: [second] })
+    assert.equal(old.listenerSignals.get('click')?.aborted, true)
+    assert.equal(sibling.listenerSignals.get('click')?.aborted, false)
+    old.dispatch('click')
+    assert.equal(mutations, 0)
+    update({ items: [first, second] })
+    const restored = instance.element.children[0].children[0]
+    assert.notEqual(restored, old)
+    old.dispatch('click')
+    assert.equal(mutations, 0)
+    assert.equal(data.items[0].checked, false)
+    restored.dispatch('click')
+    assert.equal(mutations, 1)
+    assert.equal(data.items[0].checked, true)
+    controller.abort()
+    assert.equal(restored.listenerSignals.get('click')?.aborted, true)
+    assert.equal(sibling.listenerSignals.get('click')?.aborted, true)
+    restored.dispatch('click')
+    assert.equal(mutations, 1)
+  } finally {
+    instance.destroy()
+    runtime.destroy()
+  }
 })

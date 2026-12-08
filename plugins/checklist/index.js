@@ -152,6 +152,10 @@ export function createChecklistPlugin(config = {}) {
           let readOnly=context.isReadOnly()
           let instanceDestroyed=false
           const rows=new Map()
+          const RowAbortController=document.defaultView?.AbortController??AbortController
+          const retireRows=()=>{
+            for(const record of rows.values())record.controller.abort()
+          }
 
           const createRow=item=>{
             const row=document.createElement('div')
@@ -168,16 +172,19 @@ export function createChecklistPlugin(config = {}) {
             if(item.text)setSanitizedHtml(text,item.text)
             row.append(checkbox,text)
 
-            checkbox.addEventListener('mousedown',event=>event.preventDefault(),{signal:context.signal})
+            const controller=new RowAbortController()
+            checkbox.addEventListener('mousedown',event=>event.preventDefault(),{signal:controller.signal})
             checkbox.addEventListener('click',event=>{
+              // A deleted row may be recreated with the same canonical ID by Undo.
+              // Only the current DOM occurrence owns its checkbox action.
+              if(readOnly||instanceDestroyed||context.signal.aborted||controller.signal.aborted||rows.get(item.id)?.row!==row)return
               event.stopPropagation()
-              if(readOnly||instanceDestroyed)return
               context.updateData(current=>({
                 items:current.items.map(entry=>entry.id===item.id?{...entry,checked:!entry.checked}:entry),
               }))
-            },{signal:context.signal})
+            },{signal:controller.signal})
 
-            const record={row,checkbox,text}
+            const record={row,checkbox,text,controller}
             rows.set(item.id,record)
             return record
           }
@@ -206,13 +213,16 @@ export function createChecklistPlugin(config = {}) {
             }
             for(const [id,record] of rows){
               if(live.has(id))continue
-              record.row.remove()
               rows.delete(id)
+              record.controller.abort()
+              record.row.remove()
             }
             data={items:next.items.map(item=>({...item}))}
           }
 
           reconcile(data)
+          if(context.signal.aborted)retireRows()
+          else context.signal.addEventListener('abort',retireRows,{once:true})
           return {
             element:wrapper,
             read:()=>({
@@ -240,7 +250,13 @@ export function createChecklistPlugin(config = {}) {
               const id=key?.startsWith('item:')?key.slice(5):data.items[0]?.id
               rows.get(id)?.text.focus()
             },
-            destroy(){instanceDestroyed=true;rows.clear()},
+            destroy(){
+              if(instanceDestroyed)return
+              instanceDestroyed=true
+              context.signal.removeEventListener('abort',retireRows)
+              retireRows()
+              rows.clear()
+            },
           }
         },
         destroy(){destroyed=true},
