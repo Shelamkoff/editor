@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer as createHttpServer } from 'node:http'
-import { createServer as createNetServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { waitForChromePage } from '../tests/browser/chromium-debugging.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const distRoot = join(root, 'docs', '.vitepress', 'dist')
@@ -35,17 +35,6 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
-}
-
-async function freePort() {
-  return new Promise((resolve, reject) => {
-    const server = createNetServer()
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address()
-      server.close(() => resolve(address.port))
-    })
-  })
 }
 
 function startStaticServer() {
@@ -86,21 +75,6 @@ function startStaticServer() {
       response.end('Not found')
     }
   })
-}
-
-async function findPageTarget(debugPort, pageUrl, chrome) {
-  const deadline = Date.now() + 20_000
-  while (Date.now() < deadline) {
-    if (chrome.exitCode !== null) throw new Error(`Chrome exited with code ${chrome.exitCode}`)
-    try {
-      const response = await fetch(`http://127.0.0.1:${debugPort}/json/list`)
-      const targets = response.ok ? await response.json() : []
-      const target = targets.find(item => item.type === 'page' && item.url.startsWith(pageUrl))
-      if (target?.webSocketDebuggerUrl) return target
-    } catch {}
-    await delay(100)
-  }
-  throw new Error(`Timed out waiting for Chrome target ${pageUrl}`)
 }
 
 class CdpClient {
@@ -1094,7 +1068,6 @@ async function stopProcess(process) {
   await Promise.race([closed, delay(5000)])
 }
 
-const debugPort = await freePort()
 const profile = await mkdtemp(join(tmpdir(), 'rector-vitepress-'))
 const staticServer = externalPageUrl ? null : startStaticServer()
 if (staticServer) {
@@ -1116,12 +1089,19 @@ try {
     '--no-sandbox',
     '--disable-dev-shm-usage',
     '--window-size=1920,1080',
-    `--remote-debugging-port=${debugPort}`,
+    '--remote-debugging-port=0',
     `--user-data-dir=${profile}`,
     pageUrl,
   ], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
 
-  const target = await findPageTarget(debugPort, pageUrl, chrome)
+  let chromeOutput = ''
+  const captureOutput = chunk => { chromeOutput = (chromeOutput + String(chunk)).slice(-16_384) }
+  chrome.stdout.on('data', captureOutput)
+  chrome.stderr.on('data', captureOutput)
+  const { target } = await waitForChromePage(profile, chrome,
+    targets => targets.find(item => item.type === 'page' && item.url.startsWith(pageUrl)),
+    () => chromeOutput)
+
   client = await CdpClient.connect(target.webSocketDebuggerUrl)
   await client.send('Runtime.enable')
   await waitForHydratedDemo(client)
