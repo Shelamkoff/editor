@@ -3,6 +3,7 @@
 /** Own temporary URLs in the runtime which created them. Committed URLs
  * intentionally survive block disposal for Undo/Redo. Revocation is isolated:
  * a failed or reentrant URL adapter cannot strand the rest of the ledger.
+ * @returns {Readonly<{create(owner:typeof URL, file:Blob):string, release(url:string):void, destroy():void}>}
  */
 export function createObjectUrlLedger() {
   /** @type {Map<string, typeof URL>} */
