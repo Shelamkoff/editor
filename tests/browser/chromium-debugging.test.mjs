@@ -37,3 +37,14 @@ test('reports an early Chrome exit and its output before looking for a page', as
   )
   assert.equal(child.listenerCount('error'), 0)
 })
+
+test('a missing debugger port still fails within the configured startup deadline', async t => {
+  const profile = await mkdtemp(join(tmpdir(), 'rector-devtools-timeout-'))
+  t.after(() => rm(profile, { recursive: true, force: true }))
+  const child = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null })
+  await assert.rejects(
+    waitForChromePage(profile, child, () => undefined, () => 'startup diagnostic', { timeoutMs: 25 }),
+    /Timed out waiting for Chrome debugger: DevToolsActivePort has not been written\nstartup diagnostic/,
+  )
+  assert.equal(child.listenerCount('error'), 0)
+})

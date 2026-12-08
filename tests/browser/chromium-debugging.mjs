@@ -2,9 +2,13 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-export async function waitForChromePage(profile, child, selectTarget, output = () => '') {
+// Shared CI runners can take tens of seconds merely to schedule Chrome's
+// startup processes. Keep a finite startup deadline independent of the page
+// test deadline, and still report process exit immediately.
+export async function waitForChromePage(profile, child, selectTarget, output = () => '', { timeoutMs = 60_000 } = {}) {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new RangeError('Chrome startup timeout must be positive and finite')
   const portFile = join(profile, 'DevToolsActivePort')
-  const deadline = performance.now() + 20_000
+  const deadline = performance.now() + timeoutMs
   let spawnError
   let origin
   let detail = 'DevToolsActivePort has not been written'
@@ -48,7 +52,8 @@ export async function waitForChromePage(profile, child, selectTarget, output = (
         }
       }
 
-      await delay(100)
+      const remaining = deadline - performance.now()
+      if (remaining > 0) await delay(Math.min(100, remaining))
     }
     throw new Error(`Timed out waiting for Chrome debugger: ${detail}\n${output()}`)
   } finally {
