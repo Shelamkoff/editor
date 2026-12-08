@@ -76,6 +76,15 @@ export function createRawPlugin(config = {}) {
           let showPreview = readOnly
           let instanceDestroyed = false
           let previewProjection = null
+          const view = document.defaultView
+          /** @type {number | null} */
+          let resizeFrame = null
+
+          const cancelResize = () => {
+            const pending = resizeFrame
+            resizeFrame = null
+            if (pending !== null) view?.cancelAnimationFrame?.(pending)
+          }
 
           const resize = () => {
             if (instanceDestroyed || context.signal.aborted) return
@@ -83,8 +92,17 @@ export function createRawPlugin(config = {}) {
             textarea.style.height = textarea.scrollHeight + 'px'
           }
 
+          const scheduleResize = () => {
+            if (instanceDestroyed || context.signal.aborted || resizeFrame !== null || !view?.requestAnimationFrame) return
+            resizeFrame = view.requestAnimationFrame(() => {
+              resizeFrame = null
+              resize()
+            })
+          }
+          context.signal.addEventListener('abort', cancelResize, { once: true })
+
           const renderPreview = () => {
-            if (instanceDestroyed) return
+            if (instanceDestroyed || context.signal.aborted) return
             toggle.setAttribute('aria-pressed', String(showPreview))
             toggle.classList.toggle('oe-raw__toggle--active', showPreview)
             textarea.style.display = showPreview ? 'none' : ''
@@ -92,9 +110,10 @@ export function createRawPlugin(config = {}) {
             previewProjection?.destroy()
             previewProjection = null
             if (!showPreview) {
-              runtimeContext.ownerDocument.defaultView?.requestAnimationFrame(resize)
+              scheduleResize()
               return
             }
+            cancelResize()
             previewProjection = mountEmbeddedHtml(preview, textarea.value, {
               contentStyles: runtimeContext.contentStyles,
               minimumHeight: 100,
@@ -148,7 +167,6 @@ export function createRawPlugin(config = {}) {
           }
 
           applyReadOnly(readOnly)
-          document.defaultView?.requestAnimationFrame(resize)
 
           return {
             element: wrapper,
@@ -174,7 +192,10 @@ export function createRawPlugin(config = {}) {
               }
             },
             destroy() {
+              if (instanceDestroyed) return
               instanceDestroyed = true
+              context.signal.removeEventListener('abort', cancelResize)
+              cancelResize()
               previewProjection?.destroy()
               previewProjection = null
             },
