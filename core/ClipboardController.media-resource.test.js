@@ -728,3 +728,15 @@ test('accepted media paste transfers resource ownership to the editor-wide port'
     assert.deepEqual(f.revoked, f.created)
   } finally { f.controller.destroy() }
 })
+
+test('a rejected ownership handoff preserves committed paste resources until local disposal', async () => {
+  let attempted = 0
+  const f = fixture({ adoptObjectURL() { attempted++; throw new Error('handoff rejected') } })
+  try {
+    f.paste()
+    await f.settle()
+    assert.equal(attempted, 1)
+    assert.deepEqual(f.revoked, [])
+  } finally { f.controller.destroy() }
+  assert.deepEqual(f.revoked, f.created)
+})

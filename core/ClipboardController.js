@@ -1135,7 +1135,15 @@ export class ClipboardController {
         if (this.#controller.signal.aborted || this.#destroyed) {
           try { owner.revokeObjectURL(url) } catch (error) { this.#reportResourceReleaseError(error) }
         } else if (this.#adoptObjectURL) {
-          this.#adoptObjectURL(url, owner)
+          try { this.#adoptObjectURL(url, owner) }
+          catch (error) {
+            // Rejection occurs before ownership transfer. Keep the accepted
+            // URL readable even when an independent host rejects the handoff.
+            if (this.#destroyed || this.#controller.signal.aborted) {
+              try { owner.revokeObjectURL(url) } catch (failure) { this.#reportResourceReleaseError(failure) }
+            } else this.#ownedObjectUrls.set(url, owner)
+            this.#reportResourceReleaseError(error)
+          }
         } else this.#ownedObjectUrls.set(url, owner)
       }
     }

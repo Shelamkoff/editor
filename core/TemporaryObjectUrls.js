@@ -1,12 +1,14 @@
 // @ts-check
 
+/** @typedef {{ revokeObjectURL(url: string): void }} ObjectUrlOwner */
+
 /** Own accepted, editor-local temporary URLs independently of mounted DOM.
  * Revocation is deferred until the canonical transaction and the media
  * operation have both settled. Only the read-only reference query may
  * decide whether a committed URL can be released.
  */
 export class TemporaryObjectUrls {
-  /** @type {Map<string, Pick<typeof URL, 'revokeObjectURL'>>} */
+  /** @type {Map<string, ObjectUrlOwner>} */
   #owned = new Map()
   #closed = false
   #scheduled = false
@@ -21,7 +23,7 @@ export class TemporaryObjectUrls {
 
   /** Accept ownership from a completed media operation.
    * @param {string} url
-   * @param {Pick<typeof URL, 'revokeObjectURL'>} owner
+   * @param {ObjectUrlOwner} owner
    */
   adopt(url, owner) {
     if (this.#closed) {
@@ -61,7 +63,9 @@ export class TemporaryObjectUrls {
     try { this.#onError?.(error) } catch {}
   }
 
-  /** @param {string} url @param {Pick<typeof URL,'revokeObjectURL'>} owner */
+  /** @param {string} url
+   * @param {ObjectUrlOwner} owner
+   */
   #revoke(url, owner) {
     try { owner.revokeObjectURL(url) }
     catch (error) { this.#report(error) }
