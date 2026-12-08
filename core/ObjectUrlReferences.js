@@ -1,8 +1,25 @@
 // @ts-check
 
-/** Collect literal blob URL references from an already-owned JSON graph.
- * Store only blob-bearing strings, not whole records or duplicate payloads.
- * A string can also embed a URL in HTML or another textual representation.
+// Native blob URLs are short; cap retained prefixes for unusual opaque origins
+// or very large surrounding HTML. Longer queries use the same prefix and may
+// conservatively retain a resource, never release a matching one early.
+const MAX_REFERENCE_PREFIX = 2048
+
+/** @param {string} text */
+function withoutUrlWhitespace(text) {
+  // WHATWG URL parsing removes these characters even within the scheme/path.
+  return /[\t\r\n]/.test(text) ? text.replace(/[\t\r\n]/g, '') : text
+}
+
+/** @param {string} text */
+function referenceKey(text) {
+  // Only the scheme is case-insensitive; blob paths/IDs are opaque.
+  return 'blob:' + text.slice(5, MAX_REFERENCE_PREFIX)
+}
+
+/** Collect bounded, scheme-normalized prefixes at every literal blob URL
+ * occurrence in an already-owned JSON graph. Embedded references may include
+ * trailing HTML, fragments or punctuation; prefix matching is conservative.
  * @param {unknown} value
  * @returns {Set<string>}
  */
@@ -10,7 +27,12 @@ export function collectObjectUrlReferences(value) {
   /** @type {Set<string>} */
   const references = new Set()
   const visitString = (/** @type {string} */ text) => {
-    if (text.includes('blob:')) references.add(text)
+    const normalized = withoutUrlWhitespace(text)
+    // Search every occurrence, even within another candidate (e.g. adjacent
+    // URLs, or an origin whose hostname is itself "blob" with a port).
+    for (const match of normalized.matchAll(/blob:/gi)) {
+      references.add(referenceKey(normalized.slice(match.index, match.index + MAX_REFERENCE_PREFIX)))
+    }
   }
   const visit = (/** @type {unknown} */ node) => {
     if (typeof node === 'string') { visitString(node); return }
@@ -34,12 +56,16 @@ export function collectObjectUrlReferences(value) {
 export class ObjectUrlReferences {
   /** @type {Map<string, number>} */
   #counts = new Map()
+  /** @type {string[] | null} */
+  #orderedKeys = null
   #reliable = true
 
   /** @param {Iterable<string>} references */
   add(references) {
     for (const reference of references) {
-      this.#counts.set(reference, (this.#counts.get(reference) ?? 0) + 1)
+      const count = this.#counts.get(reference)
+      if (count === undefined) this.#orderedKeys = null
+      this.#counts.set(reference, (count ?? 0) + 1)
     }
   }
 
@@ -51,24 +77,38 @@ export class ObjectUrlReferences {
         // A missing reference indicates inconsistent bookkeeping. Retain
         // resources conservatively until the owner is destroyed.
         this.#reliable = false
-      } else if (count === 1) this.#counts.delete(reference)
+      } else if (count === 1) {
+        this.#counts.delete(reference)
+        this.#orderedKeys = null
+      }
       else this.#counts.set(reference, count - 1)
     }
   }
 
   /** @param {string} url */
   has(url) {
-    if (!this.#reliable || this.#counts.has(url)) return true
-    for (const reference of this.#counts.keys()) {
-      if (reference.includes(url)) return true
+    if (!this.#reliable) return true
+    const normalized = withoutUrlWhitespace(url).replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '')
+    if (!/^blob:/i.test(normalized)) return false
+    const key = referenceKey(normalized)
+    if (this.#counts.has(key)) return true
+    // Rebuild once after key membership changes. All subsequent misses in
+    // the same sweep are O(log N); the first key >= the prefix is sufficient.
+    const ordered = this.#orderedKeys ??= [...this.#counts.keys()].sort()
+    let low = 0, high = ordered.length
+    while (low < high) {
+      const middle = low + Math.floor((high - low) / 2)
+      if (ordered[middle] < key) low = middle + 1
+      else high = middle
     }
-    return false
+    return ordered[low]?.startsWith(key) ?? false
   }
 
   invalidate() { this.#reliable = false }
 
   clear() {
     this.#counts.clear()
+    this.#orderedKeys = null
     this.#reliable = true
   }
 

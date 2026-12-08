@@ -102,3 +102,22 @@ test('failed reachability checks retain resources conservatively until disposal'
   pool.destroy()
   assert.deepEqual(revoked, [url])
 })
+
+
+test('a native Blob remains readable through a case-variant reference after history eviction', async () => {
+  const f = fixture()
+  const native = URL.createObjectURL(new Blob(['retained']))
+  try {
+    f.edit('a', native)
+    f.pool.adopt(native, URL)
+    const alias = native.replace('blob:', 'BLOB:') + '#preview'
+    f.edit('a', alias)
+    f.edit('b', 'evict original spelling')
+    await Promise.resolve()
+    assert.equal(await (await fetch(alias)).text(), 'retained')
+    f.edit('a', 'removed')
+    f.edit('b', 'evict alias')
+    await Promise.resolve()
+    await assert.rejects(fetch(native))
+  } finally { f.destroy(); URL.revokeObjectURL(native) }
+})

@@ -17,14 +17,14 @@ test('literal URL references include embedded strings and opaque data keys witho
     nested: [{ [other]: true }, { src: url }, { src: url }],
     unrelated: 'ordinary text',
   })
-  assert.deepEqual(refs, new Set(['<img src="' + url + '">', url, other]))
+  assert.deepEqual(refs, new Set([url + '">', url, other]))
   const index = new ObjectUrlReferences()
   index.add(refs)
   assert.equal(index.has(url), true)
   assert.equal(index.has(other), true)
   index.remove(new Set([url]))
   assert.equal(index.has(url), true, 'embedded reference remains')
-  index.remove(new Set(['<img src="' + url + '">']))
+  index.remove(collectObjectUrlReferences('<img src="' + url + '">'))
   assert.equal(index.has(url), false)
   assert.equal(index.has(other), true)
 })
@@ -79,4 +79,35 @@ test('stale prepared history cannot change the accepted reference counts', () =>
   assert.throws(() => stale.commit(), /stale/)
   assert.equal(history.retainsObjectURL(url), false)
   assert.equal(history.retainsObjectURL(other), false)
+})
+
+
+test('equivalent scheme spellings and URL whitespace retain opaque IDs without folding path case', () => {
+  const index = new ObjectUrlReferences()
+  const mixed = 'B\tLo\nb:' + url.slice(5) + '#preview'
+  const refs = collectObjectUrlReferences('prefix ' + mixed + ' suffix')
+  index.add(refs)
+  assert.equal(index.has(url), true)
+  assert.equal(index.has(url.replace('blob:', 'BLOB:')), true)
+  assert.equal(index.has(url.replace('temporary', 'Temporary')), false)
+  index.remove(refs)
+  assert.equal(index.has(url), false)
+})
+
+test('prefix lookup includes adjacent embedded references, refreshes after membership changes and bounds large prefixes', () => {
+  const index = new ObjectUrlReferences()
+  const nested = 'blob:https://blob:8443/path'
+  const long = 'blob:' + 'x'.repeat(5000)
+  const refs = collectObjectUrlReferences([url + ',' + other, nested, long])
+  index.add(refs)
+  assert.equal(index.has(url), true)
+  assert.equal(index.has(other), true)
+  assert.equal(index.has(nested), true)
+  assert.equal(index.has(long), true)
+  assert.equal(index.has('blob:absent'), false)
+  index.remove(refs)
+  for (const value of [url, other, nested, long]) assert.equal(index.has(value), false)
+  index.add(collectObjectUrlReferences(other + '#preview'))
+  assert.equal(index.has(other), true)
+  assert.equal(index.has(url), false)
 })
