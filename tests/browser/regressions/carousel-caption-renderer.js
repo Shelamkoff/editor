@@ -65,7 +65,7 @@ test('Carousel rendered controls are themed and reachable in a narrow mixed-medi
     const next = root.querySelector('.carousel__arrow--next')
     const glyph = next.querySelector('.carousel__arrow-icon')
     const play = root.querySelector('.carousel__play-pause')
-    const dots = [...root.querySelectorAll('.carousel__dot')]
+    const initialDots = [...root.querySelectorAll('.carousel__dot')]
     const thumbnails = root.getElementsByClassName('carousel__thumb')
     // The stylesheets can arrive after the connected controls' first paint.
     // Wait for their actual finite color transitions, not a guessed delay or
@@ -85,7 +85,18 @@ test('Carousel rendered controls are themed and reachable in a narrow mixed-medi
     equal(next.getBoundingClientRect().width, 40)
     equal(glyph.getBoundingClientRect().width, 18)
     equal(play.getBoundingClientRect().width, 40)
-    assert(dots.every(dot => dot.getBoundingClientRect().width >= 24), 'Pagination has undersized targets')
+    // Carousel reconciles pagination on resize. Measure the live controls,
+    // not a detached snapshot taken before the stylesheet transitions settled.
+    const dots = [...root.querySelectorAll('.carousel__dot')]
+    const dimensions = dots.map(dot => {
+      const { width, height, top } = dot.getBoundingClientRect()
+      return { width, height, top, connected: dot.isConnected }
+    })
+    const retired = initialDots.filter(dot => !root.contains(dot)).length
+    equal(dots.length, carousel.slides.length, 'Pagination lost slide targets')
+    assert(dimensions.every(dot => dot.connected && dot.width >= 24 && dot.height >= 24),
+      'Pagination has undersized targets: ' + JSON.stringify({ retired, dimensions }))
+    assert(thumbnails.length === carousel.slides.length, 'Thumbnails lost slide targets')
     assert(new Set(dots.map(dot => dot.getBoundingClientRect().top)).size > 1, 'Pagination did not wrap at a narrow width')
     assert(root.scrollWidth <= root.clientWidth + 1, 'Controls overflow the rendered carousel')
     const viewport = root.querySelector('.carousel__viewport').getBoundingClientRect()
