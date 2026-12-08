@@ -510,8 +510,11 @@ async function verifyEditorAutoplayOwnership() {
       'autoplay retired the focused author caption')
     assert(first.dataset.slideId === 'first', 'autoplay advanced during caption editing')
 
+    const settings = entry.element.querySelector('.oe-carousel-block__settings-toggle')
+    assert(settings instanceof HTMLButtonElement, 'settings control missing')
+    settings.focus()
+    await waitFor(() => caption()?.dataset.slideId === 'second', 'autoplay did not resume after focus left the caption')
     outside.focus()
-    await waitFor(() => caption()?.dataset.slideId === 'second', 'autoplay did not resume after focus left')
     const last = caption()
     const lastStage = stage()
     await wait(700)

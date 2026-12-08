@@ -180,10 +180,16 @@ export function createCarouselPlugin(config={}){
           const captionFields=new Map()
 
           const activeElement=()=> /** @type {Document|ShadowRoot} */ (wrapper.getRootNode()).activeElement??document.activeElement
+          const hasProtectedFocus=()=>{
+            const focused=activeElement()
+            return wrapper.contains(focused)&&Boolean(focused?.closest?.(
+              'input,textarea,select,[contenteditable="true"],video,audio,iframe,.oe-source-editor'
+            ))
+          }
           const canAutoplay=()=>!dead&&!context.signal.aborted&&data.slides.length>1
             &&data.options.autoplay&&!settingsDrawer
             &&(data.options.loop||activeIndex<data.slides.length-1)
-            &&!wrapper.contains(activeElement())
+            &&!hasProtectedFocus()
           const clearAutoplay=()=>{
             autoplayGeneration++
             const timer=autoplayTimer
@@ -626,7 +632,9 @@ export function createCarouselPlugin(config={}){
             preloadEditors()
           }
 
-          wrapper.addEventListener('focusin',clearAutoplay,{signal:context.signal})
+          // Moving from a caption to a navigation or settings button may resume
+          // playback; the Settings drawer independently suspends it while open.
+          wrapper.addEventListener('focusin',scheduleAutoplay,{signal:context.signal})
           wrapper.addEventListener('focusout',()=>{
             // Focusout precedes the final activeElement in some browsers.
             queueMicrotask(()=>{if(!dead&&!context.signal.aborted)scheduleAutoplay()})
