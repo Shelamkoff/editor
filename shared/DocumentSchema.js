@@ -1,6 +1,6 @@
 // @ts-check
 import { cloneEditorData } from './cloneEditorData.js'
-import { isPlainObjectPrototype } from './jsonData.js'
+import { isPlainObjectPrototype, snapshotArrayLength } from './jsonData.js'
 import { DOCUMENT_FORMAT_VERSION } from './documentFormat.js'
 import { documentValidationIssue, markDocumentValidationFailure, validationBoundary, schemaValidationBoundary } from './documentValidationIssue.js'
 
@@ -169,7 +169,7 @@ export function snapshotCurrentDocumentEnvelope(input, options = {}) {
     const snapshotBlock = options.snapshotBlock ?? snapshotCurrentBlockEnvelope
     const ids = new Set()
     const blocks = []
-    const blockCount = sourceBlocks.length
+    const blockCount = snapshotArrayLength(sourceBlocks, 'Editor document blocks')
     for (let index = 0; index < blockCount; index++) {
       if (!Object.hasOwn(sourceBlocks, index)) {
         throw new TypeError('Editor document blocks must be a dense array')

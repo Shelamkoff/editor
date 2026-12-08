@@ -2,6 +2,20 @@
 
 const objectConstructorSource = Function.prototype.toString.call(Object)
 
+/** Snapshot a genuine array length before reading any indexed property.
+ * A Proxy can report an arbitrary value even for an Array target. Do not
+ * coerce it, silently truncate the snapshot, or iterate to an infinite bound.
+ * @param {readonly unknown[]} array
+ * @param {string} label
+ */
+export function snapshotArrayLength(array, label) {
+  const length = array.length
+  if (!Number.isInteger(length) || length < 0 || length > 0xffffffff) {
+    throw new TypeError(`${label} must have a valid array length`)
+  }
+  return length
+}
+
 /** Accept the intrinsic Object prototype from any realm, not arbitrary classes.
  * Inspect descriptors instead of invoking caller-owned constructor getters.
  * @param {object | null} prototype
@@ -87,7 +101,7 @@ export function cloneJsonValue(value, path = '$') {
         const result = []
         // Capture the initial shape before an entry getter can grow/shrink it.
         // Array proxies must not execute their length accessor on every step.
-        const length = current.length
+        const length = snapshotArrayLength(current, currentPath)
         for (let index = 0; index < length; index++) {
           if (!Object.hasOwn(current, index)) throw new TypeError(`${currentPath}[${index}] is an array hole`)
           result.push(visit(current[index], `${currentPath}[${index}]`))

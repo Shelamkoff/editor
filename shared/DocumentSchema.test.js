@@ -486,3 +486,19 @@ test('block decoder defers nested inline payload cloning until its version is ac
   })
   assert.equal(reads, 0)
 })
+
+test('document block count must be a native array length before any block payload is observed', () => {
+  for (const length of [-1, NaN, 0.5, Infinity, '0', 0x100000000]) {
+    const blocks = new Proxy([], {
+      get(target, key, receiver) {
+        return key === 'length' ? length : Reflect.get(target, key, receiver)
+      },
+      getOwnPropertyDescriptor() { throw new Error('block index inspected before length validation') },
+    })
+    assert.throws(() => decodeCurrentDocument({ version: '2.0.0', blocks }), error => {
+      assert.match(error.message, /valid array length/)
+      assert.equal(documentValidationIssue(error)?.reason, 'invalid-input')
+      return true
+    })
+  }
+})

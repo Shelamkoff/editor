@@ -208,3 +208,25 @@ test('non-enumerable symbol metadata stays ignored during detached JSON cloning'
   assert.deepEqual(cloneEditorData(value), { text: 'author data' })
   assert.equal(reads, 0)
 })
+
+test('JSON array ownership rejects invalid reported lengths without reading entries or coercing values', () => {
+  let indexReads = 0
+  let coercions = 0
+  const invalid = [-1, 0.5, NaN, Infinity, '1', 1n, 0x100000000,
+    { valueOf() { coercions++; return 0 } }]
+  for (const length of invalid) {
+    let lengthReads = 0
+    const input = new Proxy(['value'], {
+      get(target, key, receiver) {
+        if (key === 'length') { lengthReads++; return length }
+        indexReads++
+        return Reflect.get(target, key, receiver)
+      },
+      getOwnPropertyDescriptor() { throw new Error('index descriptor must not be read') },
+    })
+    assert.throws(() => cloneEditorData(input), /valid array length/)
+    assert.equal(lengthReads, 1)
+  }
+  assert.equal(indexReads, 0)
+  assert.equal(coercions, 0)
+})

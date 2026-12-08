@@ -5,6 +5,7 @@ import { snapshotPollRendererConfig } from './pollConfigSnapshot.js'
 import { snapshotCarouselRendererConfig } from './carouselConfigSnapshot.js'
 import { snapshotDataSchema } from '../shared/snapshotDataSchema.js'
 import { snapshotContentStyles } from '../shared/contentStyles.js'
+import { snapshotArrayLength } from '../shared/jsonData.js'
 
 const validationSourceKey = Symbol.for('@shelamkoff/rector/renderer-validation-source')
 
@@ -19,7 +20,7 @@ function assertOptionalRecord(value, label) {
  * @param {readonly T[]} value @param {string} label @param {(entry: T) => U} read
  * @returns {U[]} */
 function snapshotDenseArray(value, label, read) {
-  const length = value.length
+  const length = snapshotArrayLength(value, `EditorRenderer ${label}`)
   const error = `EditorRenderer ${label} must be a dense array`
   for (let index = 0; index < length; index++) {
     if (!Object.hasOwn(value, index)) throw new TypeError(error)

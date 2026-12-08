@@ -1,6 +1,7 @@
 // @ts-check
 import { EventBus } from '@shelamkoff/event-bus'
 import { cloneEditorData } from '../shared/cloneEditorData.js'
+import { snapshotArrayLength } from '../shared/jsonData.js'
 import { snapshotContentStyles } from '../shared/contentStyles.js'
 import { acquireStyleUrls, acquireContentStyles } from '../shared/styleRegistry.js'
 import { createContentStyleScope, CONTENT_STYLE_OWNER } from '../shared/contentClassStyles.js'
@@ -77,7 +78,7 @@ function snapshotDenseArray(value,label,{required=false}={}){
     return undefined
   }
   if(!Array.isArray(value))throw new TypeError(`createEditor() ${label} must be an array`)
-  const length=value.length
+  const length=snapshotArrayLength(value,`createEditor() ${label}`)
   const snapshot=[]
   for(let index=0;index<length;index++){
     if(!Object.hasOwn(value,index))throw new TypeError(`createEditor() ${label} must be a dense array`)
