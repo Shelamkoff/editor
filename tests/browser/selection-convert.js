@@ -1,3 +1,4 @@
+import { describeBrowserError } from './describe-error.mjs'
 import { createEditor } from '../../core/index.js'
 import {
   createCodePlugin,
@@ -448,6 +449,6 @@ try {
   document.querySelector('#result').textContent = JSON.stringify(await run())
   document.body.dataset.status = 'pass'
 } catch (error) {
-  document.querySelector('#result').textContent = error?.stack || String(error)
+  document.querySelector('#result').textContent = describeBrowserError(error)
   document.body.dataset.status = 'fail'
 }

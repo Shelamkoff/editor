@@ -1,3 +1,4 @@
+import { describeBrowserError } from './describe-error.mjs'
 import { createEditor } from '../../core/index.js'
 import { createListPlugin, createParagraphPlugin, createQuotePlugin, createTablePlugin } from '../../plugins/index.js'
 
@@ -186,8 +187,8 @@ function snapshot(editor) {
 async function run() {
   const sandbox = document.querySelector('#sandbox')
   const runtimeErrors = []
-  window.addEventListener('error', event => runtimeErrors.push(event.error?.stack || event.message))
-  window.addEventListener('unhandledrejection', event => runtimeErrors.push(event.reason?.stack || String(event.reason)))
+  window.addEventListener('error', event => runtimeErrors.push(describeBrowserError(event.error ?? event.message)))
+  window.addEventListener('unhandledrejection', event => runtimeErrors.push(describeBrowserError(event.reason)))
 
   const copy = createHarness(sandbox)
   await activateCrossSelection(copy)
@@ -753,5 +754,5 @@ try {
   result.textContent = JSON.stringify(summary)
 } catch (error) {
   document.body.dataset.status = 'fail'
-  result.textContent = error?.stack || String(error)
+  result.textContent = describeBrowserError(error)
 }

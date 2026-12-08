@@ -1,3 +1,4 @@
+import { describeBrowserError } from '../describe-error.mjs'
 import { deepEqual, describe } from './deepEqual.js'
 import { createEditor } from '../../../core/index.js'
 import { createParagraphPlugin } from '../../../plugins/paragraph/index.js'
@@ -101,7 +102,7 @@ export async function run() {
         return !item.seen && item.pattern.test(message)
       })
       if (expected) expected.seen = true
-      else errors.unexpected.push(cause?.stack ?? message)
+      else errors.unexpected.push(describeBrowserError(cause))
       // The result below owns the failure. Avoid duplicate browser logging,
       // but never turn an unexpected event into a successful test.
       event.preventDefault()
@@ -122,13 +123,13 @@ export async function run() {
         }),
       ])
     } catch (error) {
-      failures.push(error?.stack ?? String(error))
+      failures.push(describeBrowserError(error))
     } finally {
       if (timer) clearTimeout(timer)
       // Allow native rejection reporting and the opening event's microtasks.
       await pause()
       for (const editor of editors.splice(0)) {
-        try { editor.destroy() } catch (error) { failures.push(error?.stack ?? String(error)) }
+        try { editor.destroy() } catch (error) { failures.push(describeBrowserError(error)) }
       }
       for (const holder of holders.splice(0)) holder.remove()
       await pause()

@@ -1,3 +1,4 @@
+import { describeBrowserError } from './describe-error.mjs'
 import { waitForCarouselSettings } from './carousel-settings-helpers.js'
 import { waitForGallerySettings } from './gallery-settings-helpers.js'
 import { createEditor } from '../../core/index.js'
@@ -374,6 +375,6 @@ try {
   document.querySelector('#result').textContent = JSON.stringify(summary)
   document.body.dataset.status = 'pass'
 } catch (error) {
-  document.querySelector('#result').textContent = error?.stack || String(error)
+  document.querySelector('#result').textContent = describeBrowserError(error)
   document.body.dataset.status = 'fail'
 }

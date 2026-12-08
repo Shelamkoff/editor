@@ -1,3 +1,4 @@
+import { describeBrowserError } from './describe-error.mjs'
 import { CropperDialog } from '@shelamkoff/cropper'
 import { createEditor } from '../../core/index.js'
 import {
@@ -625,5 +626,5 @@ try {
   result.textContent = JSON.stringify(summary)
 } catch (error) {
   document.body.dataset.status = 'fail'
-  result.textContent = error?.stack || String(error)
+  result.textContent = describeBrowserError(error)
 }

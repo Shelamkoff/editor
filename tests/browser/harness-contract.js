@@ -29,8 +29,10 @@ h.test('later clean case is independent', () => {})
 await h.run()
 const outcomes = window.__auditResults
 const want = ['FAIL', 'FAIL', 'FAIL', 'PASS', 'FAIL', 'FAIL', 'FAIL', 'PASS']
-const correct = outcomes.length === want.length && outcomes.every((item, index) => item.status === want[index])
+const diagnosticWitnesses = [[0, 'unexpected event'], [1, 'unexpected rejection'], [2, 'assertion witness'], [5, 'wrong message'], [6, 'same message']]
+const messagesRetained = diagnosticWitnesses.every(([index, message]) => outcomes[index]?.error?.includes(message))
+const correct = outcomes.length === want.length && outcomes.every((item, index) => item.status === want[index]) && messagesRetained
 document.body.dataset.status = correct ? 'pass' : 'fail'
-document.querySelector('#result').textContent = JSON.stringify({ correct, want, outcomes }, null, 2)
+document.querySelector('#result').textContent = JSON.stringify({ correct, messagesRetained, want, outcomes }, null, 2)
 // The diagnostic runner must report the page result, not the expected child failures.
 delete window.__auditResults

@@ -3,6 +3,7 @@
 <head><meta charset="utf-8"><title>Renderer registration and disposal lifetimes</title></head>
 <body data-status="running"><pre id="result">running</pre>
 <script type="module">
+import { describeBrowserError } from './describe-error.mjs'
 import { EditorRenderer } from '../../renderer/index.js'
 import { runRendererLifetimeParity } from './renderer-lifetime-parity-fixture.js'
 import { runRendererErrorParity } from './renderer-error-parity-fixture.js'
@@ -25,7 +26,7 @@ try {
   document.querySelector('#result').textContent = JSON.stringify(cases, null, 2)
   document.body.dataset.status = cases.every(entry => entry.status === 'PASS') ? 'pass' : 'fail'
 } catch (error) {
-  document.querySelector('#result').textContent = error.stack ?? String(error)
+  document.querySelector('#result').textContent = describeBrowserError(error)
   document.body.dataset.status = 'fail'
 }
 </script>
