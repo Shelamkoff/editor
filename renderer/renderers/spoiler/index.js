@@ -21,6 +21,8 @@ let spoilerSequence = 0
 export function createSpoilerRenderer(classPrefix, /** @type {Record<string, import('../../../shared/localeTypes').LocaleValue>} */ locale) {
     const t = (/** @type {string} */ key, /** @type {string} */ fallback) => localeText(locale, key, fallback)
     const p = `${classPrefix}-spoiler`
+    /** @type {WeakMap<HTMLElement, () => void>} */
+    const disposers = new WeakMap()
 
     return {
         type: 'spoiler',
@@ -51,14 +53,15 @@ export function createSpoilerRenderer(classPrefix, /** @type {Record<string, imp
             toggle.querySelector('svg')?.setAttribute('aria-hidden', 'true')
             /** @type {HTMLElement | null} */
             let body = null
-            toggle.addEventListener('click', () => {
+            const onClick = () => {
+                if (!disposers.has(wrapper)) return
                 const open = wrapper.classList.toggle(`${p}--open`)
                 if (classPrefix !== 'editor' && wrapper.classList.contains('editor-spoiler')) {
                     wrapper.classList.toggle('editor-spoiler--open', open)
                 }
                 toggle.setAttribute('aria-expanded', String(open))
                 if (body) body.hidden = !open
-            })
+            }
 
             const labelEl = context.ownerDocument.createElement('div')
             labelEl.className = `${p}__label`
@@ -80,7 +83,16 @@ export function createSpoilerRenderer(classPrefix, /** @type {Record<string, imp
                 wrapper.appendChild(body)
             }
 
+            // Install only after successful inline parsing and construction.
+            disposers.set(wrapper, () => toggle.removeEventListener('click', onClick))
+            toggle.addEventListener('click', onClick)
             return wrapper
+        },
+
+        destroy(element) {
+            const dispose = disposers.get(element)
+            disposers.delete(element)
+            dispose?.()
         },
     }
 }
