@@ -5,6 +5,7 @@ import { insertTrustedHtml, setTrustedHtml } from '../../shared/sanitize/sanitiz
 import { attachesDataSchema } from '../../shared/blockSchemas/attaches.js'
 import { sanitizeDownloadUrl } from '../../shared/sanitize/sanitizeUrl.js'
 import { retainControlFocus } from '../shared/retainControlFocus.js'
+import { createObjectUrlLedger } from '../shared/objectUrlLedger.js'
 import { beginMediaTask, cancelMediaTasks, finishMediaTask } from '../shared/cancelMediaTasks.js'
 import { formatSize, getExtension, getFileIcon, EXT_COLORS } from '../../shared/fileUtils.js'
 import { closeFileInputs, triggerFileInput } from '../shared/fileInput.js'
@@ -72,7 +73,7 @@ export function createAttachesPlugin(config={}){
     capabilities,
     setup(runtimeContext){
       let destroyed=false
-      const objectUrls=new Map()
+      const objectUrls=createObjectUrlLedger()
       return {
         create(initial,context){
           if(destroyed)throw new Error('Attaches runtime is destroyed')
@@ -104,7 +105,7 @@ export function createAttachesPlugin(config={}){
           const syncLoading=()=>wrapper.classList.toggle('oe-attaches--loading',tasks.size>0)
 
           const addResolved=(entries,task=null)=>{
-            if(dead||readOnly||entries.length===0)return false
+            if(destroyed||dead||readOnly||entries.length===0)return false
             const safe=entries.flatMap(entry=>{
               const url=sanitizeDownloadUrl(entry.url)
               if(!url)return []
@@ -134,7 +135,7 @@ export function createAttachesPlugin(config={}){
           }
 
           const resolveFiles=async files=>{
-            if(readOnly||dead||files.length===0)return
+            if(destroyed||readOnly||dead||files.length===0)return
             const task=beginMediaTask(context,tasks,syncLoading)
             if(!task)return
             const createdObjectUrls=[]
@@ -143,7 +144,7 @@ export function createAttachesPlugin(config={}){
               /** @type {FileEntry[]} */
               const resolved=[]
               for(const file of files){
-                if(task.signal.aborted)break
+                if(destroyed||dead||task.signal.aborted)break
                 if(snapshot.uploadFile){
                   try{
                     const result=await snapshot.uploadFile(file,{signal:task.signal})
@@ -160,13 +161,10 @@ export function createAttachesPlugin(config={}){
                   }
                 }else{
                   const URLCtor=document.defaultView?.URL??URL
-                  const url=URLCtor.createObjectURL(file)
-                  if(task.signal.aborted||dead){
-                    URLCtor.revokeObjectURL(url)
-                    break
-                  }
-                  objectUrls.set(url,URLCtor)
+                  const url=objectUrls.create(URLCtor,file)
+                  if(!url)break
                   createdObjectUrls.push(url)
+                  if(destroyed||dead||task.signal.aborted)break
                   resolved.push({
                     id:'',
                     url,
@@ -176,7 +174,7 @@ export function createAttachesPlugin(config={}){
                   })
                 }
               }
-              committed=!task.signal.aborted&&addResolved(resolved,task)
+              committed=!destroyed&&!dead&&!task.signal.aborted&&addResolved(resolved,task)
             }catch(error){
               // The asynchronous File drop cannot propagate a failed commit
               // as an unhandled rejection or retain its uncommitted blob URLs.
@@ -184,8 +182,7 @@ export function createAttachesPlugin(config={}){
             }finally{
               if(!committed){
                 for(const url of createdObjectUrls){
-                  objectUrls.get(url)?.revokeObjectURL(url)
-                  objectUrls.delete(url)
+                  objectUrls.release(url)
                 }
               }
               finishMediaTask(tasks,task,syncLoading)
@@ -557,8 +554,7 @@ export function createAttachesPlugin(config={}){
         },
         destroy(){
           destroyed=true
-          for(const [url,URLCtor] of objectUrls)URLCtor.revokeObjectURL(url)
-          objectUrls.clear()
+          objectUrls.destroy()
         },
       }
     },

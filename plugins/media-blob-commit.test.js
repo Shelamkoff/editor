@@ -96,7 +96,7 @@ class Element {
   querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null }
 }
 
-function fixture(factory, file) {
+function fixture(factory, file, { onCreate, onRevoke, commitSuccess = false } = {}) {
   const created = []
   const revoked = []
   const failures = []
@@ -104,9 +104,10 @@ function fixture(factory, file) {
     createObjectURL() {
       const url = 'blob:local-' + (created.length + 1)
       created.push(url)
+      onCreate?.(url)
       return url
     },
-    revokeObjectURL(url) { revoked.push(url) },
+    revokeObjectURL(url) { revoked.push(url); onRevoke?.(url) },
   }
   const doc = {
     defaultView: Object.assign(new EventTarget(), { URL: URLCtor, AbortController }),
@@ -138,7 +139,7 @@ function fixture(factory, file) {
       return {
         signal: controller.signal,
         cancel() { cancelled++; controller.abort() },
-        commit() { failures.push('commit'); throw failure },
+        commit() { failures.push('commit'); if (commitSuccess) return true; throw failure },
       }
     },
   })
@@ -168,6 +169,53 @@ for (const [name, factory, file] of [
       assert.equal(h.started, 1)
       assert.equal(h.cancelled, 1)
     } finally { h.dispose() }
+  })
+
+  test(`${name}: failing URL revocation cannot strand a failed upload batch or its task`, async () => {
+    const h = fixture(factory, file, { onRevoke: url => {
+      if (url === 'blob:local-1') throw new Error('host revoke failed')
+    } })
+    try {
+      h.instance.element.dispatch('drop', { dataTransfer: { types: ['Files'], files: [file, file, file] } })
+      await Promise.resolve()
+      assert.deepEqual(h.revoked, h.created)
+      assert.equal(h.created.length, 3)
+      assert.equal(h.cancelled, 1)
+    } finally { h.dispose() }
+    assert.equal(h.revoked.length, 3)
+  })
+
+  test(`${name}: committed URLs release exactly once despite a failing reentrant runtime teardown`, async () => {
+    let h
+    h = fixture(factory, file, { commitSuccess: true, onRevoke: url => {
+      if (url === 'blob:local-1') {
+        h.runtime.destroy()
+        throw new Error('host revoke failed')
+      }
+    } })
+    try {
+      h.instance.element.dispatch('drop', { dataTransfer: { types: ['Files'], files: [file, file, file] } })
+      await Promise.resolve()
+      assert.equal(h.created.length, 3)
+      assert.deepEqual(h.revoked, [], 'committed URLs must survive for Undo/Redo')
+      h.runtime.destroy()
+      assert.deepEqual(h.revoked, h.created)
+    } finally { h.dispose() }
+    assert.equal(h.revoked.length, 3)
+  })
+
+  test(`${name}: object URL returned after runtime retirement is not committed or retained`, async () => {
+    let h
+    h = fixture(factory, file, { onCreate: () => h.runtime.destroy() })
+    try {
+      h.instance.element.dispatch('drop', { dataTransfer: { types: ['Files'], files: [file, file] } })
+      await Promise.resolve()
+      assert.deepEqual(h.created, ['blob:local-1'])
+      assert.deepEqual(h.revoked, h.created)
+      assert.deepEqual(h.failures, [])
+      assert.equal(h.cancelled, 1)
+    } finally { h.dispose() }
+    assert.equal(h.revoked.length, 1)
   })
 
   test(`${name}: failed canonical batch commit releases all created blob URLs`, async () => {

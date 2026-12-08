@@ -12,6 +12,7 @@ import { cloneEditorData } from '../../shared/cloneEditorData.js'
 import { createTextSelectionSlice } from '../shared/textSelectionSlice.js'
 import { createTextClipboardSlice } from '../shared/textClipboardSlice.js'
 import { retainControlFocus } from '../shared/retainControlFocus.js'
+import { createObjectUrlLedger } from '../shared/objectUrlLedger.js'
 import { beginMediaTask, cancelMediaTasks, finishMediaTask } from '../shared/cancelMediaTasks.js'
 import { sanitizeMediaUrl } from '../../shared/sanitize/sanitizeUrl.js'
 import { sanitizeRawHtml } from '../../shared/sanitize/index.js'
@@ -151,7 +152,7 @@ export function createCarouselPlugin(config={}){
     capabilities,
     setup(runtimeContext){
       let destroyed=false
-      const objectUrls=new Map()
+      const objectUrls=createObjectUrlLedger()
       return {
         create(initial,context){
           if(destroyed)throw new Error('Carousel runtime is destroyed')
@@ -244,7 +245,7 @@ export function createCarouselPlugin(config={}){
           }
 
           const addSlides=(slides,task=null)=>{
-            if(dead||readOnly)return false
+            if(destroyed||dead||readOnly||slides.length===0)return false
             const producer=current=>{
               const valid=slides.flatMap(slide=>{
                 const normalized=normalizeSlide(slide)
@@ -265,7 +266,7 @@ export function createCarouselPlugin(config={}){
 
 
           const resolveFiles=async files=>{
-            if(readOnly||dead)return
+            if(destroyed||readOnly||dead)return
             const task=beginMediaTask(context,tasks)
             if(!task)return
             /** @type {Slide[]} */
@@ -274,7 +275,7 @@ export function createCarouselPlugin(config={}){
             let committed=false
             try{
               for(const file of files){
-                if(task.signal.aborted)break
+                if(destroyed||dead||task.signal.aborted)break
                 const type=carouselFileType(file)
                 if(!type)continue
                 try{
@@ -288,9 +289,10 @@ export function createCarouselPlugin(config={}){
                     src=sanitizeMediaUrl(String(await readCarouselDataUrl(file,task.signal,document)))
                   }else{
                     const URLCtor=document.defaultView?.URL??URL
-                    src=URLCtor.createObjectURL(file)
-                    objectUrls.set(src,URLCtor)
+                    src=objectUrls.create(URLCtor,file)
+                    if(!src)break
                     createdObjectUrls.push(src)
+                    if(destroyed||dead||task.signal.aborted)break
                   }
                   if(src)slides.push({
                     id:'',
@@ -304,7 +306,7 @@ export function createCarouselPlugin(config={}){
                   if(!task.signal.aborted)console.warn('[Carousel] File resolution failed',error)
                 }
               }
-              committed=!task.signal.aborted&&addSlides(slides,task)
+              committed=!destroyed&&!dead&&!task.signal.aborted&&addSlides(slides,task)
             }catch(error){
               // A failed canonical commit is not an owned media resource.
               // Catch here: drop handlers intentionally invoke this async
@@ -313,8 +315,7 @@ export function createCarouselPlugin(config={}){
             }finally{
               if(!committed){
                 for(const url of createdObjectUrls){
-                  objectUrls.get(url)?.revokeObjectURL(url)
-                  objectUrls.delete(url)
+                  objectUrls.release(url)
                 }
               }
               finishMediaTask(tasks,task)
@@ -743,8 +744,7 @@ export function createCarouselPlugin(config={}){
         },
         destroy(){
           destroyed=true
-          for(const [url,URLCtor] of objectUrls)URLCtor.revokeObjectURL(url)
-          objectUrls.clear()
+          objectUrls.destroy()
         },
       }
     },

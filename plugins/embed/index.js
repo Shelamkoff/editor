@@ -7,6 +7,7 @@ import { acceptsTextPayload, richTextFromPayload } from '../shared/textConversio
 import { createTextSelectionSlice } from '../shared/textSelectionSlice.js'
 import { createTextClipboardSlice } from '../shared/textClipboardSlice.js'
 import { retainControlFocus } from '../shared/retainControlFocus.js'
+import { createObjectUrlLedger } from '../shared/objectUrlLedger.js'
 import { createPluginPanelPositioner } from '../shared/positionPluginPanel.js'
 import { createPluginLayer } from '../shared/layer.js'
 import { closeSourceEditor, openSourceEditor, preloadSourceEditor } from '../shared/sourceEditor.js'
@@ -90,13 +91,7 @@ export function createEmbedPlugin(config = {}) {
 
     setup(runtimeContext) {
       let destroyed = false
-      const objectUrls = new Set()
-
-      const revokeAll = () => {
-        const URLCtor = runtimeContext.ownerDocument.defaultView?.URL ?? URL
-        for (const url of objectUrls) URLCtor.revokeObjectURL(url)
-        objectUrls.clear()
-      }
+      const objectUrls = createObjectUrlLedger()
 
       return {
         create(initial, context) {
@@ -361,12 +356,13 @@ export function createEmbedPlugin(config = {}) {
           }
 
           const startCoverUpload = file => {
-            if (readOnly || !isSupportedImageFile(file)) return
+            if (destroyed || dead || readOnly || !isSupportedImageFile(file)) return
             const task = beginCoverTask()
             if (!task) return
 
             const run = async () => {
               let objectUrl = ''
+              let committed = false
               try {
                 let url = ''
                 if (snapshot.uploadFile) {
@@ -374,27 +370,17 @@ export function createEmbedPlugin(config = {}) {
                   url = sanitizeMediaUrl(result?.url ?? '')
                 } else {
                   const URLCtor = document.defaultView?.URL ?? URL
-                  url = URLCtor.createObjectURL(file)
+                  url = objectUrls.create(URLCtor, file)
                   objectUrl = url
-                  objectUrls.add(url)
                 }
-                const committed = !task.signal.aborted && !!url && retainControlFocus(wrapper, () => task.commit(current => ({
+                committed = !destroyed && !dead && !task.signal.aborted && !!url && retainControlFocus(wrapper, () => task.commit(current => ({
                   ...current,
                   cover: url,
                 })))
-                if (!committed && objectUrl) {
-                  const URLCtor = document.defaultView?.URL ?? URL
-                  URLCtor.revokeObjectURL(objectUrl)
-                  objectUrls.delete(objectUrl)
-                }
               } catch {
-                if (objectUrl) {
-                  const URLCtor = document.defaultView?.URL ?? URL
-                  URLCtor.revokeObjectURL(objectUrl)
-                  objectUrls.delete(objectUrl)
-                }
                 // Upload failure is contained.
               } finally {
+                if (!committed && objectUrl) objectUrls.release(objectUrl)
                 task.cancel()
                 if (coverTask === task) coverTask = null
               }
@@ -621,7 +607,7 @@ export function createEmbedPlugin(config = {}) {
         },
         destroy() {
           destroyed = true
-          revokeAll()
+          objectUrls.destroy()
         },
       }
     },
