@@ -14,6 +14,7 @@ import { normalizeTextAlign } from '../shared/textFormat.js'
 import { documentValidationIssue, markDocumentValidationFailure } from '../shared/documentValidationIssue.js'
 import { synchronousResult } from '../shared/synchronousResult.js'
 import { EMPTY_CONTENT_STYLES } from '../shared/contentStyles.js'
+import { reconcileMountedChildren } from './reconcileMountedChildren.js'
 
 const baseCssUrl = new URL('./styles/base.css', import.meta.url).href
 const graphiteCssUrl = new URL('../core/themes/graphite.css', import.meta.url).href
@@ -667,23 +668,12 @@ export class EditorRenderer {
         for (const child of Array.from(wrapper.childNodes)) {
           if (!retained.has(/** @type {HTMLElement} */ (child))) /** @type {ChildNode} */ (child).remove()
         }
-        const movable = /** @type {HTMLElement & { moveBefore?: (node: Node, child: Node | null) => void }} */ (wrapper)
-        let cursor = wrapper.firstChild
-        for (const element of ordered) {
+        reconcileMountedChildren(wrapper, ordered, element => {
           // Inserting an earlier custom element may synchronously adopt a
           // still-pending result. Never reclaim it from that newer DOM owner.
           const createdEntry = createdByElement.get(element)
           if (createdEntry) assertRenderedElementOwnership(createdEntry, ownerDocument)
-          if (element === cursor) {
-            cursor = cursor.nextSibling
-            continue
-          }
-          if (typeof movable.moveBefore === 'function' && element.isConnected && wrapper.isConnected) {
-            movable.moveBefore(element, cursor)
-          } else {
-            wrapper.insertBefore(element, cursor)
-          }
-        }
+        })
         if (wrapper.parentNode !== container || container.childNodes.length !== 1) {
           container.replaceChildren(wrapper)
         }

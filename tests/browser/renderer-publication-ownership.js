@@ -175,7 +175,8 @@ export function runRendererPublicationOwnership({ EditorRenderer }) {
     }
     results.push(entry)
   }
-  const entry = { id: 'publication-ownership/renderTo/connected-reorder', observations: [], errors: [], complete: false }
+  for (const forceFallback of [false, true]) {
+  const entry = { id: 'publication-ownership/renderTo/connected-reorder' + (forceFallback ? '/without-moveBefore' : ''), observations: [], errors: [], complete: false }
   const check = (property, actual, expected) => entry.observations.push({ property, actual, expected,
     status: Object.is(actual, expected) ? 'PASS' : 'FAIL' })
   const container = document.body.appendChild(document.createElement('section'))
@@ -197,7 +198,8 @@ export function runRendererPublicationOwnership({ EditorRenderer }) {
     renderer.renderTo(data(['first', 'second']), container)
     const wrapper = container.firstElementChild
     const [first, second] = wrapper.children
-    check('hasStatePreservingMove', typeof wrapper.moveBefore, 'function')
+    // Exercise the real fallback even on browsers that offer moveBefore.
+    if (forceFallback) Object.defineProperty(wrapper, 'moveBefore', { value: undefined, configurable: true })
     second.focus()
     second.value = 'retained input'
     second.setSelectionRange(2, 5)
@@ -209,6 +211,10 @@ export function runRendererPublicationOwnership({ EditorRenderer }) {
     check('retainedValue', second.value, 'retained input')
     check('retainedSelectionStart', second.selectionStart, 2)
     check('retainedSelectionEnd', second.selectionEnd, 5)
+    renderer.renderTo(data(['first', 'second']), container)
+    check('sameConnectedNodesInRestoredOrder', wrapper.firstElementChild === first && wrapper.lastElementChild === second, true)
+    check('retainedFocusAfterReverse', document.activeElement === second, true)
+    check('retainedSelectionAfterReverse', second.selectionStart + ':' + second.selectionEnd, '2:5')
     check('renderCalls', rendered, 2)
     check('disposalsWhileMounted', disposed, 0)
     renderer.destroy(container)
@@ -221,5 +227,6 @@ export function runRendererPublicationOwnership({ EditorRenderer }) {
     container.remove()
   }
   results.push(entry)
+  }
   return results
 }
