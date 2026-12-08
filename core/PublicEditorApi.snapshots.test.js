@@ -364,3 +364,20 @@ for (const mutation of ['render', 'remove']) test('public iterator keeps its ini
     assert.equal(events.length, 1, 'iteration adds no action to the explicit document mutation')
   } finally { runtime.destroy() }
 })
+
+
+test('public iterator detaches only consumed payloads and still captures its initial view', t => {
+  const { runtime, api } = fixture()
+  try {
+    const iterator = api[Symbol.iterator]()
+    const first = observePayloadTraversals(t, () => iterator.next())
+    assert.equal(first.traversals, 1)
+    assert.equal(first.result.value.id, 'a')
+    runtime.update('b', () => ({ data: makeData('changed') }), 'host')
+    const second = observePayloadTraversals(t, () => iterator.next())
+    assert.equal(second.traversals, 1)
+    assert.deepEqual(second.result.value.data, makeData('b'))
+    assert.deepEqual(api.get('b').data, makeData('changed'))
+    assert.equal(iterator.return().done, true)
+  } finally { runtime.destroy() }
+})

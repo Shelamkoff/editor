@@ -289,6 +289,17 @@ export class DocumentRuntime {
     return this.#store.list()
   }
 
+  /** Capture the iterator's immutable records and activation statuses at one
+   * point in time. Public payloads are detached only as the caller consumes
+   * them; taking the first item does not clone every other block's data.
+   */
+  captureIterationRecords() {
+    return this.#store.ids().map(id => {
+      const record = this.#store.peek(id)
+      return { record, status: this.#activationFor(record).kind === 'active' ? 'active' : 'unregistered' }
+    })
+  }
+
   activation(id) {
     const record = this.#store.peek(id)
     if (!record) return undefined

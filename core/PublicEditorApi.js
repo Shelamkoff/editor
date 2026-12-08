@@ -147,12 +147,12 @@ export class EditorBlocksApi {
     this.#assertLive()
     // Iterators can be retained and resumed after editor.destroy(). Recheck
     // ownership before every yielded snapshot and at normal exhaustion.
-    // Capture activation with the detached data. Later document changes must
-    // not relabel a payload retained by this already-started iterator.
-    const records = this.#runtime.list().map(record => snapshot(this.#runtime, record))
-    for (const record of records) {
+    // Capture immutable record identities and activation once, then detach
+    // one record per yield. Later edits cannot replace or relabel this view.
+    const records = this.#runtime.captureIterationRecords()
+    for (const { record, status } of records) {
       this.#assertLive()
-      yield record
+      yield snapshot(this.#runtime, cloneEditorData(record), status)
     }
     this.#assertLive()
   }
