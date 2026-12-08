@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { waitForChromePage } from './chromium-debugging.mjs'
 import { editorRoot as defaultRoot, vitePath, findChrome } from './environment.mjs'
 import { formatBrowserFailure } from './failure-report.mjs'
+import { ordinaryBrowserPages } from './ordinary-pages.mjs'
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 const editorRoot = process.env.EDITOR_BROWSER_ROOT
@@ -129,41 +130,7 @@ async function stop(process) {
   try { await closed } finally { clearTimeout(timer) }
 }
 
-const labels = ['harness-contract.html', 'mode-recovery.html', 'scoped-authority.html', 'formatting-correspondence.html', 'script-panel.html', 'runtime-contracts.html', 'roundtrip.html', 'roundtrip-trusted-types.html', 'person-avatar-csp.html', 'history.html', 'selection.html', 'lifecycle.html', 'plugin-style-ownership.html', 'security.html', 'trusted-types.htm', 'action-label-security.html', 'audit-regressions.html', 'attaches-abort-urls.html', 'embed-service-registry.html', 'person-social-registry.html', 'gallery-layout-registry.html', 'gallery-output-layouts.html', 'gallery-output-layouts-trusted.html', 'mention.html', 'mention-session-race.html', 'poll.html', 'carousel.html', 'plugin-surfaces.html', 'imports.html', 'slash.html', 'selection-convert.html']
-labels.push('projection-contracts.html')
-labels.push('optional-inline-update.html')
-labels.push('inline-pattern-transfer.html')
-labels.push('toolbar-keyboard.html')
-labels.push('public-extension-contracts.html')
-labels.push('poll-state-contracts.html')
-labels.push('presentation-recovery.html')
-labels.push('inline-style-grammar.html')
-labels.push('inline-style-grammar-trusted-types.html')
-labels.push('renderer-lifetimes.html')
-labels.push('purifier-coexistence.html')
-labels.push('purifier-rector-policy.html')
-labels.push('content-styles.html')
-labels.push('code-lazy-contracts.html')
-labels.push('inline-code-lazy-contracts.html')
-labels.push('inline-code-lazy-contracts-trusted.html')
-labels.push('raw-srcset.html')
-labels.push('raw-srcset-trusted-types.html')
-labels.push('continuation-authority.html')
-labels.push('decode-authority.html')
-labels.push('presentation-authority.html')
-labels.push('public-snapshots.html')
-labels.push('document-lifecycle.html')
-labels.push('public-selection.html')
-labels.push('public-structure.html')
-labels.push('public-destroy.html')
-labels.push('public-events.html')
-labels.push('extension-tasks.html')
-labels.push('inline-output.html')
-labels.push('inline-output-trusted-types.html')
-labels.push('poll-voter-summary.html')
-labels.push('poll-voter-summary-trusted-types.html')
-labels.push('image-source-ownership.html')
-labels.push('image-expanded-layout.html')
+const labels = ordinaryBrowserPages
 const pages = process.env.EDITOR_BROWSER_PAGE ? labels.filter(label => label === process.env.EDITOR_BROWSER_PAGE) : labels
 if (!pages.length) throw new Error(`Unknown browser page: ${process.env.EDITOR_BROWSER_PAGE}`)
 const chromePath = findChrome()

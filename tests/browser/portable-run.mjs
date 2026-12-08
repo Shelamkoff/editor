@@ -1,0 +1,83 @@
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { createServer } from 'vite'
+import { editorRoot } from './environment.mjs'
+import { portableBrowserPages, trustedTypesPages } from './ordinary-pages.mjs'
+import { validatePortableResult } from './portable-result.mjs'
+import { formatBrowserFailure } from './failure-report.mjs'
+
+const engine = process.argv[2]
+if (!['firefox', 'webkit'].includes(engine)) throw new Error('Select firefox or webkit')
+const selection = process.env.EDITOR_BROWSER_PAGE
+const pages = selection ? portableBrowserPages.filter(page => page === selection) : portableBrowserPages
+if (!pages.length) throw new Error('No matching portable browser page: ' + selection)
+const playwright = await import(process.env.EDITOR_PLAYWRIGHT_PATH
+  ? pathToFileURL(resolve(process.env.EDITOR_PLAYWRIGHT_PATH)).href : 'playwright')
+const root = fileURLToPath(editorRoot)
+const directory = resolve(process.env.EDITOR_RESULTS_DIR || join(root, 'test-results'))
+await mkdir(directory, { recursive: true })
+const profile = await mkdtemp(join(tmpdir(), 'rector-portable-'))
+const report = { engine, browserVersion: null, planned: [...pages], excludedTrustedTypes: [...trustedTypesPages], pages: [], completed: false }
+let server, browser
+try {
+  server = await createServer({ root, configFile: false, logLevel: 'error', cacheDir: join(profile, 'vite-cache'),
+    server: { host: '127.0.0.1', port: 0, strictPort: true } })
+  await server.listen()
+  const address = server.httpServer?.address()
+  if (!address || typeof address === 'string') throw new Error('Vite did not bind a TCP port')
+  const origin = 'http://127.0.0.1:' + address.port
+  browser = await playwright[engine].launch({ headless: true })
+  report.browserVersion = browser.version()
+  console.log('Portable browser: ' + JSON.stringify({ engine, version: report.browserVersion, pages: pages.length }))
+  for (const label of pages) {
+    const result = { page: label, status: 'fail', summary: null, pageErrors: [], error: null, elapsedMs: null }
+    const started = performance.now()
+    let context
+    try {
+      context = await browser.newContext({ viewport: { width: 1400, height: 1000 } })
+      const page = await context.newPage()
+      page.on('pageerror', error => result.pageErrors.push(String(error)))
+      const url = origin + '/tests/browser/' + label
+      const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120_000 })
+      if (!response?.ok() || page.url() !== url) throw new Error('Fixture navigation failed: ' + page.url())
+      await page.waitForFunction(() => {
+        const status = document.body?.dataset.status
+        const summary = document.querySelector('#result')?.textContent
+        return (status === 'pass' || status === 'fail') && Boolean(summary?.trim()) && summary.trim() !== 'running'
+      }, null, { timeout: 120_000 })
+      const terminal = await page.evaluate(() => ({ url: location.href, status: document.body.dataset.status,
+        summary: document.querySelector('#result')?.textContent }))
+      if (terminal.url !== url) throw new Error('Fixture navigated away before completing')
+      result.summary = terminal.summary
+      validatePortableResult(terminal.status, terminal.summary)
+      result.status = 'pass'
+    } catch (error) {
+      result.error = error?.stack || String(error)
+    } finally {
+      try { await context?.close() } catch (error) {
+        result.status = 'fail'
+        result.error = (result.error ?? '') + '\nContext cleanup: ' + String(error)
+      }
+      result.elapsedMs = Math.round(performance.now() - started)
+      report.pages.push(result)
+      await writeFile(join(directory, 'portable-' + engine + '-' + label + '.json'), JSON.stringify(result, null, 2) + '\n')
+    }
+    console.log(engine + ' ' + label + ': ' + result.status + ' (' + result.elapsedMs + ' ms)')
+    if (result.status !== 'pass') console.error(result.error + '\n' + formatBrowserFailure(result.summary))
+  }
+  report.completed = report.pages.length === pages.length
+  if (!report.completed || report.pages.some(result => result.status !== 'pass')) process.exitCode = 1
+} catch (error) {
+  report.fatalError = error?.stack || String(error)
+  process.exitCode = 1
+  console.error(report.fatalError)
+} finally {
+  try { await browser?.close() } finally {
+    try { await server?.close() } finally {
+      await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+      await writeFile(join(directory, 'portable-' + engine + '.json'), JSON.stringify(report, null, 2) + '\n')
+    }
+  }
+}
