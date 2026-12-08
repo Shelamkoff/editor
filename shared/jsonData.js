@@ -82,9 +82,11 @@ export function equalJsonValue(left, right) {
  * @returns {T}
  */
 export function cloneJsonValue(value, path = '$', maxDepth = MAX_JSON_DEPTH) {
-  /** @type {Set<object>} */
-  const ancestors = new Set()
-  const seen = new WeakSet()
+  // One identity ledger tracks both active ancestors and previously visited
+  // objects. Weak keys do not retain temporary objects returned by accessors.
+  /** @type {WeakMap<object, boolean>} */
+  const visited = new WeakMap()
+  let depth = 0
   let duplicateValues = 0
   let duplicateText = 0
 
@@ -108,16 +110,15 @@ export function cloneJsonValue(value, path = '$', maxDepth = MAX_JSON_DEPTH) {
     if (typeof current !== 'object') {
       throw new TypeError(`${currentPath} contains a non-JSON ${typeof current} value`)
     }
-    if (ancestors.has(current)) throw new TypeError(`${currentPath} contains a circular reference`)
+    const previous = visited.get(current)
+    if (previous === true) throw new TypeError(`${currentPath} contains a circular reference`)
 
-    if (ancestors.size >= maxDepth) throw new RangeError(`${currentPath} exceeds maximum JSON nesting depth ${maxDepth}`)
+    if (depth >= maxDepth) throw new RangeError(`${currentPath} exceeds maximum JSON nesting depth ${maxDepth}`)
 
-    if (!duplicating && seen.has(current)) {
+    if (!duplicating && previous === false) {
       duplicating = true
       chargeExpansion(1, 0)
     }
-    seen.add(current)
-
     const prototype = Object.getPrototypeOf(current)
     if (!Array.isArray(current) && !isPlainObjectPrototype(prototype)) {
       const constructor = Object.getOwnPropertyDescriptor(prototype, 'constructor')?.value
@@ -125,7 +126,8 @@ export function cloneJsonValue(value, path = '$', maxDepth = MAX_JSON_DEPTH) {
       throw new TypeError(`${currentPath} contains non-JSON object ${name}`)
     }
 
-    ancestors.add(current)
+    visited.set(current, true)
+    depth++
     try {
       if (Array.isArray(current)) {
         const result = []
@@ -157,22 +159,19 @@ export function cloneJsonValue(value, path = '$', maxDepth = MAX_JSON_DEPTH) {
         if (typeof key === 'string' && Object.prototype.propertyIsEnumerable.call(current, key)) stringKeys.push(key)
       }
 
-      /** @type {Record<string, unknown>} */
-      const result = {}
+      /** @type {[string, unknown][]} */
+      const entries = []
       for (const key of stringKeys) {
         if (duplicating) chargeExpansion(0, key.length)
-        // defineProperty keeps JSON's ordinary own-property semantics even for
-        // the special "__proto__" key without invoking Object.prototype's setter.
-        Object.defineProperty(result, key, {
-          value: visit(current[key], `${currentPath}.${key}`, duplicating),
-          enumerable: true,
-          configurable: true,
-          writable: true,
-        })
+        entries.push([key, visit(current[key], `${currentPath}.${key}`, duplicating)])
       }
-      return result
+      // fromEntries creates ordinary own data properties, including
+      // "__proto__", without consulting inherited setters. Build the record
+      // in one native operation rather than defining each property in JS.
+      return Object.fromEntries(entries)
     } finally {
-      ancestors.delete(current)
+      depth--
+      visited.set(current, false)
     }
   }
 
