@@ -170,6 +170,7 @@ export function createCarouselPlugin(config={}){
           let settingsSlideId=null
           const tasks=new Set()
           let autoplayTimer=null
+          let autoplayGeneration=0
           let viewController=null
           let actions=null
           let actionsController=null
@@ -178,33 +179,44 @@ export function createCarouselPlugin(config={}){
           let basicSettingsSignal=null
           const captionFields=new Map()
 
+          const activeElement=()=> /** @type {Document|ShadowRoot} */ (wrapper.getRootNode()).activeElement??document.activeElement
+          const canAutoplay=()=>!dead&&!context.signal.aborted&&data.slides.length>1
+            &&data.options.autoplay&&!settingsDrawer
+            &&(data.options.loop||activeIndex<data.slides.length-1)
+            &&!wrapper.contains(activeElement())
           const clearAutoplay=()=>{
-            if(autoplayTimer!==null){
-              ;(document.defaultView??globalThis).clearTimeout(autoplayTimer)
-              autoplayTimer=null
-            }
+            autoplayGeneration++
+            const timer=autoplayTimer
+            autoplayTimer=null
+            if(timer!==null)(document.defaultView??globalThis).clearTimeout(timer)
           }
           const scheduleAutoplay=()=>{
             clearAutoplay()
-            if(dead||data.slides.length<2||!data.options.autoplay||settingsDrawer)return
+            if(!canAutoplay())return
+            const generation=autoplayGeneration
             const delay=Math.max(250,Number(data.options.autoplayDelay)||3000)
             autoplayTimer=(document.defaultView??globalThis).setTimeout(()=>{
+              if(generation!==autoplayGeneration)return
               autoplayTimer=null
-              if(dead||context.signal.aborted)return
-              // A delayed view update must still belong to the original
-              // block owner before project() replaces any author DOM.
+              // Focus can change after the timer is scheduled. Never replace
+              // the focused caption, media control or authoring interface.
+              if(!canAutoplay())return
               try{context.getData()}catch{return}
               activate(activeIndex+1)
             },delay)
           }
           const activate=index=>{
             if(data.slides.length===0){activeIndex=0;return}
-            // Navigation selects the visible slide for its settings.
+            const nextIndex=data.options.loop
+              ?(index+data.slides.length)%data.slides.length
+              :Math.max(0,Math.min(index,data.slides.length-1))
+            // A non-looping last slide or a click on the active dot must not
+            // recreate media, captions and settings for the same slide.
+            if(nextIndex===activeIndex){scheduleAutoplay();return}
             settingsSlideId=null
-            const focused=document.activeElement
-            const chromeFocused=wrapper.contains(focused)&&!focused.closest?.('input,textarea,select,[contenteditable="true"]')
-            if(data.options.loop)activeIndex=(index+data.slides.length)%data.slides.length
-            else activeIndex=Math.max(0,Math.min(index,data.slides.length-1))
+            const focused=activeElement()
+            const chromeFocused=wrapper.contains(focused)&&!focused?.closest?.('input,textarea,select,[contenteditable="true"]')
+            activeIndex=nextIndex
             project()
             if(chromeFocused)wrapper.focus({preventScroll:true})
           }
@@ -614,6 +626,13 @@ export function createCarouselPlugin(config={}){
             preloadEditors()
           }
 
+          wrapper.addEventListener('focusin',clearAutoplay,{signal:context.signal})
+          wrapper.addEventListener('focusout',()=>{
+            // Focusout precedes the final activeElement in some browsers.
+            queueMicrotask(()=>{if(!dead&&!context.signal.aborted)scheduleAutoplay()})
+          },{signal:context.signal})
+          context.signal.addEventListener('abort',clearAutoplay,{once:true})
+
           wrapper.addEventListener('dragover',event=>{
             if(readOnly)return
             const files=[...(event.dataTransfer?.files??[])]
@@ -711,7 +730,7 @@ export function createCarouselPlugin(config={}){
               if(index>=0&&index!==activeIndex)activate(index)
               ;(captionFields.get(data.slides[activeIndex]?.id)??wrapper.querySelector('button'))?.focus()
             },
-            destroy(){dead=true;viewController?.abort();actionsController?.abort();clearAutoplay();cancelMediaTasks(tasks);captionFields.clear()},
+            destroy(){dead=true;viewController?.abort();actionsController?.abort();context.signal.removeEventListener('abort',clearAutoplay);clearAutoplay();cancelMediaTasks(tasks);captionFields.clear()},
           }
         },
         destroy(){

@@ -193,7 +193,8 @@ configured media library.
 **Settings** opens the drawer on the right, including on an empty Carousel.
 Select a slide to edit its source and metadata or change its **Slide position**.
 You can make several basic changes in the open drawer. Autoplay in the editor
-pauses while the drawer is open. Use the block menu for moving, duplicating,
+pauses while the drawer is open or focus is inside the carousel. Without looping,
+it stops at the last slide. Use the block menu for moving, duplicating,
 converting or deleting the block.
 
 Open **Advanced settings** in the drawer to configure responsive

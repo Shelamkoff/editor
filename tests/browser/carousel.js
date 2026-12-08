@@ -484,8 +484,54 @@ function rejectClaimedCarouselRoot() {
   }
 }
 
+async function verifyEditorAutoplayOwnership() {
+  const outside = document.createElement('button')
+  outside.textContent = 'Outside carousel'
+  sandbox.appendChild(outside)
+  const entry = mount({}, {
+    slides: [
+      { id: 'first', type: 'image', src: pixel, alt: 'First', caption: 'Alpha' },
+      { id: 'second', type: 'image', src: pixel, alt: 'Second', caption: 'Bravo' },
+    ],
+    options: { ...options, autoplay: true, autoplayDelay: 300, loop: false },
+  })
+  const caption = () => entry.element.querySelector('.oe-carousel-block__caption')
+  const stage = () => entry.element.querySelector('.oe-carousel-block__stage')
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+  let commits = 0
+  entry.editor.on('transaction:committed', () => { commits++ })
+  try {
+    const first = caption()
+    assert(first instanceof HTMLElement, 'missing initial autoplay caption')
+    first.focus()
+    const firstStage = stage()
+    await wait(700)
+    assert(document.activeElement === first && caption() === first && stage() === firstStage,
+      'autoplay retired the focused author caption')
+    assert(first.dataset.slideId === 'first', 'autoplay advanced during caption editing')
+
+    outside.focus()
+    await waitFor(() => caption()?.dataset.slideId === 'second', 'autoplay did not resume after focus left')
+    const last = caption()
+    const lastStage = stage()
+    await wait(700)
+    assert(caption() === last && stage() === lastStage,
+      'non-looping autoplay repeatedly reconstructed its final slide')
+    const currentDot = entry.element.querySelector('.oe-carousel-block__dot--active')
+    assert(currentDot instanceof HTMLButtonElement, 'active pagination control missing')
+    currentDot.click()
+    assert(caption() === last && stage() === lastStage, 'click on the current dot reconstructed its slide')
+    assert(commits === 0, 'presentation-only autoplay changed canonical history')
+  } finally {
+    entry.editor.destroy()
+    entry.holder.remove()
+    outside.remove()
+  }
+}
+
 async function run() {
   await loadCarouselStyles(document)
+  await verifyEditorAutoplayOwnership()
   let mutations = 0
   const entry = mount({
     actions: [{
@@ -734,7 +780,7 @@ async function run() {
       'custom source', 'filled URL/HTML source', 'model-first settings', 'source replacement',
       'reorder', 'remove', 'read-only', 'upload abort', 'drop validation', 'extension fallback', 'renderer',
       'renderer document changes', 'Trusted Types renderer', 'authored renderer settings', 'lazy slide ownership',
-      'application runtime preset', 'sibling teardown',
+      'application runtime preset', 'sibling teardown', 'editor autoplay focus and terminal slide',
     ],
     mutations,
   }
