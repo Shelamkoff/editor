@@ -23,7 +23,6 @@ jobs:
         engine: [firefox, webkit]
     env:
       ENGINE: ${{ matrix.engine }}
-      EDITOR_PLAYWRIGHT_PATH: ${{ runner.temp }}/rector-playwright/node_modules/playwright/index.mjs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -43,6 +42,8 @@ jobs:
       - name: Install browser and operating system dependencies
         run: node scripts/verification-results.mjs run browser-engine --require browser-tool -- node "$RUNNER_TEMP/rector-playwright/node_modules/playwright/cli.js" install --with-deps "$ENGINE"
       - name: Run existing portable fixtures
+        env:
+          EDITOR_PLAYWRIGHT_PATH: ${{ runner.temp }}/rector-playwright/node_modules/playwright/index.mjs
         run: node scripts/verification-results.mjs run portable --require build -- node tests/browser/portable-run.mjs "$ENGINE"
       - name: Finalize current-run results
         if: ${{ always() }}
