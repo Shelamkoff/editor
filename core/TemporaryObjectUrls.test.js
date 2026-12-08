@@ -121,3 +121,25 @@ test('a native Blob remains readable through a case-variant reference after hist
     await assert.rejects(fetch(native))
   } finally { f.destroy(); URL.revokeObjectURL(native) }
 })
+
+test('an HTML-encoded reference retains the native Blob after eviction of its literal spelling', async () => {
+  const f = fixture()
+  const native = URL.createObjectURL(new Blob(['retained in HTML']))
+  try {
+    f.edit('a', native)
+    f.pool.adopt(native, URL)
+    const alias = native.replace('blob:', 'b&#108;ob&colon;')
+    f.edit('a', '<a href="' + alias + '">Open</a>')
+    f.edit('b', 'evict original spelling')
+    await Promise.resolve()
+    assert.equal(await (await fetch(native)).text(), 'retained in HTML')
+    f.runtime.undo()
+    f.runtime.redo()
+    await Promise.resolve()
+    assert.equal(await (await fetch(native)).text(), 'retained in HTML')
+    f.edit('a', 'removed')
+    f.edit('b', 'evict HTML reference')
+    await Promise.resolve()
+    await assert.rejects(fetch(native))
+  } finally { f.destroy(); URL.revokeObjectURL(native) }
+})

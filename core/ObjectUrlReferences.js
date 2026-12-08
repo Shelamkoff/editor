@@ -5,6 +5,34 @@
 // conservatively retain a resource, never release a matching one early.
 const MAX_REFERENCE_PREFIX = 2048
 
+// Blob URLs created by the platform have an ASCII serialized origin and ID.
+// Decode ASCII HTML character references without a DOM realm or changing
+// stored document text.
+const asciiHtmlEntities = new Map([
+  ['Tab', '\t'], ['NewLine', '\n'], ['excl', '!'], ['QUOT', '"'], ['quot', '"'],
+  ['num', '#'], ['dollar', '$'], ['percnt', '%'], ['AMP', '&'], ['amp', '&'],
+  ['apos', "'"], ['lpar', '('], ['rpar', ')'], ['ast', '*'], ['midast', '*'],
+  ['plus', '+'], ['comma', ','], ['period', '.'], ['sol', '/'], ['colon', ':'],
+  ['semi', ';'], ['LT', '<'], ['lt', '<'], ['equals', '='], ['GT', '>'], ['gt', '>'],
+  ['quest', '?'], ['commat', '@'], ['lbrack', '['], ['lsqb', '['], ['bsol', '\\'],
+  ['rbrack', ']'], ['rsqb', ']'], ['Hat', '^'], ['lowbar', '_'], ['UnderBar', '_'],
+  ['DiacriticalGrave', '\x60'], ['grave', '\x60'], ['fjlig', 'fj'], ['lbrace', '{'],
+  ['lcub', '{'], ['verbar', '|'], ['vert', '|'], ['VerticalLine', '|'],
+  ['rbrace', '}'], ['rcub', '}'],
+])
+
+/** @param {string} text */
+function decodeAsciiHtmlReferences(text) {
+  // HTML numeric references may omit the semicolon. Consume all digits before
+  // deciding whether to decode, so e.g. &#x3ab; is not mistaken for a colon.
+  return text.replace(/&(?:#(?:[xX]([0-9a-fA-F]+)|([0-9]+));?|([A-Za-z][A-Za-z0-9]*);)/g,
+    (reference, hex, decimal, name) => {
+      if (name !== undefined) return asciiHtmlEntities.get(name) ?? reference
+      const code = hex !== undefined ? Number.parseInt(hex, 16) : Number.parseInt(decimal, 10)
+      return code > 0 && code <= 0x7f ? String.fromCharCode(code) : reference
+    })
+}
+
 /** @param {string} text */
 function withoutUrlWhitespace(text) {
   // WHATWG URL parsing removes these characters even within the scheme/path.
@@ -17,7 +45,7 @@ function referenceKey(text) {
   return 'blob:' + text.slice(5, MAX_REFERENCE_PREFIX)
 }
 
-/** Collect bounded, scheme-normalized prefixes at every literal blob URL
+/** Collect bounded, scheme-normalized prefixes at every literal or HTML-encoded blob URL
  * occurrence in an already-owned JSON graph. Embedded references may include
  * trailing HTML, fragments or punctuation; prefix matching is conservative.
  * @param {unknown} value
@@ -26,12 +54,21 @@ function referenceKey(text) {
 export function collectObjectUrlReferences(value) {
   /** @type {Set<string>} */
   const references = new Set()
-  const visitString = (/** @type {string} */ text) => {
+  const scanString = (/** @type {string} */ text) => {
     const normalized = withoutUrlWhitespace(text)
     // Search every occurrence, even within another candidate (e.g. adjacent
     // URLs, or an origin whose hostname is itself "blob" with a port).
     for (const match of normalized.matchAll(/blob:/gi)) {
       references.add(referenceKey(normalized.slice(match.index, match.index + MAX_REFERENCE_PREFIX)))
+    }
+  }
+  const visitString = (/** @type {string} */ text) => {
+    scanString(text)
+    // Opaque JSON strings may later be interpreted as HTML. Keep the literal
+    // references too: their actual interpretation belongs to the consumer.
+    if (text.includes('&')) {
+      const decoded = decodeAsciiHtmlReferences(text)
+      if (decoded !== text) scanString(decoded)
     }
   }
   const visit = (/** @type {unknown} */ node) => {

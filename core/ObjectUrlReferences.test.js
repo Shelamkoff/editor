@@ -111,3 +111,35 @@ test('prefix lookup includes adjacent embedded references, refreshes after membe
   assert.equal(index.has(other), true)
   assert.equal(index.has(url), false)
 })
+
+test('HTML character references preserve object URL reachability without changing literal references', () => {
+  const aliases = [
+    url.replace('blob:', 'blob&#58;'),
+    url.replace('blob:', 'b&#108;ob&#x3A;'),
+    url.replace('blob:', 'blob&#58'),
+    url.replaceAll(':', '&colon;').replaceAll('/', '&sol;').replaceAll('.', '&period;'),
+    url.replace('blob:', 'B&Tab;L&NewLine;OB&colon;'),
+    [...url].map(char => '&#' + char.charCodeAt(0) + ';').join(''),
+  ]
+  for (const alias of aliases) {
+    const index = new ObjectUrlReferences()
+    const refs = collectObjectUrlReferences({ html: '<a href="' + alias + '">Open</a>', [other]: true })
+    index.add(refs)
+    assert.equal(index.has(url), true, alias)
+    assert.equal(index.has(other), true)
+    assert.equal(index.has(url.replace('temporary', 'Temporary')), false)
+    index.remove(refs)
+    assert.equal(index.has(url), false)
+    assert.equal(index.has(other), false)
+  }
+})
+
+test('HTML decoding does not treat non-ASCII numeric references or nested escapes as a blob scheme', () => {
+  const index = new ObjectUrlReferences()
+  index.add(collectObjectUrlReferences([
+    'blob&#x3ab;https://example.test/temporary',
+    'blob&amp;#58;https://example.test/temporary',
+    'blob&#0;https://example.test/temporary',
+  ]))
+  assert.equal(index.has(url), false)
+})
