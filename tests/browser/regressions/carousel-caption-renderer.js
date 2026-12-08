@@ -67,8 +67,21 @@ test('Carousel rendered controls are themed and reachable in a narrow mixed-medi
     const play = root.querySelector('.carousel__play-pause')
     const dots = [...root.querySelectorAll('.carousel__dot')]
     const thumbnails = root.getElementsByClassName('carousel__thumb')
-    equal(getComputedStyle(next).backgroundColor, 'rgb(52, 52, 52)', 'Arrow did not use the renderer control surface')
-    equal(getComputedStyle(next).color, 'rgb(240, 240, 240)', 'Arrow did not use the renderer foreground')
+    // The stylesheets can arrive after the connected controls' first paint.
+    // Wait for their actual finite color transitions, not a guessed delay or
+    // disabled animation. The settled theme must still match exactly.
+    const initialColors = [getComputedStyle(next).backgroundColor, getComputedStyle(next).color]
+    await new Promise(requestAnimationFrame)
+    const transitions = next.getAnimations().filter(animation =>
+      ['background', 'background-color', 'color'].includes(animation.transitionProperty))
+    await Promise.all(transitions.map(animation => animation.finished.catch(error => {
+      if (error?.name !== 'AbortError') throw error
+    })))
+    await new Promise(requestAnimationFrame)
+    const observed = ' (initial colors: ' + JSON.stringify(initialColors)
+      + ', transitions: ' + JSON.stringify(transitions.map(animation => animation.transitionProperty)) + ')'
+    equal(getComputedStyle(next).backgroundColor, 'rgb(52, 52, 52)', 'Arrow did not use the renderer control surface' + observed)
+    equal(getComputedStyle(next).color, 'rgb(240, 240, 240)', 'Arrow did not use the renderer foreground' + observed)
     equal(next.getBoundingClientRect().width, 40)
     equal(glyph.getBoundingClientRect().width, 18)
     equal(play.getBoundingClientRect().width, 40)
