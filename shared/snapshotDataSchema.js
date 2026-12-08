@@ -3,6 +3,7 @@ import { cloneEditorData } from './cloneEditorData.js'
 import { equalJsonValue, MAX_BLOCK_JSON_DEPTH } from './jsonData.js'
 import { markDocumentValidationFailure, schemaValidationBoundary } from './documentValidationIssue.js'
 import { synchronousResult } from './synchronousResult.js'
+import { isOwnedVersionedDataSchema } from './versionedDataSchema.js'
 
 function ownObject(value, label) {
   const owned = cloneEditorData(value, MAX_BLOCK_JSON_DEPTH - 1)
@@ -39,6 +40,10 @@ export function snapshotDataSchema(source, label, { richText = false, validateDe
   if (!Number.isSafeInteger(currentVersion) || currentVersion < 1) {
     throw new TypeError(`${label} schema currentVersion must be a positive safe integer`)
   }
+  // Factory methods already validate/own both inputs and results and contain
+  // mapper failures. Keep registry admission/version classification, but avoid
+  // repeating the same deep JSON ownership transfer at both boundaries.
+  const factoryOwned = isOwnedVersionedDataSchema(source)
   const createDefault = bindMethod(source, source.createDefault, `${label} schema createDefault`)
   const decode = bindMethod(source, source.decode, `${label} schema decode`)
   const encode = bindMethod(source, source.encode, `${label} schema encode`)
@@ -50,7 +55,8 @@ export function snapshotDataSchema(source, label, { richText = false, validateDe
     currentVersion,
 
     createDefault() {
-      return ownObject(createDefault(), `${label} schema default`)
+      const result = createDefault()
+      return factoryOwned ? result : ownObject(result, `${label} schema default`)
     },
 
     decode(input) {
@@ -77,7 +83,7 @@ export function snapshotDataSchema(source, label, { richText = false, validateDe
         const data = Object.hasOwn(input, 'data') ? input.data : undefined
         const result = decode({
           dataVersion: currentVersion,
-          data: cloneEditorData(data, MAX_BLOCK_JSON_DEPTH - 1),
+          data: factoryOwned ? data : cloneEditorData(data, MAX_BLOCK_JSON_DEPTH - 1),
         })
         if (!result || typeof result !== 'object' || Array.isArray(result)
             || result.dataVersion !== currentVersion) {
@@ -85,20 +91,20 @@ export function snapshotDataSchema(source, label, { richText = false, validateDe
         }
         return {
           dataVersion: currentVersion,
-          data: ownObject(result.data, `${label} schema decoded data`),
+          data: factoryOwned ? result.data : ownObject(result.data, `${label} schema decoded data`),
         }
       })
     },
 
     encode(data) {
-      const result = encode(ownObject(data, `${label} schema local data`))
+      const result = encode(factoryOwned ? data : ownObject(data, `${label} schema local data`))
       if (!result || typeof result !== 'object' || Array.isArray(result)
           || result.dataVersion !== currentVersion) {
         throw new TypeError(`${label} schema encode() must emit currentVersion`)
       }
       return {
         dataVersion: currentVersion,
-        data: ownObject(result.data, `${label} schema encoded data`),
+        data: factoryOwned ? result.data : ownObject(result.data, `${label} schema encoded data`),
       }
     },
   }
@@ -106,6 +112,7 @@ export function snapshotDataSchema(source, label, { richText = false, validateDe
   if (mapRichText) {
     schema.mapRichText = (data, transform) => {
       if (typeof transform !== 'function') throw new TypeError('Rich-text transform must be a function')
+      if (factoryOwned) return mapRichText(data, transform)
       let transformFailed = false
       let transformError
       const mapped = mapRichText(ownObject(data, `${label} rich-text data`), (html, fieldKey) => {

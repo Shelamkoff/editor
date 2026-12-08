@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createVersionedDataSchema } from './versionedDataSchema.js'
+import { snapshotDataSchema } from './snapshotDataSchema.js'
 
 function createSchema(overrides = {}) {
   return createVersionedDataSchema({
@@ -287,4 +288,42 @@ test('versioned rich-text transform rejection cannot be swallowed by a plugin ma
     () => schema.mapRichText({ text: 'Original' }, () => Promise.resolve('late')),
     /must complete synchronously/,
   )
+})
+
+
+test('captured factory schemas do not duplicate JSON ownership at the registry boundary', t => {
+  let captured
+  const factory = createSchema({ normalize(input) { captured = input; return input } })
+  const schema = snapshotDataSchema(factory, 'factory', { richText: true, validateDefault: false })
+  const source = { text: 'owned', probe: true }
+  let traversals = 0
+  const ownKeys = Reflect.ownKeys
+  const spy = t.mock.method(Reflect, 'ownKeys', value => {
+    if (Object.hasOwn(value, 'probe')) traversals++
+    return ownKeys(value)
+  })
+  let result
+  try { result = schema.encode(source) } finally { spy.mock.restore() }
+  assert.equal(traversals, 2, 'factory input and output should each cross JSON ownership once')
+  captured.text = 'retained callback mutation'
+  source.text = 'caller mutation'
+  assert.equal(result.data.text, 'owned')
+  result.data.text = 'consumer mutation'
+  assert.equal(captured.text, 'retained callback mutation')
+})
+
+test('a frozen lookalike or proxy cannot borrow factory schema ownership', () => {
+  const source = { text: 'initial' }
+  const fake = Object.freeze({ currentVersion: 1, createDefault: () => source,
+    encode: data => ({ dataVersion: 1, data }), decode: input => input,
+    mapRichText: data => data,
+  })
+  const schema = snapshotDataSchema(fake, 'external', { richText: true, validateDefault: false })
+  const result = schema.encode(source)
+  result.data.text = 'modified'
+  assert.equal(source.text, 'initial')
+  const factory = createSchema()
+  const proxy = new Proxy(factory, {})
+  const wrapped = snapshotDataSchema(proxy, 'proxy', { validateDefault: false })
+  assert.deepEqual(wrapped.encode({ text: ' body ' }), { dataVersion: 2, data: { text: 'body' } })
 })

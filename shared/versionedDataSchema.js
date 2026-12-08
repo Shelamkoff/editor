@@ -1,6 +1,16 @@
 // @ts-check
 import { cloneEditorData } from './cloneEditorData.js'
+import { MAX_BLOCK_JSON_DEPTH } from './jsonData.js'
 import { synchronousResult } from './synchronousResult.js'
+
+// Only this factory can establish provenance. An externally frozen schema or
+// a proxy around a genuine schema still crosses the full registry boundary.
+const ownedSchemas = new WeakSet()
+
+/** @param {unknown} schema */
+export function isOwnedVersionedDataSchema(schema) {
+  return Boolean(schema && typeof schema === 'object' && ownedSchemas.has(schema))
+}
 
 /**
  * @template {object} D
@@ -28,7 +38,7 @@ function assertVersion(value, label) {
  * @returns {D}
  */
 function ownObject(value, label) {
-  const owned = cloneEditorData(value)
+  const owned = cloneEditorData(value, MAX_BLOCK_JSON_DEPTH - 1)
   if (!owned || typeof owned !== 'object' || Array.isArray(owned)) {
     throw new TypeError(`${label} must be a JSON object`)
   }
@@ -174,5 +184,7 @@ export function createVersionedDataSchema(options) {
     },
   }
 
-  return Object.freeze(schema)
+  const owned = Object.freeze(schema)
+  ownedSchemas.add(owned)
+  return owned
 }
