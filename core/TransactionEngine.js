@@ -200,20 +200,24 @@ export class TransactionEngine {
       throw error
     }
     this.#current = null
-
-    if (!draft.hasEffect) {
-      this.#phase = 'idle'
-      return result
-    }
-
-    const ownedChanges = cloneEditorData(draft.changes)
-    const replacesDocument = ownedChanges.some(change => change.kind === 'document.replace')
-    const storeCommit = this.#store.prepareCommit(draft, { newGeneration: replacesDocument })
     let prepared = null
     let historyCommit = null
 
+    // Final draft comparison and store-plan capture can fail too. Keep
+    // them inside the pre-commit recovery boundary, after revoking the
+    // building phase. Otherwise a rejected plan strands the engine in
+    // "building" with no current draft and blocks every later command.
+    this.#phase = 'preparing-projection'
     try {
-      this.#phase = 'preparing-projection'
+      if (!draft.hasEffect) {
+        this.#phase = 'idle'
+        return result
+      }
+
+      const ownedChanges = cloneEditorData(draft.changes)
+      const replacesDocument = ownedChanges.some(change => change.kind === 'document.replace')
+      const storeCommit = this.#store.prepareCommit(draft, { newGeneration: replacesDocument })
+      this.#assertHealthy()
       prepared = this.#prepareProjection({
         store: this.#store,
         draft,

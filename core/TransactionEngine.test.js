@@ -1192,3 +1192,55 @@ test('completed source field requires a nonempty exact key and a source block be
     assert.deepEqual(projections, [])
   }
 })
+
+test('failed final store-plan preparation leaves the accepted model, history and command authority intact', t => {
+  const { store, history, engine, projections } = harness()
+  const edit = text => engine.execute({ origin: 'user', name: 'block.update' }, tx => tx.update('a', block('a', text)))
+  edit('first')
+  edit('second')
+  assert.equal(engine.undo(), true)
+  const before = store.export()
+  const revision = store.revision
+  const undo = history.peekUndo()
+  const redo = history.peekRedo()
+  const projectionCount = projections.length
+  const failure = new Error('store plan rejected')
+  const method = t.mock.method(store, 'prepareCommit', () => { throw failure })
+  try {
+    assert.throws(() => edit('rejected'), error => error === failure)
+    assert.equal(engine.phase, 'idle')
+    assert.equal(engine.health, 'ready')
+    assert.equal(store.revision, revision)
+    assert.deepEqual(store.export(), before)
+    assert.deepEqual(history.peekUndo(), undo)
+    assert.deepEqual(history.peekRedo(), redo)
+    assert.equal(projections.length, projectionCount)
+  } finally { method.mock.restore() }
+  assert.equal(engine.redo(), true)
+  assert.equal(store.get('a').data.text, 'second')
+  edit('next')
+  assert.equal(store.get('a').data.text, 'next')
+})
+
+test('failed final journal capture never strands the engine in the building phase', t => {
+  const { store, history, engine, projections } = harness()
+  const createDraft = store.createDraft.bind(store)
+  const failure = new Error('journal capture rejected')
+  const method = t.mock.method(store, 'createDraft', () => {
+    const draft = createDraft()
+    Object.defineProperty(draft, 'changes', { get() { throw failure } })
+    return draft
+  })
+  try {
+    assert.throws(() => engine.execute({ origin: 'user', name: 'block.update' }, tx =>
+      tx.update('a', block('a', 'rejected'))), error => error === failure)
+    assert.equal(engine.phase, 'idle')
+    assert.equal(engine.health, 'ready')
+    assert.equal(store.get('a').data.text, 'a')
+    assert.equal(history.canUndo, false)
+    assert.deepEqual(projections, [])
+  } finally { method.mock.restore() }
+  engine.execute({ origin: 'user', name: 'block.update' }, tx => tx.update('a', block('a', 'accepted')))
+  assert.equal(store.get('a').data.text, 'accepted')
+  assert.equal(engine.undo(), true)
+})
