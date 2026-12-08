@@ -1,3 +1,4 @@
+import { createSyntheticClipboardEvent } from '../clipboard-event-fixture.mjs'
 import { describeBrowserError } from '../describe-error.mjs'
 import { deepEqual, describe } from './deepEqual.js'
 import { createEditor } from '../../../core/index.js'
@@ -80,7 +81,7 @@ export function input(element, text) {
 export async function paste(element, values) {
   const data = new DataTransfer()
   for (const [type, value] of Object.entries(values)) data.setData(type, value)
-  element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  element.dispatchEvent(createSyntheticClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
   await pause(20)
 }
 export const texts = editor => editor.save().blocks.map(block => block.data.text)

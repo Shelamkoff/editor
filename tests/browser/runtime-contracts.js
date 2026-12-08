@@ -1,3 +1,4 @@
+import { createSyntheticClipboardEvent } from './clipboard-event-fixture.mjs'
 import './regressions/committed-event-ownership.js'
 import './regressions/code-lazy-highlight-ownership.js'
 import './regressions/dom-selection-capture.js'
@@ -1245,7 +1246,7 @@ test('public no-change Paste collapses to the prepared caret without creating hi
   select(field,0,8)
   const transfer=new DataTransfer()
   transfer.setData(CLIPBOARD_FRAGMENT_MIME,encodeClipboardFragment([{kind:'rich-text',html:'Original'}]))
-  const event=new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true})
+  const event=createSyntheticClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true})
   field.dispatchEvent(event)
   await new Promise(resolve=>setTimeout(resolve,0))
   check(event.defaultPrevented)
@@ -1268,7 +1269,7 @@ test('Paste focus continuation is retired when a current-block observer replaces
   })
   const transfer=new DataTransfer()
   transfer.setData(CLIPBOARD_FRAGMENT_MIME,encodeClipboardFragment([{kind:'block',block:para('ignored','Pasted')}]))
-  field.dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}))
+  field.dispatchEvent(createSyntheticClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}))
   await new Promise(resolve=>setTimeout(resolve,0))
   stop()
   check(replacementId,'current-block observer did not run')
@@ -1319,7 +1320,7 @@ test('file Paste rejects a non-boolean accepts result without native fallback', 
   select(field, 3)
   const data = new DataTransfer()
   data.items.add(new File(['hello'], 'document.txt', { type: 'text/plain' }))
-  const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
+  const event = createSyntheticClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
   field.dispatchEvent(event)
   check(event.defaultPrevented, 'invalid matching must cancel native Paste')
   equal(resolutionCalls, 0)
@@ -1345,7 +1346,7 @@ test('read-only round trip revokes a pending file Paste before it can commit or 
   select(field, 3)
   const data = new DataTransfer()
   data.items.add(new File(['hello'], 'document.txt', { type: 'text/plain' }))
-  const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
+  const event = createSyntheticClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
   field.dispatchEvent(event)
   check(event.defaultPrevented, 'file Paste must be owned')
   check(typeof resolvePaste === 'function', 'resolver was not invoked')
@@ -1378,7 +1379,7 @@ test('HTML import matcher returning a Promise consumes owned Paste without text 
   const data = new DataTransfer()
   data.setData('text/html', '<p>Replacement</p>')
   data.setData('text/plain', 'fallback')
-  const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
+  const event = createSyntheticClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
   field.dispatchEvent(event)
   check(event.defaultPrevented, 'invalid HTML matching must cancel native Paste')
   equal(editor.save().blocks[0].data.text, 'Original')
@@ -2097,7 +2098,7 @@ test('queued plain-text Paste cannot move a later user caret in another block', 
     window.queueMicrotask=callback=>{callbacks.push(callback)}
     const transfer=new DataTransfer()
     transfer.setData('text/plain','Z')
-    const event=new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true})
+    const event=createSyntheticClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true})
     field.dispatchEvent(event)
     check(event.defaultPrevented,'Editor did not own the plain-text Paste event')
     equal(editor.save().blocks[0].data.text,'AlZpha','Paste did not modify the intended block')
@@ -2132,7 +2133,7 @@ test('queued plain-text Paste cannot reset a later caret in its original block',
     window.queueMicrotask=callback=>pending.push(callback)
     const transfer=new DataTransfer()
     transfer.setData('text/plain','Z')
-    const event=new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true})
+    const event=createSyntheticClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true})
     field.dispatchEvent(event)
     check(event.defaultPrevented,'Plain-text Paste was not owned')
     check(pending.length>0,'Paste did not defer its caret')
@@ -2163,7 +2164,7 @@ for (const [label, text] of [['empty', ''], ['newline', '\n'], ['CRLF', '\r\n']]
     const snapshot=editor.save().blocks
     const transfer=new DataTransfer()
     transfer.setData('text/plain',text)
-    field.dispatchEvent(new ClipboardEvent('paste',{
+    field.dispatchEvent(createSyntheticClipboardEvent('paste',{
       bubbles:true,cancelable:true,clipboardData:transfer,
     }))
     await Promise.resolve()
@@ -2187,7 +2188,7 @@ for (const [name, html] of [
     const initial=editor.save().blocks
     const transfer=new DataTransfer()
     transfer.setData('text/html',html)
-    const event=new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:transfer})
+    const event=createSyntheticClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:transfer})
     field.dispatchEvent(event)
     await Promise.resolve()
     equal(editor.save().blocks,initial,'Empty inline HTML replaced a non-empty author selection')
@@ -2203,7 +2204,7 @@ test('HTML Paste with an actual line break still replaces selected text',async()
   select(field,1,4)
   const transfer=new DataTransfer()
   transfer.setData('text/html','<br>')
-  field.dispatchEvent(new ClipboardEvent('paste',{
+  field.dispatchEvent(createSyntheticClipboardEvent('paste',{
     bubbles:true,cancelable:true,clipboardData:transfer,
   }))
   await Promise.resolve()
@@ -2223,7 +2224,7 @@ test('empty paragraph HTML Paste retains a selected text range and its history',
   const before=editor.save().blocks
   const clipboard=new DataTransfer()
   clipboard.setData('text/html','<p></p>')
-  const event=new ClipboardEvent('paste',{clipboardData:clipboard,bubbles:true,cancelable:true})
+  const event=createSyntheticClipboardEvent('paste',{clipboardData:clipboard,bubbles:true,cancelable:true})
   field.dispatchEvent(event)
   await Promise.resolve()
   equal(editor.save().blocks,before,'Empty paragraph Paste modified selected author text')
@@ -2243,7 +2244,7 @@ for(const [tag,html] of [
     const before=editor.save().blocks
     const data=new DataTransfer()
     data.setData('text/html',html)
-    const event=new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true})
+    const event=createSyntheticClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true})
     field.dispatchEvent(event)
     await Promise.resolve()
     check(event.defaultPrevented,'HTML Paste was not owned by the editor')
@@ -2277,7 +2278,7 @@ test('external P-root HTML importer keeps its own block semantics and data',asyn
   const before=editor.save().blocks
   const data=new DataTransfer()
   data.setData('text/html','<p><b>X</b></p>')
-  const event=new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true})
+  const event=createSyntheticClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true})
   first.dispatchEvent(event)
   await Promise.resolve()
   check(event.defaultPrevented,'External matching root was not claimed')
@@ -2298,7 +2299,7 @@ test('single nested paragraph under a transparent HTML wrapper pastes inline as 
   const before=editor.save().blocks
   const transfer=new DataTransfer()
   transfer.setData('text/html','<section><p><b>X</b></p></section>')
-  const event=new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true})
+  const event=createSyntheticClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true})
   field.dispatchEvent(event)
   await Promise.resolve()
   check(event.defaultPrevented,'Nested paragraph HTML Paste was not owned')
@@ -2361,7 +2362,7 @@ for(const [label,value] of [
     const original=editor.save().blocks
     const transfer=new DataTransfer()
     transfer.setData('text/plain',value)
-    const event=new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true})
+    const event=createSyntheticClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true})
     field.dispatchEvent(event)
     await Promise.resolve()
     check(event.defaultPrevented,'Plain-text Paste was not claimed')

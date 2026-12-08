@@ -1,3 +1,4 @@
+import { createSyntheticClipboardEvent } from '../clipboard-event-fixture.mjs'
 import { test, make, para, editableField, pause, equal, assert } from './harness.js'
 import { createParagraphPlugin } from '../../../plugins/paragraph/index.js'
 import { createColorSwatchPlugin } from '../../../inline-plugins/color.js'
@@ -105,7 +106,7 @@ for (const type of ['paragraph', 'remounting-text']) for (const action of action
         } else if (action.name === 'DOM Paste') {
           const clipboardData = new DataTransfer()
           clipboardData.setData('text/plain', '#ff0000')
-          const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData })
+          const event = createSyntheticClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData })
           source.dispatchEvent(event)
           assert(event.defaultPrevented, 'The editor did not own Color Paste')
         } else {

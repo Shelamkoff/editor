@@ -1,3 +1,4 @@
+import { createSyntheticClipboardEvent } from './clipboard-event-fixture.mjs'
 import { describeBrowserError } from './describe-error.mjs'
 import { CropperDialog } from '@shelamkoff/cropper'
 import { createEditor } from '../../core/index.js'
@@ -271,7 +272,7 @@ async function structuredHtmlImport() {
     const transfer = new DataTransfer()
     transfer.setData('text/html', html)
     transfer.setData('text/plain', 'plain fallback must not win')
-    const event = new ClipboardEvent('paste', {
+    const event = createSyntheticClipboardEvent('paste', {
       bubbles: true,
       cancelable: true,
       clipboardData: transfer,

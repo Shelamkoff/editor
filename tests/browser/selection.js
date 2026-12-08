@@ -1,3 +1,4 @@
+import { createSyntheticClipboardEvent } from './clipboard-event-fixture.mjs'
 import { describeBrowserError } from './describe-error.mjs'
 import { createEditor } from '../../core/index.js'
 import { createListPlugin, createParagraphPlugin, createQuotePlugin, createTablePlugin } from '../../plugins/index.js'
@@ -170,7 +171,7 @@ function shortcut(target, shiftKey = false) {
 function paste(target, values) {
   const data = new DataTransfer()
   for (const [type, value] of Object.entries(values)) data.setData(type, value)
-  const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
+  const event = createSyntheticClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
   target.dispatchEvent(event)
   return event
 }
@@ -193,7 +194,7 @@ async function run() {
   const copy = createHarness(sandbox)
   await activateCrossSelection(copy)
   const copyData = new DataTransfer()
-  const copyEvent = new ClipboardEvent('copy', { clipboardData: copyData, bubbles: true, cancelable: true })
+  const copyEvent = createSyntheticClipboardEvent('copy', { clipboardData: copyData, bubbles: true, cancelable: true })
   editable(copy, 0).dispatchEvent(copyEvent)
   const copiedText = copyData.getData('text/plain')
   assert(copyEvent.defaultPrevented, 'partial cross-block copy was not handled')
@@ -260,7 +261,7 @@ async function run() {
 
   await activateCrossSelection(copy)
   const cutData = new DataTransfer()
-  const cutEvent = new ClipboardEvent('cut', { clipboardData: cutData, bubbles: true, cancelable: true })
+  const cutEvent = createSyntheticClipboardEvent('cut', { clipboardData: cutData, bubbles: true, cancelable: true })
   editable(copy, 0).dispatchEvent(cutEvent)
   const cutFragment = JSON.parse(cutData.getData('application/x-rector-fragment'))
   assert(cutFragment.version === 2 && cutFragment.parts.length === 3, 'partial cut did not publish canonical private fragment')
@@ -443,7 +444,7 @@ async function run() {
   const sourceField = editable(sourceClipboard, 0)
   selectAllText(sourceField)
   const partialData = new DataTransfer()
-  const partialCopyEvent = new ClipboardEvent('copy', {
+  const partialCopyEvent = createSyntheticClipboardEvent('copy', {
     clipboardData: partialData,
     bubbles: true,
     cancelable: true,
@@ -516,14 +517,14 @@ async function run() {
   assert(selectAll.defaultPrevented, 'second Ctrl+A did not enter all-block selection mode')
   assert(all.editor.blocks.selectedIds().length === 3, 'all-block selection is incomplete')
   const wholeCopy = new DataTransfer()
-  const wholeCopyEvent = new ClipboardEvent('copy', { clipboardData: wholeCopy, bubbles: true, cancelable: true })
+  const wholeCopyEvent = createSyntheticClipboardEvent('copy', { clipboardData: wholeCopy, bubbles: true, cancelable: true })
   allFirst.dispatchEvent(wholeCopyEvent)
   const internal = JSON.parse(wholeCopy.getData('application/x-rector-fragment'))
   assert(internal.version === 2 && internal.parts.length === 3, 'whole-block copy lost current private fragment')
   assert(internal.parts.every(part => part.kind === 'block'), 'whole-block fragment contains non-block parts')
   assert(internal.parts.every(part => !Object.hasOwn(part.block, 'id') && !Object.hasOwn(part.block, 'revision')), 'whole-block fragment leaked producer identity')
   const wholeCut = new DataTransfer()
-  allFirst.dispatchEvent(new ClipboardEvent('cut', { clipboardData: wholeCut, bubbles: true, cancelable: true }))
+  allFirst.dispatchEvent(createSyntheticClipboardEvent('cut', { clipboardData: wholeCut, bubbles: true, cancelable: true }))
   await delay()
   assert(all.editor.blocks.count === 1 && texts(all.editor)[0] === '', 'whole-block cut did not leave one empty default block')
   shortcut(editable(all, 0))
@@ -544,7 +545,7 @@ async function run() {
   const quoteSourceCaption = editable(quoteClipboardSource, 0, '.oe-quote__caption')
   await activateFieldSelection(quoteClipboardSource, quoteSourceText, 2, quoteSourceCaption, 5)
   const quoteCopyData = new DataTransfer()
-  quoteSourceText.dispatchEvent(new ClipboardEvent('copy', {
+  quoteSourceText.dispatchEvent(createSyntheticClipboardEvent('copy', {
     clipboardData: quoteCopyData, bubbles: true, cancelable: true,
   }))
   const quoteFragment = JSON.parse(quoteCopyData.getData('application/x-rector-fragment'))
@@ -561,7 +562,7 @@ async function run() {
   )
 
   const quoteCutData = new DataTransfer()
-  quoteSourceText.dispatchEvent(new ClipboardEvent('cut', {
+  quoteSourceText.dispatchEvent(createSyntheticClipboardEvent('cut', {
     clipboardData: quoteCutData, bubbles: true, cancelable: true,
   }))
   await delay()
@@ -633,7 +634,7 @@ async function run() {
   assert(listFields.length===3,'list clipboard fixture fields are missing')
   await activateFieldSelection(listClipboard,listFields[0],2,listFields[1],2)
   const listCopyData=new DataTransfer()
-  listFields[0].dispatchEvent(new ClipboardEvent('copy',{
+  listFields[0].dispatchEvent(createSyntheticClipboardEvent('copy',{
     clipboardData:listCopyData,bubbles:true,cancelable:true,
   }))
   const listFragment=JSON.parse(listCopyData.getData('application/x-rector-fragment'))
@@ -646,7 +647,7 @@ async function run() {
   )
 
   const listCutData=new DataTransfer()
-  listFields[0].dispatchEvent(new ClipboardEvent('cut',{
+  listFields[0].dispatchEvent(createSyntheticClipboardEvent('cut',{
     clipboardData:listCutData,bubbles:true,cancelable:true,
   }))
   await delay()
@@ -687,7 +688,7 @@ async function run() {
     tableFields[3],tableFields[3].textContent.length,
   )
   const tableCopyData=new DataTransfer()
-  tableFields[0].dispatchEvent(new ClipboardEvent('copy',{
+  tableFields[0].dispatchEvent(createSyntheticClipboardEvent('copy',{
     clipboardData:tableCopyData,bubbles:true,cancelable:true,
   }))
   const tableFragment=JSON.parse(tableCopyData.getData('application/x-rector-fragment'))
@@ -702,7 +703,7 @@ async function run() {
   )
 
   const tableCutData=new DataTransfer()
-  tableFields[0].dispatchEvent(new ClipboardEvent('cut',{
+  tableFields[0].dispatchEvent(createSyntheticClipboardEvent('cut',{
     clipboardData:tableCutData,bubbles:true,cancelable:true,
   }))
   await delay()
