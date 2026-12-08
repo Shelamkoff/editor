@@ -62,11 +62,15 @@ jobs:
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         with:
+          # Re-running a failed deploy must never select an artifact from a previous attempt.
+          name: github-pages-${{ github.run_attempt }}
           path: docs/.vitepress/dist
 
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
 
       - name: Finalize current-run results
         if: ${{ always() }}
@@ -76,6 +80,6 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: documentation-build-${{ github.sha }}
+          name: documentation-build-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ steps.results.outputs.directory }}
           retention-days: 3
