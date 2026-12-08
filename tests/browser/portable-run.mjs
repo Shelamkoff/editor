@@ -7,6 +7,7 @@ import { editorRoot } from './environment.mjs'
 import { portableBrowserPages, trustedTypesPages } from './ordinary-pages.mjs'
 import { validatePortableResult } from './portable-result.mjs'
 import { formatBrowserFailure } from './failure-report.mjs'
+import { inspectNativeSelectionEnvironment } from './selection-environment.mjs'
 
 const engine = process.argv[2]
 if (!['firefox', 'webkit'].includes(engine)) throw new Error('Select firefox or webkit')
@@ -31,6 +32,19 @@ try {
   browser = await playwright[engine].launch({ headless: true })
   report.browserVersion = browser.version()
   console.log('Portable browser: ' + JSON.stringify({ engine, version: report.browserVersion, pages: pages.length }))
+  // Probe the platform without Rector before running the unchanged fixtures.
+  // Save the observations separately; never turn a clipped native range or a
+  // failed diagnostic into a passing editor regression.
+  let diagnosticContext
+  try {
+    diagnosticContext = await browser.newContext()
+    const diagnosticPage = await diagnosticContext.newPage()
+    report.nativeSelectionEnvironment = await diagnosticPage.evaluate(inspectNativeSelectionEnvironment)
+    console.log('Native selection environment: ' + JSON.stringify(report.nativeSelectionEnvironment))
+  } catch (error) {
+    report.nativeSelectionDiagnosticError = String(error)
+    console.error('Native selection environment failed: ' + String(error))
+  } finally { await diagnosticContext?.close() }
   for (const label of pages) {
     const result = { page: label, status: 'fail', summary: null, pageErrors: [], error: null, elapsedMs: null }
     const started = performance.now()
