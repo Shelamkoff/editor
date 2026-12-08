@@ -14,7 +14,8 @@ class FakeElement {
     this.children = []
     this.dataset = {}
     this.className = ''
-    this.contentEditable = 'inherit'
+    this._contentEditable = 'inherit'
+    this.editableWrites = 0
     this.moveCount = 0
     this.innerHTML = ''
     this.textContent = ''
@@ -68,6 +69,9 @@ class FakeElement {
     if (index >= 0) this.parentNode.children.splice(index, 1)
     this.parentNode = null
   }
+
+  get contentEditable() { return this._contentEditable }
+  set contentEditable(value) { this.editableWrites++; this._contentEditable = value }
 
   get firstChild() { return this.children[0] ?? null }
   focus() {}
@@ -226,4 +230,29 @@ test('Table field snapshots follow current row and column hosts without rewritin
   instance.destroy()
   assert.deepEqual(instance.editableFields(), [], 'a destroyed instance retained current fields')
   assert.deepEqual(initialFields.map(field => field.element), initialHosts)
+})
+
+test('Table edits and redundant read-only updates do not rewrite unaffected editable attributes', () => {
+  const instance = mount(Array.from({ length: 60 }, (_, index) => 'row-' + index), false)
+  const hosts = instance.editableFields().map(field => field.element)
+  const before = hosts.map(host => host.editableWrites)
+  const next = data(hosts.map(host => host.dataset.rowId), false)
+  next.rows[30].cells[0].text = 'Changed'
+  try {
+    instance.update(next, data(hosts.map(host => host.dataset.rowId), false))
+    assert.deepEqual(hosts.map(host => host.editableWrites), before, 'a text edit rewrote editable attributes')
+    instance.setReadOnly(false)
+    assert.deepEqual(hosts.map(host => host.editableWrites), before, 'redundant read-only update rewrote attributes')
+    instance.setReadOnly(true)
+    assert.ok(hosts.every(host => host.contentEditable === 'false'))
+    assert.deepEqual(hosts.map(host => host.editableWrites), before.map(count => count + 1))
+    instance.setReadOnly(true)
+    assert.deepEqual(hosts.map(host => host.editableWrites), before.map(count => count + 1))
+    // Preserve reconciliation's ability to repair a changed reflected attribute.
+    hosts[0].contentEditable = 'true'
+    instance.update(next, next)
+    assert.ok(hosts.every(host => host.contentEditable === 'false'))
+    assert.deepEqual(instance.editableFields().map(field => field.element), hosts)
+    assert.equal(instance.read().rows[30].cells[0].text, 'Changed')
+  } finally { instance.destroy() }
 })

@@ -256,7 +256,9 @@ export function createTablePlugin(config = {}) {
             const previousText=new Map((previousCanonical?.rows??[]).flatMap(row=>
               row.cells.map(cell=>[cellKey(row.id,cell.id),cell.text])))
             data=cloneData(next)
-            wrapper.dataset.headings=String(data.withHeadings)
+            const headings=String(data.withHeadings)
+            if(wrapper.dataset.headings!==headings)wrapper.dataset.headings=headings
+            const editable=readOnly?'false':'true'
             const liveRows=new Set()
             const liveCells=new Set()
             let fieldIndex=0
@@ -275,7 +277,9 @@ export function createTablePlugin(config = {}) {
                 // Reconcile tags on every update: insertion, deletion and
                 // reordering can change the first row without toggling the flag.
                 cell=ensureCellTag(rowData,cellData,rowIndex)??cell
-                cell.contentEditable=readOnly?'false':'true'
+                // Setting even the same reflected attribute queues a DOM mutation.
+                // Preserve unchanged hosts without notifying observers on every edit.
+                if(cell.contentEditable!==editable)cell.contentEditable=editable
                 // Hydrated inline roots spell authored placeholders differently.
                 // A sibling with unchanged canonical text already owns its live
                 // children; rewriting it would retire its widgets and range.
@@ -329,7 +333,8 @@ export function createTablePlugin(config = {}) {
             editableFields:()=>fields,
             setReadOnly(value){
               readOnly=value
-              for(const cell of cells.values())cell.contentEditable=value?'false':'true'
+              const editable=value?'false':'true'
+              for(const cell of cells.values())if(cell.contentEditable!==editable)cell.contentEditable=editable
             },
             focus(target){
               if(instanceDestroyed||readOnly)return

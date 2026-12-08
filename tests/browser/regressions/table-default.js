@@ -111,3 +111,39 @@ for (const [name, suppliedData, expectedShape] of [
     }
   })
 }
+
+test('Table single-cell updates avoid redundant native attribute mutations in large grids', () => {
+  const initial = {
+    withHeadings: false,
+    rows: Array.from({ length: 20 }, (_, row) => ({
+      id: 'row-' + row,
+      cells: Array.from({ length: 20 }, (_, column) => ({ id: 'cell-' + column, text: '' })),
+    })),
+  }
+  const runtime = createTablePlugin({ injectStyles: false }).setup()
+  const instance = runtime.create(initial, { ownerDocument: document, isReadOnly: () => false })
+  const observer = new MutationObserver(() => {})
+  document.body.append(instance.element)
+  try {
+    const hosts = instance.editableFields().map(field => field.element)
+    observer.observe(instance.element, { subtree: true, attributes: true, attributeFilter: ['contenteditable', 'data-headings'] })
+    const next = structuredClone(initial)
+    next.rows[10].cells[10].text = 'Changed'
+    instance.update(next, initial)
+    equal(observer.takeRecords().length, 0, 'Text update rewrote unrelated reflected attributes')
+    instance.setReadOnly(false)
+    equal(observer.takeRecords().length, 0, 'Unchanged mode rewrote attributes')
+    instance.setReadOnly(true)
+    equal(observer.takeRecords().length, hosts.length, 'Mode transition must update every host exactly once')
+    assert(hosts.every(host => !host.isContentEditable))
+    instance.setReadOnly(true)
+    equal(observer.takeRecords().length, 0, 'Repeated read-only mode rewrote attributes')
+    assert(instance.editableFields().every((field, index) => field.element === hosts[index]))
+    equal(instance.read(), next, 'Attribute optimization changed canonical content')
+  } finally {
+    observer.disconnect()
+    instance.destroy()
+    runtime.destroy()
+    instance.element.remove()
+  }
+})
