@@ -9,8 +9,9 @@ import { cloneJsonValue } from './jsonData.js'
  *
  * @template T
  * @param {T} value
+ * @param {number} [maxDepth]
  * @returns {T}
  */
-export function cloneEditorData(value) {
-  return cloneJsonValue(value)
+export function cloneEditorData(value, maxDepth) {
+  return cloneJsonValue(value, '$', maxDepth)
 }

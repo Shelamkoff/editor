@@ -1,6 +1,6 @@
 // @ts-check
 import { cloneEditorData } from '../shared/cloneEditorData.js'
-import { equalJsonValue } from '../shared/jsonData.js'
+import { equalJsonValue, MAX_BLOCK_JSON_DEPTH } from '../shared/jsonData.js'
 import { PersistentBlockMap } from './PersistentBlockMap.js'
 
 function freezeJson(value) {
@@ -27,11 +27,12 @@ function validateOwnedBlock(block) {
 }
 
 function ownBlock(input) {
-  return validateOwnedBlock(cloneEditorData(input))
+  return validateOwnedBlock(cloneEditorData(input, MAX_BLOCK_JSON_DEPTH))
 }
 
 function ownDocument(input) {
-  const document = cloneEditorData(input)
+  // The document object and blocks array consume two additional levels.
+  const document = cloneEditorData(input, MAX_BLOCK_JSON_DEPTH + 2)
   if (!document || typeof document !== 'object' || Array.isArray(document)) {
     throw new TypeError('Document must be a JSON object')
   }

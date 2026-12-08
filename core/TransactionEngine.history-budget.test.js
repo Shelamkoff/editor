@@ -129,3 +129,32 @@ test('an aborted compound edit preserves the previous whole action and accountin
   assert.equal(h.engine.undo(), true)
   assert.equal(h.store.get('a').data.text, 'a')
 })
+
+test('maximum-depth records remain serializable through transaction, replacement and Undo/Redo envelopes', () => {
+  const h = fixture(1_000_000)
+  const nested = count => {
+    let value = 'leaf'
+    for (let i = 0; i < count; i++) value = { child: value }
+    return value
+  }
+  const accepted = { ...block('a'), data: nested(255) }
+  h.engine.execute({ origin: 'external', name: 'block.update' }, tx => tx.update('a', accepted))
+  assert.equal(h.history.undoDepth, 1)
+  assert.doesNotThrow(() => JSON.stringify(h.store.export()))
+  const revision = h.store.revision
+  assert.throws(() => h.engine.execute({ origin: 'external', name: 'block.update' }, tx =>
+    tx.update('a', { ...accepted, data: nested(256) })), /maximum JSON nesting depth/)
+  assert.equal(h.engine.phase, 'idle')
+  assert.equal(h.store.revision, revision)
+  assert.equal(h.history.undoDepth, 1)
+  assert.equal(h.engine.undo(), true)
+  assert.equal(h.store.get('a').data.text, 'a')
+  assert.equal(h.engine.redo(), true)
+  assert.deepEqual(h.store.get('a'), accepted)
+  h.engine.execute({ origin: 'external', name: 'replace' }, tx =>
+    tx.replace({ version: '2.0.0', blocks: [block('c')] }))
+  assert.equal(h.engine.undo(), true)
+  assert.deepEqual(h.store.get('a'), accepted)
+  assert.equal(h.engine.redo(), true)
+  assert.deepEqual(h.store.ids(), ['c'])
+})

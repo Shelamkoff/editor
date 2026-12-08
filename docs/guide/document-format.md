@@ -112,6 +112,8 @@ Rich-text and raw-HTML capabilities retain their existing sanitizer, URL policy,
 
 The public boundary rejects malformed JSON, sparse arrays, unsupported envelope fields, duplicate block ids, absent required metadata, and known schema mismatches before committing a document. Unknown block types are different: when their current envelope is valid, Rector owns their JSON as opaque data and exposes them as `unregistered`.
 
+A serialized block may contain at most 256 nested JSON objects or arrays along a single path (including the block envelope). Inline widget and tune data use the same block budget. Excessive depth is rejected before the document changes; this leaves headroom for history and clipboard envelopes. There is no block-count limit imposed by this depth guard.
+
 ## Version rules
 
 The document version is a wire-format version, not the npm package version. A library patch does not automatically change `2.0.0`. When the wire contract changes, the new format is explicit and old documents are not relabelled or guessed.

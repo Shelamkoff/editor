@@ -5,6 +5,7 @@ import { createDefaultRenderers, getSupportedBlockTypes } from './renderers/inde
 import { renderInlineWidgets } from './inlineWidgets.js'
 import { usesBundledRendererStyles } from './bundledStyles.js'
 import { cloneEditorData } from '../shared/cloneEditorData.js'
+import { MAX_BLOCK_JSON_DEPTH } from '../shared/jsonData.js'
 import { decodeSnapshottedInlineMap, snapshotCurrentInlineMap } from '../shared/DocumentSchema.js'
 import defaultLocale from './locale/en.js'
 import { acquireStyleUrls, acquireContentStyles } from '../shared/styleRegistry.js'
@@ -341,7 +342,7 @@ export class EditorRenderer {
   #snapshotBlockPayload(block) {
     const { inline, ...envelope } = block
     /** @type {import('../shared/documentTypes.js').EditorBlockData} */
-    const snapshot = cloneEditorData(envelope)
+    const snapshot = cloneEditorData(envelope, MAX_BLOCK_JSON_DEPTH)
     if (inline !== undefined) {
       snapshot.inline = snapshotCurrentInlineMap(inline, type => this.#inlineRenderers.get(type)?.schema)
     }

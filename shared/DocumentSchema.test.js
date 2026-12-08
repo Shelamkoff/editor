@@ -502,3 +502,32 @@ test('document block count must be a native array length before any block payloa
     })
   }
 })
+
+test('block and inline payloads share the same complete block nesting budget', () => {
+  const nested = count => {
+    let value = 'leaf'
+    for (let i = 0; i < count; i++) value = { child: value }
+    return value
+  }
+  const record = { id: 'opaque', type: 'opaque', dataVersion: 1, data: nested(255) }
+  assert.doesNotThrow(() => decodeCurrentBlock(record))
+  assert.throws(() => decodeCurrentBlock({ ...record, data: nested(256) }), /maximum JSON nesting depth/)
+  const widget = count => ({
+    ...record, data: {},
+    inline: { widget: { type: 'unknown', dataVersion: 1, data: nested(count) } },
+  })
+  assert.doesNotThrow(() => decodeCurrentBlock(widget(253)))
+  assert.throws(() => decodeCurrentBlock(widget(254)), /maximum JSON nesting depth/)
+})
+
+test('schema-generated over-depth data is rejected before projection', () => {
+  let data = {}
+  for (let i = 0; i < 255; i++) data = { child: data }
+  const schema = { currentVersion: 1, decode: () => ({ dataVersion: 1, data }) }
+  const block = { id: 'known', type: 'known', dataVersion: 1, data: {} }
+  assert.throws(() => decodeCurrentBlock(block, { getBlockSchema: () => schema }), error => {
+    assert.match(error.message, /maximum JSON nesting depth/)
+    assert.equal(documentValidationIssue(error)?.reason, 'invalid-data')
+    return true
+  })
+})

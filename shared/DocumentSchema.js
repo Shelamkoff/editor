@@ -1,6 +1,6 @@
 // @ts-check
 import { cloneEditorData } from './cloneEditorData.js'
-import { isPlainObjectPrototype, snapshotArrayLength } from './jsonData.js'
+import { isPlainObjectPrototype, snapshotArrayLength, MAX_BLOCK_JSON_DEPTH } from './jsonData.js'
 import { DOCUMENT_FORMAT_VERSION } from './documentFormat.js'
 import { documentValidationIssue, markDocumentValidationFailure, validationBoundary, schemaValidationBoundary } from './documentValidationIssue.js'
 
@@ -251,7 +251,8 @@ function ownCurrentInlineMap(input, getInlineSchema, { decode }) {
       }
       const data = value.data
       assertPlainJsonObject(data, `Inline widget "${id}" data`)
-      const record = { type, dataVersion: version, data: cloneEditorData(data) }
+      // Block, inline map and occurrence envelope consume three levels.
+      const record = { type, dataVersion: version, data: cloneEditorData(data, MAX_BLOCK_JSON_DEPTH - 3) }
       Object.defineProperty(result, id, {
         value: schema && decode ? decodeInlineRecord(record, id, schema) : record,
         enumerable: true, configurable: true, writable: true,
@@ -275,7 +276,7 @@ function decodeInlineRecord({ type, dataVersion, data }, inlineId, schema) {
       throw new TypeError(`Inline widget "${type}" schema returned an invalid version`)
     }
     assertPlainJsonObject(value, `Inline widget "${type}" decoded data`)
-    return { type, dataVersion: version, data: cloneEditorData(value) }
+    return { type, dataVersion: version, data: cloneEditorData(value, MAX_BLOCK_JSON_DEPTH - 3) }
   })
 }
 
@@ -308,7 +309,7 @@ export function decodeCurrentBlock(input, resolvers = {}) {
     // Inline occurrences have their own version and ownership boundary. Leave
     // that map untouched until decodeCurrentInlineMap validates each entry.
     const { inline: inlineSource, ...withoutInline } = envelope
-    const block = /** @type {import('./documentTypes').EditorBlockData} */ (cloneEditorData(withoutInline))
+    const block = /** @type {import('./documentTypes').EditorBlockData} */ (cloneEditorData(withoutInline, MAX_BLOCK_JSON_DEPTH))
     if (schema) {
       const decoded = schemaValidationBoundary({ blockId: block.id, type: block.type }, () => {
         const result = schema.decode({ dataVersion: block.dataVersion, data: block.data })
@@ -318,7 +319,7 @@ export function decodeCurrentBlock(input, resolvers = {}) {
           throw new TypeError(`Block "${block.type}" schema returned an invalid version`)
         }
         assertPlainJsonObject(data, `Block "${block.type}" decoded data`)
-        return { dataVersion: schema.currentVersion, data: cloneEditorData(data) }
+        return { dataVersion: schema.currentVersion, data: cloneEditorData(data, MAX_BLOCK_JSON_DEPTH - 1) }
       })
       block.dataVersion = decoded.dataVersion
       block.data = decoded.data

@@ -1,11 +1,11 @@
 // @ts-check
 import { cloneEditorData } from './cloneEditorData.js'
-import { equalJsonValue } from './jsonData.js'
+import { equalJsonValue, MAX_BLOCK_JSON_DEPTH } from './jsonData.js'
 import { markDocumentValidationFailure, schemaValidationBoundary } from './documentValidationIssue.js'
 import { synchronousResult } from './synchronousResult.js'
 
 function ownObject(value, label) {
-  const owned = cloneEditorData(value)
+  const owned = cloneEditorData(value, MAX_BLOCK_JSON_DEPTH - 1)
   if (!owned || typeof owned !== 'object' || Array.isArray(owned)) {
     throw new TypeError(`${label} must be a JSON object`)
   }
@@ -77,7 +77,7 @@ export function snapshotDataSchema(source, label, { richText = false, validateDe
         const data = Object.hasOwn(input, 'data') ? input.data : undefined
         const result = decode({
           dataVersion: currentVersion,
-          data: cloneEditorData(data),
+          data: cloneEditorData(data, MAX_BLOCK_JSON_DEPTH - 1),
         })
         if (!result || typeof result !== 'object' || Array.isArray(result)
             || result.dataVersion !== currentVersion) {

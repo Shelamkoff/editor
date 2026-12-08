@@ -2,6 +2,11 @@
 
 const objectConstructorSource = Function.prototype.toString.call(Object)
 
+// A block must fit not only its own JSON snapshot, but also surrounding
+// document, clipboard, transaction and history envelopes.
+export const MAX_BLOCK_JSON_DEPTH = 256
+const MAX_JSON_DEPTH = 512
+
 /** Snapshot a genuine array length before reading any indexed property.
  * A Proxy can report an arbitrary value even for an Array target. Do not
  * coerce it, silently truncate the snapshot, or iterate to an infinite bound.
@@ -70,9 +75,10 @@ export function equalJsonValue(left, right) {
  * @template T
  * @param {T} value
  * @param {string} [path]
+ * @param {number} [maxDepth] Maximum number of nested containers including the root.
  * @returns {T}
  */
-export function cloneJsonValue(value, path = '$') {
+export function cloneJsonValue(value, path = '$', maxDepth = MAX_JSON_DEPTH) {
   /** @type {Set<object>} */
   const ancestors = new Set()
 
@@ -87,6 +93,8 @@ export function cloneJsonValue(value, path = '$') {
       throw new TypeError(`${currentPath} contains a non-JSON ${typeof current} value`)
     }
     if (ancestors.has(current)) throw new TypeError(`${currentPath} contains a circular reference`)
+
+    if (ancestors.size >= maxDepth) throw new RangeError(`${currentPath} exceeds maximum JSON nesting depth ${maxDepth}`)
 
     const prototype = Object.getPrototypeOf(current)
     if (!Array.isArray(current) && !isPlainObjectPrototype(prototype)) {

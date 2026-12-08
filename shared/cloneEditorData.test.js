@@ -230,3 +230,20 @@ test('JSON array ownership rejects invalid reported lengths without reading entr
   assert.equal(indexReads, 0)
   assert.equal(coercions, 0)
 })
+
+test('JSON ownership rejects extreme nesting deterministically without visiting the deepest payload', () => {
+  let reads = 0
+  let value = { get secret() { reads++; return 'unreachable' } }
+  for (let index = 0; index < 20000; index++) value = index % 2 ? { child: value } : [value]
+  assert.throws(() => cloneEditorData(value), { name: 'RangeError', message: /maximum JSON nesting depth 512/ })
+  assert.equal(reads, 0)
+})
+
+test('JSON ownership admits its last supported container', () => {
+  let value = 42
+  for (let index = 0; index < 512; index++) value = [value]
+  let snapshot = cloneEditorData(value)
+  for (let index = 0; index < 512; index++) snapshot = snapshot[0]
+  assert.equal(snapshot, 42)
+  assert.throws(() => cloneEditorData([value]), /maximum JSON nesting depth/)
+})
