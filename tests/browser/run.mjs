@@ -8,6 +8,7 @@ import { waitForChromePage } from './chromium-debugging.mjs'
 import { editorRoot as defaultRoot, vitePath, findChrome } from './environment.mjs'
 import { formatBrowserFailure } from './failure-report.mjs'
 import { ordinaryBrowserPages } from './ordinary-pages.mjs'
+import { readTerminalBrowserResult } from './portable-result.mjs'
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 const editorRoot = process.env.EDITOR_BROWSER_ROOT
@@ -101,21 +102,21 @@ async function runPage(client, chrome, url, label) {
   while (Date.now() < deadline) {
     chrome.assertRunning()
     const response = await client.send('Runtime.evaluate', {
-      expression: `({url:location.href,status:document.body?.dataset.status,summary:document.querySelector('#result')?.textContent})`,
+      expression: `({url:location.href,status:document.body?.dataset.status,summary:document.querySelector('#result')?.textContent,progress:window.__auditProgress??null})`,
       returnByValue: true,
     })
     if (response.exceptionDetails) throw new Error(JSON.stringify(response.exceptionDetails))
     last = response.result?.value
-    // Navigation may not have committed yet; never accept the preceding page.
-    if (last?.url === url && last.status === 'pass') {
-      console.log(`${label}: ${last.summary ?? 'summary unavailable'}`)
-      return
-    }
-    if (last?.url === url && last.status === 'fail') {
+    if (last?.url === url && ['pass', 'fail'].includes(last.status)) {
       const directory = resolve(process.env.EDITOR_RESULTS_DIR || join(fileURLToPath(editorRoot), 'test-results'))
       await mkdir(directory, { recursive: true })
-      await writeFile(join(directory, `browser-${label}.json`), last.summary ?? 'summary unavailable')
-      throw new Error(`Browser gate failed for ${label}\n${formatBrowserFailure(last.summary)}`)
+      let error = null
+      try { readTerminalBrowserResult(url, last) } catch (failure) { error = String(failure) }
+      await writeFile(join(directory, `browser-${label}.json`), JSON.stringify({ ...last,
+        verified: error === null, error, cdpDiagnostics: client.errors }, null, 2) + '\n')
+      if (error) throw new Error(`Browser gate failed for ${label}: ${error}\n${formatBrowserFailure(last.summary)}`)
+      console.log(`${label}: ${last.summary}`)
+      return
     }
     await pause(50)
   }

@@ -18,12 +18,49 @@ test('portable inventory partitions every ordinary page without dropping Chromiu
   }
 })
 
-test('portable result refuses missing, empty, failed and contradictory fixture reports', () => {
-  for (const [status, summary] of [['running', 'running'], ['fail', 'failure'], ['pass', ''], ['pass', null],
-    ['pass', 'running'], ['pass', '[]'], ['pass', '[{"status":"FAIL"}]'], ['pass', '{"correct":false}']]) {
-    assert.throws(() => validatePortableResult(status, summary))
+test('page results refuse incomplete, malformed and contradictory reports', () => {
+  const invalid = ['', null, 'running', '[]', '[{}]', '[null]', 'null', 'true', '42', '{}',
+    '{"failed":1}', 'Error: unresolved browser failure', 'completed', '[{"status":"PASS"}]',
+    '[{"name":"a","status":"FAIL"}]', '[{"name":"a","status":"PASS","error":"late failure"}]',
+    '[{"name":"a","status":"PASS"},{"name":"a","status":"PASS"}]',
+    '[{"name":"a","status":"PASS","complete":false}]',
+    '[{"name":"a","status":"PASS","observations":[{"status":"FAIL"}]}]']
+  for (const summary of invalid) assert.throws(() => validatePortableResult('pass', summary), undefined, String(summary))
+  const valid = '[{"name":"a","status":"PASS"}]'
+  assert.doesNotThrow(() => validatePortableResult('pass', valid))
+  assert.throws(() => validatePortableResult('fail', valid))
+})
+
+test('terminal reports must account for every scheduled case and uncaught error', () => {
+  const summary = '[{"name":"a","status":"PASS"}]'
+  const progress = { total: 1, completed: 1, active: null }
+  assert.doesNotThrow(() => validatePortableResult('pass', summary, { progress, pageErrors: [] }))
+  for (const incomplete of [{ total: 2, completed: 1, active: 'b' }, { total: 2, completed: 2, active: null },
+    { total: 1, completed: 1, active: 'a' }, { total: 0, completed: 0, active: null }]) {
+    assert.throws(() => validatePortableResult('pass', summary, { progress: incomplete }))
   }
-  for (const summary of ['[{"status":"PASS"}]', '{"plugins":21}', '{"correct":true}', 'completed']) {
-    assert.doesNotThrow(() => validatePortableResult('pass', summary))
-  }
+  assert.throws(() => validatePortableResult('pass', summary, { pageErrors: ['Unhandled failure'] }))
+})
+
+test('legacy reports are accepted only for the fixture that owns their schema', () => {
+  const summary = JSON.stringify({ created: 1, revoked: 1 })
+  assert.doesNotThrow(() => validatePortableResult('pass', summary, { page: 'attaches-abort-urls.html' }))
+  assert.throws(() => validatePortableResult('pass', summary, { page: 'history.html' }))
+  assert.throws(() => validatePortableResult('pass', summary))
+  assert.throws(() => validatePortableResult('pass', '{"created":2,"revoked":1}', { page: 'attaches-abort-urls.html' }))
+  assert.throws(() => validatePortableResult('pass', '[{"name":"a","status":"PASS"}]', { page: 'attaches-abort-urls.html' }))
+  assert.throws(() => validatePortableResult('pass', '{"correct":true}', { page: 'harness-contract.html' }))
+  assert.throws(() => validatePortableResult('pass', '{"total":1,"passed":1,"results":[],"errors":[]}', { page: 'poll-state-contracts.html' }))
+})
+
+test('terminal markers from earlier navigation cannot satisfy the current fixture', async () => {
+  const { readTerminalBrowserResult } = await import('./portable-result.mjs')
+  const url = 'http://localhost/tests/browser/native-table.html?test-filter=edit'
+  const pass = { url, status: 'pass', summary: '[{"name":"edit","status":"PASS"}]' }
+  assert.equal(readTerminalBrowserResult(url, { ...pass, url: 'http://localhost/tests/browser/previous.html' }), null)
+  assert.equal(readTerminalBrowserResult(url, { ...pass, url: url.split('?')[0] }), null)
+  assert.equal(readTerminalBrowserResult(url, { ...pass, status: 'running' }), null)
+  assert.equal(readTerminalBrowserResult(url, pass), pass.summary)
+  assert.throws(() => readTerminalBrowserResult(url, { ...pass, status: 'fail' }))
+  assert.throws(() => readTerminalBrowserResult(url, { ...pass, summary: '[]' }))
 })

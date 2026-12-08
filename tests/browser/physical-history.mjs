@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 import { waitForChromePage } from './chromium-debugging.mjs'
 import { editorRoot, vitePath, findChrome } from './environment.mjs'
+import { readTerminalBrowserResult } from './portable-result.mjs'
 const chromePath = findChrome()
 const args = process.argv.slice(2)
 if (args.length > 1 || (args[0] !== undefined && args[0] !== '--intro-only')) {
@@ -127,26 +128,27 @@ async function waitForNativeInput() {
   if (nativeInputError) throw nativeInputError
 }
 
-async function waitForHistoryMatrix(client) {
+async function waitForHistoryMatrix(client, expectedUrl) {
   let deadline = Date.now() + 120_000
   let completed = -1
   let latest
   while (Date.now() < deadline) {
     const result = await evaluate(client, `({
+      url: location.href,
       status: document.body?.dataset.status ?? 'loading',
       summary: document.querySelector('#result')?.textContent ?? '',
       progress: window.__auditProgress ?? null,
     })`)
     latest = result
-    if (Number.isSafeInteger(result.progress?.completed) && result.progress.completed > completed) {
+    if (result.url === expectedUrl && Number.isSafeInteger(result.progress?.completed) && result.progress.completed > completed) {
       completed = result.progress.completed
       deadline = Date.now() + 120_000
     }
-    if (result.status === 'pass') {
+    if (result.url === expectedUrl && ['pass', 'fail'].includes(result.status)) {
       await waitForNativeInput()
-      return result.summary
+      try { return readTerminalBrowserResult(expectedUrl, result) }
+      catch (error) { throw new Error(`History matrix failed: ${error.message}\n${result.summary}`, { cause: error }) }
     }
-    if (result.status === 'fail') throw new Error(`History matrix failed: ${result.summary}`)
     await delay(100)
   }
   throw new Error('Timed out waiting for history matrix: ' + JSON.stringify(latest))
@@ -294,11 +296,11 @@ async function runNativePage(client, pageUrl, page) {
   await client.send('Page.navigate', { url: url.href })
   await client.send('Page.bringToFront')
   const deadline = Date.now() + 20_000
-  while (!await evaluate(client, `location.pathname.endsWith(${JSON.stringify('/' + page)}) && typeof window.__resolveTestInput === "function"`)) {
+  while (!await evaluate(client, `location.href === ${JSON.stringify(url.href)} && typeof window.__resolveTestInput === "function"`)) {
     if (Date.now() > deadline) throw new Error(`Timed out loading ${page}`)
     await delay(50)
   }
-  const results = JSON.parse(await waitForHistoryMatrix(client))
+  const results = JSON.parse(await waitForHistoryMatrix(client, url.href))
   assert(Array.isArray(results) && results.length > 0, `No native cases ran for ${page}`)
   console.log(`Native ${page}: ${results.length} passed`)
   return results
@@ -477,7 +479,7 @@ try {
 
   const historyUrl = new URL('/tests/browser/history.html', pageUrl).href
   await client.send('Page.navigate', { url: historyUrl })
-  const historyMatrix = await waitForHistoryMatrix(client)
+  const historyMatrix = await waitForHistoryMatrix(client, historyUrl)
 
   const introduction = {
     enterScenario: { beforeBold, afterBold, afterUndo, afterRedo, afterRemoveBold, afterUndoRemoval },
@@ -491,57 +493,20 @@ try {
   else {
   // Real browser insertion must cover beforeinput paths without a keydown.
   // The page builds its logical cross-block range through SelectionController; CDP types into it.
-  await client.send('Page.navigate', { url: new URL('/tests/browser/native-text-input.html', pageUrl).href })
-  // Wait for navigation rather than accepting the previous page's pass marker.
-  const nativeDeadline = Date.now() + 20_000
-  while (!await evaluate(client, 'typeof window.__resolveTestInput === "function"')) {
-    if (Date.now() > nativeDeadline) throw new Error('Timed out loading native input fixture')
-    await delay(50)
-  }
-  const nativeTextInput = JSON.parse(await waitForHistoryMatrix(client))
+  const nativeTextInput = await runNativePage(client, pageUrl, 'native-text-input.html')
   const nativeAttachesDownloads = await runNativePage(client, pageUrl, 'native-attaches-downloads.html')
   const nativeHtmlContent = await runNativePage(client, pageUrl, 'native-html-content.html')
   const nativeInlineContentStyles = await runNativePage(client, pageUrl, 'native-inline-content-styles.html')
 
-  await client.send('Page.navigate', { url: new URL('/tests/browser/native-tools.html', pageUrl).href })
-  const toolsDeadline = Date.now() + 20_000
-  while (!await evaluate(client, 'location.pathname.endsWith("/native-tools.html") && typeof window.__resolveTestInput === "function"')) {
-    if (Date.now() > toolsDeadline) throw new Error('Timed out loading native tools fixture')
-    await delay(50)
-  }
-  const nativeTools = JSON.parse(await waitForHistoryMatrix(client))
+  const nativeTools = await runNativePage(client, pageUrl, 'native-tools.html')
 
-  await client.send('Page.navigate', { url: new URL('/tests/browser/native-clipboard.html', pageUrl).href })
-  const clipboardDeadline = Date.now() + 20_000
-  while (!await evaluate(client, 'location.pathname.endsWith("/native-clipboard.html") && typeof window.__resolveTestInput === "function"')) {
-    if (Date.now() > clipboardDeadline) throw new Error('Timed out loading native clipboard fixture')
-    await delay(50)
-  }
-  const nativeClipboard = JSON.parse(await waitForHistoryMatrix(client))
+  const nativeClipboard = await runNativePage(client, pageUrl, 'native-clipboard.html')
 
-  await client.send('Page.navigate', { url: new URL('/tests/browser/native-ime.html', pageUrl).href })
-  const imeDeadline = Date.now() + 20_000
-  while (!await evaluate(client, 'location.pathname.endsWith("/native-ime.html") && typeof window.__resolveTestInput === "function"')) {
-    if (Date.now() > imeDeadline) throw new Error('Timed out loading native IME fixture')
-    await delay(50)
-  }
-  const nativeIme = JSON.parse(await waitForHistoryMatrix(client))
+  const nativeIme = await runNativePage(client, pageUrl, 'native-ime.html')
 
-  await client.send('Page.navigate', { url: new URL('/tests/browser/native-conversion.html', pageUrl).href })
-  const conversionDeadline = Date.now() + 20_000
-  while (!await evaluate(client, 'location.pathname.endsWith("/native-conversion.html") && typeof window.__resolveTestInput === "function"')) {
-    if (Date.now() > conversionDeadline) throw new Error('Timed out loading native conversion fixture')
-    await delay(50)
-  }
-  const nativeConversion = JSON.parse(await waitForHistoryMatrix(client))
+  const nativeConversion = await runNativePage(client, pageUrl, 'native-conversion.html')
 
-  await client.send('Page.navigate', { url: new URL('/tests/browser/native-block-menus.html', pageUrl).href })
-  const menusDeadline = Date.now() + 20_000
-  while (!await evaluate(client, 'location.pathname.endsWith("/native-block-menus.html") && typeof window.__resolveTestInput === "function"')) {
-    if (Date.now() > menusDeadline) throw new Error('Timed out loading native block menu fixture')
-    await delay(50)
-  }
-  const nativeBlockMenus = JSON.parse(await waitForHistoryMatrix(client))
+  const nativeBlockMenus = await runNativePage(client, pageUrl, 'native-block-menus.html')
   const nativeConversionGrouping = await runNativePage(client, pageUrl, 'native-conversion-grouping.html')
   const nativeConversionPreservation = await runNativePage(client,pageUrl,'native-conversion-preservation.html')
   const nativeInteractionSequences = await runNativePage(client,pageUrl,'native-interaction-sequences.html')

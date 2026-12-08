@@ -62,10 +62,11 @@ try {
         return (status === 'pass' || status === 'fail') && Boolean(summary?.trim()) && summary.trim() !== 'running'
       }, null, { timeout: 120_000 })
       const terminal = await page.evaluate(() => ({ url: location.href, status: document.body.dataset.status,
-        summary: document.querySelector('#result')?.textContent }))
+        summary: document.querySelector('#result')?.textContent, progress: window.__auditProgress ?? null }))
       if (terminal.url !== url) throw new Error('Fixture navigated away before completing')
       result.summary = terminal.summary
-      validatePortableResult(terminal.status, terminal.summary)
+      result.progress = terminal.progress
+      validatePortableResult(terminal.status, terminal.summary, { page: label, progress: terminal.progress, pageErrors: result.pageErrors })
       result.status = 'pass'
     } catch (error) {
       result.error = error?.stack || String(error)
@@ -73,6 +74,10 @@ try {
       try { await context?.close() } catch (error) {
         result.status = 'fail'
         result.error = (result.error ?? '') + '\nContext cleanup: ' + String(error)
+      }
+      if (result.status === 'pass' && result.pageErrors.length) {
+        result.status = 'fail'
+        result.error = 'Uncaught browser errors: ' + JSON.stringify(result.pageErrors)
       }
       result.elapsedMs = Math.round(performance.now() - started)
       report.pages.push(result)
