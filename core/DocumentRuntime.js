@@ -80,6 +80,7 @@ function emptyBlockDecision(definition,data,ownerDocument){
 
 export class DocumentRuntime {
   #clipboardHandles = new WeakMap()
+  #iterationRecords = new WeakMap()
   #registry
   #store
   #history
@@ -294,10 +295,31 @@ export class DocumentRuntime {
    * them; taking the first item does not clone every other block's data.
    */
   captureIterationRecords() {
-    return this.#store.ids().map(id => {
+    if (this.#destroyed) throw new Error('Editor is destroyed')
+    const records = this.#store.ids().map(id => {
       const record = this.#store.peek(id)
       return { record, status: this.#activationFor(record).kind === 'active' ? 'active' : 'unregistered' }
     })
+    // The generator owns only this opaque key, never the canonical array.
+    // Abandoned generators do not pin snapshots in a strongly held registry.
+    // Retiring the runtime releases every outstanding capture immediately.
+    const capture = Object.freeze({ length: records.length })
+    this.#iterationRecords.set(capture, records)
+    return capture
+  }
+
+  takeIterationRecord(capture, index) {
+    if (this.#destroyed) throw new Error('Editor is destroyed')
+    const records = this.#iterationRecords.get(capture)
+    const entry = records?.[index]
+    if (!entry) throw new Error('Iterator snapshot is no longer available')
+    // A yielded record is no longer needed to preserve the remaining view.
+    records[index] = undefined
+    return entry
+  }
+
+  releaseIterationRecords(capture) {
+    this.#iterationRecords.delete(capture)
   }
 
   activation(id) {
@@ -1482,6 +1504,7 @@ export class DocumentRuntime {
   destroy() {
     if (this.#destroyed) return
     this.#destroyed = true
+    this.#iterationRecords = new WeakMap()
     // Revoke pending Undo/Redo microtasks before teardown of mounted fields.
     // A successful immediate history restore remains committed, but its
     // deferred selection callback must not access this retired DOM owner.

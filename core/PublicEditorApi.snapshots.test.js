@@ -381,3 +381,39 @@ test('public iterator detaches only consumed payloads and still captures its ini
     assert.equal(iterator.return().done, true)
   } finally { runtime.destroy() }
 })
+
+test('iterator captures release consumed records, closed captures and outstanding captures on destruction', () => {
+  const { runtime } = fixture()
+  try {
+    const first = runtime.captureIterationRecords()
+    assert.equal(first.length, 3)
+    assert.equal(runtime.takeIterationRecord(first, 0).record.id, 'a')
+    assert.throws(() => runtime.takeIterationRecord(first, 0), /no longer available/)
+    runtime.releaseIterationRecords(first)
+    assert.throws(() => runtime.takeIterationRecord(first, 1), /no longer available/)
+    const second = runtime.captureIterationRecords()
+    assert.equal(runtime.takeIterationRecord(second, 0).record.id, 'a')
+    runtime.destroy()
+    assert.throws(() => runtime.takeIterationRecord(second, 1), /destroyed/)
+    assert.doesNotThrow(() => runtime.releaseIterationRecords(second))
+    assert.throws(() => runtime.captureIterationRecords(), /destroyed/)
+  } finally { runtime.destroy() }
+})
+
+test('public iterator releases its capture on return, exhaustion and injected exceptions', t => {
+  const { runtime, api } = fixture()
+  const release = t.mock.method(runtime, 'releaseIterationRecords')
+  try {
+    const stopped = api[Symbol.iterator]()
+    stopped.next()
+    stopped.return()
+    assert.equal(release.mock.callCount(), 1)
+    assert.equal([...api].length, 3)
+    assert.equal(release.mock.callCount(), 2)
+    const failed = api[Symbol.iterator]()
+    failed.next()
+    const error = new Error('caller aborted iteration')
+    assert.throws(() => failed.throw(error), candidate => candidate === error)
+    assert.equal(release.mock.callCount(), 3)
+  } finally { runtime.destroy() }
+})

@@ -227,8 +227,18 @@ async function proveHistoryEviction(client) {
   requirePresent(released, retained, 'after-releasing-control')
   requireAbsent(released, evicted, 'after-releasing-control')
   const replay = await evaluate(client, 'window.__editorHistoryHeap.verify()')
+  await evaluate(client, 'window.__editorHistoryHeap.prepareIterator()')
+  try {
+    const suspended = await capture('before-destroy-with-open-iterator')
+    requirePresent(suspended, [1, metadata.latestCase], 'before-destroy-with-open-iterator')
+    await evaluate(client, 'window.__editorHistoryHeap.dispose()')
+    const retired = await capture('after-destroy-with-open-iterator')
+    requireAbsent(retired, [...evicted, ...retained], 'after-destroy-with-open-iterator')
+  } finally {
+    await evaluate(client, 'window.__editorHistoryHeap.releaseIterator()')
+  }
   return { payloadBytes: metadata.payloadBytes, authoredActions: metadata.latestCase, historyMaxBytes: 1,
-    historyMaxStack: 100, retainedControlReleased: true, replay, phases }
+    historyMaxStack: 100, retainedControlReleased: true, unfinishedIteratorReleased: true, replay, phases }
 }
 
 const vitePort = await freePort()

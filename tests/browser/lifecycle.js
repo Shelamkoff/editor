@@ -239,7 +239,7 @@ window.__editorHistoryHeap = (() => {
   const markerProperty = '__rectorHistoryHeapPayload'
   const payloadBytes = 32 * 1024
   const latestCase = 12
-  let nonce = '', editor = null, holder = null, retainedPayload = null
+  let nonce = '', editor = null, holder = null, retainedPayload = null, retainedIterator = null
 
   function dataFor(index) {
     const marker = [nonce, index].join(':')
@@ -337,6 +337,28 @@ window.__editorHistoryHeap = (() => {
       return { released: true }
     },
     verify() { return verifyReplay(latestCase) },
+    prepareIterator() {
+      assert(!retainedIterator && editor, 'iterator heap scenario requires a live editor')
+      editor.blocks.insert({ type: 'history-heap', data: dataFor(1) }, 1)
+      const blocks = editor.save().blocks
+      assert(blocks.length === 2 && blocks[1].data.payload[markerProperty] === [nonce, 1].join(':'),
+        'iterator heap scenario did not create its unconsumed payload')
+      retainedIterator = editor.blocks[Symbol.iterator]()
+      assert(retainedIterator.next().value.id === 'heap', 'iterator failed to consume its initial record')
+      return { retained: true }
+    },
+    releaseIterator() {
+      const iterator = retainedIterator
+      retainedIterator = null
+      if (!iterator) return { released: false }
+      if (editor) iterator.return()
+      else {
+        let retired = false
+        try { iterator.next() } catch (error) { retired = /Editor is destroyed/.test(String(error)) }
+        assert(retired, 'an unfinished iterator retained read authority after destruction')
+      }
+      return { released: true }
+    },
     dispose() {
       const previousEditor = editor, previousHolder = holder
       editor = null

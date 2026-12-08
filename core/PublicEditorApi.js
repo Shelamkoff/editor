@@ -149,12 +149,22 @@ export class EditorBlocksApi {
     // ownership before every yielded snapshot and at normal exhaustion.
     // Capture immutable record identities and activation once, then detach
     // one record per yield. Later edits cannot replace or relabel this view.
-    const records = this.#runtime.captureIterationRecords()
-    for (const { record, status } of records) {
+    const capture = this.#runtime.captureIterationRecords()
+    try {
+      for (let index = 0; index < capture.length; index++) {
+        this.#assertLive()
+        yield this.#iterationSnapshot(capture, index)
+      }
       this.#assertLive()
-      yield snapshot(this.#runtime, cloneEditorData(record), status)
+    } finally {
+      this.#runtime.releaseIterationRecords(capture)
     }
-    this.#assertLive()
+  }
+
+  #iterationSnapshot(capture, index) {
+    // Do not suspend a generator frame containing canonical records.
+    const { record, status } = this.#runtime.takeIterationRecord(capture, index)
+    return snapshot(this.#runtime, cloneEditorData(record), status)
   }
 }
 
