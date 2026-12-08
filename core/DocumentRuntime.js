@@ -25,6 +25,7 @@ import { conversionTargetData, convertedCanonicalRecord, prepareSelectionConvers
 import { uid } from '../shared/uid.js'
 import { DocumentStore } from './DocumentStore.js'
 import { HistoryStore } from './HistoryStore.js'
+import { collectObjectUrlReferences, ObjectUrlReferences } from './ObjectUrlReferences.js'
 import { TransactionEngine } from './TransactionEngine.js'
 import { prepareCurrentDocument, prepareNewDocument } from './DocumentIngestion.js'
 
@@ -82,6 +83,7 @@ export class DocumentRuntime {
   #registry
   #store
   #history
+  #objectUrls = new ObjectUrlReferences()
   #engine
   #projector
   #selection
@@ -158,6 +160,7 @@ export class DocumentRuntime {
         : prepareCurrentDocument(data, this.#ingestionServices())
     })
     this.#store = new DocumentStore(initial)
+    for (const id of this.#store.ids()) this.#objectUrls.add(collectObjectUrlReferences(this.#store.peek(id)))
     this.#history = new HistoryStore(options.history)
 
     const contextFactory = (id, type, signal, readRecord, scope, assertReadOwner) => this.#blockContext(id, type, signal, readRecord, scope, assertReadOwner)
@@ -185,15 +188,19 @@ export class DocumentRuntime {
       history: this.#history,
       projector: this.#projector ?? undefined,
       selection: options.selection,
-      onCommit: typeof options.onCommit === 'function'
-        ? event => options.onCommit(Object.freeze({
-            ...event,
-            history: Object.freeze({
-              canUndo: this.canUndo,
-              canRedo: this.canRedo,
-            }),
-          }))
-        : undefined,
+      onCommit: event => {
+        // The accepted journal and the history cursor now agree. No
+        // provisional projection or failed transaction can affect references.
+        try { this.#objectUrls.applyDocumentChanges(event.changes) }
+        catch { this.#objectUrls.invalidate() }
+        if (typeof options.onCommit === 'function') options.onCommit(Object.freeze({
+          ...event,
+          history: Object.freeze({
+            canUndo: this.canUndo,
+            canRedo: this.canRedo,
+          }),
+        }))
+      },
       diagnostics: this.#diagnostics ?? undefined,
     })
 
@@ -236,6 +243,13 @@ export class DocumentRuntime {
 
   get canRedo() {
     return this.health === 'ready' && !this.#readOnly && this.#engine.canRedo
+  }
+
+  /** Internal read-only resource query; failed owners retain conservatively.
+   * @param {string} url
+   */
+  retainsObjectURL(url) {
+    return this.health !== 'ready' || this.#objectUrls.has(url) || this.#history.retainsObjectURL(url)
   }
 
   get version() {

@@ -1,6 +1,7 @@
 // @ts-check
 import { cloneEditorData } from '../shared/cloneEditorData.js'
 import { equalJsonValue } from '../shared/jsonData.js'
+import { collectObjectUrlReferences, ObjectUrlReferences } from './ObjectUrlReferences.js'
 
 function ownRecord(record) {
   const owned = cloneEditorData(record)
@@ -75,7 +76,7 @@ function compatibleContinuation(previous, next, token) {
   return equalJsonValue(prior.after, update.before)
 }
 
-/** @typedef {{ record: ReturnType<typeof ownRecord>, bytes: number }} HistoryEntry */
+/** @typedef {{ record: ReturnType<typeof ownRecord>, bytes: number, objectUrls: Set<string> }} HistoryEntry */
 
 export class HistoryStore {
   /** @type {HistoryEntry[]} */
@@ -83,6 +84,7 @@ export class HistoryStore {
   /** @type {HistoryEntry[]} */
   #redo = []
   #undoBytes = 0
+  #objectUrls = new ObjectUrlReferences()
   #maxStack
   #maxBytes
   #coalesceAllowed = false
@@ -108,6 +110,11 @@ export class HistoryStore {
   get canRedo() { return this.#redo.length > 0 }
   get undoDepth() { return this.#undo.length }
   get redoDepth() { return this.#redo.length }
+
+  /** Internal resource reachability across both retained history stacks.
+   * @param {string} url
+   */
+  retainsObjectURL(url) { return this.#objectUrls.has(url) }
 
   /**
    * Validate and prepare the next history state without mutating the cursor.
@@ -171,6 +178,7 @@ export class HistoryStore {
     // The disabled path retains count-only behavior without byte traversals.
     const entry = {
       record: candidate,
+      objectUrls: collectObjectUrlReferences(candidate.changes),
       bytes: this.#maxBytes === undefined
         ? 0
         : new TextEncoder().encode(JSON.stringify(candidate)).byteLength,
@@ -194,6 +202,10 @@ export class HistoryStore {
     }
     if (first > 0) undo = undo.slice(first)
 
+    // Only the accepted candidate and entries leaving the retained history
+    // affect resource references. Replay merely moves the same entry.
+    const retained = new Set(undo)
+    const retired = [...this.#redo, ...this.#undo.filter(item => !retained.has(item))]
     const expectedEpoch = this.#epoch
     let committed = false
     return Object.freeze({
@@ -207,6 +219,8 @@ export class HistoryStore {
         this.#undo = undo
         this.#redo = redo
         this.#undoBytes = undoBytes
+        for (const item of retired) this.#objectUrls.remove(item.objectUrls)
+        this.#objectUrls.add(entry.objectUrls)
         // Async completion seals this authoring action: further typing must
         // not accidentally merge into the previously captured native group.
         this.#coalesceAllowed = !continued
@@ -305,6 +319,7 @@ export class HistoryStore {
     this.#undo = []
     this.#redo = []
     this.#undoBytes = 0
+    this.#objectUrls.clear()
     this.#coalesceAllowed = false
     this.#epoch++
   }

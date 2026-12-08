@@ -1,0 +1,82 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { collectObjectUrlReferences, ObjectUrlReferences } from './ObjectUrlReferences.js'
+import { HistoryStore } from './HistoryStore.js'
+
+const url = 'blob:https://example.test/temporary'
+const other = 'blob:https://example.test/other'
+const block = (id, value) => ({ id, type: 'opaque', data: { value } })
+const record = (id, before, after) => ({
+  id, origin: 'user', name: 'edit',
+  changes: [{ kind: 'block.update', id: 'a', before: block('a', before), after: block('a', after) }],
+})
+
+test('literal URL references include embedded strings and opaque data keys without retaining unrelated payload', () => {
+  const refs = collectObjectUrlReferences({
+    text: '<img src="' + url + '">',
+    nested: [{ [other]: true }, { src: url }, { src: url }],
+    unrelated: 'ordinary text',
+  })
+  assert.deepEqual(refs, new Set(['<img src="' + url + '">', url, other]))
+  const index = new ObjectUrlReferences()
+  index.add(refs)
+  assert.equal(index.has(url), true)
+  assert.equal(index.has(other), true)
+  index.remove(new Set([url]))
+  assert.equal(index.has(url), true, 'embedded reference remains')
+  index.remove(new Set(['<img src="' + url + '">']))
+  assert.equal(index.has(url), false)
+  assert.equal(index.has(other), true)
+})
+
+test('document changes count identical references across multiple blocks and ignore moves', () => {
+  const index = new ObjectUrlReferences()
+  const a = block('a', url), b = block('b', url)
+  index.add(collectObjectUrlReferences(a))
+  index.add(collectObjectUrlReferences(b))
+  index.applyDocumentChanges([{ kind: 'block.move', id: 'a', from: 0, to: 1 },
+    { kind: 'block.remove', block: a }])
+  assert.equal(index.has(url), true)
+  index.applyDocumentChanges([{ kind: 'document.replace', before: { blocks: [b] }, after: { blocks: [block('c', other)] } }])
+  assert.equal(index.has(url), false)
+  assert.equal(index.has(other), true)
+})
+
+test('history retains resources through replay and releases evicted or discarded branches', () => {
+  const history = new HistoryStore({ maxStack: 1 })
+  history.push(record(1, 'before', url))
+  assert.equal(history.retainsObjectURL(url), true)
+  history.commitUndo()
+  assert.equal(history.retainsObjectURL(url), true)
+  history.commitRedo()
+  assert.equal(history.retainsObjectURL(url), true)
+  history.commitUndo()
+  const plan = history.prepareRecord(record(2, 'before', other))
+  assert.equal(history.retainsObjectURL(url), true, 'preparation cannot release accepted redo')
+  plan.commit()
+  plan.commit()
+  assert.equal(history.retainsObjectURL(url), false)
+  assert.equal(history.retainsObjectURL(other), true)
+  history.push(record(3, 'independent', 'next'))
+  assert.equal(history.retainsObjectURL(other), false)
+})
+
+test('coalesced history retains only the actual replay endpoints', () => {
+  const history = new HistoryStore({ maxBytes: 1 })
+  history.push(record(1, 'before', url))
+  assert.equal(history.coalesce(record(2, url, other)), true)
+  assert.equal(history.retainsObjectURL(url), false)
+  assert.equal(history.retainsObjectURL(other), true)
+  history.clear()
+  assert.equal(history.retainsObjectURL(other), false)
+})
+
+test('stale prepared history cannot change the accepted reference counts', () => {
+  const history = new HistoryStore({ maxStack: 1 })
+  history.push(record(1, 'before', url))
+  const stale = history.prepareRecord(record(2, 'old', other))
+  history.push(record(3, 'new', 'next'))
+  assert.throws(() => stale.commit(), /stale/)
+  assert.equal(history.retainsObjectURL(url), false)
+  assert.equal(history.retainsObjectURL(other), false)
+})

@@ -1969,3 +1969,24 @@ test('save and render diagnostics accept a valid zero-valued clock origin', () =
     assert.ok(events.every(event => Number.isFinite(event.durationMs)))
   } finally { runtime.destroy() }
 })
+
+test('live resource reachability follows accepted edits, Undo, Redo and history eviction', () => {
+  const url = 'blob:https://example.test/temporary'
+  const runtime = new DocumentRuntime({
+    registry: registry([paragraphDefinition()]),
+    data: { version: '2.0.0', blocks: [block('a', { text: url }), block('b', { text: url })] },
+    history: { maxStack: 1 },
+  })
+  try {
+    assert.equal(runtime.retainsObjectURL(url), true)
+    runtime.update('a', () => ({ data: { text: 'first removed' } }))
+    runtime.update('b', () => ({ data: { text: 'second removed' } }))
+    assert.equal(runtime.retainsObjectURL(url), true, 'undo must preserve the last removed reference')
+    assert.equal(runtime.undo(), true)
+    assert.equal(runtime.retainsObjectURL(url), true)
+    assert.equal(runtime.redo(), true)
+    assert.equal(runtime.retainsObjectURL(url), true)
+    runtime.update('a', () => ({ data: { text: 'evict history' } }))
+    assert.equal(runtime.retainsObjectURL(url), false)
+  } finally { runtime.destroy() }
+})
