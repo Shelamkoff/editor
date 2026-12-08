@@ -43,7 +43,14 @@ export function createObjectUrlLedger(adopt) {
       const owner = urls.get(url)
       if (!owner || !adopt) return
       urls.delete(url)
-      adopt(url, owner)
+      try { adopt(url, owner) }
+      catch (error) {
+        // A conforming ownership port rejects before accepting the lease.
+        // Keep it locally if that happens; committed data must remain readable.
+        if (closed) revoke(url, owner)
+        else urls.set(url, owner)
+        try { console.warn('[Rector] Object URL handoff failed', error) } catch {}
+      }
     },
 
     /** @param {string} url */

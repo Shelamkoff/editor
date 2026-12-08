@@ -40,7 +40,9 @@ export class TemporaryObjectUrls {
     queueMicrotask(() => {
       this.#scheduled = false
       if (this.#closed) return
-      for (const [url, owner] of this.#owned) {
+      // A host revocation adapter may synchronously adopt another URL.
+      // Its scheduled successor sweep owns that new lease.
+      for (const [url, owner] of [...this.#owned]) {
         let retained
         try { retained = this.#retains(url) }
         catch (error) { this.#report(error); continue }

@@ -1,5 +1,5 @@
 import { createEditor } from '../../core/index.js'
-import { createAttachesPlugin } from '../../plugins/index.js'
+import { createAttachesPlugin, createParagraphPlugin } from '../../plugins/index.js'
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
@@ -15,7 +15,58 @@ const revoked = []
 let editor
 let holder
 
+async function verifyAcceptedUrlLifetime() {
+  const localHolder = document.createElement('section')
+  sandbox.appendChild(localHolder)
+  const definition = createAttachesPlugin({ injectStyles: false })
+  const paragraph = createParagraphPlugin({ injectStyles: false })
+  const localEditor = createEditor({
+    holder: localHolder, plugins: [paragraph, definition],
+    defaultBlock: 'paragraph', injectStyles: false, historyMaxStack: 1,
+    data: { version: '2.0.0', blocks: [
+      { id: 'media', type: 'attaches', dataVersion: definition.schema.currentVersion, data: definition.schema.createDefault() },
+      { id: 'text', type: 'paragraph', dataVersion: paragraph.schema.currentVersion, data: { text: 'Before' } },
+    ] },
+  })
+  let url
+  const settle = () => Promise.resolve()
+  const readable = async () => {
+    try {
+      const response = await fetch(url)
+      return response.ok && await response.text() === 'temporary file'
+    } catch { return false }
+  }
+  try {
+    const transfer = new DataTransfer()
+    transfer.items.add(new File(['temporary file'], 'temporary.txt', { type: 'text/plain' }))
+    const root = localHolder.querySelector('.oe-attaches')
+    assert(root, 'Attaches root missing')
+    root.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))
+    await settle()
+    url = localEditor.save().blocks.find(block => block.id === 'media').data.files[0]?.url
+    assert(typeof url === 'string' && url.startsWith('blob:'), 'Local file did not commit a native blob URL')
+    assert(await readable(), 'Newly accepted resource is unreadable')
+    assert(localEditor.undo(), 'Undo was unavailable')
+    await settle()
+    assert(await readable(), 'Undo revoked a resource needed by Redo')
+    assert(localEditor.redo(), 'Redo was unavailable')
+    await settle()
+    assert(await readable(), 'Redo did not restore a readable resource')
+    localEditor.blocks.update('media', block => ({ data: { ...block.data, files: [] } }))
+    await settle()
+    assert(await readable(), 'Removed resource was revoked while its undo record survived')
+    localEditor.blocks.update('text', block => ({ data: { ...block.data, text: 'Evict history' } }))
+    await settle()
+    assert(!await readable(), 'Unreachable resource remained readable after history eviction')
+  } finally {
+    localEditor.destroy()
+    if (url) originalRevokeObjectURL.call(URL, url)
+    localHolder.remove()
+  }
+}
+
 try {
+  await verifyAcceptedUrlLifetime()
   holder = document.createElement('section')
   sandbox.appendChild(holder)
   const definition = createAttachesPlugin({ injectStyles: false })

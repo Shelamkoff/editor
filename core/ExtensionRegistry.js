@@ -1,5 +1,6 @@
 // @ts-check
 import { cloneEditorData } from '../shared/cloneEditorData.js'
+import { snapshotArrayLength } from '../shared/jsonData.js'
 import { snapshotDataSchema as snapshotSchema } from '../shared/snapshotDataSchema.js'
 import { acquireStyleUrls } from '../shared/styleRegistry.js'
 import { captureInstanceDestroy } from './instanceMethods.js'
@@ -30,7 +31,7 @@ function snapshotPastePattern(pattern) {
 function mapDenseArray(array, label, mapper, allowEmpty = true) {
   const error = `${label} must be a dense ${allowEmpty ? '' : 'non-empty '}array`
   if (!Array.isArray(array)) throw new TypeError(error)
-  const length = array.length
+  const length = snapshotArrayLength(array, label)
   if (!allowEmpty && length === 0) throw new TypeError(error)
   for (let index = 0; index < length; index++) {
     if (!Object.hasOwn(array, index)) throw new TypeError(error)
