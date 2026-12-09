@@ -214,3 +214,43 @@ test('settings apply thenable getters are inspected before leaving preparation',
   assert.equal(escaped, 0,
     'an accessor on the extension action result escaped the protected preparation phase')
 })
+
+test('settings translation uses the owning receiver and the original author data', () => {
+  const data = Object.freeze({ mode: 'wide', title: 'Current document' })
+  const ownerDocument = {}, translated = [], received = []
+  const context = {
+    ownerDocument,
+    t(value) {
+      assert.equal(this, context)
+      translated.push({ ...value })
+      return this.ownerDocument === ownerDocument ? 'localized:' + value.key : 'wrong realm'
+    },
+  }
+  const capability = {
+    label: label('settings', 'Settings fallback'),
+    actions(current, ui) {
+      received.push(current)
+      assert.equal(this, capability)
+      assert.equal(ui.ownerDocument, ownerDocument)
+      assert.equal(ui.t(label('probe', 'Probe fallback')), 'localized:probe')
+      return [{ id: 'opaque', label: label('wide', 'Wide fallback'), compactLabel: label('short', 'Short fallback'), active: current.mode === 'wide' }]
+    },
+    apply(current) { return current },
+  }
+  const result = prepareSettingsActions(runtime, capability, data, context, label('fallback'))
+  assert.equal(received[0], data)
+  assert.equal(received.length, 1)
+  assert.deepEqual(result.actions, [{ id: 'opaque', label: 'localized:wide', compactLabel: 'localized:short', active: true }])
+  assert.equal(result.label, 'localized:settings')
+  assert.deepEqual(translated.map(item => item.key).sort(), ['probe', 'settings', 'short', 'wide'])
+})
+
+test('dense settings capture retains the original array extent and refuses a removed entry', () => {
+  const first = { id: 'first', label: label('first') }, second = { id: 'second', label: label('second') }
+  const growing = [first]
+  Object.defineProperty(growing, '0', { get() { growing.push(second); return first } })
+  assert.deepEqual(prepare(growing).actions.map(action => action.id), ['first'])
+  const shrinking = [first, second]
+  Object.defineProperty(shrinking, '0', { get() { shrinking.length = 1; return first } })
+  assert.throws(() => prepare(shrinking), /dense array/)
+})
