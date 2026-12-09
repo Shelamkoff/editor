@@ -55,22 +55,86 @@ test('one live owner cannot be mounted twice and duplicate sources are rejected 
   reused.destroy()
 })
 
-test('mounted tool snapshots retain original methods, receiver and metadata', () => {
+test('mounted tool snapshots retain original behavior, receiver and metadata', () => {
   let reads = 0
-  const original = tool('editor', { count: 0 })
+  const received = [], selection = { range: {}, blockId: 'a', text: 'Author text' }
+  const button = {}, port = {}, mutations = {}, actionContext = { range: selection.range }
+  const panel = {}
+  const original = tool('editor', {
+    title: 'Format', shortcut: 'Mod+B', tag: 'b', count: 0,
+    isActive(value) { received.push(['active', this, value]); return this.count > 0 },
+    toggle(value) { received.push(['toggle', this, value]); this.count++ },
+    getIcon(active) { received.push(['icon', this, active]); return active ? '<b>active</b>' : '<i>inactive</i>' },
+    getTitle(active) { received.push(['title', this, active]); return active ? 'Remove format' : 'Apply format' },
+    isDropdownOpen() { return this.count > 0 },
+    renderActions(context) { received.push(['actions', this, context]); return panel },
+    bindSelectionPort(value) { received.push(['port', this, value]) },
+    onMount(element, context) { received.push(['mount', this, element, context]) },
+    destroy() { received.push(['destroy', this]) },
+  })
   Object.defineProperty(original, 'icon', {
     get() { reads++; return '<i>icon</i>' },
     configurable: true,
   })
   const mounted = new InlineToolMounts([original], runtime)
-  const snapshot = mounted.tools[0]
-  original.isActive = () => false
-  original.title = 'Later title'
-  assert.equal(snapshot.icon, '<i>icon</i>')
-  assert.equal(snapshot.title, 'editor')
-  assert.equal(snapshot.isActive({}), true)
-  assert.equal(reads, 1)
-  mounted.destroy()
+  try {
+    const [snapshot] = mounted.tools
+    // Replacing extension methods after registration cannot change behavior.
+    for (const name of ['isActive', 'toggle', 'getIcon', 'getTitle', 'isDropdownOpen', 'renderActions', 'bindSelectionPort', 'onMount', 'destroy']) {
+      original[name] = () => { throw new Error('Late replacement: ' + name) }
+    }
+    original.title = 'Later title'
+    original.shortcut = 'Mod+I'
+    original.tag = 'i'
+    assert.deepEqual({ type: snapshot.type, icon: snapshot.icon, title: snapshot.title, shortcut: snapshot.shortcut, tag: snapshot.tag },
+      { type: 'editor', icon: '<i>icon</i>', title: 'Format', shortcut: 'Mod+B', tag: 'b' })
+    assert.equal(Object.isFrozen(snapshot), true)
+    mounted.start(snapshot, port, button, mutations)
+    assert.equal(snapshot.isActive(selection), false)
+    assert.equal(snapshot.isDropdownOpen(), false)
+    assert.equal(snapshot.getIcon(false), '<i>inactive</i>')
+    assert.equal(snapshot.getTitle(false), 'Apply format')
+    snapshot.toggle(selection)
+    assert.equal(snapshot.isActive(selection), true)
+    assert.equal(snapshot.isDropdownOpen(), true)
+    assert.equal(snapshot.getIcon(true), '<b>active</b>')
+    assert.equal(snapshot.getTitle(true), 'Remove format')
+    assert.equal(snapshot.renderActions(actionContext), panel)
+    assert.equal(original.count, 1)
+    assert.equal(reads, 1)
+    mounted.destroy()
+    assert.equal(received.length, 12)
+    assert.ok(received.every(([, receiver]) => receiver === original))
+    assert.deepEqual(received.map(([method, , ...args]) => [method, ...args]), [
+      ['port', port], ['mount', button, mutations], ['active', selection], ['icon', false], ['title', false],
+      ['toggle', selection], ['active', selection], ['icon', true], ['title', true], ['actions', actionContext],
+      ['port', null], ['destroy'],
+    ])
+  } finally { mounted.destroy() }
+})
+
+// A rejected acquisition must not start a resource or run its disposer.
+test('only a current unstarted tool can be mounted; unstarted claims remain reusable after disposal', () => {
+  const calls = []
+  const source = tool('first', { onMount() { calls.push('mounted') }, destroy() { calls.push('destroyed') } })
+  const unused = tool('unused', { onMount() { calls.push('unused mount') }, destroy() { calls.push('unused destroy') } })
+  const a = new InlineToolMounts([source, unused], runtime)
+  const b = new InlineToolMounts([tool('other')], runtime)
+  const [first, waiting] = a.tools
+  try {
+    assert.throws(() => a.start(b.tools[0], {}, {}, {}), /mount is not available/)
+    assert.deepEqual(calls, [])
+    a.start(first, {}, {}, {})
+    assert.throws(() => a.start(first, {}, {}, {}), /mount is not available/)
+    assert.deepEqual(calls, ['mounted'])
+    a.destroy()
+    assert.deepEqual(calls, ['mounted', 'destroyed'])
+    assert.throws(() => a.start(waiting, {}, {}, {}), /already destroyed/)
+    assert.deepEqual(calls, ['mounted', 'destroyed'])
+    const reused = new InlineToolMounts([source, unused], runtime)
+    try { reused.start(reused.tools[1], {}, {}, {}) } finally { reused.destroy() }
+    assert.deepEqual(calls, ['mounted', 'destroyed', 'unused mount', 'unused destroy'])
+  } finally { a.destroy(); b.destroy() }
 })
 
 test('invalid tool metadata fails before a claim, allowing corrected reuse', () => {
