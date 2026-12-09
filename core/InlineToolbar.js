@@ -31,6 +31,14 @@ function cloneBookmark(bookmark) {
   }
 }
 
+function sameBookmark(left, right) {
+  const samePoint = (a, b) => Boolean(a && b && a.blockId === b.blockId
+    && a.fieldKey === b.fieldKey && a.offset === b.offset)
+  return Boolean(left && right && samePoint(left.anchor, right.anchor)
+    && samePoint(left.focus, right.focus)
+    && Boolean(left.conversionCaret) === Boolean(right.conversionCaret))
+}
+
 export class InlineToolbar {
   #root
   #runtime
@@ -379,6 +387,10 @@ export class InlineToolbar {
         try { owned = owner.accepts(event.target) } catch {}
       }
       if (!owned) this.#focusVersion++
+      // A type menu owns only the author interval with which it opened and
+      // its own controls. A different focus owner retires the menu even
+      // before the browser delivers a queued selectionchange notification.
+      if (this.#typeBookmark && !this.#element.contains(event.target)) this.#closeTypeDropdown()
       if (!this.#root.contains(event.target)) this.#controlsToken = null
     }
     document.addEventListener('focusin', this.#documentFocus, { capture: true })
@@ -966,7 +978,25 @@ export class InlineToolbar {
     }))
     const ownsEndpoints = () => endpoints.every(({ point, element }) => element?.isConnected
       && this.#reconciler.getEditableField(point.blockId, point.fieldKey)?.element === element)
-    if (!isCurrent() || !ownsEndpoints() || !isCurrent()) return
+    const document = this.#root.ownerDocument
+    const native = document.defaultView?.getSelection?.()
+    const nativeSnapshot = native && [native.anchorNode, native.anchorOffset, native.focusNode, native.focusOffset, native.rangeCount]
+    const ownsInterval = () => {
+      const active = document.activeElement
+      if (!this.#element.contains(active)) {
+        return sameBookmark(bookmark, this.#selectionPort?.bookmark ?? this.#selection.capture())
+          && document.activeElement === active
+      }
+      // A menu that already owns its selection may retain it while a filter
+      // input takes focus. Some engines clear Selection on that handoff.
+      // If Selection still exposes endpoints, however, they must not describe
+      // a newer author gesture. Never mint a bookmark from menu focus.
+      const current = document.defaultView?.getSelection?.()
+      return Boolean(current && (current.rangeCount === 0 || nativeSnapshot
+        && [current.anchorNode, current.anchorOffset, current.focusNode, current.focusOffset, current.rangeCount]
+          .every((value, index) => value === nativeSnapshot[index])) && document.activeElement === active)
+    }
+    if (!isCurrent() || !ownsEndpoints() || !ownsInterval() || !isCurrent()) return
     this.#typeDropdown.replaceChildren()
 
     if (this.#registry.blockTypes.length > 7) {
@@ -1014,7 +1044,7 @@ export class InlineToolbar {
         event.stopPropagation()
         if (!isCurrent()) return
         if (owners.some(owner => owner.element !== this.#view.element(owner.blockId))
-          || !ownsEndpoints() || !isCurrent()) return
+          || !ownsEndpoints() || !ownsInterval() || !isCurrent()) return
         this.#convertType(bookmark, type)
       })
       this.#typeDropdown.append(item)

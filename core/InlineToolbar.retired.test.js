@@ -365,3 +365,40 @@ test('inline tools observe the full author interval when the selection owner pre
     assert.equal(active, true, 'Reading the clipped native range retired the valid logical selection')
   } finally { toolbar.destroy() }
 })
+
+for (const change of ['new interval', 'reversed interval']) {
+  test(`open type menu cannot convert a retired native selection: ${change}`, () => {
+    const h = directedToolbarFixture()
+    try {
+      const convert = h.openType()
+      // DOM Range order alone cannot distinguish the two directed intervals.
+      // No selectionchange event is delivered before the retained action runs.
+      if (change === 'new interval') h.native.focusOffset = 5
+      else {
+        h.native.anchorOffset = 7
+        h.native.focusOffset = 1
+      }
+      convert()
+      assert.deepEqual(h.conversions, [], 'old conversion acted on a newer selection')
+    } finally { h.toolbar.destroy() }
+  })
+}
+
+test('open type menu cannot convert after a foreign focus and return to the toolbar', () => {
+  const h = directedToolbarFixture()
+  try {
+    const convert = h.openType()
+    const document = h.field.ownerDocument
+    const outside = document.createElement('button')
+    // Deliver the platform focus boundary without a queued selectionchange.
+    for (const target of [outside, h.control]) {
+      const previous = document.activeElement
+      document.activeElement = target
+      const event = new Event('focusin')
+      Object.defineProperties(event, { target: { value: target }, relatedTarget: { value: previous } })
+      document.dispatchEvent(event)
+    }
+    convert()
+    assert.deepEqual(h.conversions, [], 'foreign focus revived an old conversion')
+  } finally { h.toolbar.destroy() }
+})

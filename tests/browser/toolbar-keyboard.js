@@ -144,6 +144,40 @@ for (const retirement of ['document revision', 'same-key field replacement']) {
   })
 }
 
+for (const retirement of ['new native interval', 'reversed interval', 'foreign focus']) {
+  test(`open type menu cannot convert the author interval after ${retirement}`, async () => {
+    const h = await setup(false)
+    const trigger = h.toolbar.querySelector('.oe-inline-toolbar__type-select')
+    trigger.click()
+    equal(trigger.getAttribute('aria-expanded'), 'true', 'Fixture failed to open the type menu')
+    const action = h.toolbar.querySelector('.oe-inline-toolbar__type-dropdown [data-plugin-type="paragraph"]')
+    assert(action, 'Fixture did not expose a conversion action')
+    const before = h.editor.save().blocks, undo = h.editor.canUndo
+    const native = window.getSelection()
+    const outside = document.createElement('button')
+    document.body.append(outside)
+    try {
+      if (retirement === 'foreign focus') {
+        outside.focus()
+        trigger.focus()
+        assert(document.activeElement === trigger, 'Fixture did not return focus to the toolbar')
+      } else {
+        const [anchor, focus] = retirement === 'reversed interval' ? [7, 1] : [2, 5]
+        native.setBaseAndExtent(h.field.firstChild, anchor, h.field.firstChild, focus)
+        equal([native.anchorOffset, native.focusOffset], [anchor, focus], 'Fixture failed to change the author interval')
+      }
+      const presentation = [native.anchorNode, native.anchorOffset, native.focusNode, native.focusOffset, document.activeElement]
+      // Do not wait for selectionchange. The previously opened action must
+      // already be inert and must not overwrite the newer native owner.
+      action.click()
+      equal(h.editor.save().blocks, before, 'Retired type menu changed the document')
+      equal(h.editor.canUndo, undo, 'Retired type menu changed the history')
+      assert(presentation.every((value, index) => value === [native.anchorNode, native.anchorOffset, native.focusNode, native.focusOffset, document.activeElement][index]),
+        'Retired type menu changed the newer selection or focus')
+    } finally { outside.remove() }
+  })
+}
+
 test('reversing the directed author range immediately retires the previous keyboard menu token', async () => {
   const h = await setup(false)
   const before = h.editor.save().blocks
