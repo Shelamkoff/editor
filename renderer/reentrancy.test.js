@@ -112,16 +112,20 @@ test('renderTo keeps the original validation identity through the signature snap
   const first = document.createElement('main')
   const second = document.createElement('main')
   const input = { version: '2.0.0', blocks: [{ id: 'invalid', type: 'table', dataVersion: 2, data: { content: 'invalid' } }] }
-  let reports = 0
+  let reports = 0, nestedFailure
   const renderer = new EditorRenderer({
     blockTypes: ['table'], injectStyles: false,
     onValidationError() {
       reports++
-      if (reports === 1) assert.throws(() => renderer.renderTo(input, second), { name: 'InvalidBlockDataError' })
+      if (reports !== 1) return
+      try { renderer.renderTo(input, second) }
+      catch (error) { nestedFailure = error }
     },
   })
   assert.throws(() => renderer.renderTo(input, first), { name: 'InvalidBlockDataError' })
   assert.equal(reports, 1, 'same source block must not recursively report through a second container')
+  assert.equal(nestedFailure?.name, 'InvalidBlockDataError', 'nested renderTo must reject the invalid document')
+  assert.equal(second.childNodes.length, 0, 'nested renderTo published invalid output')
   renderer.destroy()
 })
 

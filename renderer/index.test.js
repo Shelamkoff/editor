@@ -626,7 +626,7 @@ test('renderer validation observer cannot synchronously recurse on the same inva
   const { EditorRenderer: BaseEditorRenderer } = await import('./index.js')
   const EditorRenderer=CurrentFixtureRenderer(BaseEditorRenderer)
   let calls = 0
-  let renderer
+  let renderer, nestedFailure
   const block = {
     id: 'table-reentrant',
     type: 'table',
@@ -637,12 +637,17 @@ test('renderer validation observer cannot synchronously recurse on the same inva
     blockTypes: ['table'],
     onValidationError() {
       calls++
-      assert.throws(() => renderer.renderBlock(block), /current schema/)
+      try { renderer.renderBlock(block) }
+      catch (error) { nestedFailure = error }
     },
   })
 
   assert.throws(() => renderer.renderBlock(block), /current schema/)
   assert.equal(calls, 1)
+  // The renderer deliberately contains exceptions from observers. Assert the
+  // nested operation's real result outside that isolation boundary.
+  assert.equal(nestedFailure?.name, 'InvalidBlockDataError')
+  assert.match(nestedFailure.message, /current schema/)
   renderer.destroy()
 })
 
@@ -651,7 +656,7 @@ test('renderer validation guard survives an async observer until settlement', as
   const { EditorRenderer: BaseEditorRenderer } = await import('./index.js')
   const EditorRenderer=CurrentFixtureRenderer(BaseEditorRenderer)
   let calls = 0
-  let renderer
+  let renderer, nestedFailure, observed
   const block = {
     id: 'table-async-reentrant',
     type: 'table',
@@ -660,16 +665,24 @@ test('renderer validation guard survives an async observer until settlement', as
   }
   renderer = new EditorRenderer({
     blockTypes: ['table'],
-    async onValidationError() {
+    onValidationError() {
       calls++
-      await Promise.resolve()
-      assert.throws(() => renderer.renderBlock(block), /current schema/)
+      observed = (async () => {
+        await Promise.resolve()
+        try { renderer.renderBlock(block) }
+        catch (error) { nestedFailure = error }
+      })()
+      return observed
     },
   })
 
   assert.throws(() => renderer.renderBlock(block), /current schema/)
-  for (let index = 0; index < 6; index++) await Promise.resolve()
   assert.equal(calls, 1)
+  assert.ok(observed, 'validation observer did not start')
+  await observed
+  assert.equal(calls, 1)
+  assert.equal(nestedFailure?.name, 'InvalidBlockDataError')
+  assert.match(nestedFailure.message, /current schema/)
   renderer.destroy()
 })
 

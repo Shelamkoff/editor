@@ -314,21 +314,23 @@ test('current schema rejection is invalid-data regardless of exception wording o
 
 test('validation observer cannot run a producer inside a failing nested render', () => {
   let producers = 0
-  let notifications = 0
+  const observations = [], denials = []
   const runtime = new DocumentRuntime({
     registry: registry([paragraphDefinition()]),
     data: { version: '2.0.0', blocks: [block('a')] },
     onValidationError() {
-      notifications++
-      assert.equal(runtime.get('a').data.text, 'a')
-      try { runtime.update('a', () => { producers++; return { data: { text: 'observer' } } }) } catch {}
+      observations.push(runtime.get('a').data.text)
+      try { runtime.update('a', () => { producers++; return { data: { text: 'observer' } } }) }
+      catch (error) { denials.push(error) }
     },
   })
   assert.throws(() => runtime.interact('outer', () => {
     runtime.update('a', () => ({ data: { text: 'outer' } }))
     try { runtime.render({ version: 'future', blocks: [] }) } catch {}
   }), RangeError)
-  assert.equal(notifications, 1)
+  assert.deepEqual(observations, ['a'], 'validation observer must see only committed data')
+  assert.equal(denials.length, 1, 'validation observer mutation must be rejected')
+  assert.match(denials[0].message, /validation observation/)
   assert.equal(producers, 0)
   assert.equal(runtime.get('a').data.text, 'a')
   assert.equal(runtime.canUndo, false)
@@ -341,15 +343,19 @@ test('local schema normalization denies nested mutation before its producer', ()
   let runtime
   let attempted = false
   let producers = 0
+  let denial
   const definition = paragraphDefinition({ encode(data) {
     if (runtime && !attempted) {
       attempted = true
-      try { runtime.update('a', () => { producers++; return {} }) } catch {}
+      try { runtime.update('a', () => { producers++; return {} }) }
+      catch (error) { denial = error }
     }
     return { dataVersion: 1, data: { text: data.text } }
   } })
   runtime = new DocumentRuntime({ registry: registry([definition]), data: { version: '2.0.0', blocks: [block('a')] } })
   runtime.update('a', () => ({ data: { text: 'Valid' } }))
+  assert.equal(attempted, true, 'the schema normalization callback must exercise the nested command')
+  assert.match(denial?.message ?? '', /prepar/)
   assert.equal(producers, 0)
   assert.equal(runtime.get('a').data.text, 'Valid')
   runtime.destroy()
@@ -2014,7 +2020,7 @@ test('destroy releases the retained model and history even when projection teard
 
 test('reentrant destruction during commit publication releases the model after the accepted transaction unwinds', async () => {
   let runtime, store
-  const accepted = []
+  const accepted = [], committedAtDestroy = []
   runtime = new DocumentRuntime({
     registry: registry([paragraphDefinition()]),
     data: { version: '2.0.0', blocks: [block('a')] },
@@ -2025,11 +2031,12 @@ test('reentrant destruction during commit publication releases the model after t
     onCommit(event) {
       accepted.push(event)
       runtime.destroy()
-      assert.equal(store.peek('a').data.text, 'accepted')
+      committedAtDestroy.push(store.peek('a')?.data.text)
     },
   })
   runtime.update('a', () => ({ data: { text: 'accepted' } }))
   assert.equal(accepted.length, 1)
+  assert.deepEqual(committedAtDestroy, ['accepted'], 'destruction retired the committed record before its observer unwound')
   assert.equal(store.revision, 1)
   assert.equal(runtime.health, 'destroyed')
   await Promise.resolve()
