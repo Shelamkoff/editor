@@ -94,3 +94,43 @@ test('persistent index agrees with a mutable oracle while preserving earlier own
     }
   }
 })
+
+test('index keeps exact string keys, independent branches and detached iteration entries', () => {
+  const keys = ['é', '', 'A', '__proto__', 'constructor', 'a', 'a\u0000', 'a\u0301', 'e\u0301', '🙂', '10', '2']
+  const entries = keys.map((key, index) => [key, Object.freeze({ index })])
+  const original = PersistentBlockMap.fromEntries(entries)
+  const expected = [...keys].sort().map(key => entries.find(entry => entry[0] === key))
+  assert.deepEqual([...original], expected)
+  const iteration = original[Symbol.iterator]()
+  const first = iteration.next().value
+  assert.equal(first[0], '')
+  first[0] = 'caller-owned pair'
+  first[1] = 'caller-owned value'
+  const replacement = Object.freeze({ index: 99 })
+  const left = original.withDelete('constructor').withSet('é', replacement)
+  const right = original.withDelete('é').withSet('new', replacement)
+  assert.deepEqual([...original], expected)
+  assert.deepEqual([...iteration], expected.slice(1))
+  assert.deepEqual([...left], expected.filter(([key]) => key !== 'constructor').map(entry => entry[0] === 'é' ? ['é', replacement] : entry))
+  assert.deepEqual([...right], [...expected.filter(([key]) => key !== 'é'), ['new', replacement]].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+  for (const [key, value] of entries) assert.equal(original.get(key), value)
+  assert.equal(left.get('é'), replacement)
+  assert.equal(right.has('é'), false)
+  assert.equal(left.has('new'), false)
+  assert.equal(right.get('new'), replacement)
+})
+
+test('nonstring lookups and deletions never coerce keys and cannot change a string-keyed index', () => {
+  const value = Object.freeze({ text: 'one' })
+  const original = PersistentBlockMap.fromEntries([['1', value]])
+  let coercions = 0
+  const object = { [Symbol.toPrimitive]() { coercions++; return '1' } }
+  for (const key of [1, null, undefined, object, Symbol('1')]) {
+    assert.equal(original.get(key), undefined)
+    assert.equal(original.has(key), false)
+    assert.deepEqual([...original.withDelete(key)], [['1', value]])
+    assert.throws(() => original.withSet(key, value), /id must be a string/)
+  }
+  assert.equal(coercions, 0)
+  assert.equal(original.get('1'), value)
+})
