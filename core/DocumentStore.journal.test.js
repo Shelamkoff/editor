@@ -156,3 +156,36 @@ test('journal sharing preserves immutable events, isolated history queries and e
   assert.equal(events[0].changes[4].after.data.text, 'Second')
   assert.deepEqual(events[0].changes[4].after.inline.opaque.data.label, ['kept'])
 })
+
+for (const replacement of ['reinsert', 'explicit producer revision', 'external update']) {
+  test(`authored edits cannot recover a producer revision retired by ${replacement}`, () => {
+    const source = { ...block('a', 'Original'), revision: 'producer-1' }
+    const next = { ...block('a', 'New source'), ...(replacement === 'external update' ? {} : { revision: 'producer-2' }) }
+    const before = document([source, block('b', 'Sibling')])
+    const store = new DocumentStore(before), draft = store.createDraft()
+    draft.update('a', block('a', 'Temporary'), { authored: true })
+    assert.equal(draft.peek('a').revision, undefined)
+    if (replacement === 'reinsert') {
+      draft.remove('a')
+      draft.insert(0, next)
+    } else draft.update('a', next, { authored: replacement === 'explicit producer revision' })
+    draft.update('a', block('a', 'Original'), { authored: true })
+    assert.deepEqual(draft.get('a'), block('a', 'Original'), 'the previous producer no longer owns this content')
+    draft.update('a', block('a', 'New source'), { authored: true })
+    assert.deepEqual(draft.get('a'), next, 'only the replacement producer can be restored')
+    const journal = draft.changes
+    const after = document([next, block('b', 'Sibling')])
+    assert.deepEqual(draft.export(), after)
+    assert.deepEqual(store.export(), before)
+    store.commit(draft)
+    const undo = store.createDraft()
+    undo.applyChanges(journal, 'backward')
+    assert.deepEqual(undo.export(), before)
+    store.commit(undo)
+    const redo = store.createDraft()
+    redo.applyChanges(journal, 'forward')
+    assert.deepEqual(redo.export(), after)
+    store.commit(redo)
+    assert.deepEqual(store.export(), after)
+  })
+}
