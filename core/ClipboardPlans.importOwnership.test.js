@@ -320,3 +320,28 @@ test('direct transfer materialization refuses undeclared fields before reading p
     assert.deepEqual([...reserved], ['already-owned'])
   }
 })
+
+test('accepted rich-text matcher cannot rewrite the payload of its own importer', () => {
+  const source = { kind: 'rich-text', html: 'Original text' }
+  const reserved = new Set(['occupied']), observations = []
+  const conversion = {
+    canImport(payload) {
+      observations.push({ phase: 'match', receiver: this, text: payload.data.text })
+      payload.data.text = 'Matcher-local change'
+      return true
+    },
+    import(payload, context) {
+      observations.push({ phase: 'import', receiver: this, text: payload.data.text, document: context.ownerDocument })
+      return { code: payload.data.text, language: 'auto' }
+    },
+  }
+  const h = harness({ code: conversion })
+  const result = materializeClipboardRichText(h.services, source, reserved)
+  assert.deepEqual(result, { id: 'code-1', type: 'code', data: { code: 'Original text', language: 'auto' }, inline: {} })
+  assert.deepEqual(observations, [
+    { phase: 'match', receiver: conversion, text: 'Original text' },
+    { phase: 'import', receiver: conversion, text: 'Original text', document: h.ownerDocument },
+  ])
+  assert.deepEqual(source, { kind: 'rich-text', html: 'Original text' })
+  assert.deepEqual([...reserved], ['occupied', 'code-1'])
+})
