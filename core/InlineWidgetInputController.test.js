@@ -1058,3 +1058,144 @@ test('accepted replacement without an inline caret retains exterior logical comp
   assert.deepEqual(f.applied,[])
   assert.deepEqual(f.h.writes,[['caret','a',{fieldKey:'text',offset:6}]])
 })
+
+// Capture capability arguments outside the extension failure-containment
+// boundary. The DOM adapter supplies only an independently chosen text range.
+for (const inputType of ['deleteContentBackward', 'insertReplacementText', 'insertText']) {
+  test(`inline ${inputType} delivers the exact edit input and original sidecar to its registered capability`, t => {
+    const h = fixture(), calls = []
+    t.after(() => h.controller.destroy())
+    const label = h.widget.firstChild, document = h.root.ownerDocument
+    const authored = '@A😀Z', payload = { id: '42', name: 'A😀Z' }
+    label.textContent = h.widget.textContent = authored
+    h.widget.ownerDocument = document
+    document.createRange = () => {
+      let end
+      return { selectNodeContents() {}, setEnd(node, offset) {
+        if (node !== label) throw new Error('Unknown label endpoint')
+        end = offset
+      }, toString: () => authored.slice(0, end) }
+    }
+    const target = h.projection.resolveWidgetInputTarget()
+    h.projection.resolveWidgetInputTarget = () => ({ ...target, data: payload, position: 'inside', offset: 4 })
+    const editing = { handle(input, data) { calls.push({ receiver: this, input, data }); return null } }
+    h.registry.getInlineDefinition = () => ({ editing })
+    const data = inputType === 'deleteContentBackward' ? null : 'Ö'
+    const owned = h.emit(h.field, { inputType, data, getTargetRanges: () => [
+      { startContainer: label, startOffset: 2, endContainer: label, endOffset: 4 },
+    ] })
+    assert.equal(owned.canceled, false)
+    assert.equal(owned.stopped, false)
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].receiver, editing)
+    assert.deepEqual(calls[0].input, { inputType, position: 'inside', offset: 4, text: '@A😀Z', data,
+      ...(inputType === 'insertText' ? {} : { deletionRange: { start: 2, end: 4 } }) })
+    assert.deepEqual(calls[0].data, payload)
+    assert.deepEqual(h.writes, [])
+    assert.deepEqual(h.diagnostics, [])
+  })
+}
+
+test('a prepared widget edit owns its payload before the event claim invokes external observers', t => {
+  const action = { kind: 'update', data: { id: '42', name: 'Accepted', details: { score: 7 } }, caret: 2 }
+  let claimed = 0
+  const h = fixture(() => action, { onClaim() {
+    claimed++
+    action.kind = 'remove'
+    action.data.name = 'Changed during claim'
+    action.data.details.score = 99
+  } })
+  t.after(() => h.controller.destroy())
+  const owned = h.emit()
+  assert.equal(owned.canceled, true)
+  assert.equal(owned.stopped, true)
+  assert.equal(claimed, 1)
+  assert.deepEqual(h.writes, [['update', 'a', 'mention-1', { id: '42', name: 'Accepted', details: { score: 7 } }]])
+  assert.deepEqual(h.diagnostics, [])
+})
+
+for (const [action, write, offset] of [
+  [{ kind: 'update', data: { id: 'ada', name: 'Ad' }, caret: 2 }, ['update', 'a', 'mention-1', { id: 'ada', name: 'Ad' }], 6],
+  [{ kind: 'remove' }, ['remove', 'a', 'mention-1'], 5],
+  [{ kind: 'replace-text', text: '🦊Hi', caret: 2 }, ['plain', 'a', 'mention-1', '🦊Hi'], 7],
+  [{ kind: 'replace-text', text: '🦊Hi', caret: 99 }, ['plain', 'a', 'mention-1', '🦊Hi'], 9],
+  [{ kind: 'replace-text', text: '🦊Hi' }, ['plain', 'a', 'mention-1', '🦊Hi'], 5],
+]) {
+  test(`inline ${action.kind} plans the canonical caret at ${offset} after exactly one edit`, async t => {
+    const h = fixture(() => action), interactions = []
+    t.after(() => h.controller.destroy())
+    // Observe the interaction interface, not the transaction implementation.
+    // Browser integration tests separately verify actual native restoration.
+    h.runtime.interact = (name, operation, selectionAfter) => {
+      operation()
+      interactions.push({ name, bookmark: selectionAfter() })
+      h.runtime.revision++
+      return true
+    }
+    const owned = h.emit()
+    assert.equal(owned.canceled, true)
+    assert.equal(owned.stopped, true)
+    const point = { blockId: 'a', fieldKey: 'text', offset }
+    assert.deepEqual(interactions, [{ name: 'inline.edit', bookmark: { anchor: point, focus: point } }])
+    assert.deepEqual(h.writes, [write])
+    assert.equal(h.runtime.revision, 3)
+    assert.deepEqual(h.diagnostics, [])
+  })
+}
+
+for (const [name, action] of [
+  ['array data', { kind: 'update', data: [] }],
+  ['numeric replacement', { kind: 'replace-text', text: 123 }],
+  ['negative caret', { kind: 'remove', caret: -1 }],
+  ['fractional caret', { kind: 'remove', caret: 1.5 }],
+  ['string caret', { kind: 'remove', caret: '2' }],
+]) {
+  test(`an owned inline action with ${name} is rejected before the canonical mutation`, t => {
+    const h = fixture(() => action)
+    t.after(() => h.controller.destroy())
+    const owned = h.emit()
+    assert.equal(h.invokes, 1)
+    assert.equal(owned.canceled, true)
+    assert.equal(owned.stopped, true)
+    assert.deepEqual(h.claimed, ['retired'])
+    assert.deepEqual(h.writes, [])
+    assert.equal(h.runtime.revision, 2)
+    assert.deepEqual(h.diagnostics, [['command.failed', { operation: 'inline-widget.immediate', errorName: 'TypeError' }]])
+  })
+}
+
+for (const [retirement, retire] of [
+  ['document revision', h => { h.runtime.revision++ }],
+  ['document generation', h => { h.runtime.generation++ }],
+  ['widget owner', h => { h.projection.resolveWidgetElement = () => null }],
+]) {
+  test(`an inline action prepared before a newer ${retirement} cannot claim the event`, t => {
+    const h = fixture(() => { retire(h); return { kind: 'remove' } })
+    t.after(() => h.controller.destroy())
+    const owned = h.emit()
+    assert.equal(h.invokes, 1)
+    assert.equal(owned.canceled, false)
+    assert.equal(owned.stopped, false)
+    assert.deepEqual(h.claimed, [])
+    assert.deepEqual(h.writes, [])
+    assert.deepEqual(h.diagnostics, [])
+  })
+}
+
+test('native inline route status belongs only to its original event and cannot survive retirement', t => {
+  const h = fixture(), original = {}, successor = {}, result = { status: 'committed', inside: true }
+  t.after(() => h.controller.destroy())
+  assert.equal(h.controller.nativeInputRoute(original), null)
+  h.controller.markNativeInputEvent(original, result)
+  result.status = 'failed'; result.inside = false
+  assert.deepEqual(h.controller.nativeInputRoute(original), { status: 'committed', inside: true })
+  assert.equal(h.controller.nativeInputRoute(successor), null)
+  h.controller.markNativeInputEvent(successor, null)
+  assert.deepEqual(h.controller.nativeInputRoute(successor), { status: 'failed', inside: false })
+  assert.deepEqual(h.controller.nativeInputRoute(original), { status: 'committed', inside: true })
+  h.controller.destroy()
+  assert.equal(h.controller.nativeInputRoute(original), null)
+  assert.equal(h.controller.nativeInputRoute(successor), null)
+  h.controller.markNativeInputEvent(original, { status: 'committed', inside: true })
+  assert.equal(h.controller.nativeInputRoute(original), null)
+})
