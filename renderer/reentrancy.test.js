@@ -307,6 +307,78 @@ test('failed mounted block insertion after mutation restores DOM and releases on
   assert.deepEqual(released, [created[1], previous, created[2]], 'each result has exactly one disposer')
 })
 
+test('a failed permutation restores every retained node and can be retried without recreating owners', async () => {
+  const { EditorRenderer } = await import('./index.js')
+  const renderer = new EditorRenderer({ blockTypes: [], injectStyles: false })
+  const created = [], released = []
+  renderer.registerRenderer({
+    type: 'permutation', schema: passthroughSchema,
+    render(block) {
+      const element = document.createElement('article')
+      element.textContent = block.data.text
+      created.push(element)
+      return element
+    },
+    destroy(element) { released.push(element) },
+  })
+  const documentFor = (...ids) => ({
+    version: '2.0.0',
+    blocks: ids.map(id => ({ id, type: 'permutation', dataVersion: 1, data: { text: id.toUpperCase() } })),
+  })
+  const container = document.createElement('main')
+  renderer.renderTo(documentFor('a', 'b', 'c'), container)
+  const wrapper = container.firstChild
+  const accepted = [...wrapper.childNodes]
+  const assertOrder = expected => {
+    assert.equal(container.firstChild, wrapper)
+    assert.equal(wrapper.childNodes.length, expected.length)
+    expected.forEach((element, index) => {
+      assert.equal(wrapper.childNodes[index], element)
+      assert.equal(element.parentNode, wrapper)
+    })
+  }
+  const insert = wrapper.insertBefore
+  const failure = new Error('Failure during retained block movement')
+  const requested = documentFor('c', 'b', 'a')
+  let injected = false
+  let beforeFailure
+  wrapper.insertBefore = function (child, anchor) {
+    const result = insert.call(this, child, anchor)
+    // Fail after the tree has actually changed, without prescribing which
+    // retained node the reconciliation algorithm must move first.
+    if (!injected && this.childNodes.some((node, index) => node !== accepted[index])) {
+      injected = true
+      beforeFailure = this.childNodes.map(node => node.textContent)
+      throw failure
+    }
+    return result
+  }
+  try {
+    assert.throws(() => renderer.renderTo(requested, container), error => error === failure)
+    assert.equal(injected, true)
+    assert.notDeepEqual(beforeFailure, ['A', 'B', 'C'])
+    assert.deepEqual([...beforeFailure].sort(), ['A', 'B', 'C'])
+    assertOrder(accepted)
+    assert.deepEqual(created, accepted)
+    assert.deepEqual(released, [], 'an aborted permutation must not retire existing resources')
+
+    wrapper.insertBefore = insert
+    renderer.renderTo(documentFor('a', 'b', 'c'), container)
+    assertOrder(accepted)
+    renderer.renderTo(requested, container)
+    assertOrder([accepted[2], accepted[1], accepted[0]])
+    assert.deepEqual(created, accepted)
+    assert.deepEqual(released, [])
+    renderer.destroy(container)
+    assert.equal(released.length, 3)
+    for (const element of accepted) assert.equal(released.filter(retired => retired === element).length, 1)
+    assert.deepEqual(container.childNodes, [])
+  } finally {
+    wrapper.insertBefore = insert
+    renderer.destroy()
+  }
+})
+
 test('failed container replacement after DOM mutation restores caller siblings and existing owner', async () => {
   const { EditorRenderer } = await import('./index.js')
   const released = []
