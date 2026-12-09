@@ -577,3 +577,46 @@ for (const backward of [false, true]) {
     } finally { h.toolbar.destroy(); h.runtime.destroy() }
   })
 }
+
+for (const clearOnToolbarFocus of [false, true]) {
+  test(`Escape returns an admitted keyboard interval to its trigger without losing subsequent Heading actions / clears=${clearOnToolbarFocus}`, () => {
+    const h = directedToolbarFixture({ clearOnToolbarFocus, focusEvents: true, backward: true })
+    try {
+      tabFromAuthor(h)
+      h.control.focus()
+      h.open()
+      assert.equal(h.control.getAttribute('aria-expanded'), 'true', 'the original author interval was not admitted')
+      const menu = h.element.children.find(node => node.className === 'oe-inline-toolbar__level-dropdown')
+      const item = menu.children[0].children[0]
+      item.focus()
+      assert.equal(h.document.activeElement, item)
+      const event = tabFromAuthor(h, { key: 'Escape' })
+      menu.captured('keydown')(event)
+      assert.equal(event.defaultPrevented, true)
+      assert.equal(h.control.getAttribute('aria-expanded'), 'false')
+      assert.equal(h.document.activeElement, h.control, 'Escape did not return focus to the trigger')
+      h.document.dispatchEvent(new Event('selectionchange'))
+      h.open()
+      assert.equal(h.control.getAttribute('aria-expanded'), 'true', 'Escape lost the admitted keyboard interval')
+      if (!clearOnToolbarFocus) assert.deepEqual([h.native.anchorOffset, h.native.focusOffset], [7, 1])
+      assert.equal(h.runtime.revision, 0, 'navigation or cancellation changed the authored document')
+    } finally { h.toolbar.destroy() }
+  })
+}
+
+test('Escape after a retired keyboard interval cannot revive the previous Heading menu', () => {
+  const h = directedToolbarFixture({ clearOnToolbarFocus: true })
+  try {
+    tabFromAuthor(h)
+    h.control.focus()
+    h.open()
+    assert.equal(h.control.getAttribute('aria-expanded'), 'true')
+    const menu = h.element.children.find(node => node.className === 'oe-inline-toolbar__level-dropdown')
+    menu.children[0].children[0].focus()
+    h.runtime.revision++
+    menu.captured('keydown')(tabFromAuthor(h, { key: 'Escape' }))
+    assert.equal(h.control.getAttribute('aria-expanded'), 'false')
+    h.open()
+    assert.equal(h.control.getAttribute('aria-expanded'), 'false', 'Escape revived retired formatting authority')
+  } finally { h.toolbar.destroy() }
+})

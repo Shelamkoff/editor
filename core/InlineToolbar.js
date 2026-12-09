@@ -273,7 +273,21 @@ export class InlineToolbar {
       if (this.#destroyed) return
       handleMenuKeydown(event, this.#controlDropdown, {
         onEscape: () => {
+          const version = this.#controlVersion
           const bookmark = this.#controlSelectionBookmark()
+          if (this.#destroyed || version !== this.#controlVersion) return
+          const handoff = this.#controlHandoff
+          const document = this.#root.ownerDocument
+          if (bookmark && handoff?.owner && this.#controlDropdown.contains(handoff.owner)
+            && this.#heldControlHandoff(handoff, document.defaultView?.getSelection?.())) {
+            // Keep the admitted keyboard interval while moving between owned
+            // controls. Focusing the author field and then the trigger would
+            // retire this handoff in engines that clear Selection on focus.
+            // Transfer focus before removing the currently focused menu item.
+            this.#controlSelect.focus()
+            if (!this.#destroyed && version === this.#controlVersion) this.#closeControlDropdown()
+            return
+          }
           this.#closeControlDropdown()
           this.#restoreSelection(bookmark)
           this.#controlSelect.focus()

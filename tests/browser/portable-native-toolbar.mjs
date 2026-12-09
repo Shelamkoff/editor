@@ -12,8 +12,8 @@ async function awaitLevel(page, level) {
 /** Real Tab/Arrow/Enter input. No focus(), synthetic Selection or event patch. */
 export async function runPortableNativeToolbar(browser, origin) {
   const results = []
-  for (const backward of [false, true]) {
-    const result = { name: `Native Tab reaches Heading controls and applies one ${backward ? 'backward' : 'forward'} selection action`,
+  for (const cancelFirst of [false, true]) for (const backward of [false, true]) {
+    const result = { name: `Native Tab reaches Heading controls${cancelFirst ? ', cancels and reopens' : ''} and applies one ${backward ? 'backward' : 'forward'} selection action`,
       status: 'FAIL', pageErrors: [], focusPath: [], observations: null, error: null }
     let context, page
     try {
@@ -47,6 +47,28 @@ export async function runPortableNativeToolbar(browser, origin) {
       assert.ok(state.levelFocused, 'Native tab order did not reach the Heading level control')
       assert.deepEqual(state.blocks, initial.blocks, 'Keyboard navigation changed authored content')
       assert.deepEqual(history(state), [false, false])
+      if (cancelFirst) {
+        await page.keyboard.press('ArrowUp')
+        const opened = await read(page)
+        assert.equal(opened.expanded, 'true')
+        assert.equal(opened.actionFocused, 'h6', 'ArrowUp did not focus the last Heading choice')
+        assert.deepEqual(opened.blocks, initial.blocks)
+        assert.deepEqual(history(opened), [false, false])
+        await page.keyboard.press('Escape')
+        await page.waitForFunction(() => {
+          const state = window.__toolbarAudit.read()
+          return state.expanded === 'false' && state.levelFocused
+        }, null, { timeout: 5000 })
+        const cancelled = await read(page)
+        assert.deepEqual(cancelled.blocks, initial.blocks, 'Escape changed authored content')
+        assert.deepEqual(history(cancelled), [false, false], 'Escape created history')
+        if (cancelled.native.rangeCount !== 0) {
+          assert.deepEqual([cancelled.native.anchor, cancelled.native.focus], expected,
+            'Escape changed the retained native range')
+        }
+        // On browsers clearing Selection for menu focus, reopening and the
+        // subsequent committed action must still prove the entire interval.
+      }
       await page.keyboard.press('ArrowDown')
       state = await read(page)
       assert.equal(state.expanded, 'true', 'Keyboard focus transfer lost the admitted heading selection')
@@ -59,7 +81,7 @@ export async function runPortableNativeToolbar(browser, origin) {
       assert.deepEqual(after.blocks[0].data, { text: 'Alpha bravo', level: 3 })
       assert.deepEqual(history(after), [true, false])
       assert.deepEqual([after.native.anchor, after.native.focus], expected, 'Accepted action lost the directed author range')
-      for (const key of ['Tab', 'ArrowDown', 'Enter']) {
+      for (const key of ['Tab', 'ArrowDown', 'Enter', ...(cancelFirst ? ['ArrowUp', 'Escape'] : [])]) {
         assert.ok(after.events.some(event => event.type === 'keydown' && event.trusted && event.key === key), 'Missing trusted keyboard input: ' + key)
       }
       await page.keyboard.press('Control+z')
@@ -91,6 +113,6 @@ export async function runPortableNativeToolbar(browser, origin) {
       if (result.status !== 'PASS') console.error(result.error + '\nFocus path: ' + JSON.stringify(result.focusPath))
     }
   }
-  return { planned: 2, completed: results.length === 2, results,
-    passed: results.length === 2 && results.every(result => result.status === 'PASS') }
+  return { planned: 4, completed: results.length === 4, results,
+    passed: results.length === 4 && results.every(result => result.status === 'PASS') }
 }
