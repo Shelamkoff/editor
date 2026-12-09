@@ -1,10 +1,14 @@
 import { createEditor } from '../../core/index.js'
 import { createParagraphPlugin } from '../../plugins/paragraph/index.js'
 import { createBoldTool } from '../../inline-tools/bold.js'
+import { createScriptTool } from '../../inline-tools/scriptTool.js'
 
 const holder = document.querySelector('#selection-owner')
+const format = new URL(location.href).searchParams.get('format') ?? 'bold'
+if (!['bold', 'script'].includes(format)) throw new Error('Unknown native selection fixture format')
+const tool = format === 'script' ? createScriptTool({ sup: 'Superscript', sub: 'Subscript', none: 'Normal' }) : createBoldTool('Bold')
 const editor = createEditor({
-  holder, injectStyles: true, plugins: [createParagraphPlugin()], inlineTools: [createBoldTool('Bold')],
+  holder, injectStyles: true, plugins: [createParagraphPlugin()], inlineTools: [tool],
   data: { version: '2.0.0', blocks: [
     { id: 'a', type: 'paragraph', dataVersion: 2, data: { text: 'Alpha' } },
     { id: 'b', type: 'paragraph', dataVersion: 2, data: { text: 'Bravo' } },
@@ -17,7 +21,8 @@ for (const type of ['mousedown', 'mousemove', 'mouseup']) {
   document.addEventListener(type, event => {
     if (type !== 'mousemove' || event.buttons === 1) events.push({ type, trusted: event.isTrusted,
       blockId: event.target.closest?.('[data-block-id]')?.dataset.blockId ?? null,
-      tool: event.target.closest?.('[data-tool]')?.dataset.tool ?? null })
+      tool: event.target.closest?.('[data-tool]')?.dataset.tool ?? null,
+      action: event.target.closest?.('.oe-inline-toolbar__script-panel button')?.getAttribute('aria-label') ?? null })
   }, { capture: true, signal: scope.signal })
 }
 const endpoint = (node, offset) => {

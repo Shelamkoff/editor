@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 
 const read = page => page.evaluate(() => window.__selectionAudit.read())
 const before = ['Alpha', 'Bravo']
-const after = ['A<b>lpha</b>', '<b>Brav</b>o']
+const formats = [
+  { tool: 'bold', after: ['A<b>lpha</b>', '<b>Brav</b>o'] },
+  { tool: 'script', action: 'Superscript', after: ['A<sup>lpha</sup>', '<sup>Brav</sup>o'] },
+]
 const text = state => state.blocks.map(block => block.data.text)
 const history = state => [state.undo, state.redo]
 async function awaitText(page, expected) {
@@ -13,15 +16,15 @@ async function awaitText(page, expected) {
 /** Real drag and toolbar actions; never install a substitute Selection or Range. */
 export async function runPortableNativeSelection(browser, origin) {
   const results = []
-  for (const backward of [false, true]) {
-    const result = { name: `Native ${backward ? 'backward' : 'forward'} cross-host drag formats both blocks and replays one history action`,
+  for (const { tool, action, after } of formats) for (const backward of [false, true]) {
+    const result = { name: `Native ${backward ? 'backward' : 'forward'} cross-host drag: ${tool} formats both blocks and replays one history action`,
       status: 'FAIL', pageErrors: [], selected: null, observations: null, error: null }
     let context, page
     try {
       context = await browser.newContext({ viewport: { width: 1400, height: 1000 } })
       page = await context.newPage()
       page.on('pageerror', error => result.pageErrors.push(String(error)))
-      const url = origin + '/tests/browser/portable-native-selection.html'
+      const url = origin + '/tests/browser/portable-native-selection.html' + (tool === 'bold' ? '' : '?format=script')
       const response = await page.goto(url, { waitUntil: 'load', timeout: 30000 })
       assert.ok(response?.ok() && page.url() === url, 'Native selection fixture navigation failed')
       await page.waitForFunction(() => Boolean(window.__selectionAudit), null, { timeout: 30000 })
@@ -42,11 +45,23 @@ export async function runPortableNativeSelection(browser, origin) {
       assert.ok(result.selected.events.some(event => event.type === 'mouseup' && event.trusted))
       assert.deepEqual(result.selected.highlight, [{ start: { id: 'a', offset: 1, text: 'Alpha' },
         end: { id: 'b', offset: 4, text: 'Bravo' }, text: 'lphaBrav' }], 'Visible logical highlight does not cover the requested interval')
-      const bold = page.locator('#selection-owner .oe-inline-toolbar [data-tool="bold"]')
-      await bold.click({ timeout: 5000 })
+      const trigger = page.locator(`#selection-owner .oe-inline-toolbar [data-tool="${tool}"]`)
+      await trigger.click({ timeout: 5000 })
+      if (action) {
+        const panel = page.locator('#selection-owner .oe-inline-toolbar__script-panel')
+        await panel.waitFor({ state: 'visible', timeout: 5000 })
+        const opened = await read(page)
+        assert.deepEqual(text(opened), before, 'Opening the panel changed the authored document')
+        assert.deepEqual(history(opened), [false, false], 'Opening the panel entered history')
+        await panel.getByRole('button', { name: action, exact: true }).click({ timeout: 5000 })
+      }
       await awaitText(page, after)
       const formatted = await read(page)
-      assert.ok(formatted.events.some(event => event.type === 'mousedown' && event.trusted && event.tool === 'bold'), 'Formatting did not receive a trusted pointer action')
+      assert.ok(formatted.events.some(event => event.type === 'mousedown' && event.trusted && event.tool === tool), 'Formatting did not receive a trusted pointer action')
+      if (action) {
+        assert.ok(formatted.events.some(event => event.type === 'mousedown' && event.trusted && event.action === action), 'Script action did not receive a trusted pointer event')
+        assert.equal(await page.locator('#selection-owner .oe-inline-toolbar__script-panel').count(), 0, 'Accepted action left the old panel active')
+      }
       assert.deepEqual(history(formatted), [true, false])
       await page.keyboard.press('Control+z')
       await awaitText(page, before)
@@ -71,6 +86,7 @@ export async function runPortableNativeSelection(browser, origin) {
       if (result.status !== 'PASS') console.error(result.error)
     }
   }
-  return { planned: 2, completed: results.length === 2, results,
-    passed: results.length === 2 && results.every(result => result.status === 'PASS') }
+  const planned = formats.length * 2
+  return { planned, completed: results.length === planned, results,
+    passed: results.length === planned && results.every(result => result.status === 'PASS') }
 }
