@@ -705,3 +705,111 @@ test('leaving read-only mode does not close an already live popup', t => {
   handle.close()
   assert.deepEqual(disposed, ['closed'])
 })
+
+
+// Model the intrinsic and constrained dimensions at the layout port. Native
+// CSS layout and actual top-layer rendering remain browser responsibilities.
+test('popup stays within the usable viewport and remeasures content on resize and mutation', async t => {
+  const h = lifetimeFixture(), doc = h.root.ownerDocument, view = doc.defaultView
+  t.after(() => h.host.destroy())
+  Object.assign(view, { innerWidth: 500, innerHeight: 320 })
+  doc.documentElement.clientWidth = 460
+  let width = 600, height = 240
+  let caret = { left: 430, top: 200, bottom: 220 }
+  const content = h.create(), create = doc.createElement
+  doc.createElement = () => {
+    const surface = create()
+    const properties = new Map()
+    surface.style = {
+      setProperty(name, value) { properties.set(name, value) },
+      removeProperty(name) { properties.delete(name) },
+      getPropertyValue(name) { return properties.get(name) ?? '' },
+    }
+    Object.defineProperties(surface, {
+      scrollHeight: { get: () => height }, scrollWidth: { get: () => width },
+    })
+    const limit = value => value === undefined ? Infinity : Number.parseFloat(value)
+    surface.getBoundingClientRect = () => ({
+      width: Math.min(width, limit(surface.style.maxWidth)),
+      height: Math.min(height, limit(surface.style.maxHeight)),
+    })
+    return surface
+  }
+  const handle = h.host.showPopup('mention', h.anchor, content, undefined, () => caret)
+  const surface = h.root.children[1]
+  const bounds = () => {
+    const { left, top, maxWidth, maxHeight, overflow } = surface.style
+    return { left, top, maxWidth, maxHeight, overflow, customHeight: surface.style.getPropertyValue('--oe-inline-popup-max-height') }
+  }
+  assert.deepEqual(bounds(), { left: '8px', top: '8px', maxWidth: '444px', maxHeight: '188px', overflow: 'auto', customHeight: '188px' })
+
+  // The shorter content now fits below; the previous natural height would
+  // still choose the upper placement. Width overflow is independent of height.
+  Object.assign(view, { innerWidth: 700, innerHeight: 360 })
+  doc.documentElement.clientWidth = 660
+  height = 100
+  width = 680
+  h.windowEvents.dispatchEvent(new Event('resize'))
+  assert.deepEqual(bounds(), { left: '8px', top: '224px', maxWidth: '644px', maxHeight: '128px', overflow: 'auto', customHeight: '128px' })
+  width = 180
+  h.observers[0].deliver()
+  assert.deepEqual(bounds(), { left: '430px', top: '224px', maxWidth: '644px', maxHeight: '128px', overflow: '', customHeight: '128px' })
+
+  height = 220
+  h.observers[0].deliver()
+  assert.deepEqual(bounds(), { left: '430px', top: '8px', maxWidth: '644px', maxHeight: '188px', overflow: 'auto', customHeight: '188px' })
+  caret = { left: 645, top: 20, bottom: 40 }
+  h.windowEvents.dispatchEvent(new Event('scroll'))
+  assert.deepEqual(bounds(), { left: '472px', top: '44px', maxWidth: '644px', maxHeight: '308px', overflow: '', customHeight: '308px' })
+  assert.deepEqual(surface.children, [content])
+  await Promise.resolve()
+  handle.close()
+  assert.deepEqual(h.root.children, [h.anchor])
+})
+
+for (const outcome of ['opened', 'refused', 'threw']) {
+  test(`fixed popup top-layer admission ${outcome} retains or releases only the owned surface`, async t => {
+    const h = lifetimeFixture(), doc = h.root.ownerDocument, view = doc.defaultView
+    t.after(() => h.host.destroy())
+    const content = h.create(), failure = new Error('Popover activation failed')
+    const released = [], requests = []
+    const create = doc.createElement
+    view.getComputedStyle = () => ({ position: 'fixed' })
+    doc.createElement = () => {
+      const surface = create(), attributes = new Map()
+      surface.offsetParent = h.root
+      surface.setAttribute = (name, value) => attributes.set(name, value)
+      surface.showPopover = () => {
+        requests.push({ surface, mode: attributes.get('popover'), parent: surface.parentNode })
+        if (outcome === 'threw') throw failure
+      }
+      surface.matches = selector => selector === ':popover-open' && outcome === 'opened'
+      return surface
+    }
+    const open = () => h.host.showPopup('mention', h.anchor, content, () => released.push('cleanup'))
+    let handle
+    if (outcome === 'threw') assert.throws(open, error => error === failure)
+    else handle = open()
+    assert.equal(requests.length, 1)
+    const [request] = requests
+    assert.equal(request.mode, 'manual')
+    assert.equal(request.parent, h.root)
+    assert.equal(request.surface.children[0], content)
+    await Promise.resolve()
+    if (outcome === 'opened') {
+      assert.deepEqual(h.root.children, [h.anchor, request.surface])
+      assert.equal(getEventListeners(h.documentEvents, 'mousedown').length, 1)
+      assert.deepEqual(released, [])
+      handle.close()
+    } else {
+      assert.equal(h.registrations.length, 0)
+      assert.equal(h.observers.length, 0)
+      assert.deepEqual(h.documentRegistrations, [])
+    }
+    assert.deepEqual(h.root.children, [h.anchor])
+    assert.deepEqual(released, ['cleanup'])
+    assert.equal(getEventListeners(h.documentEvents, 'mousedown').length, 0)
+    handle?.close()
+    assert.deepEqual(released, ['cleanup'])
+  })
+}
