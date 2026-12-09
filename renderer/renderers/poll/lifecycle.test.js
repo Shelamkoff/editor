@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { setImmediate as settle } from 'node:timers/promises'
 import { createPollRenderer } from './index.js'
 import { createPollPlugin } from '../../../plugins/poll/index.js'
 import { plainTextTemplate } from '../../../tests/helpers/plainTextTemplate.js'
@@ -60,7 +61,6 @@ const block = {
   },
 }
 const emptyResults = () => ({ total: 0, options: [{ id: 'yes', votes: 0 }, { id: 'no', votes: 0 }] })
-const settle = async () => { for (let index = 0; index < 8; index++) await Promise.resolve() }
 function mounted(config, data = block.data) {
   const doc = ownerDocument()
   const renderer = createPollRenderer('test', {}, config)
@@ -260,13 +260,16 @@ test('a replaced renderer Poll ballot cannot change selection or vote', async t 
 
 test('renderer Poll keeps a chosen option before submission and after a failed vote', async t => {
   let publish, finishVote, rejectVote
-  const votes = []
+  const votes = [], voteSignals = [], errors = []
+  const failure = new Error('Vote temporarily unavailable')
   const poll = mounted({
+    onError(error) { errors.push(error) },
     compareRevisions: (next, current) => Number(next) - Number(current),
     dataSource: {
       async load() { return { ...revisionResult('1', 3, 1), currentUserVote: ['yes'] } },
-      vote({ optionIds, revision }) {
-        votes.push({ optionIds, revision })
+      vote({ pollId, optionIds, revision, signal }) {
+        votes.push({ pollId, optionIds, revision })
+        voteSignals.push(signal)
         return new Promise((resolve, reject) => {
           finishVote = resolve
           rejectVote = reject
@@ -289,23 +292,33 @@ test('renderer Poll keeps a chosen option before submission and after a failed v
   assert.deepEqual(selection(), ['true', 'false'])
 
   poll.find('test-poll__submit').listeners.get('click')()
-  assert.deepEqual(votes, [{ optionIds: ['yes'], revision: '3' }])
+  assert.deepEqual(votes, [{ pollId: 'p', optionIds: ['yes'], revision: '3' }])
+  assert.ok(voteSignals[0] instanceof AbortSignal && !voteSignals[0].aborted)
+  const pendingSubmit = poll.find('test-poll__submit')
+  assert.ok(pendingSubmit.disabled || pendingSubmit.getAttribute('aria-disabled') === 'true')
+  pendingSubmit.listeners.get('click')()
+  assert.equal(votes.length, 1, 'a pending vote must not submit another ballot')
   publish(revisionResult('4', 2, 6))
   assert.deepEqual(selection(), ['true', 'false'])
-  rejectVote(new Error('Vote temporarily unavailable'))
+  rejectVote(failure)
   await settle()
+  assert.deepEqual(errors, [failure], 'the actual vote failure must reach the error observer')
+  assert.equal(poll.find('test-poll__status')?.getAttribute('role'), 'alert')
+  assert.equal(poll.find('test-poll__submit').getAttribute('aria-disabled'), null)
   publish({ ...revisionResult('5', 3, 6), currentUserVote: ['no'] })
   assert.deepEqual(selection(), ['true', 'false'])
 
   poll.find('test-poll__submit').listeners.get('click')()
   assert.deepEqual(votes, [
-    { optionIds: ['yes'], revision: '3' },
-    { optionIds: ['yes'], revision: '5' },
+    { pollId: 'p', optionIds: ['yes'], revision: '3' },
+    { pollId: 'p', optionIds: ['yes'], revision: '5' },
   ])
   finishVote({ ...revisionResult('6', 5, 5), currentUserVote: ['no'] })
   await settle()
   assert.deepEqual(percentages(), ['50%', '50%'])
   assert.deepEqual(selection(), ['false', 'true'])
+  assert.equal(poll.find('test-poll__status'), null)
+  assert.deepEqual(errors, [failure])
 
   publish({ ...revisionResult('7', 7, 3), currentUserVote: ['yes'] })
   assert.deepEqual(selection(), ['true', 'false'])
@@ -680,4 +693,82 @@ for (const key of ['selectOption', 'emptyResults', 'voters', 'anonymousVoter', '
       renderer.destroy(element)
     })
   }
+}
+
+for (const [surface, open, prefix] of [['renderer', mounted, 'test'], ['editor', editorPoll, 'oe']]) {
+  for (const outcome of ['fulfilled', 'rejected']) {
+    test(`${surface} Poll cancels a real pending load and subscription without publishing a late ${outcome} result`, async t => {
+      let resolve, reject, subscription
+      const loads = [], disposals = [], errors = []
+      const loading = new Promise((yes, no) => { resolve = yes; reject = no })
+      const poll = open({
+        dataSource: {
+          load(request) { loads.push(request); return loading },
+          async vote() { return emptyResults() },
+          subscribe(request) {
+            subscription = request
+            return () => disposals.push(request.pollId)
+          },
+        },
+        onError(error) { errors.push(error) },
+      }, { ...block.data, pollId: 'authored-survey', initialResults: revisionResult('1', 2, 2) })
+      const destroy = () => {
+        if (poll.renderer) poll.renderer.destroy(poll.element)
+        else { poll.instance.destroy(); poll.runtime.destroy() }
+      }
+      t.after(destroy)
+      await settle()
+      assert.equal(loads.length, 1)
+      assert.equal(loads[0].pollId, 'authored-survey')
+      assert.equal(subscription.pollId, 'authored-survey')
+      assert.ok(loads[0].signal instanceof AbortSignal)
+      assert.equal(loads[0].signal, subscription.signal, 'both operations belong to the same poll connection')
+      assert.equal(subscription.signal.aborted, false)
+      const status = poll.element.querySelector(`.${prefix}-poll__status`)
+      assert.equal(status?.getAttribute('role'), 'status', 'the pending load must have a visible loading state')
+      assert.match(status.textContent, /^Loading/)
+      destroy()
+      const retiredChildren = [...poll.element.children]
+      assert.equal(loads[0].signal.aborted, true, 'the provider was not notified of destruction')
+      assert.deepEqual(disposals, ['authored-survey'])
+      subscription.onUpdate(revisionResult('3', 4, 0))
+      subscription.onError(new Error('Retired subscription error'))
+      if (outcome === 'fulfilled') resolve(revisionResult('4', 0, 4))
+      else reject(new Error('Retired load error'))
+      await settle()
+      assert.deepEqual(poll.element.children, retiredChildren, 'a retired request changed the output')
+      assert.ok(poll.element.children.every((node, index) => node === retiredChildren[index]))
+      assert.deepEqual(errors, [], 'a retired provider notified the live application')
+      destroy()
+      assert.deepEqual(disposals, ['authored-survey'])
+    })
+  }
+}
+
+for (const outcome of ['fulfilled', 'rejected']) {
+  test(`renderer Poll cancels an actual in-flight vote and ignores its late ${outcome} result`, async t => {
+    let resolve, reject
+    const pending = new Promise((yes, no) => { resolve = yes; reject = no })
+    const votes = [], errors = []
+    const poll = mounted({ dataSource: {
+      async load() { return { ...revisionResult('current', 3, 1), currentUserVote: ['yes'] } },
+      vote(request) { votes.push(request); return pending },
+    }, onError(error) { errors.push(error) } })
+    t.after(() => poll.renderer.destroy(poll.element))
+    await settle()
+    poll.element.querySelectorAll('.test-poll__marker')[1].listeners.get('click')()
+    poll.find('test-poll__submit').listeners.get('click')()
+    assert.equal(votes.length, 1)
+    const { signal, ...request } = votes[0]
+    assert.deepEqual(request, { pollId: 'p', optionIds: ['no'], revision: 'current' })
+    assert.ok(signal instanceof AbortSignal && !signal.aborted)
+    poll.renderer.destroy(poll.element)
+    assert.equal(signal.aborted, true)
+    const children = [...poll.element.children]
+    if (outcome === 'fulfilled') resolve({ ...revisionResult('newer', 0, 4), currentUserVote: ['no'] })
+    else reject(new Error('Retired vote failed'))
+    await settle()
+    assert.ok(poll.element.children.length === children.length && poll.element.children.every((node, index) => node === children[index]))
+    assert.deepEqual(errors, [])
+  })
 }
