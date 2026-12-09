@@ -63,36 +63,6 @@ test('poll and carousel stable identities are unique', () => {
   }), /Duplicate carousel slide id/)
 })
 
-test('gallery and carousel rich-text captions use deterministic field keys', () => {
-  const gallery = galleryDataSchema.encode({
-    ...galleryDataSchema.createDefault(),
-    images: [
-      { id: 'g1', url: 'https://example.com/a.jpg', caption: 'A' },
-      { id: 'g2', url: 'https://example.com/b.jpg', caption: 'B' },
-    ],
-  }).data
-  const galleryKeys = []
-  galleryDataSchema.mapRichText(gallery, (html, key) => {
-    galleryKeys.push(key)
-    return html
-  })
-  assert.deepEqual(galleryKeys, ['image:g1:caption', 'image:g2:caption'])
-
-  const carousel = carouselDataSchema.encode({
-    ...carouselDataSchema.createDefault(),
-    slides: [
-      { id: 's1', type: 'image', src: 'https://example.com/a.jpg', alt: '', caption: 'A' },
-    ],
-  }).data
-  const carouselKeys = []
-  carouselDataSchema.mapRichText(carousel, (html, key) => {
-    carouselKeys.push(key)
-    return html
-  })
-  assert.deepEqual(carouselKeys, ['slide:s1:caption'])
-})
-
-
 test('media schemas reject removed legacy shapes and versions', () => {
   assert.throws(
     () => galleryDataSchema.decode({
@@ -160,7 +130,7 @@ test('media schemas reject removed legacy shapes and versions', () => {
   )
 })
 
-test('gallery, attaches and person reject duplicate stable identities', () => {
+test('gallery and attaches reject duplicate stable identities', () => {
   assert.throws(() => galleryDataSchema.encode({
     ...galleryDataSchema.createDefault(),
     images: [

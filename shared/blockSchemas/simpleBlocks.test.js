@@ -9,68 +9,37 @@ import { toggleDataSchema } from './toggle.js'
 import { spoilerDataSchema } from './spoiler.js'
 
 const schemas = [
-  ['delimiter', delimiterDataSchema],
-  ['quote', quoteDataSchema],
-  ['warning', warningDataSchema],
-  ['raw', rawDataSchema],
-  ['toggle', toggleDataSchema],
-  ['spoiler', spoilerDataSchema],
+  ['delimiter', delimiterDataSchema, {}],
+  ['quote', quoteDataSchema, { text: '', caption: '' }],
+  ['warning', warningDataSchema, { title: '', message: '' }],
+  ['raw', rawDataSchema, { html: '' }],
+  ['toggle', toggleDataSchema, { title: '', content: '', open: false }],
+  ['spoiler', spoilerDataSchema, { label: '', content: '' }],
 ]
 
-test('simple v2 block schemas expose editor-valid canonical defaults', () => {
-  for (const [name, schema] of schemas) {
+for (const [name, schema, expected] of schemas) {
+  test(`${name} schema supplies the canonical empty authoring record`, () => {
     const value = schema.createDefault()
-    assert.deepEqual(schema.encode(value).data, value, name)
-  }
-})
+    assert.deepEqual(value, expected)
+    assert.deepEqual(schema.encode(value), { dataVersion: 1, data: expected })
+  })
+}
 
-test('quote rich-text fields use stable logical keys', () => {
-  const seen = []
-  const mapped = quoteDataSchema.mapRichText(
-    { text: 'A', caption: 'B' },
-    (html, key) => {
-      seen.push([key, html])
-      return html
-    },
-  )
-  assert.deepEqual(seen, [['text', 'A'], ['caption', 'B']])
-  assert.deepEqual(mapped, { text: 'A', caption: 'B' })
-})
-
-test('warning rich-text fields use stable logical keys', () => {
-  const seen = []
-  warningDataSchema.mapRichText(
-    { title: 'A', message: 'B' },
-    (html, key) => {
-      seen.push([key, html])
-      return html
-    },
-  )
-  assert.deepEqual(seen, [['title', 'A'], ['message', 'B']])
-})
-
-test('toggle and spoiler rich-text fields keep distinct keys', () => {
-  const toggle = []
-  toggleDataSchema.mapRichText(
-    { title: 'A', content: 'B', open: false },
-    (html, key) => {
-      toggle.push([key, html])
-      return html
-    },
-  )
-  assert.deepEqual(toggle, [['title', 'A'], ['content', 'B']])
-
-  const spoiler = []
-  spoilerDataSchema.mapRichText(
-    { label: 'A', content: 'B' },
-    (html, key) => {
-      spoiler.push([key, html])
-      return html
-    },
-  )
-  assert.deepEqual(spoiler, [['label', 'A'], ['content', 'B']])
+// Authored nonempty records and distinct rich-text field transformations for
+// these schemas are exercised in authoredData.test.js. Keep the closed
+// disclosure and raw literal cases as separate contract boundaries.
+test('closed Toggle retains its disclosure state through rich-text mapping', () => {
+  const data = { title: 'Closed', content: 'Body', open: false }
+  const mapped = toggleDataSchema.mapRichText(data, (html, key) => {
+    assert.equal(html, key === 'title' ? 'Closed' : 'Body')
+    return key === 'title' ? '<b>Section</b>' : '<i>Details</i>'
+  })
+  assert.deepEqual(mapped, { title: '<b>Section</b>', content: '<i>Details</i>', open: false })
+  assert.deepEqual(data, { title: 'Closed', content: 'Body', open: false })
 })
 
 test('raw data is not declared as rich text', () => {
-  assert.equal(rawDataSchema.mapRichText({ html: '<script>x</script>' }, html => html).html, '<script>x</script>')
+  const data = { html: '<script>x</script>' }
+  const mapped = rawDataSchema.mapRichText(data, () => { throw new Error('Raw source was offered as rich text') })
+  assert.deepEqual(mapped, data)
 })
