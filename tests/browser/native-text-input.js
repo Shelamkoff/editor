@@ -258,7 +258,7 @@ for (const [initial, offset, pastedText, expected] of [
   ['abcd', 2, '#ff0000 tail', ['ab#ff0000 tailXcd']],
   ['abcd', 2, '#ff0000 tail\n#00ff00 end', ['ab#ff0000 tail', '#00ff00 endXcd']],
 ]) {
-  test(`physical typing preserves the caret after inline-pattern paste: ${JSON.stringify(pastedText)}`, async () => {
+  test(`physical typing preserves the caret after inline-pattern paste: ${JSON.stringify(pastedText)} into ${JSON.stringify(initial)} at ${offset}`, async () => {
     const editor = make([para('a', initial)], { inlinePlugins: [createColorSwatchPlugin()] })
     const field = editableField(editor, 'a')
     select(field, offset)
