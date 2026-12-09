@@ -1,6 +1,7 @@
 // @ts-nocheck
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { getEventListeners } from 'node:events'
 import { InlinePopupHost } from './InlinePopupHost.js'
 
 class FakeElement {
@@ -496,4 +497,211 @@ test('old popup cleanup cannot redirect new popup content into its own subtree',
   assert.equal(newCleanup, 0, 'never-acquired content cleanup was invoked')
   old.close()
   host.destroy()
+})
+
+// Model only the platform ownership boundary. Node supplies real event
+// registration/removal and AbortSignal semantics; no DOM layout, bubbling or
+// native observer delivery is simulated by the editor under test.
+function lifetimeFixture() {
+  const h = fixture()
+  const document = h.root.ownerDocument, view = document.defaultView
+  const windowEvents = new EventTarget(), documentEvents = new EventTarget()
+  const observers = [], registrations = [], documentRegistrations = []
+  // DOM accepts a boolean capture flag. Normalize it for Node's EventTarget,
+  // whose removeEventListener boolean overload differs from browsers.
+  const options = value => typeof value === 'boolean' ? { capture: value } : value
+  view.Node = FakeElement
+  view.addEventListener = (name, listener, config) => {
+    registrations.push({ name, listener, signal: config?.signal })
+    windowEvents.addEventListener(name, listener, options(config))
+  }
+  document.addEventListener = (name, listener, config) => {
+    documentRegistrations.push({ name, listener })
+    documentEvents.addEventListener(name, listener, options(config))
+  }
+  document.removeEventListener = (name, listener, config) => documentEvents.removeEventListener(name, listener, options(config))
+  view.MutationObserver = class {
+    constructor(callback) { this.callback = callback; this.connected = false; this.disconnects = 0; observers.push(this) }
+    observe(target, config) { this.target = target; this.config = config; this.connected = true }
+    disconnect() { this.connected = false; this.disconnects++ }
+    deliver() { if (this.connected) this.callback([{ type: 'childList', target: this.target }]) }
+  }
+  const mouseDown = target => {
+    const event = new Event('mousedown')
+    // Only the event target is supplied by the DOM boundary double.
+    Object.defineProperty(event, 'target', { value: target })
+    documentEvents.dispatchEvent(event)
+  }
+  return { ...h, windowEvents, documentEvents, registrations, documentRegistrations, observers, mouseDown }
+}
+
+test('inside clicks preserve the popup; an outside click releases its actual event and observation resources', async t => {
+  const h = lifetimeFixture(), content = h.create(), inside = h.create(), anchorChild = h.create()
+  t.after(() => h.host.destroy())
+  content.appendChild(inside)
+  h.anchor.appendChild(anchorChild)
+  const disposed = []
+  let measurements = 0
+  const handle = h.host.showPopup('mention', h.anchor, content, () => disposed.push('closed'), () => {
+    measurements++
+    return { left: 80, top: 100, bottom: 120 }
+  })
+  const surface = h.root.children[1]
+  assert.equal(surface.children[0], content)
+  await Promise.resolve() // outside listener is deliberately deferred until the opening turn ends
+  assert.equal(getEventListeners(h.documentEvents, 'mousedown').length, 1)
+  for (const name of ['resize', 'scroll']) assert.equal(getEventListeners(h.windowEvents, name).length, 1)
+  assert.equal(h.observers.length, 1)
+  assert.equal(h.observers[0].target, h.root)
+  assert.deepEqual(h.observers[0].config, { childList: true, subtree: true })
+  assert.ok(h.registrations.every(({ signal }) => signal instanceof AbortSignal && !signal.aborted))
+  for (const target of [h.anchor, anchorChild, content, inside, surface, null]) {
+    h.mouseDown(target)
+    assert.equal(h.root.children[1], surface, 'an inside or non-node event closed the active popup')
+    assert.deepEqual(disposed, [])
+  }
+  h.windowEvents.dispatchEvent(new Event('resize'))
+  assert.ok(measurements > 1, 'live resize did not reach the anchor measurement')
+  h.mouseDown(h.create())
+  assert.deepEqual(h.root.children, [h.anchor])
+  assert.deepEqual(disposed, ['closed'])
+  assert.ok(h.registrations.every(({ signal }) => signal.aborted))
+  assert.equal(h.observers[0].connected, false)
+  assert.equal(h.observers[0].disconnects, 1)
+  for (const name of ['resize', 'scroll']) assert.equal(getEventListeners(h.windowEvents, name).length, 0)
+  assert.equal(getEventListeners(h.documentEvents, 'mousedown').length, 0)
+  const before = measurements
+  for (const name of ['resize', 'scroll']) h.windowEvents.dispatchEvent(new Event(name))
+  h.observers[0].deliver()
+  h.mouseDown(h.create())
+  handle.close()
+  assert.equal(measurements, before)
+  assert.deepEqual(disposed, ['closed'])
+})
+
+for (const retirement of ['close', 'read-only', 'destroy']) {
+  test(`a popup retired by ${retirement} before its opening microtask cannot attach a late outside listener`, async t => {
+    const h = lifetimeFixture(), disposed = []
+    t.after(() => h.host.destroy())
+    const handle = h.host.showPopup('mention', h.anchor, h.create(), () => disposed.push('closed'))
+    assert.equal(h.root.children.length, 2)
+    assert.equal(getEventListeners(h.documentEvents, 'mousedown').length, 0)
+    if (retirement === 'close') handle.close()
+    else if (retirement === 'read-only') h.host.setReadOnly(true)
+    else h.host.destroy()
+    await Promise.resolve()
+    assert.deepEqual(h.root.children, [h.anchor])
+    assert.deepEqual(disposed, ['closed'])
+    // Registering and immediately removing a stale listener is not equivalent:
+    // host registration can invoke arbitrary application code reentrantly.
+    assert.deepEqual(h.documentRegistrations, [], 'a retired presentation acquired a new document listener')
+    assert.equal(getEventListeners(h.documentEvents, 'mousedown').length, 0)
+    assert.equal(getEventListeners(h.windowEvents, 'resize').length, 0)
+    assert.equal(getEventListeners(h.windowEvents, 'scroll').length, 0)
+    assert.equal(h.observers[0].connected, false)
+    handle.close()
+    assert.deepEqual(disposed, ['closed'])
+  })
+}
+
+test('observer delivery after removal of the author anchor releases its popup and leaves a new anchor usable', async t => {
+  const h = lifetimeFixture(), disposed = []
+  t.after(() => h.host.destroy())
+  h.host.showPopup('old', h.anchor, h.create(), () => disposed.push('old'))
+  await Promise.resolve()
+  assert.equal(h.observers[0].connected, true)
+  h.anchor.remove()
+  h.observers[0].deliver()
+  assert.deepEqual(h.root.children, [])
+  assert.deepEqual(disposed, ['old'])
+  assert.equal(h.observers[0].connected, false)
+  assert.equal(getEventListeners(h.documentEvents, 'mousedown').length, 0)
+  const nextAnchor = h.create()
+  h.root.appendChild(nextAnchor)
+  const next = h.host.showPopup('next', nextAnchor, h.create(), () => disposed.push('next'))
+  await Promise.resolve()
+  assert.equal(h.root.children.length, 2)
+  next.close()
+  assert.deepEqual(h.root.children, [nextAnchor])
+  assert.deepEqual(disposed, ['old', 'next'])
+})
+
+test('captured old observer and viewport callbacks cannot reposition or close a successor', async t => {
+  const h = lifetimeFixture(), disposed = []
+  t.after(() => h.host.destroy())
+  h.host.showPopup('old', h.anchor, h.create(), () => disposed.push('old'))
+  await Promise.resolve()
+  const oldCallbacks = h.registrations.map(({ listener }) => listener)
+  const oldObserver = h.observers[0]
+  const newAnchor = h.create()
+  h.root.appendChild(newAnchor)
+  let measured = 0
+  const next = h.host.showPopup('next', newAnchor, h.create(), () => disposed.push('next'), () => {
+    measured++
+    return { left: 80, top: 90, bottom: 110 }
+  })
+  await Promise.resolve()
+  const surface = h.root.children[2]
+  assert.deepEqual(disposed, ['old'])
+  assert.equal(oldObserver.connected, false)
+  const before = measured
+  h.anchor.remove()
+  // Simulate native delivery already captured before the resource was retired.
+  for (const callback of oldCallbacks) callback(new Event('resize'))
+  oldObserver.callback([])
+  assert.equal(h.root.children[1], surface)
+  assert.equal(measured, before, 'a retired platform callback measured a new popup')
+  assert.deepEqual(disposed, ['old'])
+  h.windowEvents.dispatchEvent(new Event('resize'))
+  assert.equal(measured, before + 1, 'successor viewport callback was not live')
+  // Anchor removal is not delivered to the active observer yet. Even when
+  // its condition would be true, the retired observer has no successor authority.
+  newAnchor.remove()
+  oldObserver.callback([])
+  assert.deepEqual(h.root.children, [surface])
+  assert.deepEqual(disposed, ['old'])
+  h.observers[1].deliver()
+  next.close()
+  assert.deepEqual(disposed, ['old', 'next'])
+  assert.deepEqual(h.root.children, [])
+})
+
+for (const denied of ['read-only', 'detached root', 'foreign anchor', 'destroyed']) {
+  test(`popup admission in a ${denied} host releases the caller cleanup without mounting`, async t => {
+    const h = lifetimeFixture(), disposed = []
+    const host = new InlinePopupHost({ root: h.root, isReadOnly: () => denied === 'read-only' })
+    t.after(() => { host.destroy(); h.host.destroy() })
+    let anchor = h.anchor
+    if (denied === 'detached root') h.root.isRoot = false
+    if (denied === 'foreign anchor') {
+      const outside = h.create()
+      outside.isRoot = true
+      anchor = h.create()
+      outside.appendChild(anchor)
+    }
+    if (denied === 'destroyed') host.destroy()
+    const content = h.create()
+    const handle = host.showPopup('owner', anchor, content, () => disposed.push('denied'))
+    await Promise.resolve()
+    assert.deepEqual(h.root.children, [h.anchor])
+    assert.equal(content.parentNode, null)
+    assert.deepEqual(disposed, ['denied'])
+    assert.equal(h.registrations.length, 0)
+    assert.equal(h.observers.length, 0)
+    assert.equal(getEventListeners(h.documentEvents, 'mousedown').length, 0)
+    handle.close()
+    assert.deepEqual(disposed, ['denied'])
+  })
+}
+
+test('leaving read-only mode does not close an already live popup', t => {
+  const h = lifetimeFixture(), disposed = []
+  t.after(() => h.host.destroy())
+  const handle = h.host.showPopup('owner', h.anchor, h.create(), () => disposed.push('closed'))
+  const surface = h.root.children[1]
+  h.host.setReadOnly(false)
+  assert.equal(h.root.children[1], surface)
+  assert.deepEqual(disposed, [])
+  handle.close()
+  assert.deepEqual(disposed, ['closed'])
 })
