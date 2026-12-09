@@ -457,3 +457,133 @@ test('public insert selects its inserted block when no later author decision exi
   const id = api.insert({ type: 'paragraph', data: { text: 'New' } })
   assert.equal(view.currentId, id)
 })
+
+// Exercise the actual runtime, view and interaction state through the public
+// handle. Only DOM reconciliation/focus and composition lifetime are ports.
+function integratedPublicApi(t) {
+  const schema = createVersionedDataSchema({ currentVersion: 1,
+    createDefault: () => ({ text: '' }), normalize: data => ({ text: data.text }) })
+  const definition = { type: 'paragraph', schema }
+  const makeBlock = (id, text) => ({ id, type: 'paragraph', dataVersion: 1, data: { text } })
+  const blocks = [makeBlock('a', 'A'), makeBlock('b', 'B'), makeBlock('c', 'C')]
+  let serial = 0, destroyed = false
+  const runtime = new DocumentRuntime({
+    registry: { defaultBlockType: 'paragraph', hasBlock: type => type === 'paragraph',
+      getBlockDefinition: type => type === 'paragraph' ? definition : undefined },
+    data: { version: '2.0.0', blocks }, createId: () => `fresh-${++serial}`,
+  })
+  const reconciler = { getElement: () => null, focus: () => false }
+  const interaction = new InteractionState({ runtime, reconciler })
+  const view = new EditorViewModel({ runtime, reconciler, interaction, selection: {} })
+  const api = new EditorBlocksApi({ runtime, view, isDestroyed: () => destroyed })
+  const editor = new EditorHandle({ runtime, view, blocks: api,
+    isDestroyed: () => destroyed, setReadOnly: value => runtime.setReadOnly(value),
+    destroy() { destroyed = true; runtime.destroy() },
+  })
+  t.after(() => editor.destroy())
+  return { editor, api, blocks, makeBlock }
+}
+
+test('read-only public handle preserves host authoring and its history while denying interaction replay', t => {
+  const { editor, api, blocks, makeBlock } = integratedPublicApi(t)
+  editor.setReadOnly(true)
+  assert.equal(editor.readOnly, true)
+  const id = api.insert({ type: 'paragraph', data: { text: 'Host inserted' } }, 1)
+  assert.deepEqual(editor.save().blocks, [blocks[0], makeBlock(id, 'Host inserted'), blocks[1], blocks[2]])
+  api.move('c', 0)
+  api.update('a', current => ({ data: { text: current.data.text + ' updated' } }))
+  api.remove('b')
+  const after = [blocks[2], makeBlock('a', 'A updated'), makeBlock(id, 'Host inserted')]
+  assert.deepEqual(editor.save().blocks, after)
+  assert.equal(editor.canUndo, false)
+  assert.equal(editor.canRedo, false)
+  assert.throws(() => editor.undo(), /read-only/)
+  assert.throws(() => editor.redo(), /read-only/)
+  assert.deepEqual(editor.save().blocks, after)
+  editor.setReadOnly(false)
+  assert.equal(editor.canUndo, true)
+  for (let i = 0; i < 4; i++) assert.equal(editor.undo(), true)
+  assert.deepEqual(editor.save().blocks, blocks)
+  assert.equal(editor.canUndo, false)
+  assert.equal(editor.canRedo, true)
+  for (let i = 0; i < 4; i++) assert.equal(editor.redo(), true)
+  assert.deepEqual(editor.save().blocks, after)
+  assert.equal(editor.canRedo, false)
+})
+
+test('public structural edits reconcile current and selected block identities across document replacements and history', t => {
+  const { editor, api, blocks, makeBlock } = integratedPublicApi(t)
+  assert.equal(editor.blocks, api)
+  assert.equal(api.count, 3)
+  assert.equal(api.currentId, 'a')
+  api.setCurrent('b')
+  api.select(['c', 'a', 'c'])
+  const selected = api.selectedIds()
+  assert.deepEqual(selected, ['a', 'c'])
+  assert.equal(Object.isFrozen(selected), true)
+  api.move('c', 0)
+  const moved = [blocks[2], blocks[0], blocks[1]]
+  assert.deepEqual(api.list().map(block => block.id), ['c', 'a', 'b'])
+  assert.equal(api.at(0).id, 'c')
+  assert.equal(api.indexOf('b'), 2)
+  assert.deepEqual(api.selectedIds(), ['c', 'a'])
+  assert.deepEqual(selected, ['a', 'c'])
+  api.clearSelection()
+  assert.deepEqual(api.selectedIds(), [])
+  api.select(['b', 'c'])
+  const replacement = [makeBlock('b', 'Replacement B'), makeBlock('a', 'Replacement A')]
+  editor.render({ version: '2.0.0', blocks: replacement })
+  assert.deepEqual(editor.save().blocks, replacement)
+  assert.equal(api.currentId, 'b')
+  assert.deepEqual(api.selectedIds(), [], 'render revokes selection even when the IDs survive')
+  api.select(['a'])
+  assert.equal(editor.undo(), true)
+  assert.deepEqual(editor.save().blocks, moved)
+  assert.deepEqual(api.selectedIds(), [])
+  api.select(['b'])
+  assert.equal(editor.redo(), true)
+  assert.deepEqual(editor.save().blocks, replacement)
+  assert.deepEqual(api.selectedIds(), [])
+  api.select(['b'])
+  editor.clear()
+  assert.equal(api.count, 1)
+  const fresh = api.at(0)
+  assert.notEqual(fresh.id, 'a')
+  assert.notEqual(fresh.id, 'b')
+  assert.deepEqual(fresh.data, { text: '' })
+  assert.equal(api.currentId, fresh.id)
+  assert.deepEqual(api.selectedIds(), [])
+  assert.equal(editor.undo(), true)
+  assert.deepEqual(editor.save().blocks, replacement)
+  assert.equal(api.currentId, 'b')
+  assert.equal(editor.redo(), true)
+  assert.equal(api.currentId, fresh.id)
+  assert.deepEqual(api.at(0).data, { text: '' })
+})
+
+test('all retained public read and command ports reject after destruction before invoking caller code', t => {
+  const { editor, api } = integratedPublicApi(t)
+  let reads = 0
+  const input = { get type() { reads++; return 'paragraph' } }
+  const producer = () => { reads++; return {} }
+  const ids = { *[Symbol.iterator]() { reads++; yield 'a' } }
+  const target = { get type() { reads++; return 'paragraph' }, get fieldKey() { reads++; return 'text' } }
+  assert.equal(editor.isReady, true)
+  assert.equal(editor.destroy(), undefined)
+  assert.equal(editor.destroy(), undefined)
+  assert.equal(editor.isReady, false)
+  for (const [name, operation] of [
+    ['blocks', () => editor.blocks], ['canUndo', () => editor.canUndo], ['canRedo', () => editor.canRedo],
+    ['readOnly', () => editor.readOnly], ['save', () => editor.save()], ['render', () => editor.render({})],
+    ['clear', () => editor.clear()], ['undo', () => editor.undo()], ['redo', () => editor.redo()],
+    ['focus', () => editor.focus()], ['setReadOnly', () => editor.setReadOnly(true)],
+    ['insertInlinePlugin', () => editor.insertInlinePlugin('mention', {})], ['on', () => editor.on('document:changed', () => {})],
+    ['count', () => api.count], ['currentId', () => api.currentId], ['get', () => api.get('a')],
+    ['at', () => api.at(0)], ['list', () => api.list()], ['indexOf', () => api.indexOf('a')],
+    ['selectedIds', () => api.selectedIds()], ['setCurrent', () => api.setCurrent('a')], ['select', () => api.select(ids)],
+    ['clearSelection', () => api.clearSelection()], ['insert', () => api.insert(input)], ['update', () => api.update('a', producer)],
+    ['remove', () => api.remove('a')], ['move', () => api.move('a', 1)], ['convert', () => api.convert('a', target)],
+    ['block focus', () => api.focus('a', target)], ['iterate', () => [...api]],
+  ]) assert.throws(operation, /destroyed/i, name)
+  assert.equal(reads, 0)
+})
