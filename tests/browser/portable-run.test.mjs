@@ -72,3 +72,55 @@ test('a Carousel report cannot pass with missing or nonempty native error observ
   assert.throws(() => check({ operations: report.operations, mutations: report.mutations }))
   assert.throws(() => check({ ...report, browserErrors: [{ phase: 'resize', realm: 'foreign document', message: 'ResizeObserver loop' }] }))
 })
+
+// The diagnostic fixture intentionally contains failures. Its self-reported
+// booleans alone cannot prove that the correct failures were actually seen.
+function harnessReport() {
+  const cases = [
+    ['unexpected DOM handler exception', 'FAIL', 'Error: unexpected event'],
+    ['unexpected rejected promise', 'FAIL', 'Error: unexpected rejection'],
+    ['synchronous assertion failure', 'FAIL', 'Error: assertion witness'],
+    ['expected event is observed', 'PASS'],
+    ['missing expected event is a failure', 'FAIL', 'Expected browser error was not raised: /never raised/'],
+    ['wrong event cannot satisfy an expectation', 'FAIL', 'Error: wrong message\nExpected browser error was not raised: /expected message/'],
+    ['one expectation does not swallow two events', 'FAIL', 'Error: same message'],
+    ['later clean case is independent', 'PASS'],
+    ['synthetic clipboard transport retains text, HTML, private formats and files through dispatch', 'PASS'],
+  ]
+  return { correct: true, messagesRetained: true,
+    want: cases.map(([, status]) => status),
+    outcomes: cases.map(([name, status, error]) => ({ name, status, ...(error ? { error } : {}) })),
+    clipboardProbes: ['paste', 'copy', 'cut'].map(type => ({ type, sameTransfer: true, text: true, html: true,
+      privateFormat: true, file: true, writable: true, usable: true, error: null })),
+  }
+}
+
+const checkHarness = value => validatePortableResult('pass', JSON.stringify(value), { page: 'harness-contract.html' })
+
+test('harness diagnostic requires the exact named cases and retained error witnesses', () => {
+  assert.doesNotThrow(() => checkHarness(harnessReport()))
+  for (const index of [0, 1, 2, 4, 5, 6]) {
+    const report = harnessReport()
+    report.outcomes[index].error = 'Unrelated failure'
+    assert.throws(() => checkHarness(report), /Incomplete or invalid fixture result/)
+  }
+  const wrongName = harnessReport()
+  wrongName.outcomes[0].name = 'Unrelated case'
+  assert.throws(() => checkHarness(wrongName), /Incomplete or invalid fixture result/)
+  const wrongExpectation = harnessReport()
+  wrongExpectation.outcomes[5].error = 'Error: wrong message'
+  assert.throws(() => checkHarness(wrongExpectation), /Incomplete or invalid fixture result/)
+})
+
+test('harness diagnostic requires coherent probe observations but permits a recorded browser limitation', () => {
+  const report = harnessReport()
+  report.clipboardProbes[0] = { type: 'paste', sameTransfer: false, text: false, html: false,
+    privateFormat: false, file: false, writable: true, usable: false, error: null }
+  assert.doesNotThrow(() => checkHarness(report))
+  for (const alter of [probe => { delete probe.text }, probe => { probe.file = 'yes' },
+    probe => { probe.sameTransfer = false }, probe => { probe.error = 'Probe failed' }]) {
+    const invalid = harnessReport()
+    alter(invalid.clipboardProbes[1])
+    assert.throws(() => checkHarness(invalid), /Incomplete or invalid fixture result/)
+  }
+})

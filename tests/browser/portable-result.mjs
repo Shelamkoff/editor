@@ -46,16 +46,39 @@ function completeCase(item, allowTelemetry = false) {
         || (allowTelemetry && !Object.hasOwn(observation, 'status') && item.failureCount === 0))))
 }
 
-const harnessOutcomes = ['FAIL', 'FAIL', 'FAIL', 'PASS', 'FAIL', 'FAIL', 'FAIL', 'PASS', 'PASS']
+// Keep independent witnesses for the diagnostic, including the deliberate
+// failures. A fixture cannot certify itself merely by publishing true flags.
+const harnessCases = [
+  ['unexpected DOM handler exception', 'FAIL', ['unexpected event']],
+  ['unexpected rejected promise', 'FAIL', ['unexpected rejection']],
+  ['synchronous assertion failure', 'FAIL', ['assertion witness']],
+  ['expected event is observed', 'PASS'],
+  ['missing expected event is a failure', 'FAIL', ['Expected browser error was not raised: /never raised/']],
+  ['wrong event cannot satisfy an expectation', 'FAIL', ['wrong message', 'Expected browser error was not raised: /expected message/']],
+  ['one expectation does not swallow two events', 'FAIL', ['same message']],
+  ['later clean case is independent', 'PASS'],
+  ['synthetic clipboard transport retains text, HTML, private formats and files through dispatch', 'PASS'],
+]
+const harnessOutcomes = harnessCases.map(([, status]) => status)
+const probeFlags = ['sameTransfer', 'text', 'html', 'privateFormat', 'file', 'writable']
+function validProbe(value, type) {
+  return record(value) && value.type === type
+    && probeFlags.every(key => typeof value[key] === 'boolean')
+    && (value.error === null || named(value.error))
+    && value.usable === (value.error === null && probeFlags.every(key => value[key]))
+}
 function harnessContract(value) {
   return record(value) && value.correct === true && value.messagesRetained === true
     && Array.isArray(value.want) && value.want.length === harnessOutcomes.length
     && value.want.every((status, index) => status === harnessOutcomes[index])
     && validCases(value.outcomes, item => item.status === 'PASS' ? completeCase(item) : item.status === 'FAIL' && named(item.error))
-    && value.outcomes.length === harnessOutcomes.length
-    && value.outcomes.every((item, index) => item.status === harnessOutcomes[index])
+    && value.outcomes.length === harnessCases.length
+    && harnessCases.every(([name, status, witnesses = []], index) => {
+      const item = value.outcomes[index]
+      return item.name === name && item.status === status && witnesses.every(message => item.error?.includes(message))
+    })
     && Array.isArray(value.clipboardProbes) && value.clipboardProbes.length === 3
-    && ['paste', 'copy', 'cut'].every((type, index) => value.clipboardProbes[index]?.type === type)
+    && ['paste', 'copy', 'cut'].every((type, index) => validProbe(value.clipboardProbes[index], type))
 }
 
 export function validatePortableResult(status, summary, { page, progress = null, pageErrors = [] } = {}) {
