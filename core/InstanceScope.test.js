@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { getEventListeners } from 'node:events'
 
 import { InstanceScope } from './InstanceScope.js'
 
@@ -1105,4 +1106,70 @@ test('failed host abort-listener installation revokes scope before exposing new 
     context.updateData(() => { writes++; return { value: 2 } })
     assert.equal(writes, 0)
   }
+})
+
+
+test('replacing the host signal retires only the previous subscription and keeps the new owner authoritative', () => {
+  const h = harness({ staged: false })
+  const previous = new AbortController(), current = new AbortController()
+  const external = () => {}
+  previous.signal.addEventListener('abort', external)
+  current.signal.addEventListener('abort', external)
+  const listeners = signal => getEventListeners(signal, 'abort')
+  try {
+    h.scope.configure({ signal: previous.signal })
+    const task = h.context.beginTask()
+    const first = listeners(previous.signal)
+    assert.equal(first.length, 2)
+    h.scope.configure({ signal: previous.signal })
+    assert.equal(listeners(previous.signal).length, first.length, 'reconfiguring the same signal must not acquire another subscription')
+    assert.ok(listeners(previous.signal).includes(external))
+    h.scope.configure({ signal: current.signal })
+    assert.deepEqual(listeners(previous.signal), [external])
+    assert.equal(listeners(current.signal).length, 2)
+    previous.abort()
+    assert.equal(h.scope.revoked, false)
+    assert.equal(task.signal.aborted, false)
+    assert.equal(task.commit(data => ({ ...data, value: 7 })), true)
+    assert.deepEqual(h.data(), { value: 7, nested: { stable: true } })
+
+    const pending = h.context.beginTask()
+    current.abort()
+    assert.equal(h.scope.revoked, true)
+    assert.equal(pending.signal.aborted, true)
+    assert.equal(pending.commit(() => assert.fail('retired task ran')), false)
+    assert.throws(() => h.context.getData(), { name: 'AbortError' })
+    assert.deepEqual(listeners(current.signal), [external])
+    assert.equal(h.updates.length, 1)
+  } finally { h.scope.revoke() }
+})
+
+test('explicit revocation removes only its subscription from a shared host signal', () => {
+  const first = harness({ staged: false }), second = harness({ staged: false })
+  const controller = new AbortController(), external = () => {}
+  const signal = controller.signal
+  signal.addEventListener('abort', external)
+  try {
+    first.scope.configure({ signal })
+    second.scope.configure({ signal })
+    const firstTask = first.context.beginTask(), secondTask = second.context.beginTask()
+    const listeners = getEventListeners(signal, 'abort')
+    assert.equal(listeners.length, 3)
+    first.scope.revoke()
+    first.scope.revoke()
+    assert.deepEqual(getEventListeners(signal, 'abort'), [external, listeners[2]])
+    assert.equal(firstTask.signal.aborted, true)
+    assert.equal(secondTask.signal.aborted, false)
+    assert.equal(firstTask.commit(() => assert.fail('revoked producer ran')), false)
+    assert.equal(secondTask.commit(data => ({ ...data, value: 8 })), true)
+    assert.deepEqual(first.data(), { value: 1, nested: { stable: true } })
+    assert.deepEqual(second.data(), { value: 8, nested: { stable: true } })
+    const next = second.context.beginTask()
+    controller.abort()
+    assert.equal(next.signal.aborted, true)
+    assert.equal(second.scope.revoked, true)
+    assert.deepEqual(getEventListeners(signal, 'abort'), [external])
+    assert.equal(first.updates.length, 0)
+    assert.equal(second.updates.length, 1)
+  } finally { first.scope.revoke(); second.scope.revoke() }
 })
