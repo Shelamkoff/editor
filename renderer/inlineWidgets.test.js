@@ -45,7 +45,7 @@ function harness(render, { registered = true } = {}) {
     ? new Map([['third-party', { schema: { decode: input => input }, render }]])
     : new Map()
   const fragment = {}
-  return { invoke: () => renderInlineWidgets(fragment, inline, registry, ownerDocument), token, fragment, ownerDocument }
+  return { invoke: () => renderInlineWidgets(fragment, inline, registry, ownerDocument), token, fragment, ownerDocument, inline }
 }
 
 for (const namespace of [null, 'urn:rector:author-class']) test(`literal inline text markers (${namespace ?? 'HTML'}) never render as widgets with colliding sidecar IDs`, () => {
@@ -82,9 +82,11 @@ test('unknown widget types remain inert and valid registered types replace their
   assert.equal(unknown.invoke(), unknown.fragment)
   assert.equal(unknown.token.replaced, null)
 
-  const valid = harness(() => new FakeElement())
+  const valid = harness(() => new FakeElement(valid.ownerDocument))
   assert.equal(valid.invoke(), valid.fragment)
   assert.equal(valid.token.replaced.nodes.length, 3)
+  assert.equal(valid.token.replaced.nodes[0].data, 'before ')
+  assert.equal(valid.token.replaced.nodes[2].data, ' after')
   const element = valid.token.replaced.nodes[1]
   assert.equal(element.attributes['data-inline-plugin'], 'third-party')
   assert.equal(element.attributes['data-id'], 'one')
@@ -172,4 +174,45 @@ test('inline renderer cannot steal a node adopted by a contentEditable setter', 
   assert.throws(probe.invoke, /fresh detached HTMLElement/)
   assert.equal(probe.token.replaced, null)
   assert.equal(node.parentNode, outside)
+})
+
+
+test('inline widget occurrences preserve all authored text and receive independent data in the owning document', () => {
+  const received = [], created = []
+  const original = { label: 'One', nested: { tags: ['first', 'second'] } }
+  const probe = harness((id, data, context) => {
+    received.push({ id, data, document: context.ownerDocument, snapshot: structuredClone(data) })
+    const element = new FakeElement(probe.ownerDocument)
+    element.textContent = data.label + ': ' + data.nested.tags.join(', ')
+    created.push(element)
+    // A consumer must not change canonical data or a later occurrence even
+    // if it mutates a nested value in its own rendering callback.
+    data.nested.tags.push('renderer-local')
+    data.label = 'Changed locally'
+    return element
+  })
+  probe.inline.one.data = structuredClone(original)
+  probe.inline.foreign = { type: 'not-registered', dataVersion: 1, data: {} }
+  probe.token.data = 'Start {{missing}} {{one}} / {{foreign}} {{one}} end'
+
+  assert.equal(probe.invoke(), probe.fragment)
+  assert.equal(received.length, 2)
+  assert.deepEqual(received.map(call => call.id), ['one', 'one'])
+  assert.ok(received.every(call => call.document === probe.ownerDocument))
+  assert.deepEqual(received.map(call => call.snapshot), [original, original])
+  assert.notEqual(received[0].data, received[1].data)
+  assert.notEqual(received[0].data.nested.tags, received[1].data.nested.tags)
+  assert.deepEqual(probe.inline.one.data, original)
+  assert.notEqual(created[0], created[1])
+  assert.deepEqual(created.map(element => element.textContent), ['One: first, second', 'One: first, second'])
+  const nodes = probe.token.replaced.nodes
+  assert.equal(nodes.length, 5)
+  assert.equal(nodes[1], created[0])
+  assert.equal(nodes[3], created[1])
+  assert.deepEqual([nodes[0].data, nodes[2].data, nodes[4].data], ['Start {{missing}} ', ' / {{foreign}} ', ' end'])
+  for (const element of created) {
+    assert.equal(element.attributes['data-inline-plugin'], 'third-party')
+    assert.equal(element.attributes['data-id'], 'one')
+    assert.equal(element.contentEditable, 'false')
+  }
 })
