@@ -7,6 +7,8 @@ import { createCarouselRenderer } from '../../renderer/renderers/carousel/index.
 import { createDefaultRenderersAsync } from '../../renderer/renderers/async.js'
 import rendererLocaleRu from '../../renderer/locale/ru.js'
 import carouselCssUrl from '@shelamkoff/carousel/styles.css?url'
+import { createBrowserErrorLedger } from './browser-error-ledger.mjs'
+import { describeBrowserError } from './describe-error.mjs'
 
 const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADElEQVR42mNk+M/wHwAF/gL+Av7lWQAAAABJRU5ErkJggg=='
 const options = {
@@ -19,6 +21,8 @@ const options = {
 }
 const sandbox = document.querySelector('#sandbox')
 const tick = () => new Promise(resolve => setTimeout(resolve, 0))
+const errors = createBrowserErrorLedger()
+const phase = name => errors.phase(name)
 
 function assert(value, message) {
   if (!value) throw new Error(message)
@@ -217,7 +221,9 @@ async function renderAcrossDocuments() {
     renderer.renderTo(data, holder)
     assert(holder.querySelector('.editor-carousel-block') === initial, 'a repeated render in the same document must retain the block')
 
+    phase('foreign document: stylesheet and adoption')
     const owner = frame.contentDocument
+    errors.observe(owner.defaultView, 'foreign document')
     const applicationStyles = await loadCarouselStyles(owner)
     owner.body.append(holder)
     renderer.renderTo(data, holder)
@@ -238,10 +244,12 @@ async function renderAcrossDocuments() {
     const thumbs = () => [...interactive.querySelectorAll('.carousel__thumb')]
     assert(previous?.ariaLabel === 'Previous image' && next?.ariaLabel === 'Next image', 'arrow labels remain localized')
     const initialDot = dots()[0]
+    phase('foreign document: resize and pagination rebuild')
     holder.style.width = '140px'
     await waitFor(() => dots()[0] && dots()[0] !== initialDot, 'resizing must exercise the rebuilt pagination')
     assert(dots().map(dot => dot.ariaLabel).join(',') === 'Open page 1,Open page 2', 'rebuilt pagination remains localized')
     assert(thumbs().map(thumb => thumb.ariaLabel).join(',') === 'View slide 1,View slide 2', 'rebuilt thumbnails remain localized')
+    phase('foreign document: navigation and focus')
     next.focus()
     assert(owner.activeElement === next, 'the new document owns arrow focus')
     next.click()
@@ -250,12 +258,16 @@ async function renderAcrossDocuments() {
     thumbs()[0].click()
     await waitFor(() => dots()[0]?.getAttribute('aria-current') === 'page', 'the foreign thumbnail did not navigate')
 
+    phase('foreign document: return to original realm')
     sandbox.append(holder)
     renderer.renderTo(data, holder)
     assert(holder.querySelector('.carousel'), 'moving back restores the interactive carousel')
     assert(owner.querySelectorAll('link[data-oe-style]').length === 0, 'the departed document releases its automatic styles')
     assert(applicationStyles.isConnected, 'the renderer leaves the application stylesheet connected')
-  } finally { renderer.destroy(); holder.remove(); frame.remove() }
+  } finally {
+    phase('foreign document: teardown')
+    renderer.destroy(); holder.remove(); frame.remove()
+  }
 }
 
 async function renderWithTrustedTypes() {
@@ -263,6 +275,7 @@ async function renderWithTrustedTypes() {
   sandbox.append(frame)
   const ownerDocument = frame.contentDocument
   const view = ownerDocument.defaultView
+  errors.observe(view, 'Trusted Types document')
   const policy = ownerDocument.createElement('meta')
   policy.httpEquiv = 'Content-Security-Policy'
   policy.content = "require-trusted-types-for 'script'; trusted-types rector dompurify"
@@ -282,11 +295,13 @@ async function renderWithTrustedTypes() {
     assert(blocked && view.trustedTypes.defaultPolicy === null, 'the target document must enforce Trusted Types')
     await loadCarouselStyles(ownerDocument)
 
+    phase('Trusted Types: static render')
     render({ thumbnails: true })
     assert(holder.querySelector('.editor-carousel-block--static'), 'controls that depend on string markup require static output')
     const captions = () => [...holder.querySelectorAll('figcaption')].map(caption => caption.textContent).join(',')
     assert(captions() === 'Caption 1,Caption 2', 'static output retains both captions')
 
+    phase('Trusted Types: interactive render')
     render({ navigation: false, pagination: false, thumbnails: false })
     const interactive = holder.querySelector('.carousel')
     assert(interactive, 'DOM-only carousel should remain interactive under Trusted Types')
@@ -301,11 +316,15 @@ async function renderWithTrustedTypes() {
       return bounds.width > 0 && Math.abs(slide.getBoundingClientRect().left - bounds.left) < 1
     }
     await waitFor(() => view.getComputedStyle(track).display === 'flex' && visible(first), 'the styled first slide must be visible')
+    phase('Trusted Types: navigation')
     interactive.focus()
     assert(ownerDocument.activeElement === interactive, 'the carousel accepts keyboard focus')
     interactive.dispatchEvent(new view.KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'ArrowRight' }))
     await waitFor(() => visible(second), 'ArrowRight must move to the second rendered slide')
-  } finally { renderer.destroy(); frame.remove() }
+  } finally {
+    phase('Trusted Types: teardown')
+    renderer.destroy(); frame.remove()
+  }
 }
 
 async function renderAuthoredLayout() {
@@ -533,8 +552,11 @@ async function verifyEditorAutoplayOwnership() {
 }
 
 async function run() {
+  phase('initial stylesheet')
   await loadCarouselStyles(document)
+  phase('editor autoplay and focus')
   await verifyEditorAutoplayOwnership()
+  phase('editor mount')
   let mutations = 0
   const entry = mount({
     actions: [{
@@ -573,6 +595,7 @@ async function run() {
   )
   assert(!entry.element.querySelector('.oe-carousel-block__toolbar'), 'legacy carousel toolbar is still rendered')
 
+  phase('editor: custom slide source')
   const library = buttonByText(entry.element, '.oe-carousel-block__action-btn', 'Library')
   assert(library instanceof HTMLButtonElement, 'filled carousel lost custom source actions')
   library.click()
@@ -583,6 +606,7 @@ async function run() {
   assert(!saved.slides[2].html.includes('<script'), 'custom HTML slide retained a script in canonical data')
   assert(!saved.slides[2].html.includes('javascript:'), 'custom HTML slide retained an active URL in canonical data')
 
+  phase('editor: URL slide source')
   const urlButton = buttonByText(entry.element, '.oe-carousel-block__action-btn', 'URL')
   assert(urlButton instanceof HTMLButtonElement, 'filled carousel lost URL source')
   urlButton.click()
@@ -591,6 +615,7 @@ async function run() {
   saved = entry.editor.save().blocks[0].data
   assert(saved.slides.some(slide => slide.src === 'https://example.com/added.png'), 'filled URL source was not persisted')
 
+  phase('editor: HTML slide source')
   const htmlButton = buttonByText(entry.element, '.oe-carousel-block__action-btn', 'HTML')
   assert(htmlButton instanceof HTMLButtonElement, 'filled carousel lost HTML source')
   htmlButton.click()
@@ -600,6 +625,7 @@ async function run() {
   const htmlSlide = saved.slides.find(slide => slide.type === 'html' && slide.html.includes('<strong>Safe</strong>'))
   assert(htmlSlide && !htmlSlide.html.includes('<script'), 'filled HTML source was not sanitized and persisted')
 
+  phase('editor: navigation and settings')
   const firstDot = entry.element.querySelector('.oe-carousel-block__dot')
   assert(firstDot instanceof HTMLButtonElement, 'carousel pagination control is missing')
   firstDot.click()
@@ -616,6 +642,7 @@ async function run() {
   sourceInput.dispatchEvent(new Event('change', { bubbles: true }))
   assert(entry.editor.save().blocks[0].data.slides[0].src === beforeInvalid, 'invalid source URL replaced valid media')
 
+  phase('editor: media source replacement')
   panel = await openSettings(entry)
   const currentSource = [...panel.querySelectorAll('.oe-carousel-block__field')]
     .find(label => label.textContent?.includes('Source URL'))?.querySelector('input')
@@ -624,6 +651,7 @@ async function run() {
   await tick()
   assert(entry.editor.save().blocks[0].data.slides[0].src === 'https://example.com/replaced.png', 'source URL replacement did not update canonical data')
 
+  phase('editor: pagination setting')
   panel = await openSettings(entry)
   const pagination = [...panel.querySelectorAll('.oe-carousel-block__switch')]
     .find(label => label.textContent?.toLowerCase().includes('pagination'))?.querySelector('input')
@@ -633,6 +661,7 @@ async function run() {
   await tick()
   assert(entry.editor.save().blocks[0].data.options.pagination === false, 'pagination setting did not update canonical data')
 
+  phase('editor: autoplay delay setting')
   panel = await openSettings(entry)
   const delayInput = [...panel.querySelectorAll('.oe-carousel-block__field')]
     .find(label => label.textContent?.includes('Autoplay delay'))?.querySelector('input')
@@ -642,6 +671,7 @@ async function run() {
   await tick()
   assert(entry.editor.save().blocks[0].data.options.autoplayDelay === 4500, 'autoplay delay setting did not persist')
 
+  phase('editor: aspect ratio setting')
   panel = await openSettings(entry)
   const aspectInput = [...panel.querySelectorAll('.oe-carousel-block__field')]
     .find(label => label.textContent?.includes('Aspect ratio'))?.querySelector('input')
@@ -651,6 +681,7 @@ async function run() {
   await tick()
   assert(entry.editor.save().blocks[0].data.options.aspectRatio === '4 / 3', 'aspect ratio setting did not persist')
 
+  phase('editor: slide reorder')
   const position = panel.querySelector('select[name="slidePosition"]')
   assert(position instanceof HTMLSelectElement, 'slide position control is missing')
   position.value = '2'
@@ -658,6 +689,7 @@ async function run() {
   await tick()
   assert(entry.editor.save().blocks[0].data.slides[0].id !== 'first', 'slide reorder failed')
 
+  phase('editor: slide removal')
   const remove = entry.element.querySelector('[aria-label="Delete slide"]')
   assert(remove instanceof HTMLButtonElement, 'remove slide control is missing')
   const countBeforeRemove = entry.editor.save().blocks[0].data.slides.length
@@ -665,6 +697,7 @@ async function run() {
   await tick()
   assert(entry.editor.save().blocks[0].data.slides.length === countBeforeRemove - 1, 'slide removal failed')
 
+  phase('editor: upload control and teardown')
   const add = buttonByText(entry.element, '.oe-carousel-block__action-btn', 'Add')
   assert(add instanceof HTMLButtonElement, 'carousel Add control is missing')
   add.click()
@@ -682,6 +715,7 @@ async function run() {
   entry.holder.remove()
   assert(!document.body.querySelector('input[type="file"]'), 'destroying carousel leaked a temporary file input')
 
+  phase('editor: pending upload cancellation')
   let resolveUpload
   let lateCommits = 0
   const pending = mount({
@@ -699,6 +733,7 @@ async function run() {
   await tick()
   assert(lateCommits === beforeDestroy, 'upload callback mutated a destroyed carousel block')
 
+  phase('editor: unsupported drop')
   let unsupportedUploads = 0
   const unsupported = mount({
     async uploadFile() {
@@ -715,6 +750,7 @@ async function run() {
   unsupported.editor.destroy()
   unsupported.holder.remove()
 
+  phase('editor: extension fallback')
   const extensionFallback = mount({
     async uploadFile() {
       return { url: pixel }
@@ -728,6 +764,7 @@ async function run() {
   extensionFallback.editor.destroy()
   extensionFallback.holder.remove()
 
+  phase('editor: empty carousel source')
   let emptyCommits = 0
   const empty = mount({
     actions: [{
@@ -746,12 +783,14 @@ async function run() {
   empty.editor.destroy()
   empty.holder.remove()
 
+  phase('editor: read-only projection')
   const readOnly = mount({}, saved, true)
   assert(readOnly.element.querySelector('.oe-carousel-block__stage'), 'read-only carousel did not render its stage')
   assert(!readOnly.element.querySelector('.oe-carousel-block__actions'), 'read-only carousel exposed editing controls')
   readOnly.editor.destroy()
   readOnly.holder.remove()
 
+  phase('renderer: main document mount')
   const renderer = new EditorRenderer({ blockTypes: ['carousel'] })
   const container = document.createElement('div')
   sandbox.appendChild(container)
@@ -767,15 +806,22 @@ async function run() {
   }, 'carousel renderer image did not settle to available width')
   assert(getComputedStyle(renderedImage).maxHeight === 'none', 'carousel renderer still clamps image height')
   assert(!container.querySelector('script'), 'carousel renderer mounted unsafe HTML')
+  phase('renderer: main document teardown')
   renderer.destroy(container)
   renderer.destroy()
   assert(container.childNodes.length === 0, 'carousel renderer leaked DOM on destroy')
   container.remove()
+  phase('renderer: initial foreign document test')
   await renderAcrossDocuments()
+  phase('renderer: Trusted Types setup')
   await renderWithTrustedTypes()
+  phase('renderer: authored vertical layout')
   await renderAuthoredLayout()
+  phase('renderer: lazy HTML and caption')
   await renderLazyCaption()
+  phase('renderer: application preset')
   await renderApplicationPreset()
+  phase('editor: sibling teardown')
   await verifySiblingTeardown()
 
   return {
@@ -789,12 +835,25 @@ async function run() {
   }
 }
 
+errors.observe(window, 'main document')
+let summary, failure
 try {
+  phase('renderer: reject claimed root')
   rejectClaimedCarouselRoot()
-  const summary = await run()
-  document.querySelector('#result').textContent = JSON.stringify(summary)
-  document.body.dataset.status = 'pass'
+  summary = await run()
 } catch (error) {
-  document.querySelector('#result').textContent = error?.stack || String(error)
-  document.body.dataset.status = 'fail'
+  failure = describeBrowserError(error)
+} finally {
+  // Retain observers through final layout and error delivery, including
+  // teardown. Do not retry the operation or cancel any reported error.
+  phase('final layout and cleanup')
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  await tick()
+  const browserErrors = errors.snapshot()
+  errors.dispose()
+  const passed = !failure && browserErrors.length === 0
+  document.querySelector('#result').textContent = passed
+    ? JSON.stringify({ ...summary, browserErrors })
+    : JSON.stringify({ failure: failure ?? null, browserErrors, summary: summary ?? null }, null, 2)
+  document.body.dataset.status = passed ? 'pass' : 'fail'
 }

@@ -64,3 +64,11 @@ test('terminal markers from earlier navigation cannot satisfy the current fixtur
   assert.throws(() => readTerminalBrowserResult(url, { ...pass, status: 'fail' }))
   assert.throws(() => readTerminalBrowserResult(url, { ...pass, summary: '[]' }))
 })
+
+test('a Carousel report cannot pass with missing or nonempty native error observations', () => {
+  const report = { operations: ['renderer'], mutations: 1, browserErrors: [] }
+  const check = value => validatePortableResult('pass', JSON.stringify(value), { page: 'carousel.html' })
+  assert.doesNotThrow(() => check(report))
+  assert.throws(() => check({ operations: report.operations, mutations: report.mutations }))
+  assert.throws(() => check({ ...report, browserErrors: [{ phase: 'resize', realm: 'foreign document', message: 'ResizeObserver loop' }] }))
+})

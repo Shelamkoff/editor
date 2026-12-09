@@ -21,7 +21,7 @@ const legacyReports = new Map([
   ['person-social-registry.html', fields({ prototypeTypes: positive })],
   ['mention.html', fields({ flows: list, queries: value => Array.isArray(value) && value.length > 0 && value.every(item => typeof item === 'string') })],
   ['poll.html', fields({ modes: list, history: list, guards: list })],
-  ['carousel.html', fields({ operations: list, mutations: positive })],
+  ['carousel.html', fields({ operations: list, mutations: positive, browserErrors: empty })],
   ['plugin-surfaces.html', fields({ sourceEditors: list, attachmentFilenameSources: positive, attachmentGroupSize: is(true), settingsPanels: value => Array.isArray(value) && value.every(named), inlineSettings: list, actionSettings: list, history: is(true), dualSettingsApi: is(false) })],
   ['imports.html', fields({ runtimeImportPaths: positive, stylesheetPaths: positive, blockFactoryEntries: positive, removedClassApisChecked: positive, dualApi: is(false), gettingStartedGuides: list })],
   ['slash.html', fields({ flows: list, atomicUndo: is(true), dualRegistry: is(false) })],
