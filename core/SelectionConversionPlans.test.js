@@ -144,3 +144,75 @@ test('collapsed block conversion supplies the owning document to the target impo
     text: 'Rich <b>text</b>',
   })
 })
+
+
+test('accepted matcher and importer receive independent payloads and the result belongs to the conversion', () => {
+  const { services, code } = setup()
+  const payload = { kind: 'rich-text', data: { text: 'Original', details: { labels: ['Author'] } } }
+  const expected = structuredClone(payload)
+  const observed = []
+  let returned
+  const conversion = code.capabilities.conversion
+  conversion.canImport = function (candidate) {
+    observed.push([this, structuredClone(candidate)])
+    candidate.data.text = 'Matcher-local change'
+    candidate.data.details.labels.push('Matcher-local label')
+    return true
+  }
+  conversion.import = function (candidate) {
+    observed.push([this, structuredClone(candidate)])
+    candidate.data.details.labels.push('Imported label')
+    returned = candidate.data
+    return returned
+  }
+  const result = conversionTargetData(services, code, payload, { type: 'code' })
+  assert.deepEqual(observed, [[conversion, expected], [conversion, expected]])
+  assert.deepEqual(payload, expected)
+  assert.deepEqual(result, { text: 'Original', details: { labels: ['Author', 'Imported label'] } })
+  returned.details.labels.push('Late provider edit')
+  assert.deepEqual(result.details.labels, ['Author', 'Imported label'])
+  result.details.labels.push('Consumer edit')
+  assert.deepEqual(returned.details.labels, ['Author', 'Imported label', 'Late provider edit'])
+})
+
+test('nonboolean acceptance and asynchronous importer results cannot configure or assemble a target', () => {
+  for (const invalid of ['yes', 1, null, undefined]) {
+    const { services, code } = setup()
+    const stages = []
+    code.capabilities.conversion.canImport = () => invalid
+    code.capabilities.conversion.import = () => { stages.push('import'); return { text: 'Wrong' } }
+    code.schema.createDefault = () => { stages.push('default'); return { text: '' } }
+    code.toolbox = [{ id: 'configure', configure(data) { stages.push('configure'); return data } }]
+    services.recordFromData = () => { stages.push('assemble') }
+    const source = { id: 'a', type: 'paragraph', data: { text: 'Original' } }
+    assert.throws(() => convertedCanonicalRecord(services, source, { type: 'code', toolboxItemId: 'configure' }), /boolean/)
+    assert.deepEqual(stages, [])
+  }
+  const { services, code } = setup()
+  const stages = []
+  code.capabilities.conversion.import = () => { stages.push('import'); return Promise.resolve({ text: 'Late' }) }
+  code.toolbox = [{ id: 'configure', configure(data) { stages.push('configure'); return data } }]
+  services.recordFromData = () => { stages.push('assemble') }
+  assert.throws(() => convertedCanonicalRecord(services, { id: 'a', type: 'paragraph', data: { text: 'Original' } },
+    { type: 'code', toolboxItemId: 'configure' }), /synchronously/)
+  assert.deepEqual(stages, ['import'])
+})
+
+test('same-type configuration receives owned data and its returned value cannot mutate the accepted result later', () => {
+  const { services, author } = setup()
+  const source = { id: 'a', type: 'paragraph', data: { text: 'Original', hidden: { labels: ['Authored'] } } }
+  const before = structuredClone(source)
+  let retained
+  author.toolbox[0].configure = function (data, context) {
+    assert.equal(this, author.toolbox[0])
+    assert.ok(Object.isFrozen(context))
+    data.hidden.labels.push('Configured')
+    retained = data
+    return data
+  }
+  const record = convertedCanonicalRecord(services, source, { type: 'paragraph', toolboxItemId: 'emphasis' })
+  assert.deepEqual(source, before)
+  assert.deepEqual(record.data, { text: 'Original', hidden: { labels: ['Authored', 'Configured'] } })
+  retained.hidden.labels[0] = 'Retired edit'
+  assert.deepEqual(record.data.hidden.labels, ['Authored', 'Configured'])
+})
