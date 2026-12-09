@@ -27,7 +27,7 @@ function subject() {
 test('committed event fanout does not recapture an already owned structured change', () => {
   const editor = subject()
   const originalOwnKeys = Reflect.ownKeys
-  const transactions = [], documents = [], visits = []
+  const transactions = [], documents = [], visits = [], controlVisits = []
   let payloadVisits = 0
   const restore = () => { Reflect.ownKeys = originalOwnKeys }
   editor.on('transaction:committed', event => {
@@ -41,7 +41,7 @@ test('committed event fanout does not recapture an already owned structured chan
       return originalOwnKeys(value)
     }
     editor.blocks.get('probe')
-    assert(payloadVisits > 0, 'The traversal observer missed a real detached Table snapshot')
+    controlVisits.push(payloadVisits)
     payloadVisits = 0
   })
   editor.on('document:changed', event => {
@@ -65,16 +65,20 @@ test('committed event fanout does not recapture an already owned structured chan
       equal(Object.keys(documents[index]).sort(), ['action', 'changes', 'origin'])
       equal(documents[index].changes, transactions[index].changes)
     }
+    equal(controlVisits.length, 3)
+    assert(controlVisits.every(count => count > 0), 'The traversal observer missed a real detached Table snapshot')
     equal(visits, [0, 0, 0], 'An already published immutable change crossed JSON ownership again')
   } finally { restore() }
 })
 
 test('owned event fanout preserves external capture and isolates observers, snapshots and replay', () => {
-  const editor = subject(), transactions = [], documents = []
+  const editor = subject(), transactions = [], documents = [], mutationAttempts = []
   editor.on('transaction:committed', event => {
     transactions.push(event)
-    equal(Reflect.set(event.changes[0].after.data.rows[0].cells[0], 'text', 'Observer poison'), false)
-    equal(Reflect.set(event.changes[0].after.inline.opaque.data.nested, 'value', 99), false)
+    mutationAttempts.push([
+      Reflect.set(event.changes[0].after.data.rows[0].cells[0], 'text', 'Observer poison'),
+      Reflect.set(event.changes[0].after.inline.opaque.data.nested, 'value', 99),
+    ])
   })
   editor.on('document:changed', event => documents.push(event))
   const external = edited(tableData())
@@ -100,5 +104,6 @@ test('owned event fanout preserves external capture and isolates observers, snap
   equal(editor.blocks.get('probe').data, edited(tableData()))
   equal(transactions.length, 3)
   equal(documents.length, 3)
+  equal(mutationAttempts, [[false, false], [false, false], [false, false]], 'all committed and replayed events must reject observer mutation')
   assert(transactions.every(deeplyFrozen) && documents.every(deeplyFrozen))
 })

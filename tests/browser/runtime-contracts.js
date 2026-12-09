@@ -1014,6 +1014,7 @@ test('throwing or asynchronous popup cleanup cannot stop the next presentation',
 
 test('terminal trigger cancellation is observed and cannot interrupt read-only completion', () => {
   let editor, notices = 0, producers = 0
+  const denials = []
   const definition = {
     type: 'terminal', trigger: '@', icon: '', label: { key: 'terminal', fallback: 'Terminal' }, schema: createColorSwatchPlugin().schema,
     setup(runtime) { return {
@@ -1021,7 +1022,8 @@ test('terminal trigger cancellation is observed and cannot interrupt read-only c
       onTriggerQuery(session) { runtime.showPopup(session.anchor, document.createElement('div')) },
       onTriggerCancel() {
         notices++
-        assert.throws(() => editor.blocks.update('a', () => { producers++; return {} }), /observation|read-only/)
+        try { editor.blocks.update('a', () => { producers++; return {} }) }
+        catch (error) { denials.push(error) }
         throw new Error('Expected terminal failure')
       },
     } },
@@ -1032,6 +1034,8 @@ test('terminal trigger cancellation is observed and cannot interrupt read-only c
   check(document.querySelector('.oe-ip-popup'))
   editor.setReadOnly(true)
   equal(notices, 1)
+  equal(denials.length, 1, 'terminal cancellation must actually reject the nested update')
+  check(/observation|read-only/.test(String(denials[0])), 'terminal cancellation returned an unrelated error')
   equal(producers, 0)
   equal(editor.readOnly, true)
   equal(document.querySelector('.oe-ip-popup'), null)

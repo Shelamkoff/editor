@@ -57,21 +57,23 @@ for (const destination of ['ordinary completion', 'external input', 'another edi
       equal(source.value, '160px', 'Native typing did not reach the Image dimension input')
       equal(editor.save().blocks, before, 'The draft dimension committed before its native change')
 
-      const commits = []
+      const commits = [], handoffs = []
       let currentAtHandoff
       stopObserving = editor.on('transaction:committed', event => {
         if (event.action !== 'commit') return
         commits.push(event.name)
-        assert(!source.isConnected && width() !== source, 'Settings did not replace the committed control')
+        const replaced = !source.isConnected && width() !== source
+        let acquired = null
         if (destination === 'external input') {
           outside.focus()
           outside.setSelectionRange(2, 5, 'backward')
-          assert(document.activeElement === outside, 'The observer did not acquire the external input')
+          acquired = document.activeElement === outside
         } else if (destination === 'another editor field') {
           sibling.focus()
           window.getSelection().setBaseAndExtent(sibling.firstChild, 4, sibling.firstChild, 4)
-          assert(document.activeElement === sibling, 'The observer did not acquire the sibling field')
+          acquired = document.activeElement === sibling
         }
+        handoffs.push({ replaced, acquired })
         currentAtHandoff = editor.blocks.currentId
       })
 
@@ -83,6 +85,8 @@ for (const destination of ['ordinary completion', 'external input', 'another edi
       equal(tabs.length, pointerNavigation ? 0 : 1, 'The source control received the wrong native navigation gesture')
       if (!pointerNavigation) assert(tabs[0].isTrusted && !tabs[0].defaultPrevented, 'Image Settings bypassed normal browser Tab handling')
       equal(commits, ['block.update'], 'Native Settings changed the action or commit count')
+      equal(handoffs, [{ replaced: true, acquired: destination === 'external input' || destination === 'another editor field' ? true : null }],
+        'the commit observer must observe the replacement and actually acquire the requested focus')
       const after = editor.save().blocks
       const expected = structuredClone(before)
       expected[0].data.styles = { ...expected[0].data.styles, width: '160px' }

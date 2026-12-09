@@ -35,27 +35,31 @@ for (const destination of ['ordinary completion', 'external input', 'another edi
       originalControl.focus()
       assert(document.activeElement === originalControl, 'The native settings input did not acquire focus')
       const before = editor.save().blocks
-      const commits = []
+      const commits = [], handoffs = []
       let currentAtHandoff
       stopObserving = editor.on('transaction:committed', event => {
         if (event.action !== 'commit') return
         commits.push(event.name)
-        assert(!originalControl.isConnected && height() !== originalControl, 'Settings projection did not replace its active input')
+        const replaced = !originalControl.isConnected && height() !== originalControl
+        let acquired = null
         if (destination === 'external input') {
           outside.focus()
           outside.setSelectionRange(2, 5, 'backward')
-          assert(document.activeElement === outside, 'The observer did not acquire the external input')
+          acquired = document.activeElement === outside
         } else if (destination === 'another editor field') {
           sibling.focus()
           window.getSelection().setBaseAndExtent(sibling.firstChild, 4, sibling.firstChild, 4)
-          assert(document.activeElement === sibling, 'The observer did not acquire another editor field')
+          acquired = document.activeElement === sibling
         }
+        handoffs.push({ replaced, acquired })
         currentAtHandoff = editor.blocks.currentId
       })
       originalControl.value = '240px'
       originalControl.dispatchEvent(new Event('change', { bubbles: true }))
       await pause()
       equal(commits, ['block.update'], 'Settings changed the canonical operation or commit count')
+      equal(handoffs, [{ replaced: true, acquired: destination === 'ordinary completion' ? null : true }],
+        'the commit observer must observe the replacement and actually acquire the requested focus')
       const after = editor.save().blocks
       equal(after, [{ ...before[0], data: { ...before[0].data, styles: { ...before[0].data.styles, height: '240px' } } }, before[1]],
         'Settings changed data beyond the authored dimension')

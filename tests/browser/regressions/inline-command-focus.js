@@ -78,26 +78,24 @@ for (const type of ['paragraph', 'remounting-text']) for (const action of action
         const other = editableField(editor, 'b')
         const initialLength = getTextLength(source)
         const before = editor.save().blocks
-        const commits = []
+        const commits = [], handoffs = []
         let currentAtHandoff
         stopObserving = editor.on('transaction:committed', event => {
           if (event.action !== 'commit') return
           commits.push(event.name)
-          if (type === 'remounting-text') {
-            assert(!source.isConnected && editableField(editor, 'a') !== source,
-              'The cooperative renderer did not replace its keyed editable field')
-            assert(document.activeElement === document.body,
-              'The remounted field did not expose the focusless projection boundary')
-          }
+          const remounted = type === 'remounting-text' ? !source.isConnected && editableField(editor, 'a') !== source : null
+          const focusless = type === 'remounting-text' ? document.activeElement === document.body : null
+          let acquired = null
           if (destination === 'external input') {
             outside.focus()
             outside.setSelectionRange(2, 5, 'backward')
-            assert(document.activeElement === outside, 'The observer did not acquire the external input')
+            acquired = document.activeElement === outside
           } else if (destination === 'another editor field') {
             other.focus()
             window.getSelection().setBaseAndExtent(other.firstChild, 4, other.firstChild, 4)
-            assert(document.activeElement === other, 'The observer did not acquire another editor field')
+            acquired = document.activeElement === other
           }
+          handoffs.push({ remounted, focusless, acquired })
           currentAtHandoff = editor.blocks.currentId
         })
 
@@ -116,6 +114,10 @@ for (const type of ['paragraph', 'remounting-text']) for (const action of action
         }
         await pause()
         equal(commits, [action.transaction], 'Focus handoff changed the canonical operation or commit count')
+        equal(handoffs, [{ remounted: type === 'remounting-text' ? true : null,
+          focusless: type === 'remounting-text' ? true : null,
+          acquired: destination === 'external input' || destination === 'another editor field' ? true : null }],
+          'the commit observer must witness the remount boundary and acquire the requested focus')
         const after = editor.save().blocks
         equal(after[1], before[1], 'The untouched destination changed')
         assert(editableField(editor, 'b') === other, 'The untouched editing field was remounted')
