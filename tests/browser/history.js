@@ -1,6 +1,7 @@
 import { describeBrowserError } from './describe-error.mjs'
 import { createEditor } from '../../core/index.js'
 import { createDefaultInlineTools } from '../../preset/index.js'
+import { assertDirectedCrossSelection, selectCrossFields } from './verified-cross-selection.js'
 import {
   createHeadingPlugin,
   createListPlugin,
@@ -191,18 +192,42 @@ async function run() {
       data: { text: 'Quote text', caption: 'Quote caption' },
     }],
   })
-  const quoteText = holder.querySelector('.oe-block[data-block-id="quote-format"] .oe-quote__text')
-  const quoteCaption = holder.querySelector('.oe-block[data-block-id="quote-format"] .oe-quote__caption')
-  assert(quoteText instanceof HTMLElement && quoteCaption instanceof HTMLElement, 'quote multi-field fixture is missing')
-  selectBetween(quoteText, 0, quoteCaption, quoteCaption.textContent.length)
-  const quoteBefore = stable(semantic(editor.save()))
-  await clickInlineTool(holder, 'bold')
-  const quoteAfter = editor.save().blocks[0]
-  assert(quoteAfter.data.text.includes('<b>'), 'same-block multi-field formatting missed quote text')
-  assert(quoteAfter.data.caption.includes('<b>'), 'same-block multi-field formatting missed quote caption')
-  assert(editor.undo() === true, 'same-block multi-field formatting is not one undoable command')
-  await delay()
-  assert(stable(semantic(editor.save())) === quoteBefore, 'same-block multi-field undo did not restore the whole block')
+  const quoteFields = () => [
+    holder.querySelector('.oe-block[data-block-id="quote-format"] .oe-quote__text'),
+    holder.querySelector('.oe-block[data-block-id="quote-format"] .oe-quote__caption'),
+  ]
+  const quoteBefore = editor.save().blocks
+  for (const { start, end, backward, formattedText, formattedCaption } of [
+    { start: 0, end: 13, backward: false, formattedText: '<b>Quote text</b>', formattedCaption: '<b>Quote caption</b>' },
+    { start: 6, end: 5, backward: false, formattedText: 'Quote <b>text</b>', formattedCaption: '<b>Quote</b> caption' },
+    { start: 6, end: 5, backward: true, formattedText: 'Quote <b>text</b>', formattedCaption: '<b>Quote</b> caption' },
+  ]) {
+    const [text, caption] = quoteFields()
+    assert(text instanceof HTMLElement && caption instanceof HTMLElement, 'quote multi-field fixture is missing')
+    await selectCrossFields({ holder, editor }, text, start, caption, end, backward)
+    const commits = []
+    const unsubscribe = editor.on('transaction:committed', event => commits.push(event))
+    try {
+      await clickInlineTool(holder, 'bold')
+      const expected = [{ ...quoteBefore[0], data: { ...quoteBefore[0].data,
+        text: formattedText, caption: formattedCaption } }]
+      assert(stable(editor.save().blocks) === stable(expected), 'same-block multi-field formatting changed the wrong interval')
+      assert(commits.length === 1 && commits[0].action === 'commit', 'multi-field formatting was not one transaction')
+      assertDirectedCrossSelection(quoteFields()[0], start, quoteFields()[1], end, backward)
+      assert(editor.undo() === true, 'same-block multi-field formatting is not one undoable command')
+      await delay()
+      assert(stable(editor.save().blocks) === stable(quoteBefore), 'same-block multi-field undo did not restore the whole block')
+      assertDirectedCrossSelection(quoteFields()[0], start, quoteFields()[1], end, backward)
+      assert(editor.redo() === true, 'same-block multi-field redo was rejected')
+      await delay()
+      assert(stable(editor.save().blocks) === stable(expected), 'same-block multi-field redo did not restore the accepted document')
+      assertDirectedCrossSelection(quoteFields()[0], start, quoteFields()[1], end, backward)
+      assert(commits.map(event => event.action).join(',') === 'commit,undo,redo', 'multi-field history published unexpected transactions')
+      assert(editor.undo() === true, 'multi-field cleanup undo was rejected')
+      await delay()
+      assert(stable(editor.save().blocks) === stable(quoteBefore), 'cleanup undo changed the original Quote')
+    } finally { unsubscribe() }
+  }
 
   editor.render({
     version: '2.0.0',
@@ -213,11 +238,12 @@ async function run() {
   })
   const formatA = editable(holder, 'format-a')
   const formatB = editable(holder, 'format-b')
-  selectBetween(formatA, 0, formatB, formatB.textContent.length)
+  await selectCrossFields({ holder, editor }, formatA, 0, formatB, formatB.textContent.length)
   const crossBefore = stable(semantic(editor.save()))
   await clickInlineTool(holder, 'bold')
   let formatted = editor.save().blocks
-  assert(formatted.every(block => block.data.text.includes('<b>')), `cross-block formatting did not update every selected block: ${JSON.stringify(formatted)}`)
+  assert(stable(formatted.map(block => block.data.text)) === stable(['<b>Alpha</b>', '<b>Bravo</b>']),
+    `cross-block formatting did not update exactly the selected text: ${JSON.stringify(formatted)}`)
   assert(editor.undo() === true, 'cross-block formatting is not one undoable command')
   await delay()
   assert(stable(semantic(editor.save())) === crossBefore, 'cross-block formatting undo was not atomic')
@@ -238,7 +264,7 @@ async function run() {
   await delay()
   assert(stable(semantic(editor.save())) === caretBefore, 'collapsed caret reused an older formatting selection')
 
-  selectBetween(editable(holder, 'format-a'), 0, editable(holder, 'format-b'), 5, { backward: true })
+  await selectCrossFields({ holder, editor }, editable(holder, 'format-a'), 0, editable(holder, 'format-b'), 5, true)
   await clickInlineTool(holder, 'align')
   const alignPanel = holder.querySelector('.oe-inline-toolbar__align-panel')
   assert(alignPanel instanceof HTMLElement, 'alignment panel did not open')
@@ -569,6 +595,9 @@ async function run() {
     historyCases: [
       'native typing',
       'structural Enter split',
+      'same-block Quote formatting forward/backward and undo/redo',
+      'cross-block formatting and selection replacement',
+      'cross-block alignment',
       'insert',
       'move',
       'convert',
