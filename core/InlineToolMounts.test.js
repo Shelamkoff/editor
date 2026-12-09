@@ -423,3 +423,76 @@ test('inline mounts reject invalid array lengths before acquiring any source', (
   }
   new InlineToolMounts([source], runtime).destroy()
 })
+
+
+// A retired tool must not strand the other owners when revocation, extension
+// cleanup or the error observer itself fails.
+test('cleanup remains complete and reports the original failures even if its observer throws', () => {
+  const firstSignal = new AbortController(), secondSignal = new AbortController()
+  const revokeError = new Error('First authority revoked with an error')
+  const unbindError = new Error('Second unbind failed')
+  const destroyError = new Error('Second destroy failed')
+  const released = [], observed = []
+  const first = tool('first', { destroy() {
+    released.push(['first', firstSignal.signal.aborted, secondSignal.signal.aborted])
+  } })
+  const second = tool('second', {
+    bindSelectionPort(port) { if (port === null) throw unbindError },
+    destroy() {
+      released.push(['second', firstSignal.signal.aborted, secondSignal.signal.aborted])
+      throw destroyError
+    },
+  })
+  const mounts = new InlineToolMounts([first, second], runtime, error => {
+    observed.push(error)
+    throw new Error('Diagnostic observer failed')
+  })
+  try {
+    mounts.start(mounts.tools[0], {}, {}, {}, () => { firstSignal.abort(); throw revokeError })
+    mounts.start(mounts.tools[1], {}, {}, {}, () => secondSignal.abort())
+    assert.doesNotThrow(() => mounts.destroy())
+    assert.deepEqual(released, [['second', true, true], ['first', true, true]])
+    assert.equal(observed.length, 3)
+    assert.ok(observed.includes(revokeError))
+    assert.ok(observed.includes(unbindError))
+    assert.ok(observed.includes(destroyError))
+    mounts.destroy()
+    assert.equal(released.length, 2)
+    assert.equal(observed.length, 3)
+    const successor = new InlineToolMounts([first, second], runtime)
+    successor.destroy()
+  } finally { mounts.destroy() }
+})
+
+for (const hook of ['bindSelectionPort', 'onMount', 'destroy']) {
+  test(`late rejection from ${hook} is reported after retirement without stranding a successor`, async t => {
+    const failure = new Error('Late extension rejection')
+    let reject
+    const pending = new Promise((_, no) => { reject = no })
+    // Confirm the hook actually returned the deferred result before rejecting it.
+    let called = 0
+    const source = tool('late', { [hook](port) {
+      if (hook === 'bindSelectionPort' && port === null) return
+      if (++called === 1) return pending
+    } })
+    const observed = []
+    const mounts = new InlineToolMounts([source], runtime, error => observed.push(error))
+    t.after(() => mounts.destroy())
+    const start = () => mounts.start(mounts.tools[0], {}, {}, {})
+    if (hook === 'destroy') start()
+    else assert.throws(start, /must complete synchronously/)
+    mounts.destroy()
+    assert.equal(called, 1)
+    if (hook === 'destroy') assert.match(observed[0]?.message ?? '', /must complete synchronously/)
+    else assert.deepEqual(observed, [])
+    const successor = new InlineToolMounts([source], runtime)
+    t.after(() => successor.destroy())
+    successor.start(successor.tools[0], {}, {}, {})
+    reject(failure)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(observed.length, hook === 'destroy' ? 2 : 1)
+    assert.equal(observed.at(-1), failure)
+    successor.destroy()
+    assert.equal(called, 2)
+  })
+}
