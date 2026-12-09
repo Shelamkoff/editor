@@ -1253,3 +1253,184 @@ test('runtime block and inline create operations reject asynchronous instance fa
     registry.destroy()
   }
 })
+
+// Setup is the public extension boundary. The owner document adapter only
+// supplies stylesheet elements; the registry owns real AbortSignals and
+// executes the actual extension callbacks.
+test('setup contexts retain their editor, default block, styles and translation parameters across independent registries', () => {
+  const doc = documentStub(), contexts = [], translated = [], transferred = [], disposed = []
+  const css = Object.freeze(['.author { color: red }'])
+  const createBlock = type => ({ ...blockDefinition(type), styles: ['/shared.css'], setup(context) {
+    contexts.push({ type, context })
+    return { create() { return { type } }, destroy() { disposed.push([context.signal, type, context.signal.aborted]) } }
+  } })
+  const badge = { ...inlineDefinition('badge', '#'), styles: ['/badge.css'], setup(context) {
+    contexts.push({ type: 'badge', context })
+    return { create() { return { type: 'badge' } }, destroy() { disposed.push([context.signal, 'badge', context.signal.aborted]) } }
+  } }
+  const blocks = [createBlock('paragraph'), createBlock('heading')]
+  const adoptObjectURL = (url, owner) => transferred.push([url, owner])
+  const translate = (key, fallback, params) => {
+    translated.push([key, fallback, params])
+    return `Translated ${params?.count ?? 0}`
+  }
+  const a = new ExtensionRegistry({ ownerDocument: doc, blocks, inline: [badge], defaultBlock: 'heading',
+    placeholder: 'Write heading', contentStyles: css, adoptObjectURL, translate })
+  let b
+  try {
+    b = new ExtensionRegistry({ ownerDocument: doc, blocks, inline: [badge], placeholder: 'Write paragraph',
+      acquireStyles: false, contentStyles: css, translate })
+    assert.deepEqual([a.defaultBlockType, b.defaultBlockType], ['heading', 'paragraph'])
+    assert.deepEqual(a.blockTypes, ['paragraph', 'heading'])
+    assert.deepEqual(a.inlineTypes, ['badge'])
+    const byType = entries => ['paragraph', 'heading', 'badge'].map(type => entries.find(entry => entry.type === type)?.context)
+    assert.equal(contexts.length, 6)
+    const [ap, ah, ai] = byType(contexts.slice(0, 3))
+    const [bp, bh, bi] = byType(contexts.slice(3))
+    assert.ok(contexts.every(({ context }) => context.ownerDocument === doc && context.signal instanceof AbortSignal && !context.signal.aborted))
+    assert.equal(ap.signal, ah.signal)
+    assert.equal(ap.signal, ai.signal)
+    assert.equal(bp.signal, bh.signal)
+    assert.equal(bp.signal, bi.signal)
+    assert.notEqual(ap.signal, bp.signal)
+    assert.deepEqual([ap, ah, bp, bh].map(c => [c.isDefaultBlock, c.editorPlaceholder, c.injectStyles, c.contentStyles]), [
+      [false, undefined, true, css], [true, 'Write heading', true, css],
+      [true, 'Write paragraph', false, css], [false, undefined, false, css],
+    ])
+    assert.equal(bp.adoptObjectURL, undefined)
+    const owner = { revokeObjectURL() {} }
+    ah.adoptObjectURL('blob:authored-file', owner)
+    assert.equal(transferred.length, 1)
+    assert.equal(transferred[0][0], 'blob:authored-file')
+    assert.equal(transferred[0][1], owner)
+    assert.equal(ah.t('count', 'Headings', { count: 2 }), 'Translated 2')
+    assert.equal(bi.t('count', 'Badges', { count: 3 }), 'Translated 3')
+    assert.deepEqual(translated, [['plugin.heading.count', 'Headings', { count: 2 }], ['inlinePlugin.badge.count', 'Badges', { count: 3 }]])
+    assert.deepEqual(doc.links.map(link => link.href).sort(), ['/badge.css', '/shared.css'])
+    a.destroy()
+    assert.equal(ap.signal.aborted, true)
+    assert.equal(bp.signal.aborted, false)
+    assert.equal(disposed.length, 3)
+    assert.deepEqual(disposed.map(entry => entry[1]).sort(), ['badge', 'heading', 'paragraph'])
+    assert.ok(disposed.every(([signal, , aborted]) => signal === ap.signal && aborted))
+    assert.deepEqual(doc.links, [], 'the style-disabled editor must not retain stylesheet leases')
+    assert.deepEqual(b.getBlockRuntime('paragraph').create(), { type: 'paragraph' })
+    assert.deepEqual(b.getInlineRuntime('badge').create(), { type: 'badge' })
+    b.destroy()
+    assert.equal(bp.signal.aborted, true)
+    assert.equal(disposed.length, 6)
+    assert.deepEqual(disposed.slice(3).map(entry => entry[1]).sort(), ['badge', 'heading', 'paragraph'])
+    assert.ok(disposed.slice(3).every(([signal, , aborted]) => signal === bp.signal && aborted))
+  } finally { a.destroy(); b?.destroy() }
+})
+
+test('registered paste resolves asynchronous extension results using the captured callback and request authority', async () => {
+  const doc = documentStub(), calls = []
+  const controller = new AbortController()
+  const input = Object.freeze({ kind: 'text', text: 'Article' })
+  const context = { ownerDocument: doc, signal: controller.signal, createId: prefix => prefix + '-42',
+    createObjectURL() { throw new Error('Text paste must not create a media URL') } }
+  const failure = new Error('Provider failed')
+  let finish, reject
+  const paste = {
+    accepts(candidate) { return this === paste && candidate.kind === 'text' },
+    resolve(candidate, actual) {
+      calls.push({ owner: this, candidate, context: actual })
+      return new Promise((yes, no) => { finish = yes; reject = no })
+    },
+  }
+  const registry = new ExtensionRegistry({ ownerDocument: doc,
+    blocks: [{ ...blockDefinition('paragraph'), capabilities: { paste } }] })
+  try {
+    const capability = registry.getBlockDefinition('paragraph').capabilities.paste
+    paste.accepts = () => false
+    paste.resolve = () => { throw new Error('Late provider replacement') }
+    assert.equal(capability.accepts(input), true)
+    assert.equal(capability.accepts({ kind: 'file', file: new File(['image'], 'photo.png', { type: 'image/png' }) }), false)
+    const expected = { kind: 'block', data: { value: 'Article' } }
+    const first = capability.resolve(input, context)
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].owner, paste)
+    assert.equal(calls[0].candidate, input)
+    assert.equal(calls[0].context, context)
+    finish(expected)
+    assert.deepEqual(await first, expected)
+    const second = capability.resolve(input, context)
+    assert.equal(calls.length, 2)
+    reject(failure)
+    await assert.rejects(second, error => error === failure)
+  } finally { registry.destroy(); controller.abort() }
+})
+
+test('paste admission remains synchronous even though the resolver may return a Promise', () => {
+  const registry = new ExtensionRegistry({ ownerDocument: documentStub(), blocks: [{
+    ...blockDefinition('paragraph'), capabilities: { paste: { accepts: () => Promise.resolve(true), resolve: () => null } },
+  }] })
+  try {
+    const capability = registry.getBlockDefinition('paragraph').capabilities.paste
+    assert.throws(() => capability.accepts({ kind: 'text', text: 'Article' }), /must complete synchronously/)
+  } finally { registry.destroy() }
+})
+
+test('toolbox configuration retains its registered receiver, metadata and actual authored data', () => {
+  const context = { createId: prefix => prefix + '-42' }
+  const base = Object.freeze({ value: 'Alpha' })
+  const calls = []
+  const item = { id: 'configured', label: { key: 'configure', fallback: 'Configured block' }, icon: '<svg/>',
+    prefix: 'item', configure(data, operation) {
+      calls.push([this, data, operation])
+      return { value: data.value + ':' + operation.createId(this.prefix) }
+    } }
+  const registry = new ExtensionRegistry({ ownerDocument: documentStub(), blocks: [{ ...blockDefinition('paragraph'), toolbox: [item] }] })
+  try {
+    const [captured] = registry.getBlockDefinition('paragraph').toolbox
+    item.id = 'later'
+    item.label.fallback = 'Changed label'
+    item.icon = 'changed'
+    item.configure = () => ({ value: 'Wrong data' })
+    assert.deepEqual({ id: captured.id, label: captured.label, icon: captured.icon },
+      { id: 'configured', label: { key: 'configure', fallback: 'Configured block' }, icon: '<svg/>' })
+    assert.deepEqual(captured.configure(base, context), { value: 'Alpha:item-42' })
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0][0], item)
+    assert.equal(calls[0][1], base)
+    assert.equal(calls[0][2], context)
+    assert.deepEqual(base, { value: 'Alpha' })
+  } finally { registry.destroy() }
+})
+
+test('each inline extension keeps a stable popup owner and forwards its actual presentation arguments', () => {
+  const contexts = [], presentations = []
+  const definition = (type, trigger) => ({ ...inlineDefinition(type, trigger), setup(context) {
+    contexts.push(context)
+    return { create() { throw new Error('Not used') }, destroy() {} }
+  } })
+  const anchor = {}, content = {}, cleanup = () => {}, measure = () => null
+  const options = { ownerDocument: documentStub(), blocks: [blockDefinition('paragraph')],
+    inline: [definition('mention', '@'), definition('tag', '#')], showPopup(...args) {
+      const handle = { close() {} }
+      presentations.push({ receiver: this, args, handle })
+      return handle
+    } }
+  const a = new ExtensionRegistry(options), b = new ExtensionRegistry(options)
+  try {
+    for (const context of [contexts[0], contexts[0], contexts[1], contexts[2]]) {
+      const handle = context.showPopup(anchor, content, cleanup, measure)
+      assert.equal(handle, presentations.at(-1).handle)
+    }
+    assert.ok(presentations.every(entry => entry.receiver === options && entry.args.length === 5
+      && entry.args[1] === anchor && entry.args[2] === content && entry.args[3] === cleanup && entry.args[4] === measure))
+    const owners = presentations.map(entry => entry.args[0])
+    assert.equal(owners[0], owners[1])
+    assert.notEqual(owners[0], owners[2])
+    assert.notEqual(owners[0], owners[3])
+    a.destroy()
+    let cleaned = 0
+    contexts[0].showPopup(anchor, content, () => { cleaned++ }, measure).close()
+    assert.equal(cleaned, 1)
+    assert.equal(presentations.length, 4)
+    contexts[2].showPopup(anchor, content, cleanup, measure)
+    assert.equal(presentations.length, 5)
+    assert.equal(presentations[4].args[0], owners[3])
+  } finally { a.destroy(); b.destroy() }
+})
