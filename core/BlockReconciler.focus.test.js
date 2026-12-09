@@ -81,3 +81,44 @@ test('optional-focus fallback cannot accept its retired occurrence', () => {
   assert.equal(h.reconciler.focus('a', { fieldKey: 'body' }), false)
   assert.deepEqual(h.reconciler.ids, [])
 })
+
+// A URL editor's native draft can differ from its committed model. The
+// platform adapter below only exposes input values and node ownership.
+// Restoration must use the exact before-input value, without authoring data.
+test('cancelled plain-text composition restores the previous native draft, not the saved record', t => {
+  const h = fixture()
+  t.after(() => h.reconciler.destroy())
+  const title = h.fields.get('title'), body = h.fields.get('body')
+  title.value = 'Draft title'
+  body.value = 'Body plus preedit'
+  assert.equal(h.reconciler.restoreCancelledComposition('a', 'body', body, 'Body draft before composition'), true)
+  assert.equal(body.value, 'Body draft before composition')
+  assert.equal(title.value, 'Draft title')
+  assert.deepEqual(h.reconciler.readBlock('a').data, { title: 'Title', body: 'Body' })
+  assert.equal(h.reconciler.restoreCancelledComposition('a', 'body', body, ''), true)
+  assert.equal(body.value, '', 'empty preedit baseline must be restored too')
+})
+
+for (const [name, deny] of [
+  ['another key', (h, body) => h.reconciler.restoreCancelledComposition('a', 'title', body, 'Retired')],
+  ['another block', (h, body) => h.reconciler.restoreCancelledComposition('missing', 'body', body, 'Retired')],
+  ['missing native baseline', (h, body) => h.reconciler.restoreCancelledComposition('a', 'body', body, undefined)],
+  ['numeric native baseline', (h, body) => h.reconciler.restoreCancelledComposition('a', 'body', body, 42)],
+  ['read-only mode', (h, body) => { h.reconciler.setReadOnly(true); return h.reconciler.restoreCancelledComposition('a', 'body', body, 'Retired') }],
+  ['detached field', (h, body) => { body.remove(); return h.reconciler.restoreCancelledComposition('a', 'body', body, 'Retired') }],
+  ['destroyed owner', (h, body) => { h.reconciler.destroy(); return h.reconciler.restoreCancelledComposition('a', 'body', body, 'Retired') }],
+]) {
+  test(`cancelled native composition cannot change its field after ${name}`, t => {
+    const h = fixture()
+    t.after(() => h.reconciler.destroy())
+    const body = h.fields.get('body'), title = h.fields.get('title')
+    body.value = 'Preedit result'
+    title.value = 'Unaffected title'
+    assert.equal(h.reconciler.restoreCancelledComposition('a', 'body', body, 'Initial draft'), true)
+    assert.equal(body.value, 'Initial draft', 'the fixture must admit restoration before invalidation')
+    body.value = 'Current draft'
+    assert.equal(deny(h, body), false)
+    assert.equal(body.value, 'Current draft')
+    assert.equal(title.value, 'Unaffected title')
+  })
+}

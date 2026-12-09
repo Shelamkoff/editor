@@ -2376,3 +2376,55 @@ test('creation context distinguishes new entries from history replay and recover
     'full recovery projection did not identify itself as restoration')
   reconciler.destroy()
 })
+
+// Alignment belongs to the canonical outer block, not to the plugin's
+// editable root. Verify that a tunes-only edit changes only the presentation.
+test('committed alignment changes preserve plugin identity and recovery restores the saved tune', t => {
+  const { reconciler, store, counters, container } = setup(2)
+  t.after(() => reconciler.destroy())
+  const stable = reconciler.getElement('1')
+  const initial = block('0', 'Authored text')
+  const prepare = record => {
+    const draft = store.createDraft()
+    draft.update('0', record)
+    const projection = reconciler.prepare({ store, draft, changes: draft.changes })
+    return { draft, projection }
+  }
+  let previous = reconciler.getElement('0')
+  counters.create = counters.update = counters.destroy = 0
+  for (const textAlign of ['left', 'center', 'right', 'justify']) {
+    // First establish the authored text using the same real store transaction.
+    const { draft, projection } = prepare({ ...initial, tunes: { textAlign } })
+    projection.apply()
+    store.commit(draft)
+    projection.finalize()
+    assert.equal(reconciler.getElement('0'), previous)
+    assert.equal(previous.style.textAlign, textAlign)
+    assert.equal(previous.firstElementChild.textContent, 'Authored text')
+    assert.equal(reconciler.getElement('1'), stable)
+    assert.deepEqual(store.get('0'), { ...initial, tunes: { textAlign } })
+  }
+  assert.equal(counters.create, 0)
+  assert.equal(counters.destroy, 0)
+  assert.equal(counters.update, 1, 'tunes-only edits must not rewrite author content')
+
+  const rejected = prepare({ ...initial, tunes: { textAlign: 'center' } })
+  rejected.projection.apply()
+  assert.equal(reconciler.getElement('0').style.textAlign, 'center')
+  assert.equal(store.get('0').tunes.textAlign, 'justify')
+  rejected.projection.recover()
+  previous = reconciler.getElement('0')
+  assert.equal(previous.style.textAlign, 'justify')
+  assert.deepEqual(store.get('0'), { ...initial, tunes: { textAlign: 'justify' } })
+  assert.equal(reconciler.getElement('1'), stable)
+  assert.deepEqual(container.children, [previous, stable])
+
+  const cleared = prepare(initial)
+  cleared.projection.apply()
+  store.commit(cleared.draft)
+  cleared.projection.finalize()
+  assert.equal(reconciler.getElement('0'), previous)
+  assert.equal(previous.style.textAlign, '')
+  assert.deepEqual(store.get('0'), initial)
+  assert.deepEqual(container.children, [previous, stable])
+})
