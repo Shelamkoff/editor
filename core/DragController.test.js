@@ -674,3 +674,105 @@ test('partial drag listener registration failure retires the pointer and all lis
   assert.deepEqual(h.moves, [])
   controller.destroy()
 })
+
+// Model pointer coordinates and the host's timers; assert the committed
+// document order and actual listener/capture lifetime rather than only moves.
+test('drag ignores secondary pointers and preserves a below-threshold click', async t => {
+  const { DragController } = await import('./DragController.js')
+  const h = dragHarness(), controller = new DragController({ runtime: h.runtime, view: h.view, handle: h.handle, threshold: 5 })
+  t.after(() => controller.destroy())
+  const parent = h.view.element('A').parentNode, initial = [...parent.children]
+  for (const options of [{ button: 2 }, { isPrimary: false }]) {
+    h.handle.dispatch('pointerdown', pointerEvent(9, 5, options))
+    assert.equal(h.captured(), null)
+    assert.deepEqual(h.document.listeners.get('pointermove') ?? [], [])
+  }
+  h.handle.dispatch('pointerdown', pointerEvent(1, 5))
+  const move = pointerEvent(1, 8, { x: 2 })
+  h.document.dispatch('pointermove', move)
+  assert.equal(move.prevented, false)
+  assert.deepEqual(parent.children, initial)
+  assert.equal(h.document.body.classList.contains('oe-editor-dragging'), false)
+  const up = pointerEvent(1, 8, { x: 2 })
+  h.document.dispatch('pointerup', up)
+  assert.equal(up.prevented, false)
+  assert.equal(h.captured(), null)
+  assert.deepEqual(h.handle.listeners.get('click') ?? [], [])
+  assert.deepEqual(h.moves, [])
+  assert.deepEqual(h.ids(), ['A', 'B', 'C', 'D'])
+  assert.deepEqual(h.focusCalls(), [])
+  for (const type of ['pointermove', 'pointerup', 'pointercancel']) assert.deepEqual(h.document.listeners.get(type) ?? [], [])
+})
+
+test('only the owning pointer can cancel an active drag and all transient presentation is retired', async t => {
+  const { DragController } = await import('./DragController.js')
+  const h = dragHarness(), controller = new DragController({ runtime: h.runtime, view: h.view, handle: h.handle, threshold: 5 })
+  t.after(() => controller.destroy())
+  const source = h.view.element('A'), parent = source.parentNode, initial = [...parent.children]
+  h.handle.dispatch('pointerdown', pointerEvent(1, 5))
+  // Exactly five pixels diagonally is enough; neither axis alone reaches five.
+  const move = pointerEvent(1, 9, { x: 3 })
+  h.document.dispatch('pointermove', move)
+  assert.equal(move.prevented, true)
+  assert.equal(source.classList.contains('oe-block--dragging'), true)
+  assert.equal(h.document.body.classList.contains('oe-editor-dragging'), true)
+  const spacer = parent.children.find(node => !initial.includes(node))
+  assert.ok(spacer)
+  const queuedUp = h.document.listeners.get('pointerup')[0].listener
+  const queuedMove = h.document.listeners.get('pointermove')[0].listener
+  h.document.dispatch('pointercancel', pointerEvent(2, 9))
+  assert.equal(h.captured(), 1)
+  assert.equal(spacer.parentNode, parent)
+  h.document.dispatch('pointercancel', pointerEvent(1, 9))
+  assert.equal(h.captured(), null)
+  assert.equal(spacer.parentNode, null)
+  assert.deepEqual(parent.children, initial)
+  assert.equal(source.classList.contains('oe-block--dragging'), false)
+  assert.equal(h.document.body.classList.contains('oe-editor-dragging'), false)
+  for (const type of ['pointermove', 'pointerup', 'pointercancel']) assert.deepEqual(h.document.listeners.get(type) ?? [], [])
+  queuedMove(pointerEvent(1, 75)); queuedUp(pointerEvent(1, 75))
+  assert.deepEqual(h.ids(), ['A', 'B', 'C', 'D'])
+  assert.deepEqual(h.moves, [])
+  assert.deepEqual(h.handle.listeners.get('click') ?? [], [])
+  h.handle.dispatch('pointerdown', pointerEvent(3, 5))
+  h.document.dispatch('pointermove', pointerEvent(3, 75))
+  h.document.dispatch('pointerup', pointerEvent(3, 75))
+  assert.deepEqual(h.ids(), ['B', 'C', 'D', 'A'])
+  assert.deepEqual(h.moves, [['A', 3]])
+})
+
+for (const expiration of ['click', 'timer']) {
+  test(`completed drag suppresses only its transient click until ${expiration}`, async t => {
+    const { DragController } = await import('./DragController.js')
+    const h = dragHarness(), timers = new Map(), view = h.document.defaultView
+    let serial = 0
+    view.setTimeout = callback => { const id = ++serial; timers.set(id, callback); return id }
+    view.clearTimeout = id => timers.delete(id)
+    const controller = new DragController({ runtime: h.runtime, view: h.view, handle: h.handle, threshold: 0 })
+    t.after(() => controller.destroy())
+    h.handle.dispatch('pointerdown', pointerEvent(1, 5))
+    h.document.dispatch('pointermove', pointerEvent(1, 55))
+    h.document.dispatch('pointerup', pointerEvent(1, 55))
+    assert.deepEqual(h.ids(), ['B', 'C', 'A', 'D'])
+    assert.equal(timers.size, 1)
+    const [{ listener: queuedClick, options }] = h.handle.listeners.get('click')
+    assert.equal(options, true, 'the drag click must be intercepted before ordinary bubbling listeners')
+    const [queuedTimer] = timers.values()
+    const click = () => ({ prevented: false, stopped: false, preventDefault() { this.prevented = true }, stopImmediatePropagation() { this.stopped = true } })
+    if (expiration === 'click') {
+      const event = click()
+      h.handle.dispatch('click', event)
+      assert.equal(event.prevented, true)
+      assert.equal(event.stopped, true)
+    } else queuedTimer()
+    assert.deepEqual(h.handle.listeners.get('click') ?? [], [])
+    assert.equal(timers.size, 0)
+    const subsequent = click()
+    h.handle.dispatch('click', subsequent)
+    queuedClick(subsequent)
+    queuedTimer()
+    assert.equal(subsequent.prevented, false)
+    assert.equal(subsequent.stopped, false)
+    assert.deepEqual(h.moves, [['A', 2]])
+  })
+}
