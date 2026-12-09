@@ -36,12 +36,17 @@ test('Columns growing and narrowing restores legal column count while preserving
   ] }
   const grown = capabilities.settings.apply(original, '1-1-1', add)
   assert.equal(created, 1)
-  assert.deepEqual(grown.columns, [
-    original.columns[0], original.columns[1], { id: 'column-new-1', content: '' },
-  ])
+  assert.deepEqual(grown, { layout: '1-1-1', columns: [
+    { id: 'first', content: 'Alpha' }, { id: 'second', content: 'Bravo' }, { id: 'column-new-1', content: '' },
+  ] })
   const narrowed = capabilities.settings.apply(grown, '2-1', add)
-  assert.deepEqual(narrowed.columns, original.columns)
+  assert.deepEqual(narrowed, { layout: '2-1', columns: [
+    { id: 'first', content: 'Alpha' }, { id: 'second', content: 'Bravo' },
+  ] })
   assert.equal(created, 1)
+  assert.deepEqual(original, { layout: '1-1', columns: [
+    { id: 'first', content: 'Alpha' }, { id: 'second', content: 'Bravo' },
+  ] })
 })
 
 test('Columns Cut carries layout and selected fields but never leaks text from an unselected column', () => {
@@ -50,6 +55,7 @@ test('Columns Cut carries layout and selected fields but never leaks text from a
     ? { before: 'B', selected: 'ra', after: 'vo', whole: false }
     : null
   const result = capabilities.clipboard.slice(original, { field })
+  assert.equal(result.parts.length, 1)
   assert.equal(result.parts[0].kind, 'local-block')
   assert.deepEqual(result.parts[0].data, {
     layout: '1-1-1',

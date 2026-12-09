@@ -31,22 +31,16 @@ test('Table selection spanning disjoint columns exports the minimal rectangle an
     [tableKey(1, 2), full('B2')],
     [tableKey(2, 0), { before: '', selected: 'C', after: '0', whole: false }],
   ]))
-  assert.equal(sliced.parts.length, 1)
-  assert.equal(sliced.parts[0].kind, 'local-block')
-  assert.deepEqual(
-    sliced.parts[0].data.rows.map(row => row.cells.map(cell => cell.text)),
-    [['', '1', 'A2'], ['B0', 'B1', 'B2'], ['C', '', '']],
-    'selected rectangle leaked text from cells outside the authored range',
-  )
-  assert.equal(sliced.parts[0].data.withHeadings, true)
-  assert.deepEqual(sliced.remaining.rows.map(row => row.cells.map(cell => cell.text)), [
-    ['A0', 'A', ''],
-    ['', '', ''],
-    ['0', 'C1', 'C2'],
-  ])
-  assert.deepEqual(data.rows.map(row => row.cells.map(cell => cell.text)), [
+  assert.deepEqual(sliced, {
+    parts: [{ kind: 'local-block', data: matrix([
+      ['', '1', 'A2'], ['B0', 'B1', 'B2'], ['C', '', ''],
+    ]) }],
+    remaining: matrix([['A0', 'A', ''], ['', '', ''], ['0', 'C1', 'C2']]),
+    focus: null,
+  }, 'selected rectangle must retain identities, shape and exact text without leaking unselected content')
+  assert.deepEqual(data, matrix([
     ['A0', 'A1', 'A2'], ['B0', 'B1', 'B2'], ['C0', 'C1', 'C2'],
-  ], 'clipboard capability mutated source data')
+  ]), 'clipboard capability mutated source data')
 })
 
 test('Table selection starting below header does not make the copied first row a heading', () => {
@@ -55,11 +49,13 @@ test('Table selection starting below header does not make the copied first row a
     [tableKey(1, 0), full('Alpha')],
     [tableKey(1, 1), full('Beta')],
   ]))
-  assert.equal(slice.parts[0].data.withHeadings, false)
-  assert.deepEqual(slice.parts[0].data.rows.map(row => row.id), ['row-1'])
-  assert.deepEqual(slice.parts[0].data.rows[0].cells.map(c => c.text), ['Alpha', 'Beta'])
-  assert.equal(slice.remaining.withHeadings, true)
-  assert.deepEqual(slice.remaining.rows[0], data.rows[0])
+  assert.deepEqual(slice, {
+    parts: [{ kind: 'local-block', data: { withHeadings: false, rows: [
+      { id: 'row-1', cells: [{ id: 'cell-0', text: 'Alpha' }, { id: 'cell-1', text: 'Beta' }] },
+    ] } }],
+    remaining: matrix([['Header', 'H2'], ['', ''], ['Gamma', 'Delta']]),
+    focus: null,
+  })
 })
 
 test('Table clipboard clears fully selected formatting and preserves an unselected empty cell', () => {
@@ -68,9 +64,25 @@ test('Table clipboard clears fully selected formatting and preserves an unselect
     [tableKey(0, 0), { before: '<b></b>', selected: '<b>Title</b>', after: '', whole: true }],
   ]))
 
-  assert.deepEqual(sliced.remaining, matrix([['', '<i></i>'], ['Footer', '']]))
-  assert.equal(sliced.parts[0].data.rows[0].cells[0].text, '<b>Title</b>')
-  assert.equal(data.rows[0].cells[0].text, '<b>Title</b>')
+  assert.deepEqual(sliced, {
+    parts: [{ kind: 'local-block', data: matrix([['<b>Title</b>']]) }],
+    remaining: matrix([['', '<i></i>'], ['Footer', '']]),
+    focus: null,
+  })
+  assert.deepEqual(data, matrix([['<b>Title</b>', '<i></i>'], ['Footer', '']]))
+})
+
+test('a narrow Table selection keeps the original row and column IDs rather than renumbering the rectangle', () => {
+  const data = matrix([['A0', 'A1', 'A2'], ['B0', 'B1', 'B2']], false)
+  const result = capability.slice(data, context([[tableKey(1, 2), full('B2')]]))
+  assert.deepEqual(result, {
+    parts: [{ kind: 'local-block', data: { withHeadings: false, rows: [
+      { id: 'row-1', cells: [{ id: 'cell-2', text: 'B2' }] },
+    ] } }],
+    remaining: matrix([['A0', 'A1', 'A2'], ['B0', 'B1', '']], false),
+    focus: null,
+  })
+  assert.deepEqual(data, matrix([['A0', 'A1', 'A2'], ['B0', 'B1', 'B2']], false))
 })
 
 const selection = createTablePlugin({ injectStyles: false }).capabilities.selectionSlice
@@ -110,22 +122,37 @@ test('converting a whole cell preserves even blank unselected Table fields', () 
 })
 
 test('Table settings append columns and rows with unique stable identities and preserve preexisting cells', () => {
-  const data = matrix([['Name', 'Value'], ['A', '1']])
+  const before = matrix([['Name', 'Value'], ['A', '1']])
+  const data = structuredClone(before)
   const settings = createTablePlugin({ injectStyles: false }).capabilities.settings
   let serial = 0
-  const ctx = { createId: prefix => prefix + '-new-' + ++serial }
+  const issued = new Set()
+  const ctx = { createId() { const id = 'new-' + ++serial; issued.add(id); return id } }
   const added = settings.apply(data, 'col-add', ctx)
-  assert.deepEqual(added.rows.map(row => row.cells.map(cell => cell.text)), [
-    ['Name', 'Value', ''], ['A', '1', ''],
-  ])
-  assert.equal(added.rows[0].cells[0].id, 'cell-0')
-  assert.equal(added.rows[1].cells[1].id, 'cell-1')
+  assert.equal(added.withHeadings, true)
+  assert.equal(added.rows.length, 2)
+  for (const [index, row] of added.rows.entries()) {
+    assert.equal(row.id, 'row-' + index)
+    assert.deepEqual(row.cells.slice(0, 2), before.rows[index].cells)
+    assert.equal(row.cells.length, 3)
+    assert.equal(row.cells[2].text, '')
+    assert.ok(issued.has(row.cells[2].id), 'new column must use the supplied identity allocator')
+    assert.equal(new Set(row.cells.map(cell => cell.id)).size, 3, 'column growth duplicated a cell identity within a row')
+  }
+  assert.deepEqual(data, before)
+  const columnsAdded = structuredClone(added)
   const expanded = settings.apply(added, 'row-add', ctx)
+  assert.equal(expanded.withHeadings, true)
   assert.equal(expanded.rows.length, 3)
-  assert.equal(expanded.rows[2].cells.length, 3)
-  assert.deepEqual(expanded.rows[2].cells.map(cell => cell.text), ['', '', ''])
+  assert.deepEqual(expanded.rows.slice(0, 2), columnsAdded.rows)
+  const row = expanded.rows[2]
+  assert.ok(issued.has(row.id))
+  assert.deepEqual(row.cells.map(cell => cell.text), ['', '', ''])
+  assert.equal(new Set(row.cells.map(cell => cell.id)).size, 3)
+  assert.ok(row.cells.every(cell => issued.has(cell.id)))
   assert.equal(new Set(expanded.rows.map(row => row.id)).size, expanded.rows.length)
-  assert.deepEqual(data.rows.map(row => row.cells.map(cell => cell.text)), [['Name', 'Value'], ['A', '1']])
+  assert.deepEqual(added, columnsAdded, 'row growth mutated its predecessor')
+  assert.deepEqual(data, before)
 })
 
 test('a selection of 160000 Table cells avoids argument limits and reads each field once', () => {
