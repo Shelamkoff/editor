@@ -53,7 +53,10 @@ class FakeElement {
   }
   querySelectorAll() { return [] }
   querySelector() { return null }
-  focus() { this.ownerDocument.activeElement = this }
+  focus() {
+    if (this.ownerDocument.focusElement) this.ownerDocument.focusElement(this)
+    else this.ownerDocument.activeElement = this
+  }
   getBoundingClientRect() {
     return { top: 10, bottom: 40, left: 0, right: 500, width: 500, height: 30 }
   }
@@ -148,4 +151,145 @@ test('BlockToolbar releases its document focus acquisition listener on destroy',
   h.toolbar.destroy()
   assert.equal(getEventListeners(h.document, 'focusin').length, 0,
     'document retained the destroyed block toolbar focus listener')
+})
+
+// Model only the native focus boundary: WebKit clears its DOM Selection when
+// a separately focusable menu receives focus. The actual toolbar still owns
+// menu construction, admission, command dispatch and retirement.
+function menuHandoffFixture({ clearOnFocus = true, duringFocus = () => {} } = {}) {
+  const native = { rangeCount: 1, anchorNode: null, anchorOffset: 1, focusNode: null, focusOffset: 1 }
+  const win = {
+    AbortController, setTimeout, clearTimeout, innerWidth: 1200, innerHeight: 800,
+    addEventListener() {}, removeEventListener() {}, getSelection: () => native,
+  }
+  let focusVersion = 0
+  const document = Object.assign(new EventTarget(), {
+    defaultView: win,
+    createElement(tag) { return new FakeElement(tag, document) },
+    focusElement(element) {
+      if (document.activeElement === element) return
+      const previous = document.activeElement
+      document.activeElement = element
+      focusVersion++
+      if (clearOnFocus && (element === toolbox || element === settings)) Object.assign(native, {
+        rangeCount: 0, anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0,
+      })
+      const event = new Event('focusin')
+      Object.defineProperties(event, { target: { value: element }, relatedTarget: { value: previous } })
+      document.dispatchEvent(event)
+      if (element === toolbox || element === settings) duringFocus({ runtime, native, document, field, root, outside, menu: element })
+    },
+  })
+  const root = document.createElement('main')
+  const block = document.createElement('section')
+  const field = document.createElement('p')
+  const outside = document.createElement('button')
+  block.isConnected = field.isConnected = true
+  block.append(field)
+  root.append(block)
+  Object.assign(native, { anchorNode: field, focusNode: field })
+  document.activeElement = field
+  const bookmark = { anchor: { blockId: 'a', fieldKey: 'text', offset: 1 }, focus: { blockId: 'a', fieldKey: 'text', offset: 1 } }
+  const commands = [], restorations = []
+  const selection = {
+    capture() { return document.activeElement === field && native.rangeCount ? structuredClone(bookmark) : null },
+    restore(value) { restorations.push(value); return true },
+  }
+  const runtime = {
+    readOnly: false, generation: 1, revision: 0, modeEpoch: 0, health: 'ready',
+    canAccessFormattingSelection: () => true, size: 1, indexOf: () => 0,
+    get(id) { return id === 'a' ? { id, type: 'paragraph', data: { text: 'Alpha' } } : undefined },
+    interact(name, operation) { commands.push(name); return operation() },
+    insertToolboxBlock(id, options) { commands.push([id, options]); return undefined },
+    insert(type, data, index) { commands.push([type, data, index]); return undefined },
+  }
+  const registry = { blockTypes: ['paragraph'], inlineTypes: [],
+    getBlockDefinition() { return { label: { key: 'title', fallback: 'Paragraph' } } },
+  }
+  const view = { element(id) { return id === 'a' ? block : null }, indexOf: () => 0,
+    fields(id) { return id === 'a' ? [{ key: 'text', element: field, mode: 'rich-text' }] : [] },
+  }
+  const toolbar = new BlockToolbar({ root, runtime, registry, view, selection,
+    readNativeFocusVersion: () => focusVersion })
+  toolbar.showFor('a')
+  const toolbox = root.children.find(node => node.className === 'oe-toolbox')
+  const settings = root.children.find(node => node.className === 'oe-settings-menu')
+  const plus = root.children.find(node => node.className === 'oe-toolbar').children[0]
+  const invoke = item => item.captured('click')({ preventDefault() {}, stopPropagation() {} })
+  const action = () => invoke(toolbox.children.find(item => item.dataset.pluginType === 'paragraph'))
+  const duplicate = () => invoke(settings.children.find(item => item.children.some(child => child.textContent === 'Duplicate')))
+  return { toolbar, toolbox, settings, plus, action, duplicate, field, outside, native, runtime, document, commands, restorations, bookmark }
+}
+
+for (const clearOnFocus of [true, false]) {
+  test(`opening an owned toolbox preserves the accepted author caret when native selection ${clearOnFocus ? 'clears' : 'remains'}`, () => {
+    const h = menuHandoffFixture({ clearOnFocus })
+    try {
+      h.toolbar.openToolbox()
+      assert.equal(h.document.activeElement, h.toolbox)
+      h.action()
+      assert.deepEqual(h.commands, ['toolbox.block', ['a', { type: 'paragraph', toolboxItemId: undefined }]])
+      assert.deepEqual(h.restorations, [h.bookmark])
+    } finally { h.toolbar.destroy() }
+  })
+}
+
+for (const retirement of ['revision during focus', 'field removed during focus', 'new native selection', 'foreign focus after opening']) {
+  test(`toolbox does not dispatch a command from a retired author caret: ${retirement}`, () => {
+    const h = menuHandoffFixture({ duringFocus({ runtime, field }) {
+      if (retirement === 'revision during focus') runtime.revision++
+      if (retirement === 'field removed during focus') field.isConnected = false
+    } })
+    try {
+      h.toolbar.openToolbox()
+      if (retirement === 'new native selection') Object.assign(h.native, {
+        rangeCount: 1, anchorNode: h.field, focusNode: h.field, anchorOffset: 2, focusOffset: 2,
+      })
+      if (retirement === 'foreign focus after opening') h.outside.focus()
+      h.action()
+      assert.deepEqual(h.commands, [])
+      assert.deepEqual(h.restorations, [])
+    } finally { h.toolbar.destroy() }
+  })
+}
+
+
+test('opening block settings preserves the author caret for Duplicate despite native focus clearing the selection', () => {
+  const h = menuHandoffFixture()
+  try {
+    h.toolbar.openSettings()
+    assert.equal(h.document.activeElement, h.settings)
+    h.duplicate()
+    assert.deepEqual(h.commands, ['block.duplicate', ['paragraph', { text: 'Alpha' }, 1]])
+    assert.deepEqual(h.restorations, [h.bookmark])
+  } finally { h.toolbar.destroy() }
+})
+
+test('the Add button keeps author focus until its explicit menu handoff', () => {
+  const h = menuHandoffFixture()
+  try {
+    let prevented = false
+    h.plus.captured('mousedown')({ button: 0, preventDefault() { prevented = true } })
+    assert.equal(prevented, true)
+    h.plus.captured('click')({ stopPropagation() {} })
+    h.action()
+    assert.deepEqual(h.commands, ['toolbox.block', ['a', { type: 'paragraph', toolboxItemId: undefined }]])
+  } finally { h.toolbar.destroy() }
+})
+
+test('focus reentry cannot renew the old toolbar interval even if the menu regains focus', () => {
+  let visited = false
+  const h = menuHandoffFixture({ duringFocus({ outside, menu }) {
+    if (visited) return
+    visited = true
+    outside.focus()
+    menu.focus()
+  } })
+  try {
+    h.toolbar.openToolbox()
+    assert.equal(h.document.activeElement, h.toolbox)
+    h.action()
+    assert.deepEqual(h.commands, [])
+    assert.deepEqual(h.restorations, [])
+  } finally { h.toolbar.destroy() }
 })

@@ -138,6 +138,9 @@ export class BlockToolbar {
     this.#plus.addEventListener('mousedown', event => {
       if (this.#destroyed || event.button !== 0) return
       this.#captureMenuSelection()
+      // The menu receives focus explicitly after validating this selection.
+      // Do not let the pointer's default focus transfer clear it first.
+      event.preventDefault()
     })
     this.#settingsButton.addEventListener('mousedown', event => {
       if (this.#destroyed || event.button !== 0) return
@@ -189,7 +192,7 @@ export class BlockToolbar {
       this.#captureMenuSelection()
     }
     document.addEventListener('focusout', this.#documentFocusOut)
-    document.addEventListener('focusin', this.#documentFocusIn)
+    document.addEventListener('focusin', this.#documentFocusIn, { capture: true })
     document.addEventListener('selectionchange', this.#documentSelectionChange)
     this.#documentClick = event => {
       if (this.#destroyed) return
@@ -295,7 +298,7 @@ export class BlockToolbar {
     this.#plus.setAttribute('aria-expanded', 'true')
     this.#positionPopup(this.#toolbox)
     this.#syncBackdrop()
-    this.#toolbox.focus({ preventScroll: true })
+    this.#focusMenu(this.#toolbox)
   }
 
   closeToolbox() {
@@ -318,7 +321,7 @@ export class BlockToolbar {
     this.#settingsButton.setAttribute('aria-expanded', 'true')
     this.#positionPopup(this.#settings)
     this.#syncBackdrop()
-    this.#settings.focus({ preventScroll: true })
+    this.#focusMenu(this.#settings)
   }
 
   closeSettings() {
@@ -337,7 +340,7 @@ export class BlockToolbar {
     this.#root.ownerDocument.removeEventListener('mousedown', this.#documentMouseDown, true)
     this.#root.ownerDocument.removeEventListener('mouseup', this.#documentMouseUp, true)
     this.#root.ownerDocument.removeEventListener('focusout', this.#documentFocusOut)
-    this.#root.ownerDocument.removeEventListener('focusin', this.#documentFocusIn)
+    this.#root.ownerDocument.removeEventListener('focusin', this.#documentFocusIn, { capture: true })
     this.#root.ownerDocument.removeEventListener('selectionchange', this.#documentSelectionChange)
     this.#root.ownerDocument.removeEventListener('click', this.#documentClick, true)
     this.#root.ownerDocument.defaultView?.removeEventListener('resize', this.#viewportChange)
@@ -406,21 +409,55 @@ export class BlockToolbar {
     // still pass validation; do not recapture a retired press on its click.
     if (!this.#bookmark && !this.#ownsMenuFocus(this.#root.ownerDocument.activeElement)) this.#captureMenuSelection()
     const owner = this.#bookmarkOwner
+    return owner && this.#matchesMenuBookmark(owner, owner.native) ? this.#bookmark : null
+  }
+
+  #matchesMenuBookmark(owner, expectedNative) {
     const active = this.#root.ownerDocument.activeElement
-    const owns = () => owner && owner === this.#bookmarkOwner
+    const focusVersion = this.#readNativeFocusVersion()
+    const owns = () => owner === this.#bookmarkOwner
       && !this.#destroyed && !this.#runtime.readOnly && this.#runtime.canAccessFormattingSelection?.() === true
       && owner.generation === this.#runtime.generation && owner.revision === this.#runtime.revision
       && owner.modeEpoch === this.#runtime.modeEpoch && active === this.#root.ownerDocument.activeElement
-    if (!owns()) return null
-    const native = this.#nativeSelection(owner.source)
-    if (!owner.native.every((value, index) => value === native[index])) return null
+      && focusVersion === this.#readNativeFocusVersion()
+    if (!owns()) return false
+    const sameNative = native => expectedNative.length === native.length
+      && expectedNative.every((value, index) => value === native[index])
+    if (!sameNative(this.#nativeSelection(owner.source))) return false
     if (!owner.owners.every(field => field.element.isConnected && field.block === this.#view.element(field.blockId)
       && field.block?.contains(field.element)
       && (field.fieldKey === '' ? this.#view.fields(field.blockId).length === 0
-        : this.#view.fields(field.blockId).some(current => current.key === field.fieldKey && current.element === field.element)))) return null
+        : this.#view.fields(field.blockId).some(current => current.key === field.fieldKey && current.element === field.element)))) return false
     const after = this.#nativeSelection(owner.source)
     return owns() && owner.owners.every(field => field.element.isConnected && field.block?.contains(field.element))
-      && owner.native.every((value, index) => value === after[index]) ? this.#bookmark : null
+      && sameNative(after)
+  }
+
+  #focusMenu(menu) {
+    const document = this.#root.ownerDocument
+    const owner = this.#bookmarkOwner
+    const focusVersion = this.#readNativeFocusVersion()
+    // WebKit can clear the DOM selection while the editor's own menu takes
+    // focus. Transfer only an interval proved immediately before this direct
+    // focus operation. An arbitrary empty selection grants no new authority.
+    const handoff = owner && document.activeElement === owner.source
+      && owner.native.length === 4 && owner.native[0] && owner.native[2]
+      && typeof owner.source.selectionStart !== 'number'
+      && owner.owners.every((field, index) => field.fieldKey !== ''
+        && field.element?.contains(owner.native[index * 2]))
+      && this.#matchesMenuBookmark(owner, owner.native)
+      && focusVersion === this.#readNativeFocusVersion()
+    menu.focus({ preventScroll: true })
+    if (!handoff || owner !== this.#bookmarkOwner || document.activeElement !== menu
+      || focusVersion + 1 !== this.#readNativeFocusVersion()) return
+    const native = document.defaultView?.getSelection()
+    if (native?.rangeCount !== 0 || native.anchorNode !== null || native.focusNode !== null) return
+    const empty = [null, 0, null, 0]
+    // Revalidate all mounted owners and runtime/selection leases after focus
+    // listeners. Only the native observation changes; never rebase the author
+    // bookmark to a different field or revision.
+    if (this.#matchesMenuBookmark(owner, empty) && document.activeElement === menu
+      && focusVersion + 1 === this.#readNativeFocusVersion()) owner.native = empty
   }
 
   #label(scope, type, label) {
