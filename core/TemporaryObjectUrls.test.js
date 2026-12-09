@@ -143,3 +143,74 @@ test('an HTML-encoded reference retains the native Blob after eviction of its li
     await assert.rejects(fetch(native))
   } finally { f.destroy(); URL.revokeObjectURL(native) }
 })
+
+test('repeated adoption retains the original owner and waits for an explicit negative reachability result', async t => {
+  const native = URL.createObjectURL(new Blob(['owned by original realm']))
+  const revoked = [], checked = []
+  let retained
+  const pool = new TemporaryObjectUrls({ retains(value) { checked.push(value); return retained } })
+  t.after(() => { pool.destroy(); URL.revokeObjectURL(native) })
+  const original = { revokeObjectURL(value) { revoked.push({ owner: this, value }); URL.revokeObjectURL(value) } }
+  const duplicate = { revokeObjectURL(value) { revoked.push({ owner: this, value }) } }
+  pool.adopt(native, original)
+  pool.adopt(native, duplicate)
+  await Promise.resolve()
+  assert.deepEqual(checked, [native])
+  assert.deepEqual(revoked, [])
+  assert.equal(await (await fetch(native)).text(), 'owned by original realm')
+  retained = false
+  pool.scheduleSweep()
+  await Promise.resolve()
+  assert.deepEqual(revoked, [{ owner: original, value: native }])
+  await assert.rejects(fetch(native))
+  pool.destroy()
+  assert.equal(revoked.length, 1)
+})
+
+test('a reentrant handoff during release belongs to a successor sweep and late adoption is reclaimed after destruction', async t => {
+  const released = [], inspected = []
+  const late = 'blob:https://example.test/late'
+  const pool = new TemporaryObjectUrls({ retains(value) { inspected.push(value); return false } })
+  t.after(() => pool.destroy())
+  const owner = { revokeObjectURL(value) {
+    released.push(value)
+    if (value === url) pool.adopt(other, owner)
+  } }
+  pool.adopt(url, owner)
+  await Promise.resolve()
+  assert.deepEqual(inspected, [url])
+  assert.deepEqual(released, [url])
+  await Promise.resolve()
+  assert.deepEqual(inspected, [url, other])
+  assert.deepEqual(released, [url, other])
+  pool.destroy()
+  pool.adopt(late, owner)
+  assert.deepEqual(released, [url, other, late])
+  await Promise.resolve()
+  assert.deepEqual(inspected, [url, other])
+  assert.deepEqual(released, [url, other, late])
+})
+
+test('unavailable reachability and a failing revocation do not prevent releasing unrelated resources', async t => {
+  const failure = new Error('Reachability unavailable'), releaseFailure = new Error('Release unavailable')
+  const third = 'blob:https://example.test/third'
+  const inspected = [], released = [], observed = []
+  const pool = new TemporaryObjectUrls({ retains(value) {
+    inspected.push(value)
+    if (value === url) throw failure
+    return false
+  }, onError(error) { observed.push(error); throw new Error('Observer failed') } })
+  t.after(() => pool.destroy())
+  const owner = { revokeObjectURL(value) {
+    released.push(value)
+    if (value === other) throw releaseFailure
+  } }
+  for (const value of [url, other, third]) pool.adopt(value, owner)
+  await Promise.resolve()
+  assert.deepEqual(inspected, [url, other, third])
+  assert.deepEqual(released, [other, third])
+  assert.deepEqual(observed, [failure, releaseFailure])
+  pool.destroy()
+  assert.deepEqual(released, [other, third, url])
+  assert.deepEqual(observed, [failure, releaseFailure])
+})
