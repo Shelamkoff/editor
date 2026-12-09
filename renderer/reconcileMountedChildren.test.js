@@ -6,9 +6,10 @@ function permutations(items) {
   if (items.length <= 1) return [items]
   return items.flatMap((item, index) => permutations(items.filter((_, position) => position !== index)).map(rest => [item, ...rest]))
 }
-function fixture(ids, focus, useNative = false) {
+function fixture(ids, focus, useNative = false, inShadow = false) {
   const active = { name: 'nested input' }
-  const doc = { activeElement: active }
+  const doc = { activeElement: inShadow ? { name: 'shadow host' } : active }
+  const root = inShadow ? { activeElement: active } : doc
   const nodes = new Map(ids.map(id => [id, {
     id, isConnected: true, parentNode: null,
     contains(value) { return this.id === focus && value === active },
@@ -18,12 +19,12 @@ function fixture(ids, focus, useNative = false) {
   const parent = {
     ownerDocument: doc, isConnected: true, children: [...nodes.values()],
     get firstChild() { return this.children[0] ?? null },
-    getRootNode() { return doc },
+    getRootNode() { return root },
     contains(value) { return this.children.some(child => child.contains(value)) },
     insertBefore(child, before) {
       if (child === before) return
       moves.push(child.id)
-      if (child.contains(doc.activeElement)) doc.activeElement = null
+      if (child.contains(root.activeElement)) root.activeElement = null
       this.reorder(child, before)
     },
     reorder(child, before) {
@@ -35,8 +36,13 @@ function fixture(ids, focus, useNative = false) {
     },
   }
   for (const child of parent.children) child.parentNode = parent
-  if (useNative) parent.moveBefore = (child, before) => { moves.push(child.id); parent.reorder(child, before) }
-  return { parent, nodes, moves, active, doc }
+  if (useNative) parent.moveBefore = (child, before) => {
+    // Native state-preserving moves cannot transfer a disconnected node into
+    // a connected tree. Ordinary insertBefore can insert it.
+    if (child.isConnected !== parent.isConnected) throw new DOMException('Cannot move across connectedness', 'HierarchyRequestError')
+    moves.push(child.id); parent.reorder(child, before)
+  }
+  return { parent, nodes, moves, active, doc, root }
 }
 
 test('fallback preserves the focused descendant across every permutation of four retained children', () => {
@@ -67,3 +73,43 @@ test('native state-preserving moves remain preferred where available', () => {
   assert.deepEqual(parent.children.map(child => child.id), ['b', 'a'])
   assert.equal(doc.activeElement, active)
 })
+
+
+test('native reconciliation admits new disconnected nodes without detaching retained focus', () => {
+  const { parent, nodes, active, doc } = fixture(['a', 'b', 'c'], 'b', true)
+  const newChild = { id: 'new', get isConnected() { return this.parentNode?.isConnected ?? false }, parentNode: null, contains: () => false }
+  const expected = [newChild, nodes.get('c'), nodes.get('b'), nodes.get('a')]
+  reconcileMountedChildren(parent, expected)
+  assert.deepEqual(parent.children, expected)
+  assert.ok(expected.every(child => child.parentNode === parent))
+  assert.equal(newChild.isConnected, true)
+  assert.equal(doc.activeElement, active)
+})
+
+test('fallback preserves the focused descendant inside a shadow root', () => {
+  const { parent, nodes, active, doc, root, moves } = fixture(['a', 'b', 'c'], 'c', false, true)
+  const shadowHost = doc.activeElement
+  const expected = [nodes.get('c'), nodes.get('a'), nodes.get('b')]
+  reconcileMountedChildren(parent, expected)
+  assert.deepEqual(parent.children, expected)
+  assert.equal(root.activeElement, active)
+  assert.equal(doc.activeElement, shadowHost)
+  assert.ok(!moves.includes('c'), 'fallback must not detach the focused shadow descendant')
+})
+
+for (const native of [false, true]) {
+  test(`ownership denial prevents moving the rejected child or later siblings (${native ? 'native' : 'fallback'})`, () => {
+    const { parent, nodes, moves } = fixture(['a', 'b', 'c', 'd'], 'a', native)
+    const failure = new Error('Pending output no longer belongs to the renderer')
+    const visited = []
+    const expected = ['b', 'd', 'c', 'a'].map(id => nodes.get(id))
+    assert.throws(() => reconcileMountedChildren(parent, expected, child => {
+      visited.push(child.id)
+      if (child === nodes.get('d')) throw failure
+    }), error => error === failure)
+    assert.deepEqual(visited, ['b', 'd'])
+    assert.deepEqual(parent.children.map(child => child.id).sort(), ['a', 'b', 'c', 'd'])
+    assert.ok(parent.children.every(child => child.parentNode === parent))
+    assert.ok(!moves.includes('d') && !moves.includes('c'), 'denied ownership must not perform subsequent DOM writes')
+  })
+}
