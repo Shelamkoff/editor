@@ -17,63 +17,94 @@ class FakeElement {
   getAttribute(name) { return this.attributes.get(name) ?? null }
   removeAttribute(name) { this.attributes.delete(name) }
   descendants(tagName) {
-    return this.children.flatMap(child => child.tagName === tagName ? [child] : child.descendants(tagName))
+    return this.children.flatMap(child => [
+      ...(child.tagName === tagName ? [child] : []), ...child.descendants(tagName),
+    ])
   }
 }
 
-class FakeResizeObserver {
-  static latest = null
-  constructor(callback) {
-    this.callback = callback
-    this.disconnected = false
-    FakeResizeObserver.latest = this
+// Keep the real renderer and model the owning document's resize/frame ports.
+// A saved callback can still be delivered after cancellation by the browser.
+function layoutDocument() {
+  const observers = [], frames = new Map()
+  let serial = 40
+  class ResizeObserver {
+    constructor(callback) { this.callback = callback; this.targets = new Set(); observers.push(this) }
+    observe(target) { this.targets.add(target) }
+    disconnect() { this.targets.clear() }
+    fire() { this.callback() }
   }
-  observe() {}
-  disconnect() { this.disconnected = true }
-  fire() { this.callback() }
-}
-
-test('person renderer ignores a queued resize callback after destroy', () => {
-  const previousDocument = globalThis.document
-  const frames = new Map()
-  globalThis.document = {
-    createElement: tag => new FakeElement(tag),
+  const document = {
+    createElement: tag => new FakeElement(tag, document),
     defaultView: {
-      ResizeObserver: FakeResizeObserver,
-      requestAnimationFrame(callback) { frames.set(1, callback); return 1 },
+      ResizeObserver,
+      requestAnimationFrame(callback) { const id = ++serial; frames.set(id, callback); return id },
       cancelAnimationFrame(id) { frames.delete(id) },
     },
   }
+  return { document, observers, frames,
+    flushFrame(id) {
+      const callback = frames.get(id)
+      assert.equal(typeof callback, 'function')
+      frames.delete(id)
+      callback()
+    },
+  }
+}
+
+test('person renderer owns each resize target and retires only its own queued layout', () => {
+  const f = layoutDocument()
+  const renderer = createPersonRenderer('test', {})
+  const parse = value => Object.assign(f.document.createElement('span'), { textContent: value })
+  const render = (a, b) => renderer.render({ data: { persons: [{ name: a }, { name: b }] } }, parse, { ownerDocument: f.document })
+  const first = render('A', 'B'), second = render('C', 'D')
+  const [firstObserver, secondObserver] = f.observers
+  const firstContainer = first.children[0], secondContainer = second.children[0]
+  const firstList = firstContainer.children[0], secondList = secondContainer.children[0]
+  const firstCards = [...firstList.children], secondCards = [...secondList.children]
+  let measurements = 0
+  Object.defineProperty(secondContainer, 'offsetWidth', { get() { measurements++; return 1000 } })
   try {
-    const renderer = createPersonRenderer('test', {})
-    const wrapper = renderer.render({ data: { persons: [{ name: 'A' }, { name: 'B' }] } }, value => {
-      const span = new FakeElement('span')
-      span.textContent = value
-      return span
-    })
-    const carouselContainer = wrapper.children[0]
-    const list = carouselContainer.children[0]
-    const cards = [...list.children]
-    assert.equal(cards.length, 2, 'Detached output must already contain both profiles')
-    const observer = FakeResizeObserver.latest
-    assert.ok(observer)
-    observer.fire()
-    const queuedFrame = frames.get(1)
-    assert.ok(queuedFrame, 'Resize should schedule layout outside the observer callback')
-    renderer.destroy(wrapper)
-    assert.equal(observer.disconnected, true)
-    assert.equal(frames.size, 0, 'Destroy must cancel the pending layout frame')
-    Object.defineProperty(carouselContainer, 'offsetWidth', {
+    assert.equal(f.observers.length, 2)
+    assert.deepEqual([...firstObserver.targets], [firstContainer])
+    assert.deepEqual([...secondObserver.targets], [secondContainer])
+    assert.equal(firstCards.length, 2, 'Detached output must already contain both profiles')
+    assert.equal(secondCards.length, 2)
+    firstObserver.fire()
+    const [firstFrame] = f.frames.keys()
+    const queuedFrame = f.frames.get(firstFrame)
+    assert.equal(typeof queuedFrame, 'function')
+    firstObserver.fire()
+    firstObserver.fire()
+    assert.deepEqual([...f.frames.keys()], [firstFrame], 'Repeated resize notifications must coalesce into one pending layout')
+    secondObserver.fire()
+    const secondFrame = [...f.frames.keys()].find(id => id !== firstFrame)
+    assert.ok(secondFrame !== undefined)
+    assert.equal(measurements, 0, 'Geometry must not be read in the resize observer callback')
+
+    renderer.destroy(first)
+    renderer.destroy(first)
+    assert.equal(firstObserver.targets.size, 0)
+    assert.deepEqual([...secondObserver.targets], [secondContainer])
+    assert.deepEqual([...f.frames.keys()], [secondFrame], 'Destroy must cancel only the retired output’s pending layout frame')
+    Object.defineProperty(firstContainer, 'offsetWidth', {
       get() { throw new Error('Retired observer read geometry after renderer destruction') },
     })
-    observer.fire()
+    firstObserver.fire()
     queuedFrame()
-    assert.deepEqual(carouselContainer.children, [list])
-    assert.deepEqual(list.children, cards, 'Queued work changed the already rendered profiles')
-  } finally {
-    globalThis.document = previousDocument
-    FakeResizeObserver.latest = null
-  }
+    assert.deepEqual([...f.frames.keys()], [secondFrame])
+    assert.deepEqual(firstContainer.children, [firstList])
+    assert.deepEqual(firstList.children, firstCards, 'Queued work changed the already rendered profiles')
+    f.flushFrame(secondFrame)
+    assert.equal(measurements, 1, 'The surviving output must still measure its own container')
+    assert.deepEqual(secondContainer.children, [secondList])
+    assert.deepEqual(secondList.children, secondCards)
+    secondObserver.fire()
+    assert.equal(f.frames.size, 1, 'The surviving output must accept another resize')
+    renderer.destroy(second)
+    assert.equal(secondObserver.targets.size, 0)
+    assert.equal(f.frames.size, 0)
+  } finally { renderer.destroy(first); renderer.destroy(second) }
 })
 
 test('person renderer preserves the destinations of saved contact and website links', () => {
@@ -99,4 +130,34 @@ test('person renderer preserves the destinations of saved contact and website li
     assert.deepEqual(anchors.map(target => target.target), [undefined, undefined, '_blank'])
     assert.equal(anchors[2].rel, 'noopener noreferrer')
   } finally { renderer.destroy(output) }
+})
+
+
+test('person renderer delivers the authored profile fields to the inline parser in the owning document', () => {
+  const ownerDocument = { createElement: tag => new FakeElement(tag, ownerDocument) }
+  const renderer = createPersonRenderer('profile', {})
+  const person = {
+    ...renderer.schema.createDefault().persons[0],
+    name: 'Ada <b>Lovelace</b>', role: 'Author', bio: 'A distinct biography',
+    avatar: 'https://example.test/ada.png', links: [],
+  }
+  const block = { id: 'profile', type: 'person', ...renderer.schema.decode(renderer.schema.encode({ persons: [person] })) }
+  const calls = []
+  const rendered = renderer.render(block, value => {
+    calls.push(value)
+    return Object.assign(ownerDocument.createElement('span'), { textContent: value === person.name ? 'Ada Lovelace' : value })
+  }, { ownerDocument })
+  try {
+    assert.ok([person.name, person.role, person.bio].every(value => calls.includes(value)))
+    for (const [field, expected] of [['name', 'Ada Lovelace'], ['role', 'Author'], ['bio', 'A distinct biography']]) {
+      const host = rendered.descendants('DIV').find(node => node.className === 'profile-person__' + field)
+      assert.ok(host, field + ' was not rendered')
+      assert.equal(host.children.length, 1)
+      assert.equal(host.children[0].ownerDocument, ownerDocument)
+      assert.equal(host.children[0].textContent, expected)
+    }
+    const [avatar] = rendered.descendants('IMG')
+    assert.equal(avatar.getAttribute('src'), person.avatar)
+    assert.equal(avatar.alt, 'Ada Lovelace')
+  } finally { renderer.destroy(rendered) }
 })
