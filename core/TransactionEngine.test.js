@@ -1389,3 +1389,121 @@ for (const action of ['commit', 'undo', 'redo']) {
     assert.equal(h.observations.length, published + 1)
   })
 }
+
+// Invalid projection contracts are rejected before applying anything; the
+// provisional owner still has to release any acquired resources.
+for (const missing of ['apply', 'recover', 'finalize', 'discard']) {
+  test(`incomplete projection without ${missing} cannot consume a redo branch`, () => {
+    const calls = [], events = []
+    let invalid = false
+    const { store, history, engine } = harness({
+      onCommit: event => events.push(event),
+      projector: { prepare() {
+        const plan = {
+          apply() { calls.push('apply') },
+          recover() { calls.push('recover') },
+          finalize() { calls.push('finalize') },
+          discard() { calls.push('discard') },
+        }
+        if (invalid) delete plan[missing]
+        return plan
+      } },
+    })
+    const edit = text => engine.execute({ origin: 'user', name: 'edit' }, tx => tx.update('a', block('a', text)))
+    edit('First')
+    edit('Second')
+    assert.equal(engine.undo(), true)
+    const before = store.export(), revision = store.revision
+    const cursor = { undo: history.peekUndo(), redo: history.peekRedo() }
+    const published = events.length
+    calls.length = 0
+    invalid = true
+    assert.throws(() => edit('Rejected'), /Projector prepare\(\) must return apply\(\), recover\(\), finalize\(\), and discard\(\)/)
+    assert.deepEqual(calls, missing === 'discard' ? [] : ['discard'])
+    assert.deepEqual(store.export(), before)
+    assert.equal(store.revision, revision)
+    assert.deepEqual({ undo: history.peekUndo(), redo: history.peekRedo() }, cursor)
+    assert.equal(events.length, published)
+    assert.equal(engine.phase, 'idle')
+    assert.equal(engine.health, 'ready')
+    invalid = false
+    assert.equal(engine.redo(), true)
+    assert.equal(store.get('a').data.text, 'Second')
+  })
+}
+
+test('failed recovery and disposal retain both original causes and retire the engine without restoring selection', () => {
+  const original = new Error('Apply failed'), recover = new Error('Recovery failed'), discard = new Error('Disposal failed')
+  const calls = [], restorations = [], events = []
+  let reject = false
+  const { store, history, engine } = harness({
+    onCommit: event => events.push(event),
+    selection: {
+      capture: () => ({ anchor: { blockId: 'a', fieldKey: 'text', offset: 0 }, focus: { blockId: 'a', fieldKey: 'text', offset: 0 } }),
+      restore: value => restorations.push(value),
+    },
+    projector: { prepare() { return {
+      apply() { calls.push('apply'); if (reject) throw original },
+      recover() { calls.push('recover'); throw recover },
+      discard() { calls.push('discard'); throw discard },
+      finalize() { calls.push('finalize') },
+    } } },
+  })
+  const edit = text => engine.execute({ origin: 'user', name: 'edit' }, tx => tx.update('a', block('a', text)))
+  edit('Accepted')
+  const before = store.export(), previous = history.peekUndo()
+  calls.length = 0
+  reject = true
+  assert.throws(() => edit('Rejected'), error => {
+    assert.ok(error instanceof AggregateError)
+    assert.deepEqual(error.errors, [original, recover, discard])
+    return true
+  })
+  assert.deepEqual(calls, ['apply', 'recover', 'discard'])
+  assert.deepEqual(restorations, [])
+  assert.deepEqual(store.export(), before)
+  assert.equal(store.revision, 1)
+  assert.deepEqual(history.peekUndo(), previous)
+  assert.equal(events.length, 1)
+  assert.equal(engine.health, 'failed')
+  assert.equal(engine.phase, 'failed')
+  assert.throws(() => engine.undo(), /failed/)
+  assert.throws(() => engine.clearHistory(), /failed/)
+  assert.deepEqual(history.peekUndo(), previous)
+})
+
+for (const outcome of ['throw', 'reject']) {
+  test(`selection continuation ${outcome} after commit cannot suppress finalization or publication`, async () => {
+    const failure = new Error('Selection continuation failed')
+    const diagnostics = [], errors = [], calls = []
+    const { store, history, engine } = harness({
+      diagnostics: {
+        now() { return 1 }, threshold() { return Infinity },
+        errorName(error) { errors.push(error); return error.name },
+        emit(code, detail) { diagnostics.push({ code, ...detail }) },
+      },
+      projector: { prepare() { return {
+        apply() { calls.push('apply') }, recover() { calls.push('recover') },
+        discard() { calls.push('discard') }, finalize() { calls.push('finalize') },
+      } } },
+      onCommit(event) { calls.push(['publish', event.sequence, event.history]) },
+    })
+    const result = engine.execute({ origin: 'user', name: 'edit', selectionCommit() {
+      calls.push(['selection', store.get('a').data.text, store.revision, history.canUndo])
+      if (outcome === 'throw') throw failure
+      return Promise.reject(failure)
+    } }, tx => { tx.update('a', block('a', 'Accepted')); return 'author result' })
+    assert.equal(result, 'author result')
+    assert.deepEqual(calls, ['apply', ['selection', 'Accepted', 1, true], 'finalize', ['publish', 1, { canUndo: true, canRedo: false }]])
+    await new Promise(resolve => setImmediate(resolve))
+    assert.ok(errors.includes(failure), 'the original continuation error was lost')
+    assert.equal(diagnostics.length, outcome === 'throw' ? 1 : 2)
+    assert.ok(diagnostics.every(event => event.code === 'command.failed' && event.operation === 'transaction.selection.commit'))
+    assert.equal(engine.health, 'ready')
+    assert.equal(engine.phase, 'idle')
+    assert.equal(engine.undo(), true)
+    assert.equal(store.get('a').data.text, 'a')
+    assert.equal(engine.redo(), true)
+    assert.equal(store.get('a').data.text, 'Accepted')
+  })
+}
