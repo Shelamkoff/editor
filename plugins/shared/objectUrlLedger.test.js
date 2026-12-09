@@ -110,3 +110,61 @@ test('invalid object URL results are not owned or transferred and a later valid 
   } finally { ledger.destroy() }
   assert.deepEqual(released, [], 'only the accepting host now owns the valid URL')
 })
+
+test('standalone committed media stays readable until the runtime retires', async () => {
+  const ledger = createObjectUrlLedger()
+  const file = new Blob(['Standalone media'], { type: 'text/plain' })
+  const url = ledger.create(URL, file)
+  try {
+    ledger.commit(url)
+    ledger.commit(url)
+    assert.equal(await (await fetch(url)).text(), 'Standalone media')
+    ledger.destroy()
+    await assert.rejects(fetch(url), TypeError)
+  } finally {
+    ledger.destroy()
+    URL.revokeObjectURL(url)
+  }
+})
+
+test('failed URL revocation and diagnostics cannot strand another owned resource', async t => {
+  const ledger = createObjectUrlLedger()
+  const revoked = []
+  const failure = new Error('URL provider refused cleanup')
+  const broken = {
+    createObjectURL: () => 'blob:broken',
+    revokeObjectURL(url) { revoked.push(url); throw failure },
+  }
+  t.mock.method(console, 'warn', () => { throw new Error('diagnostics failed') })
+  const file = new Blob(['Still owned'], { type: 'text/plain' })
+  ledger.create(broken, file)
+  const url = ledger.create(URL, file)
+  try {
+    assert.equal(await (await fetch(url)).text(), 'Still owned')
+    ledger.destroy()
+    await assert.rejects(fetch(url), TypeError)
+    ledger.destroy()
+    assert.deepEqual(revoked, ['blob:broken'])
+  } finally {
+    ledger.destroy()
+    URL.revokeObjectURL(url)
+  }
+})
+
+test('reentrant release of the same URL cannot invoke its provider twice', () => {
+  const ledger = createObjectUrlLedger()
+  const revoked = []
+  const owner = {
+    createObjectURL: () => 'blob:reentrant',
+    revokeObjectURL(url) {
+      revoked.push(url)
+      if (revoked.length === 1) ledger.release(url)
+    },
+  }
+  const url = ledger.create(owner, new Blob(['media']))
+  try {
+    ledger.release(url)
+    ledger.destroy()
+    assert.deepEqual(revoked, [url])
+  } finally { ledger.destroy() }
+})
