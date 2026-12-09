@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { assertClipboardEvent } from './native-clipboard-contract.mjs'
+import { assertClipboardEvent, assertRectorRichTextExport, assertStandardHtmlOnly } from './native-clipboard-contract.mjs'
 import { probeNativeClipboardTransport } from './native-clipboard-environment.mjs'
 
 const sourceText = '<b>Alpha</b> Bravo'
@@ -47,12 +47,32 @@ const cases = [
     assert.deepEqual(text(state.source), [sourceText])
     await undoRedo(page, 'destination', [''], ['External text'])
   }],
+  ['external standard HTML imports formatting through trusted keyboard events without private MIME', async page => {
+    const expected = '<b>External bold</b> and <i>italic</i>'
+    await page.locator('#outside-html-source').click()
+    await page.keyboard.press('Control+a')
+    const copied = await clipboardAction(page, 'Control+c', {
+      type: 'copy', target: 'outside-html-source', prevented: true, text: 'External bold and italic',
+    })
+    assertStandardHtmlOnly(copied)
+    assert.equal(copied.html, expected, 'Independent application published unexpected HTML')
+    await page.locator(destination).click()
+    const pasted = await clipboardAction(page, 'Control+v', {
+      type: 'paste', target: 'destination', prevented: true, text: 'External bold and italic',
+    })
+    assertStandardHtmlOnly(pasted)
+    await awaitText(page, 'destination', [expected])
+    const state = await read(page)
+    assert.deepEqual(history(state.destination), [true, false])
+    assert.deepEqual(text(state.source), [sourceText], 'Standard HTML paste changed the other editor')
+    assert.deepEqual(history(state.source), [false, false])
+    await undoRedo(page, 'destination', [''], [expected])
+  }],
   ...['copy', 'cut'].map(operation => [`Rector ${operation} transfers text into an independent textarea`, async page => {
     await selectSource(page)
     const copied = await clipboardAction(page, operation === 'copy' ? 'Control+c' : 'Control+x',
       { type: operation, target: 'source', prevented: true, text: visibleSource })
-    assert.ok(copied.html, 'Standard HTML clipboard representation was missing')
-    assert.ok(copied.fragment, 'Rector did not publish its private fragment')
+    assertRectorRichTextExport(copied, sourceText)
     await awaitText(page, 'source', [operation === 'copy' ? sourceText : ''])
     assert.deepEqual(history((await read(page)).source), operation === 'copy' ? [false, false] : [true, false])
     await page.locator('#outside-destination').click()
@@ -66,7 +86,7 @@ const cases = [
   ['native clipboard preserves the private fragment between Rector instances', async page => {
     await selectSource(page)
     const copied = await clipboardAction(page, 'Control+c', { type: 'copy', target: 'source', prevented: true, text: visibleSource })
-    assert.ok(copied.fragment, 'Rector did not publish its private fragment')
+    assertRectorRichTextExport(copied, sourceText)
     await page.locator(destination).click()
     const pasted = await clipboardAction(page, 'Control+v', { type: 'paste', target: 'destination', prevented: true, text: visibleSource })
     await awaitText(page, 'destination', [sourceText])
@@ -76,6 +96,7 @@ const cases = [
     // Check the user-visible transfer and history before reporting the exact
     // private-format failure. HTML fallback must not count as private transfer.
     assert.equal(pasted.fragment, copied.fragment, 'Native private clipboard format was lost')
+    assertRectorRichTextExport(pasted, sourceText)
   }],
 ]
 

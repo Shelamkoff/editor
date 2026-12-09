@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { assertClipboardEvent } from './native-clipboard-contract.mjs'
+import { assertClipboardEvent, assertRectorRichTextExport, assertStandardHtmlOnly } from './native-clipboard-contract.mjs'
 
 const event = { type: 'paste', target: 'destination', trusted: true, prevented: true, text: 'External text' }
 const expected = { type: 'paste', target: 'destination', prevented: true, text: 'External text' }
@@ -28,4 +28,28 @@ test('native transport diagnosis distinguishes a missing custom format from a co
     [{ ...copied, fragment: '' }, pasted], [copied, { ...pasted, fragment: null }]]) {
     assert.throws(() => inspectClipboardTransport(events, payload))
   }
+})
+
+test('rich-text export evidence rejects stale, malformed or missing canonical fragment data', () => {
+  const html = '<b>Alpha</b> Bravo'
+  const event = { formats: ['text/plain', 'text/html', 'application/x-rector-fragment'],
+    html, fragment: '{"version":2,"parts":[{"kind":"rich-text","html":"<b>Alpha</b> Bravo"}]}' }
+  assert.doesNotThrow(() => assertRectorRichTextExport(event, html))
+  for (const invalid of [
+    { ...event, formats: ['text/plain', 'text/html'] },
+    { ...event, html: '' }, { ...event, fragment: '' }, { ...event, fragment: '{' },
+    { ...event, fragment: '{"version":1,"parts":[{"kind":"rich-text","html":"<b>Alpha</b> Bravo"}]}' },
+    { ...event, fragment: '{"version":2,"parts":[{"kind":"rich-text","html":"Alpha Bravo"}]}' },
+    { ...event, fragment: '{"version":2,"parts":[{"kind":"rich-text","html":"<b>Alpha</b> Bravo","id":"source"}]}' },
+  ]) assert.throws(() => assertRectorRichTextExport(invalid, html))
+})
+
+test('standard HTML-only transfer evidence cannot be satisfied by a private clipboard fragment', () => {
+  const event = { formats: ['text/plain', 'text/html'], html: '<b>External</b>', fragment: '' }
+  assert.doesNotThrow(() => assertStandardHtmlOnly(event))
+  for (const invalid of [
+    { ...event, formats: ['text/plain'] }, { ...event, html: '' },
+    { ...event, formats: [...event.formats, 'application/x-rector-fragment'] },
+    { ...event, fragment: '{"version":2,"parts":[]}' }, { ...event, fragment: null },
+  ]) assert.throws(() => assertStandardHtmlOnly(invalid))
 })

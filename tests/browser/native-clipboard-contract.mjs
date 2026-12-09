@@ -19,3 +19,24 @@ export function inspectClipboardTransport(events, payload) {
   assert.equal(typeof pasted.fragment, 'string', 'Custom clipboard format was not observable')
   return { customMime: pasted.fragment === payload.fragment ? 'preserved' : pasted.fragment === '' ? 'stripped' : 'altered' }
 }
+
+/** Check the canonical wire payload against an independent authored literal,
+ * not by encoding it with the same production codec under test. */
+export function assertRectorRichTextExport(event, html) {
+  assert.ok(Array.isArray(event.formats), 'Clipboard format inventory is unavailable')
+  for (const format of ['text/plain', 'text/html', 'application/x-rector-fragment']) {
+    assert.ok(event.formats.includes(format), 'Missing clipboard format: ' + format)
+  }
+  assert.ok(typeof event.html === 'string' && event.html.trim(), 'Standard HTML clipboard representation was missing')
+  assert.deepEqual(JSON.parse(event.fragment), { version: 2, parts: [{ kind: 'rich-text', html }] },
+    'Private fragment did not describe the actual authored rich text')
+}
+
+/** A real HTML fallback test must prove that the private path was absent. */
+export function assertStandardHtmlOnly(event) {
+  assert.ok(Array.isArray(event.formats) && event.formats.includes('text/plain') && event.formats.includes('text/html'),
+    'Standard HTML and plain text must both be available')
+  assert.ok(!event.formats.includes('application/x-rector-fragment'), 'Unexpected private format can bypass HTML import')
+  assert.equal(event.fragment, '', 'Standard HTML case must not carry a private fragment')
+  assert.ok(typeof event.html === 'string' && event.html.trim(), 'Standard HTML payload is missing')
+}
