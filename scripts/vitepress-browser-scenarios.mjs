@@ -163,7 +163,7 @@ async function waitForDemoValue(client, expression, description) {
   throw new Error(`Timed out waiting for ${description}`)
 }
 
-async function clickDemoControl(client, description, expression, { touch = false, scroll } = {}) {
+async function clickDemoControl(client, description, expression, { touch = false, scroll, verifyPointer = false } = {}) {
   const point = await waitForDemoValue(client, `(() => {
     const control = (${expression})
     if (!control?.checkVisibility()) return null
@@ -173,15 +173,39 @@ async function clickDemoControl(client, description, expression, { touch = false
     const rect = control.getBoundingClientRect()
     const x = rect.left + rect.width / 2
     const y = rect.top + rect.height / 2
-    return control.contains(document.elementFromPoint(x, y)) ? { x, y } : null
+    if (!control.contains(document.elementFromPoint(x, y))) return null
+    if (${verifyPointer}) {
+      let observed = null
+      const capture = event => {
+        observed = { trusted: event.isTrusted, hit: event.composedPath().includes(control), pointerType: event.pointerType }
+      }
+      document.addEventListener('pointerdown', capture, { capture: true, once: true })
+      window.__readRectorDemoPointer = () => {
+        document.removeEventListener('pointerdown', capture, true)
+        delete window.__readRectorDemoPointer
+        return observed
+      }
+    }
+    return { x, y }
   })()`, description)
-  if (touch) {
-    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
-    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-  } else {
-    await client.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point })
-    await client.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point })
+  let observed = null
+  try {
+    if (touch) {
+      await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
+      try {
+        if (verifyPointer) observed = await evaluate(client, 'window.__readRectorDemoPointer?.()')
+      } finally { await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }) }
+    } else {
+      await client.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point })
+      try {
+        if (verifyPointer) observed = await evaluate(client, 'window.__readRectorDemoPointer?.()')
+      } finally { await client.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point }) }
+    }
+  } finally {
+    if (verifyPointer && !observed) await evaluate(client, 'window.__readRectorDemoPointer?.()')
   }
+  if (verifyPointer) assert(observed?.trusted && observed.hit && observed.pointerType === (touch ? 'touch' : 'mouse'),
+    `Native pointer missed ${description}: ${JSON.stringify(observed)}`)
 }
 
 async function pressDemoKey(client, key, keyCode, { code = key, modifiers = 0, text } = {}) {
@@ -191,24 +215,25 @@ async function pressDemoKey(client, key, keyCode, { code = key, modifiers = 0, t
   await client.send('Input.dispatchKeyEvent', { type: 'keyUp', ...event })
 }
 
-async function insertDemoBlock(client, type) {
+async function insertDemoBlock(client, type, { touch = false } = {}) {
   const blocks = `.live-demo .oe-block[data-block-type="${type}"]`
   const before = await evaluate(client, `[...document.querySelectorAll(${JSON.stringify(blocks)})].map(block => block.dataset.blockId)`)
-  await evaluate(client, `(() => {
-    const block = [...document.querySelectorAll('.live-demo .oe-block')].at(-1)
-    const editable = block.querySelector('[contenteditable="true"]') ?? block
-    editable.focus()
-    editable.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
-    editable.click()
-  })()`)
-  await clickDemoControl(client, `add block control for ${type}`, query('.live-demo .oe-toolbar__add[aria-haspopup="menu"]'))
+  const anchorId = await waitForDemoValue(client, "[...document.querySelectorAll('.live-demo .oe-block')].at(-1)?.dataset.blockId", 'last demo block')
+  const anchor = `[...document.querySelectorAll('.live-demo .oe-block')].find(block => block.dataset.blockId === ${JSON.stringify(anchorId)})`
+  const editable = `(() => {
+    const block = ${anchor}
+    return [...(block?.querySelectorAll('[contenteditable="true"]') ?? [])].find(field => field.checkVisibility()) ?? block
+  })()`
+  await clickDemoControl(client, `select the insertion anchor for ${type}`, editable, { touch, verifyPointer: true })
+  await waitForDemoValue(client, `(${anchor})?.classList.contains('oe-block--focused')`, `insertion anchor for ${type} to become current`)
+  await clickDemoControl(client, `add block control for ${type}`, query('.live-demo .oe-toolbar__add[aria-haspopup="menu"]'), { touch, verifyPointer: true })
   await waitForDemoValue(client, `(() => {
     const icon = document.querySelector('.live-demo .oe-toolbar__add[aria-expanded="true"] > svg')
     if (!icon) return false
     const matrix = new DOMMatrixReadOnly(getComputedStyle(icon).transform)
     return Math.abs(Math.atan2(matrix.b, matrix.a) * 180 / Math.PI) >= 44
   })()`, 'expanded add block icon to rotate')
-  await clickDemoControl(client, `toolbox item for ${type}`, query(`.live-demo .oe-toolbox__item[data-plugin-type="${type}"]`))
+  await clickDemoControl(client, `toolbox item for ${type}`, query(`.live-demo .oe-toolbox__item[data-plugin-type="${type}"]`), { touch, verifyPointer: true })
   const id = await waitForDemoValue(client, `[...document.querySelectorAll(${JSON.stringify(blocks)})]
     .find(block => !${JSON.stringify(before)}.includes(block.dataset.blockId))?.dataset.blockId`, `new ${type} block`)
   return { id, block: query(`${blocks}[data-block-id=${JSON.stringify(id)}]`) }
@@ -290,18 +315,15 @@ async function chooseCalythOption(client, { scope, label, name, keyboard, touch 
 async function verifyCalythMediaControls(client, language, { touch = false } = {}) {
   const isRussian = language === 'ru'
   async function addMedia(type, prefix) {
-    const entry = await insertDemoBlock(client, type)
+    const entry = await insertDemoBlock(client, type, { touch })
     const sourceEditor = '.oe-source-editor[data-oe-source-editor="url"][aria-hidden="false"]'
     const urlLabel = isRussian ? 'вставьте по URL' : 'insert by URL'
     const urlAction = `[...(${entry.block})?.querySelectorAll('.${prefix}__select-text .${prefix}__select-link') ?? []]
       .find(action => action.textContent.trim() === ${JSON.stringify(urlLabel)})`
     await clickDemoControl(client, `${type} URL action`, urlAction, { touch })
-    await waitForDemoValue(client, `(() => {
-      const field = (${entry.block})?.querySelector(${JSON.stringify(`${sourceEditor} .oe-source-editor__field`)})
-      if (!field?.checkVisibility()) return false
-      field.focus({ preventScroll: true })
-      return document.activeElement === field
-    })()`, `${type} URL input`)
+    const input = `(${entry.block})?.querySelector(${JSON.stringify(`${sourceEditor} .oe-source-editor__field`)})`
+    await clickDemoControl(client, `${type} URL input`, input, { touch, verifyPointer: true })
+    await waitForDemoValue(client, `(${input})?.checkVisibility() && document.activeElement === (${input})`, `${type} URL input to receive focus`)
     const url = await evaluate(client, `new URL(${JSON.stringify(`${siteBase}logo.svg`)}, location.href).href`)
     await client.send('Input.insertText', { text: url })
     await pressDemoKey(client, 'Enter', 13, { text: '\r' })
@@ -1271,31 +1293,9 @@ try {
   await verifyCalythSearch(client)
 
   if (qaRoot) {
-    const imagePrepared = await evaluate(client, `(() => {
-      const block = [...document.querySelectorAll('.live-demo .oe-block')].at(-1)
-      const editable = block?.querySelector('[contenteditable="true"]') ?? block
-      if (!(editable instanceof HTMLElement)) return { ok: false, step: 'editable' }
-      editable.focus()
-      editable.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
-      editable.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-      const button = [...document.querySelectorAll('.live-demo .oe-toolbar__btn')]
-        .find(item => item.getAttribute('aria-haspopup') === 'menu' && getComputedStyle(item.closest('.oe-toolbar')).display !== 'none')
-      if (!(button instanceof HTMLButtonElement)) return { ok: false, step: 'toolbox' }
-      button.click()
-      return { ok: true }
-    })()`)
-    assert(imagePrepared?.ok, `Could not focus the demo editor for light-theme accent QA (${imagePrepared?.step ?? 'unknown'})`)
-    await delay(200)
-
-    const imageInserted = await evaluate(client, `(() => {
-      const item = document.querySelector('.live-demo .oe-toolbox__item[data-plugin-type="image"]')
-      if (!(item instanceof HTMLElement)) return false
-      item.click()
-      return true
-    })()`)
-    assert(imageInserted, 'Could not insert the image block for light-theme accent QA')
-    await delay(200)
-
+    await insertDemoBlock(client, 'image')
+    // The following synthetic file drop prepares a local image for the
+    // theme screenshot. It is not a test of the native file-drop transport.
     const imageSourceAdded = await evaluate(client, `(() => {
       const image = [...document.querySelectorAll('.live-demo .oe-image')].at(-1)
       const dropzone = image?.querySelector('.oe-image__select')
