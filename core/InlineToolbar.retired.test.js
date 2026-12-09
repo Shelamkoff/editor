@@ -81,6 +81,12 @@ function fixture() {
   const doc = Object.assign(new EventTarget(), {
     defaultView: view,
     createElement(tag) { return new FakeNode(tag, doc) },
+    // Node's EventTarget does not honor boolean capture on removal. Normalize
+    // the browser's equivalent boolean form without relaxing capture identity.
+    removeEventListener(type, listener, options) {
+      EventTarget.prototype.removeEventListener.call(this, type, listener,
+        typeof options === 'boolean' ? { capture: options } : options)
+    },
   })
   const root = doc.createElement('section')
   const runtime = {
@@ -619,4 +625,22 @@ test('Escape after a retired keyboard interval cannot revive the previous Headin
     h.open()
     assert.equal(h.control.getAttribute('aria-expanded'), 'false', 'Escape revived retired formatting authority')
   } finally { h.toolbar.destroy() }
+})
+
+test('destroy removes every toolbar document subscription while retaining unrelated listeners', t => {
+  const h = fixture()
+  t.after(() => h.toolbar.destroy())
+  const types = ['selectionchange', 'mouseup', 'mousedown', 'focusin', 'keydown']
+  const external = () => {}
+  // Tooltip also owns a document scroll listener; preserve external listeners
+  // regardless of the ordering of toolbar and tooltip registration.
+  for (const type of types) {
+    const owned = getEventListeners(h.document, type)
+    assert.equal(owned.length, 1, type)
+    h.document.addEventListener(type, external)
+  }
+  h.toolbar.destroy()
+  h.toolbar.destroy()
+  for (const type of types) assert.deepEqual(getEventListeners(h.document, type), [external], type)
+  assert.equal(h.root.contains(h.element), false)
 })
