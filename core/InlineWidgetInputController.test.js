@@ -6,6 +6,7 @@ import { InlineWidgetInputController } from './InlineWidgetInputController.js'
 
 function fixture(handle = () => null, { onClaim = null, onNativeSettled = null } = {}) {
   const events = {}
+  const registrations = []
   const writes = []
   const diagnostics = []
   const claimed = []
@@ -24,14 +25,18 @@ function fixture(handle = () => null, { onClaim = null, onNativeSettled = null }
   }
   label.parentElement = widget
   const foreign = {closest(selector) {return selector === '[contenteditable="true"]' ? this : null}}
-  const root = {
+  const root = Object.assign(new EventTarget(), {
     ownerDocument: Object.assign(new EventTarget(), { defaultView: {
       AbortController,
       getSelection() { return {isCollapsed:true,anchorNode:label,focusNode:label,anchorOffset:3,focusOffset:3} }
     } }),
-    addEventListener(type, fn) { events[type] = fn },
+    addEventListener(type, fn, options) {
+      events[type] = fn
+      registrations.push({ type, capture: options?.capture === true })
+      return EventTarget.prototype.addEventListener.call(this, type, fn, options)
+    },
     contains(node) { return node === field || field.contains(node) || node === foreign },
-  }
+  })
   const runtime = {
     readOnly:false, generation:1, revision:2, modeEpoch:0, health:'ready',
     preparing:false,
@@ -87,7 +92,7 @@ function fixture(handle = () => null, { onClaim = null, onNativeSettled = null }
     return {event,get canceled(){return canceled},get stopped(){return stopped}}
   }
   return {
-    emit,field,foreign,widget,root,runtime,reconciler,projection,registry,selection,controller,writes,diagnostics,claimed,
+    emit,field,foreign,widget,root,runtime,reconciler,projection,registry,selection,controller,writes,diagnostics,claimed,registrations,
     get invokes(){return invokes},
   }
 }
@@ -898,7 +903,7 @@ test('immediate inline caret is bound to the accepted replacement, not the retir
   assert.deepEqual(f.h.diagnostics,[])
 })
 
-for(const supersede of ['occurrence','selection','field','mode','revision','destroy']){
+for(const supersede of ['occurrence','selection','field','mode','revision','generation','destroy']){
   test(`queued replacement caret cannot outlive a newer ${supersede}`,async()=>{
     const f=recreatedCaretFixture()
     f.h.emit()
@@ -907,6 +912,7 @@ for(const supersede of ['occurrence','selection','field','mode','revision','dest
     if(supersede==='field')f.h.reconciler.getEditableField=()=>({element:{}})
     if(supersede==='mode')f.h.runtime.modeEpoch+=2
     if(supersede==='revision')f.h.runtime.revision++
+    if(supersede==='generation')f.h.runtime.generation++
     if(supersede==='destroy')f.h.controller.destroy()
     await Promise.resolve()
     assert.deepEqual(f.applied,[])
@@ -1198,4 +1204,100 @@ test('native inline route status belongs only to its original event and cannot s
   assert.equal(h.controller.nativeInputRoute(successor), null)
   h.controller.markNativeInputEvent(original, { status: 'committed', inside: true })
   assert.equal(h.controller.nativeInputRoute(original), null)
+})
+
+// Model the author field as the event target; registration, cancellation and
+// subscriber lifetime use the real EventTarget. Native bubbling across DOM
+// ancestors remains the responsibility of the browser fixtures.
+function dispatchWidgetInput(h, { prevented = false } = {}) {
+  const event = Object.assign(new Event('beforeinput', { cancelable: true }), {
+    inputType: 'deleteContentBackward', data: null, isComposing: false, getTargetRanges: () => [],
+  })
+  Object.defineProperty(event, 'target', { value: h.field })
+  if (prevented) event.preventDefault()
+  assert.equal(h.root.dispatchEvent(event), !event.defaultPrevented)
+  return event
+}
+
+test('inline event ownership precedes later listeners and teardown removes only its subscription', t => {
+  const first = fixture(() => ({ kind: 'remove' })), second = fixture(() => ({ kind: 'remove' }))
+  t.after(() => { first.controller.destroy(); second.controller.destroy() })
+  // The earlier capture owner must be registered before the native bubble
+  // owner. EventTarget itself does not simulate DOM capture/bubble phases.
+  assert.deepEqual(first.registrations, [{ type: 'beforeinput', capture: true }])
+  assert.deepEqual(second.registrations, [{ type: 'beforeinput', capture: true }])
+  const [handler] = getEventListeners(first.root, 'beforeinput')
+  const [sibling] = getEventListeners(second.root, 'beforeinput')
+  assert.equal(typeof handler, 'function')
+  assert.equal(typeof sibling, 'function')
+  let downstream = 0
+  const external = () => { downstream++ }
+  first.root.addEventListener('beforeinput', external)
+  assert.equal(dispatchWidgetInput(first).defaultPrevented, true)
+  assert.deepEqual(first.writes, [['remove', 'a', 'mention-1']])
+  assert.equal(downstream, 0, 'owned inline input must not reach the later persistence listener')
+  assert.deepEqual(second.writes, [])
+  first.controller.destroy()
+  first.controller.destroy()
+  assert.deepEqual(getEventListeners(first.root, 'beforeinput'), [external])
+  assert.deepEqual(getEventListeners(second.root, 'beforeinput'), [sibling])
+  assert.equal(dispatchWidgetInput(first).defaultPrevented, false)
+  assert.equal(downstream, 1)
+  assert.equal(first.invokes, 1)
+  assert.equal(first.writes.length, 1)
+  assert.equal(dispatchWidgetInput(second).defaultPrevented, true)
+  assert.deepEqual(second.writes, [['remove', 'a', 'mention-1']])
+  second.controller.destroy()
+  assert.deepEqual(getEventListeners(second.root, 'beforeinput'), [])
+})
+
+test('an already prevented beforeinput cannot acquire inline mutation authority', t => {
+  const h = fixture(() => ({ kind: 'remove' }))
+  t.after(() => h.controller.destroy())
+  assert.equal(dispatchWidgetInput(h, { prevented: true }).defaultPrevented, true)
+  assert.equal(h.invokes, 0)
+  assert.deepEqual(h.claimed, [])
+  assert.deepEqual(h.writes, [])
+  assert.equal(h.runtime.revision, 2)
+  assert.equal(dispatchWidgetInput(h).defaultPrevented, true)
+  assert.deepEqual(h.writes, [['remove', 'a', 'mention-1']])
+})
+
+test('an inline capability receives detached sidecar data even when it declines to edit', t => {
+  const canonical = { id: 'ada', name: 'Ada', details: { tags: ['author'] } }
+  const h = fixture((_input, data) => {
+    data.name = 'Changed locally'
+    data.details.tags.push('extension-local')
+    return null
+  })
+  t.after(() => h.controller.destroy())
+  const target = h.projection.resolveWidgetInputTarget()
+  h.projection.resolveWidgetInputTarget = () => ({ ...target, data: canonical })
+  assert.equal(dispatchWidgetInput(h).defaultPrevented, false)
+  assert.equal(h.invokes, 1)
+  assert.deepEqual(canonical, { id: 'ada', name: 'Ada', details: { tags: ['author'] } })
+  assert.deepEqual(h.writes, [])
+  assert.equal(h.runtime.revision, 2)
+  assert.deepEqual(h.diagnostics, [])
+})
+
+test('a rejected inline interaction cannot schedule a caret for an uncommitted edit', async t => {
+  const f = recreatedCaretFixture()
+  const { h } = f
+  t.after(() => h.controller.destroy())
+  let admitted = 0
+  const original = h.runtime.interact
+  h.runtime.interact = () => { admitted++; return false }
+  assert.equal(dispatchWidgetInput(h).defaultPrevented, true)
+  assert.equal(admitted, 1)
+  assert.equal(h.runtime.revision, 2)
+  await Promise.resolve()
+  assert.deepEqual(f.applied, [])
+  assert.deepEqual(h.writes, [])
+  h.runtime.interact = original
+  assert.equal(dispatchWidgetInput(h).defaultPrevented, true)
+  const label = f.current.element.firstChild
+  await Promise.resolve()
+  assert.deepEqual(f.applied, [[label, 2, label, 2]])
+  assert.equal(h.runtime.revision, 3)
 })
