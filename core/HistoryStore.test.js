@@ -260,3 +260,69 @@ for (const [name, alter] of [
     assert.equal(history.redoDepth, 0)
   })
 }
+
+test('all composite journal resources survive cursor moves and retire with their last history owner', () => {
+  const history = new HistoryStore({ maxStack: 2 })
+  const url = name => `blob:https://example.test/${name}`
+  const shared = url('shared'), removed = url('removed'), replaced = url('replaced'), added = url('added'), branch = url('branch')
+  const first = record(1, removed, shared)
+  const document = value => ({ version: '2.0.0', blocks: [{ id: 'y', type: 'opaque', data: { value } }] })
+  first.changes.push({ kind: 'document.replace', before: document(replaced), after: document(added) })
+  const second = record(2, shared, branch)
+  const assertRetained = expected => {
+    for (const value of [shared, removed, replaced, added, branch]) assert.equal(history.retainsObjectURL(value), expected.includes(value), value)
+  }
+  history.push(first)
+  history.push(second)
+  assertRetained([shared, removed, replaced, added, branch])
+  const replay = history.prepareReplay('undo')
+  assert.deepEqual(replay.record, second)
+  replay.record.changes[0].before.data.text = 'consumer-local'
+  replay.commit()
+  assert.deepEqual(history.peekRedo(), second)
+  assertRetained([shared, removed, replaced, added, branch])
+  assert.equal(history.commitRedo(), true)
+  assertRetained([shared, removed, replaced, added, branch])
+  assert.equal(history.commitUndo(), true)
+  const successor = history.prepareRecord(record(3, 'ordinary', 'new edit'))
+  assertRetained([shared, removed, replaced, added, branch])
+  successor.commit()
+  assertRetained([shared, removed, replaced, added])
+  history.push(record(4, 'new edit', 'next edit'))
+  assertRetained([])
+  history.clear()
+  assertRetained([])
+})
+
+test('invalid history options and records never disturb accepted history or discard redo', () => {
+  for (const maxStack of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, '2']) {
+    assert.throws(() => new HistoryStore({ maxStack }), /maxStack must be a positive safe integer/)
+  }
+  const history = new HistoryStore({ maxStack: 2 })
+  const first = record(1, 'A', 'B'), second = record(2, 'B', 'C')
+  history.push(first)
+  history.push(second)
+  history.commitUndo()
+  const invalidRecords = [
+    [null, /record must be a JSON object/],
+    [[], /record must be a JSON object/],
+    ...[0, -1, 1.5, '3', Number.MAX_SAFE_INTEGER + 1].map(id => [{ ...record(3), id }, /id must be a positive safe integer/]),
+    ...['', 3].map(name => [{ ...record(3), name }, /name must be a non-empty string/]),
+    ...[[], null, {}].map(changes => [{ ...record(3), changes }, /at least one document change/]),
+  ]
+  for (const [invalid, message] of invalidRecords) {
+    assert.throws(() => history.prepareRecord(invalid), message)
+    assert.deepEqual(history.peekUndo(), first)
+    assert.deepEqual(history.peekRedo(), second)
+    assert.equal(history.undoDepth, 1)
+    assert.equal(history.redoDepth, 1)
+  }
+  assert.throws(() => history.prepareReplay('sideways'), /replay action must be undo or redo/)
+  assert.equal(history.commitRedo(), true)
+  assert.deepEqual(history.peekUndo(), second)
+  assert.equal(history.commitUndo(), true)
+  const next = record(3, 'B', 'D')
+  history.push(next)
+  assert.deepEqual(history.peekUndo(), next)
+  assert.equal(history.redoDepth, 0)
+})
