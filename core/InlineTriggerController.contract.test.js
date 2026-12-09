@@ -59,7 +59,7 @@ function authoring(t) {
     return event
   }
   const a = createField('a', 'text'), b = createField('b', 'caption')
-  return { root, document, controller, a, b, createField, select, emit, queries, cancellations, keys, commits, errors,
+  return { root, document, controller, a, b, createField, select, emit, queries, cancellations, keys, commits, errors, runtimes,
     get session() { return queries.at(-1)?.session },
     setRoute: value => { route = value }, setComposing: value => { composing = value },
     setReadOnly(value) { readOnly = value; controller.setReadOnly(value) },
@@ -257,3 +257,85 @@ test('popup query survives focus within the editor and retires when focus leaves
   assert.equal(getEventListeners(h.document, 'selectionchange').length, 0)
   assert.deepEqual(h.cancellations, ['mention'])
 })
+
+// Composition is a native event lifecycle: provisional text must never open
+// a query, and only a nonempty completion can refresh from the settled caret.
+test('IME start retires the old query and only committed composition publishes a new query', async t => {
+  const h = authoring(t)
+  h.select(h.a, '@A', 2)
+  assert.equal(h.controller.refresh(), true)
+  const retired = h.session
+  h.emit(h.a.element, 'compositionstart')
+  assert.equal(h.controller.isActive, false)
+  assert.deepEqual(h.cancellations, ['mention'])
+  assert.equal(retired.commit({ id: 'old' }), false)
+  h.select(h.a, '@日本', 3)
+  h.emit(h.a.element, 'input', { isComposing: true })
+  assert.equal(h.queries.length, 1)
+  assert.equal(h.controller.isActive, false)
+  h.emit(h.a.element, 'compositionend', { data: '' })
+  await Promise.resolve()
+  assert.equal(h.queries.length, 1, 'cancelled composition must not refresh a query')
+
+  h.emit(h.a.element, 'compositionstart')
+  h.select(h.a, '@日本語', 4)
+  h.setComposing(true)
+  h.emit(h.a.element, 'input', { isComposing: false })
+  assert.equal(h.controller.refresh(), false)
+  assert.equal(h.queries.length, 1)
+  h.setComposing(false)
+  h.emit(h.a.element, 'compositionend', { data: '日本語' })
+  assert.equal(h.queries.length, 1, 'IME completion must wait for the final input turn')
+  await Promise.resolve()
+  assert.equal(h.queries.length, 2)
+  assert.equal(h.session.query, '日本語')
+  assert.deepEqual(h.session.range, { start: 0, end: 4 })
+  retired.cancel()
+  assert.equal(h.controller.isActive, true)
+  assert.equal(h.session.commit({ id: 'new' }), true)
+  assert.equal(h.commits.length, 1)
+  assert.deepEqual(h.commits[0].data, { id: 'new' })
+  assert.deepEqual(h.commits[0].session.range, { start: 0, end: 4 })
+  assert.deepEqual(h.errors, [])
+})
+
+for (const outcome of ['throw', 'reject']) {
+  test(`query cancellation with a ${outcome}ing extension releases authority and leaves later queries usable`, async t => {
+    const h = authoring(t)
+    const failure = new Error('Cancel callback failed')
+    let reject, cancellations = 0
+    const original = h.runtimes.mention.onTriggerCancel
+    h.runtimes.mention.onTriggerCancel = () => {
+      cancellations++
+      if (outcome === 'throw') throw failure
+      return new Promise((_, no) => { reject = no })
+    }
+    h.select(h.a, '@Ada', 4)
+    assert.equal(h.controller.refresh(), true)
+    const retired = h.session
+    assert.doesNotThrow(() => retired.cancel())
+    assert.equal(h.controller.isActive, false)
+    assert.equal(cancellations, 1)
+    assert.equal(retired.commit({ id: 'retired' }), false)
+    retired.cancel()
+    assert.equal(cancellations, 1)
+    assert.equal(h.errors.length, 1)
+    if (outcome === 'throw') assert.equal(h.errors[0], failure)
+    else assert.match(h.errors[0].message, /must complete synchronously/)
+    h.runtimes.mention.onTriggerCancel = original
+    h.select(h.a, '@Next', 5)
+    assert.equal(h.controller.refresh(), true)
+    const successor = h.session
+    if (outcome === 'reject') {
+      assert.equal(typeof reject, 'function')
+      reject(failure)
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    assert.equal(h.controller.isActive, true)
+    assert.equal(h.session, successor)
+    assert.equal(retired.commit({ id: 'late' }), false)
+    assert.equal(successor.commit({ id: 'accepted' }), true)
+    assert.deepEqual(h.commits.map(entry => entry.data), [{ id: 'accepted' }])
+    assert.deepEqual(h.cancellations, [])
+  })
+}
