@@ -75,3 +75,36 @@ test('clipboard part capture does not read an inherited entry after an earlier g
   Object.defineProperty(parts, '0', { get() { delete parts[1]; return part } })
   assert.throws(() => createClipboardFragment(parts), /dense/)
 })
+
+test('each captured fragment part owns its nested payload independently of later caller reads', () => {
+  const inline = { ref: { type: 'future-inline', dataVersion: 3, data: { labels: ['First'] } } }
+  const record = { id: 'source', revision: 'old', type: 'future-block', dataVersion: 7,
+    data: { fields: ['First'] }, tunes: { custom: { labels: ['First'] } }, inline }
+  const first = { kind: 'block', block: record }
+  const parts = [first, first, { kind: 'rich-text', html: '{{ref}}', inline }]
+  Object.defineProperty(parts, '1', { get() {
+    record.data.fields[0] = 'Second'
+    record.tunes.custom.labels[0] = 'Second'
+    inline.ref.data.labels[0] = 'Second'
+    return first
+  } })
+  const expectedBlock = label => ({ type: 'future-block', dataVersion: 7,
+    data: { fields: [label] }, tunes: { custom: { labels: [label] } },
+    inline: { ref: { type: 'future-inline', dataVersion: 3, data: { labels: [label] } } } })
+  const expected = { version: 2, parts: [
+    { kind: 'block', block: expectedBlock('First') },
+    { kind: 'block', block: expectedBlock('Second') },
+    { kind: 'rich-text', html: '{{ref}}', inline: expectedBlock('Second').inline },
+  ] }
+  const fragment = createClipboardFragment(parts)
+  record.data.fields.push('Caller edit')
+  record.tunes.custom.labels.push('Caller tune')
+  inline.ref.data.labels.push('Caller widget edit')
+  assert.deepEqual(fragment, expected)
+  fragment.parts[0].block.inline.ref.data.labels.push('Local edit')
+  fragment.parts[1].block.data.fields.push('Local field edit')
+  assert.deepEqual(fragment.parts[1].block.inline, expected.parts[1].block.inline)
+  assert.deepEqual(fragment.parts[2], expected.parts[2])
+  assert.deepEqual(record.data.fields, ['Second', 'Caller edit'])
+  assert.deepEqual(inline.ref.data.labels, ['Second', 'Caller widget edit'])
+})
