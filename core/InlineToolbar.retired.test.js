@@ -57,7 +57,10 @@ class FakeNode {
   contains(node) { return node === this || this.children.some(child => child.contains(node)) }
   querySelectorAll() { return [] }
   querySelector() { return null }
-  focus() { this.ownerDocument.activeElement = this }
+  focus() {
+    if (this.ownerDocument.focusElement) this.ownerDocument.focusElement(this)
+    else this.ownerDocument.activeElement = this
+  }
   getBoundingClientRect() { return { width: 40, height: 20, top: 0, left: 0, right: 40, bottom: 20 } }
 }
 
@@ -171,7 +174,7 @@ test('InlineToolbar releases its document focus acquisition listener on destroy'
 
 // Exercise the real toolbar and selection token admission. The double only
 // supplies the platform's directed Selection and mounted field geometry.
-function directedToolbarFixture() {
+function directedToolbarFixture({ clearOnToolbarFocus = false, focusEvents = clearOnToolbarFocus } = {}) {
   const win = {
     AbortController, setTimeout, clearTimeout, innerWidth: 1200, innerHeight: 800,
     addEventListener() {}, removeEventListener() {}, getSelection: () => native,
@@ -202,6 +205,16 @@ function directedToolbarFixture() {
   }
   const native = { rangeCount: 1, isCollapsed: false, anchorNode: text, anchorOffset: 1,
     focusNode: text, focusOffset: 7, getRangeAt: () => range }
+  const clearNative = () => Object.assign(native, { rangeCount: 0, isCollapsed: true, anchorNode: null, focusNode: null, anchorOffset: 0, focusOffset: 0 })
+  if (focusEvents) document.focusElement = target => {
+    if (document.activeElement === target) return
+    const previous = document.activeElement
+    document.activeElement = target
+    if (clearOnToolbarFocus && target !== field) clearNative()
+    const event = new Event('focusin')
+    Object.defineProperties(event, { target: { value: target }, relatedTarget: { value: previous } })
+    document.dispatchEvent(event)
+  }
   const point = offset => ({ blockId: 'a', fieldKey: 'text', offset })
   const selection = { capture: () => ({ anchor: point(native.anchorOffset), focus: point(native.focusOffset) }) }
   const record = { id: 'a', type: 'heading', data: { text: 'Heading text', level: 2 } }
@@ -244,7 +257,7 @@ function directedToolbarFixture() {
     assert.ok(item, 'fixture must present the conversion action')
     return () => item.captured('click')({ preventDefault() {}, stopPropagation() {} })
   }
-  return { toolbar, control, native, open, field, text, runtime, descriptor, conversions, openType }
+  return { toolbar, control, native, open, field, text, runtime, descriptor, conversions, openType, clearNative, root, document, element }
 }
 
 test('a toolbar level menu accepts its original directed native selection', () => {
@@ -400,5 +413,122 @@ test('open type menu cannot convert after a foreign focus and return to the tool
     }
     convert()
     assert.deepEqual(h.conversions, [], 'foreign focus revived an old conversion')
+  } finally { h.toolbar.destroy() }
+})
+
+
+// Model the focus/Selection boundary independently of InlineToolbar. These
+// tests prove admission and retirement, not the native browser's Tab order.
+function tabFromAuthor(h, { prevented = false, key = 'Tab' } = {}) {
+  const event = new Event('keydown', { cancelable: true })
+  Object.defineProperties(event, { target: { value: h.document.activeElement }, key: { value: key }, isTrusted: { value: true } })
+  h.document.dispatchEvent(event)
+  if (prevented) event.preventDefault()
+  return event
+}
+
+test('direct native Tab handoff preserves an admitted range when toolbar focus clears Selection', () => {
+  const h = directedToolbarFixture({ clearOnToolbarFocus: true })
+  try {
+    const tab = tabFromAuthor(h)
+    assert.equal(tab.defaultPrevented, false, 'editor must not trap Tab')
+    h.control.focus()
+    assert.equal(h.native.rangeCount, 0, 'platform removed native selection during handoff')
+    h.open()
+    assert.equal(h.control.getAttribute('aria-expanded'), 'true', 'the toolbar lost its accepted author range')
+  } finally { h.toolbar.destroy() }
+})
+
+for (const reason of ['no keyboard handoff', 'prevented Tab', 'changed author interval', 'intervening focus owner', 'revision changed', 'field replaced', 'new selection then cleared']) {
+  test(`empty native Selection cannot authorize an old toolbar command: ${reason}`, () => {
+    const h = directedToolbarFixture({ clearOnToolbarFocus: true })
+    try {
+      if (reason === 'changed author interval') h.native.focusOffset = 5
+      if (reason !== 'no keyboard handoff') tabFromAuthor(h, { prevented: reason === 'prevented Tab' })
+      if (reason === 'intervening focus owner') {
+        const auxiliary = h.document.createElement('button')
+        h.root.append(auxiliary)
+        auxiliary.focus()
+      }
+      if (reason === 'revision changed') h.runtime.revision++
+      h.control.focus()
+      if (reason === 'field replaced') {
+        const next = h.document.createElement('h2')
+        h.field.parentNode.append(next)
+        h.descriptor.element = next
+        h.field.remove()
+      }
+      if (reason === 'new selection then cleared') {
+        Object.assign(h.native, { rangeCount: 1, isCollapsed: false, anchorNode: h.text, focusNode: h.text, anchorOffset: 2, focusOffset: 5 })
+        h.document.dispatchEvent(new Event('selectionchange'))
+        h.clearNative()
+      }
+      h.open()
+      assert.equal(h.control.getAttribute('aria-expanded'), 'false', 'retired author interval reopened a menu')
+    } finally { h.toolbar.destroy() }
+  })
+}
+
+
+// The actual editor places its Add/Settings buttons before InlineToolbar.
+// A keyboard-only journey may traverse them, but no unrelated command may
+// inherit the earlier author's selection.
+function blockToolbarButtons(h) {
+  const chrome = h.document.createElement('div')
+  chrome.className = 'oe-toolbar'
+  chrome.classList.contains = name => name === 'oe-toolbar'
+  const add = h.document.createElement('button'), settings = h.document.createElement('button')
+  chrome.append(add, settings)
+  h.root.append(chrome)
+  return [add, settings]
+}
+
+for (const clearOnToolbarFocus of [false, true]) {
+  test(`native Tab traverses the editor's block toolbar without losing the accepted interval / clears=${clearOnToolbarFocus}`, () => {
+    const h = directedToolbarFixture({ clearOnToolbarFocus, focusEvents: true })
+    try {
+      for (const target of [...blockToolbarButtons(h), h.control]) {
+        assert.equal(tabFromAuthor(h).defaultPrevented, false)
+        target.focus()
+        h.document.dispatchEvent(new Event('selectionchange'))
+      }
+      h.open()
+      assert.equal(h.control.getAttribute('aria-expanded'), 'true')
+    } finally { h.toolbar.destroy() }
+  })
+}
+
+for (const interruption of ['other key', 'unrelated focus', 'unproven focus transfer']) {
+  test(`block toolbar navigation cannot resume its old range after ${interruption}`, () => {
+    const h = directedToolbarFixture({ clearOnToolbarFocus: true })
+    try {
+      const [add] = blockToolbarButtons(h)
+      tabFromAuthor(h)
+      add.focus()
+      if (interruption === 'other key') tabFromAuthor(h, { key: 'Enter' })
+      if (interruption === 'unrelated focus') {
+        const unrelated = h.document.createElement('button')
+        h.root.append(unrelated)
+        unrelated.focus()
+      }
+      if (interruption !== 'unproven focus transfer') tabFromAuthor(h)
+      h.control.focus()
+      h.open()
+      assert.equal(h.control.getAttribute('aria-expanded'), 'false')
+    } finally { h.toolbar.destroy() }
+  })
+}
+
+test('a rejected newer native interval cannot revive the transferred range when Selection clears again', () => {
+  const h = directedToolbarFixture({ clearOnToolbarFocus: true })
+  try {
+    tabFromAuthor(h)
+    h.control.focus()
+    Object.assign(h.native, { rangeCount: 1, isCollapsed: false, anchorNode: h.text, focusNode: h.text, anchorOffset: 2, focusOffset: 5 })
+    h.open()
+    assert.equal(h.control.getAttribute('aria-expanded'), 'false')
+    h.clearNative()
+    h.open()
+    assert.equal(h.control.getAttribute('aria-expanded'), 'false', 'a previously rejected interval revived an older transfer')
   } finally { h.toolbar.destroy() }
 })

@@ -77,6 +77,9 @@ export class InlineToolbar {
   #pendingDragSelection = false
   #documentClick
   #documentFocus
+  #documentKeyDown
+  #controlHandoff = null
+  #controlHandoffTimer = null
   #focusVersion = 0
   #ownedFocus = null
   #selectionVersion = 0
@@ -126,6 +129,12 @@ export class InlineToolbar {
       lease: () => this.#selectionVersion,
       readSelection: () => {
         const native = document.defaultView?.getSelection?.()
+        const handoff = this.#controlHandoff
+        if (handoff?.owner && !this.#heldControlHandoff(handoff, native)) {
+          this.#controlsToken = null
+          this.#clearControlHandoff()
+          return null
+        }
         const nativeRange = native?.rangeCount && !native.isCollapsed ? native.getRangeAt(0) : null
         // Restoring a local range may leave a logical projection behind.
         // A newer native selection must still revoke that exact interval.
@@ -134,6 +143,12 @@ export class InlineToolbar {
           && !this.#bookmark?.conversionCaret
         const range = local ? nativeRange : this.#selectionPort?.range ?? nativeRange
         const bookmark = this.#bookmark
+        // WebKit can clear Selection on a native keyboard focus transfer.
+        // Only a previously validated, directly handed-off token may use the
+        // retained range. Empty Selection alone never authorizes a command.
+        if (local && !nativeRange && this.#hasControlHandoff(native)) {
+          return { range: this.#range, bookmark }
+        }
         if (!range || !bookmark) return null
         if (local) {
           // Range orders its boundaries regardless of the native gesture's
@@ -352,6 +367,12 @@ export class InlineToolbar {
 
     this.#onSelectionChange = () => {
       if (this.#destroyed) return
+      const handoff = this.#controlHandoff
+      if (handoff?.owner) {
+        if (this.#heldControlHandoff(handoff, document.defaultView?.getSelection?.())) return
+        this.#controlsToken = null
+      }
+      this.#clearControlHandoff()
       if (this.#element.contains(document.activeElement)) return
       // Native selectionchange is queued. A notification for the range we
       // just restored as the result of our own action must not retire it.
@@ -373,6 +394,8 @@ export class InlineToolbar {
     this.#documentClick = event => {
       if (this.#destroyed) return
       if (this.#element.contains(event.target)) return
+      if (this.#controlHandoff) this.#controlsToken = null
+      this.#clearControlHandoff()
       this.#closeTypeDropdown()
       this.#closeControlDropdown()
     }
@@ -386,7 +409,9 @@ export class InlineToolbar {
       if (owner?.generation === this.#runtime.generation && owner?.revision === this.#runtime.revision) {
         try { owned = owner.accepts(event.target) } catch {}
       }
+      const previousFocusVersion = this.#focusVersion
       if (!owned) this.#focusVersion++
+      this.#observeControlHandoff(event, previousFocusVersion)
       // A type menu owns only the author interval with which it opened and
       // its own controls. A different focus owner retires the menu even
       // before the browser delivers a queued selectionchange notification.
@@ -394,6 +419,8 @@ export class InlineToolbar {
       if (!this.#root.contains(event.target)) this.#controlsToken = null
     }
     document.addEventListener('focusin', this.#documentFocus, { capture: true })
+    this.#documentKeyDown = event => this.#prepareKeyboardHandoff(event)
+    document.addEventListener('keydown', this.#documentKeyDown, { capture: true })
     this.#controlsSelection.activate()
     for (const mount of this.#mountStates) {
       mount.active = true
@@ -408,6 +435,7 @@ export class InlineToolbar {
   setReadOnly(value) {
     if (this.#destroyed) return
     this.#readOnly = value === true
+    this.#clearControlHandoff()
     this.#selectionVersion++
     this.#typeVersion++
     this.#controlVersion++
@@ -617,6 +645,7 @@ export class InlineToolbar {
     if (this.#destroyed) return
     this.#tooltip.hide()
     this.#expectedOwnSelection = null
+    this.#clearControlHandoff()
     this.#range = null
     this.#bookmark = null
     this.#controlsToken = null
@@ -655,6 +684,8 @@ export class InlineToolbar {
     if (this.#onSelectionChange) release(() => document.removeEventListener('selectionchange', this.#onSelectionChange))
     if (this.#onMouseUp) release(() => document.removeEventListener('mouseup', this.#onMouseUp))
     if (this.#documentFocus) release(() => document.removeEventListener('focusin', this.#documentFocus, { capture: true }))
+    if (this.#documentKeyDown) release(() => document.removeEventListener('keydown', this.#documentKeyDown, { capture: true }))
+    release(() => this.#clearControlHandoff())
     if (this.#documentClick) release(() => document.removeEventListener('mousedown', this.#documentClick, true))
 
     // All started tool claims and callbacks are retired before cleanup hooks.
@@ -839,6 +870,7 @@ export class InlineToolbar {
   }
 
   #show(selection) {
+    this.#clearControlHandoff()
     this.#tooltip.hide()
     this.#range = selection.range.cloneRange()
     this.#bookmark = cloneBookmark(selection.bookmark)
@@ -950,6 +982,130 @@ export class InlineToolbar {
         try { this.#reportError('command.failed', error) } catch {}
       }
     }
+  }
+
+  #clearControlHandoff() {
+    this.#controlHandoff = null
+    this.#cancelControlHandoffTimer()
+  }
+
+  #cancelControlHandoffTimer() {
+    if (this.#controlHandoffTimer === null) return
+    this.#root.ownerDocument.defaultView?.clearTimeout(this.#controlHandoffTimer)
+    this.#controlHandoffTimer = null
+  }
+
+  #currentControlHandoff(handoff) {
+    return handoff && this.#controlHandoff === handoff && !this.#destroyed && !this.#readOnly
+      && !this.#runtime.readOnly && this.#runtime.health === 'ready'
+      && handoff.token === this.#controlsToken && handoff.bookmark === this.#bookmark
+      && handoff.range === this.#range && handoff.lease === this.#selectionVersion
+      && handoff.generation === this.#runtime.generation && handoff.revision === this.#runtime.revision
+      && handoff.modeEpoch === this.#runtime.modeEpoch
+  }
+
+  #emptyNativeSelection(native) {
+    return native?.rangeCount === 0 && native.anchorNode === null && native.focusNode === null
+  }
+
+  #nativeControlPresentation(native) {
+    return native && [native.rangeCount, native.anchorNode, native.anchorOffset, native.focusNode, native.focusOffset]
+  }
+
+  #matchesControlPresentation(native, handoff) {
+    const current = this.#nativeControlPresentation(native)
+    return Boolean(current && handoff.presentation && current.every((value, index) => value === handoff.presentation[index]))
+  }
+
+  #isNavigationControl(target) {
+    // The block toolbar's direct Add/Settings buttons precede the inline
+    // controls in native tab order. Neither a plugin's input nor an open
+    // block menu is part of this keyboard-only handoff.
+    return this.#element.contains(target) || Boolean(target?.tagName === 'BUTTON'
+      && target.parentElement?.parentElement === this.#root
+      && target.parentElement.classList.contains('oe-toolbar'))
+  }
+
+  #heldControlHandoff(handoff, native) {
+    const active = this.#root.ownerDocument.activeElement
+    return this.#currentControlHandoff(handoff) && handoff.owner === active
+      && this.#isNavigationControl(active) && this.#matchesControlPresentation(native, handoff)
+  }
+
+  #hasControlHandoff(native) {
+    const handoff = this.#controlHandoff
+    return handoff?.owner && this.#heldControlHandoff(handoff, native)
+      && this.#emptyNativeSelection(native) && this.#element.contains(handoff.owner)
+  }
+
+  #prepareKeyboardHandoff(event) {
+    if (this.#destroyed || this.#readOnly) return
+    const document = this.#root.ownerDocument
+    const view = document.defaultView
+    const source = document.activeElement
+    const tab = event.isTrusted && !event.defaultPrevented && event.key === 'Tab' && !event.ctrlKey
+      && !event.metaKey && !event.altKey && !event.isComposing && source === event.target
+    let handoff = this.#controlHandoff
+    if (handoff?.owner) {
+      this.#cancelControlHandoffTimer()
+      handoff.pending = null
+      if (!this.#heldControlHandoff(handoff, document.defaultView?.getSelection?.())
+        || (!tab && !this.#element.contains(source))) {
+        this.#controlsToken = null
+        this.#clearControlHandoff()
+        return
+      }
+      if (!tab) return
+    } else {
+      this.#clearControlHandoff()
+      const bookmark = this.#bookmark, token = this.#controlsToken
+      if (!tab || !view || !token || !this.#range || !bookmark || bookmark.conversionCaret
+        || bookmark.anchor.blockId !== bookmark.focus.blockId || bookmark.anchor.fieldKey !== bookmark.focus.fieldKey) return
+      const focusVersion = this.#focusVersion
+      const field = this.#reconciler.getEditableField(bookmark.anchor.blockId, bookmark.anchor.fieldKey)
+      if (field?.mode !== 'rich-text' || field.element !== source || !this.#controlsSelection.isValid(token)
+        || document.activeElement !== source || focusVersion !== this.#focusVersion) return
+      handoff = { token, bookmark, range: this.#range, owner: null, pending: null,
+        presentation: this.#nativeControlPresentation(document.defaultView?.getSelection?.()),
+        generation: this.#runtime.generation, revision: this.#runtime.revision, modeEpoch: this.#runtime.modeEpoch,
+        lease: this.#selectionVersion }
+      this.#controlHandoff = handoff
+      if (!this.#currentControlHandoff(handoff)) { this.#clearControlHandoff(); return }
+    }
+    // Let the browser determine the next Tab target. Only that immediate,
+    // unprevented focus transition can consume this one-task observation.
+    const pending = { source, event, focusVersion: this.#focusVersion }
+    handoff.pending = pending
+    this.#controlHandoffTimer = view.setTimeout(() => {
+      if (this.#controlHandoff !== handoff || handoff.pending !== pending) return
+      handoff.pending = null
+      this.#controlHandoffTimer = null
+      if (!handoff.owner) this.#clearControlHandoff()
+    }, 0)
+  }
+
+  #observeControlHandoff(event, previousFocusVersion) {
+    const handoff = this.#controlHandoff
+    if (!handoff) return
+    const document = this.#root.ownerDocument
+    const native = document.defaultView?.getSelection?.()
+    const pending = handoff.pending
+    const directTab = pending && !pending.event.defaultPrevented && event.relatedTarget === pending.source
+      && previousFocusVersion === pending.focusVersion && this.#focusVersion === previousFocusVersion + 1
+    const insideInline = handoff.owner && handoff.owner === event.relatedTarget
+      && this.#element.contains(handoff.owner) && this.#element.contains(event.target)
+    if (this.#currentControlHandoff(handoff) && document.activeElement === event.target
+      && this.#isNavigationControl(event.target) && (directTab || insideInline)
+      && (this.#matchesControlPresentation(native, handoff) || this.#emptyNativeSelection(native))) {
+      handoff.owner = event.target
+      handoff.presentation = this.#nativeControlPresentation(native)
+      handoff.pending = null
+      this.#cancelControlHandoffTimer()
+      return
+    }
+    this.#clearControlHandoff()
+    // Retire on any intervening focus, regardless of Selection retention.
+    this.#controlsToken = null
   }
 
   #controlSelectionBookmark() {
