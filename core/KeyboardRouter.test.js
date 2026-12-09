@@ -1,15 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { getEventListeners } from 'node:events'
 
 import { KeyboardRouter } from './KeyboardRouter.js'
 
-class FakeRoot {
-  listeners = new Map()
+class FakeRoot extends EventTarget {
   ownerDocument = { defaultView: { AbortController } }
-  addEventListener(type, handler) { this.listeners.set(type, handler) }
 }
 
-function harness({ reportError, inlineCommands = null, crossSelection = null, inlineToolbar = null } = {}) {
+function harness({ reportError, inlineCommands = null, crossSelection = null, inlineToolbar = null, isComposing = () => false } = {}) {
   const root = new FakeRoot()
   const field = { value: '', parentNode: null }
   const owner = { blockId: 'b', fieldKey: 'text', element: field, mode: 'plain-text' }
@@ -75,6 +74,7 @@ function harness({ reportError, inlineCommands = null, crossSelection = null, in
     inlineCommands,
     inlineToolbar,
     crossSelection,
+    isComposing,
     ...(reportError ? { reportError } : {}),
   })
   const event = (key, extra = {}) => {
@@ -883,3 +883,67 @@ test('failed cross-field Enter preparation prevents native and generic fallback'
   assert.deepEqual(h.calls,[])
   h.router.destroy()
 })
+
+
+// Model the author field in the composed path while using real EventTarget
+// registration, dispatch, cancellation, and AbortSignal subscription lifetime.
+// This is an integration of the router with its event port, not trusted input.
+function dispatchAuthorKey(h, key, extra = {}) {
+  h.field.closest = () => null
+  const event = Object.assign(new Event('keydown', { cancelable: true }), {
+    key, composedPath: () => [h.field, h.root], ...extra,
+  })
+  const accepted = h.root.dispatchEvent(event)
+  assert.equal(accepted, !event.defaultPrevented)
+  return event
+}
+
+test('keyboard listeners are registered, isolated and actually released on destruction', () => {
+  const first = harness(), second = harness()
+  let externalCalls = 0
+  const external = () => { externalCalls++ }
+  first.root.addEventListener('keydown', external)
+  try {
+    const listeners = getEventListeners(first.root, 'keydown')
+    assert.equal(listeners.length, 2)
+    const saved = listeners.find(listener => listener !== external)
+    assert.equal(typeof saved, 'function')
+    assert.equal(dispatchAuthorKey(first, 'z', { ctrlKey: true }).defaultPrevented, true)
+    assert.deepEqual(first.calls, [['undo']])
+    assert.deepEqual(second.calls, [])
+    first.router.destroy()
+    first.router.destroy()
+    assert.deepEqual(getEventListeners(first.root, 'keydown'), [external])
+    assert.equal(dispatchAuthorKey(first, 'z', { ctrlKey: true }).defaultPrevented, false)
+    assert.equal(externalCalls, 2)
+    const queued = first.event('Enter')
+    saved(queued)
+    assert.equal(queued.prevented, false)
+    assert.deepEqual(first.calls, [['undo']])
+    assert.equal(dispatchAuthorKey(second, 'z', { ctrlKey: true }).defaultPrevented, true)
+    assert.deepEqual(second.calls, [['undo']])
+    second.router.destroy()
+    assert.deepEqual(getEventListeners(second.root, 'keydown'), [])
+  } finally { first.router.destroy(); second.router.destroy() }
+})
+
+for (const [source, eventState, composing] of [
+  ['native composition flag', { isComposing: true }, false],
+  ['IME process key', { keyCode: 229 }, false],
+  ['editor composition state', {}, true],
+]) {
+  test(`${source} leaves Enter and Undo to the input method and releases later keys`, () => {
+    let active = composing
+    const h = harness({ isComposing: () => active })
+    try {
+      assert.equal(dispatchAuthorKey(h, 'Enter', eventState).defaultPrevented, false)
+      assert.equal(dispatchAuthorKey(h, 'z', { ctrlKey: true, ...eventState }).defaultPrevented, false)
+      assert.deepEqual(h.calls, [], 'composition must not split content or replay history')
+      assert.deepEqual(h.viewCalls, [])
+      active = false
+      assert.equal(dispatchAuthorKey(h, 'Enter').defaultPrevented, true)
+      assert.equal(dispatchAuthorKey(h, 'z', { ctrlKey: true }).defaultPrevented, true)
+      assert.deepEqual(h.calls, [['split', 'b', 'text', { start: 1, end: 1 }], ['undo']])
+    } finally { h.router.destroy() }
+  })
+}
