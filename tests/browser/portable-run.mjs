@@ -11,6 +11,7 @@ import { inspectNativeSelectionEnvironment } from './selection-environment.mjs'
 import { runPortableNativeClipboard } from './portable-native-clipboard.mjs'
 import { runPortableNativeSelection } from './portable-native-selection.mjs'
 import { runPortableNativeToolbar } from './portable-native-toolbar.mjs'
+import { validateToolbarKey } from './toolbar-keyboard-input.mjs'
 
 const engine = process.argv[2]
 if (!['firefox', 'webkit'].includes(engine)) throw new Error('Select firefox or webkit')
@@ -59,14 +60,30 @@ try {
       const url = origin + '/tests/browser/' + label
       const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120_000 })
       if (!response?.ok() || page.url() !== url) throw new Error('Fixture navigation failed: ' + page.url())
-      await page.waitForFunction(() => {
-        const status = document.body?.dataset.status
-        const summary = document.querySelector('#result')?.textContent
-        return (status === 'pass' || status === 'fail') && Boolean(summary?.trim()) && summary.trim() !== 'running'
-      }, null, { timeout: 120_000 })
-      const terminal = await page.evaluate(() => ({ url: location.href, status: document.body.dataset.status,
-        summary: document.querySelector('#result')?.textContent, progress: window.__auditProgress ?? null }))
-      if (terminal.url !== url) throw new Error('Fixture navigated away before completing')
+      const keyboardFixture = label === 'toolbar-keyboard.html'
+      const deadline = performance.now() + 120_000
+      let terminal
+      while (true) {
+        const remaining = deadline - performance.now()
+        if (remaining <= 0) throw new Error('Fixture did not finish within its time budget')
+        await page.waitForFunction(keyboard => {
+          const status = document.body?.dataset.status
+          const summary = document.querySelector('#result')?.textContent
+          return ((status === 'pass' || status === 'fail') && Boolean(summary?.trim()) && summary.trim() !== 'running')
+            || (keyboard && Boolean(window.__toolbarKeyRequest))
+        }, keyboardFixture, { timeout: remaining })
+        terminal = await page.evaluate(() => ({ url: location.href, status: document.body.dataset.status,
+          summary: document.querySelector('#result')?.textContent, progress: window.__auditProgress ?? null,
+          toolbarKey: window.__toolbarKeyRequest ?? null }))
+        if (terminal.url !== url) throw new Error('Fixture navigated away before completing')
+        if (['pass', 'fail'].includes(terminal.status) && terminal.summary?.trim() && terminal.summary.trim() !== 'running') break
+        if (!keyboardFixture || !terminal.toolbarKey) continue
+        const request = terminal.toolbarKey
+        await page.keyboard.press(validateToolbarKey(request))
+        if (!await page.evaluate(({ url, id }) => location.href === url && window.__resolveToolbarKey(id, null), { url, id: request.id })) {
+          throw new Error('Native toolbar key was not acknowledged by its owning fixture')
+        }
+      }
       result.summary = terminal.summary
       result.progress = terminal.progress
       validatePortableResult(terminal.status, terminal.summary, { page: label, progress: terminal.progress, pageErrors: result.pageErrors })

@@ -9,6 +9,7 @@ import { editorRoot as defaultRoot, vitePath, findChrome } from './environment.m
 import { formatBrowserFailure } from './failure-report.mjs'
 import { ordinaryBrowserPages } from './ordinary-pages.mjs'
 import { readTerminalBrowserResult } from './portable-result.mjs'
+import { dispatchToolbarCdpKey } from './toolbar-keyboard-input.mjs'
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 const editorRoot = process.env.EDITOR_BROWSER_ROOT
@@ -102,7 +103,7 @@ async function runPage(client, chrome, url, label) {
   while (Date.now() < deadline) {
     chrome.assertRunning()
     const response = await client.send('Runtime.evaluate', {
-      expression: `({url:location.href,status:document.body?.dataset.status,summary:document.querySelector('#result')?.textContent,progress:window.__auditProgress??null})`,
+      expression: `({url:location.href,status:document.body?.dataset.status,summary:document.querySelector('#result')?.textContent,progress:window.__auditProgress??null,toolbarKey:window.__toolbarKeyRequest??null})`,
       returnByValue: true,
     })
     if (response.exceptionDetails) throw new Error(JSON.stringify(response.exceptionDetails))
@@ -117,6 +118,20 @@ async function runPage(client, chrome, url, label) {
       if (error) throw new Error(`Browser gate failed for ${label}: ${error}\n${formatBrowserFailure(last.summary)}`)
       console.log(`${label}: ${last.summary}`)
       return
+    }
+    if (label === 'toolbar-keyboard.html' && last?.url === url && last.toolbarKey) {
+      const request = last.toolbarKey
+      // Validate and deliver only the requested keyboard gesture, not a
+      // synthetic event. Do not acknowledge a different navigation.
+      await dispatchToolbarCdpKey(client, request)
+      const acknowledgement = await client.send('Runtime.evaluate', {
+        expression: `location.href===${JSON.stringify(url)} && window.__resolveToolbarKey(${request.id},null)`,
+        returnByValue: true,
+      })
+      if (acknowledgement.exceptionDetails || acknowledgement.result?.value !== true) {
+        throw new Error('Native toolbar key was not acknowledged by its owning fixture')
+      }
+      continue
     }
     await pause(50)
   }
