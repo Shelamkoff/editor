@@ -346,3 +346,49 @@ test('terminal store disposal releases canonical records and revokes pending pla
   assert.throws(() => prepared.commit(), /destroyed/)
   assert.equal(store.peek('a'), undefined)
 })
+
+// A journal may be replayed against a different revision. Refuse an invalid
+// individual transition before touching the draft; a failed composite replay
+// is abandoned by the transaction engine rather than committed to the store.
+for (const [name, change, direction, message] of [
+  ['unsupported direction', { kind: 'block.update', id: 'a', before: block('a'), after: block('a', 'Edited') }, 'sideways', /direction must be forward or backward/],
+  ['wrong removal index', { kind: 'block.remove', index: 0, block: block('b') }, 'forward', /Replay block index mismatch/],
+  ['wrong inverse insertion index', { kind: 'block.insert', index: 0, block: block('b') }, 'backward', /Replay block index mismatch/],
+  ['changed identity', { kind: 'block.update', id: 'a', before: block('a'), after: block('different') }, 'forward', /Replay update cannot change block id/],
+  ['unknown update target', { kind: 'block.update', id: 'missing', before: block('missing'), after: block('missing', 'Edited') }, 'forward', /Unknown block id during replay/],
+  ['invalid final index', { kind: 'block.move', id: 'a', from: 0, to: 2 }, 'forward', /Replay move index is out of range/],
+  ['invalid insertion index', { kind: 'block.insert', index: 3, block: block('new') }, 'forward', /Replay insert index is out of range/],
+]) {
+  test(`invalid journal transition (${name}) leaves the draft and canonical document untouched`, () => {
+    const before = { version: '2.0.0', blocks: [block('a'), block('b')] }
+    const store = new DocumentStore(before)
+    const draft = store.createDraft()
+    assert.throws(() => draft.applyChanges([change], direction), message)
+    assert.deepEqual(draft.export(), before)
+    assert.deepEqual(draft.changes, [])
+    assert.deepEqual(store.export(), before)
+    assert.equal(store.revision, 0)
+    // Positive control: this exact draft still accepts a valid authored replay.
+    draft.applyChanges([{ kind: 'block.update', id: 'a', before: block('a'), after: block('a', 'Accepted') }], 'forward')
+    assert.deepEqual(draft.export(), { version: '2.0.0', blocks: [block('a', 'Accepted'), block('b')] })
+    assert.deepEqual(store.export(), before)
+  })
+}
+
+test('only a current store-owned draft can publish a journal', () => {
+  const before = { version: '2.0.0', blocks: [block('a')] }
+  const store = new DocumentStore(before), other = new DocumentStore(before)
+  const stale = store.createDraft(), foreign = other.createDraft(), current = store.createDraft()
+  stale.update('a', block('a', 'Stale'))
+  foreign.update('a', block('a', 'Foreign'))
+  current.update('a', block('a', 'Accepted'))
+  assert.deepEqual(store.captureJournal(current), [
+    { kind: 'block.update', id: 'a', before: block('a'), after: block('a', 'Accepted') },
+  ])
+  assert.throws(() => store.captureJournal(foreign), /owner|another store/i)
+  store.commit(current)
+  assert.throws(() => store.captureJournal(stale), /stale/i)
+  assert.deepEqual(store.export(), { version: '2.0.0', blocks: [block('a', 'Accepted')] })
+  assert.deepEqual(other.export(), before)
+  assert.equal(store.revision, 1)
+})
