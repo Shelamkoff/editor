@@ -2,11 +2,12 @@ import { createEditor } from '../../core/index.js'
 import { createParagraphPlugin } from '../../plugins/paragraph/index.js'
 import { createHeadingPlugin } from '../../plugins/heading/index.js'
 import { createBoldTool } from '../../inline-tools/bold.js'
+import { createAlignTool } from '../../inline-tools/align.js'
 
 const holder = document.querySelector('#toolbar-owner')
 const editor = createEditor({
   holder, injectStyles: true, plugins: [createParagraphPlugin(), createHeadingPlugin()],
-  inlineTools: [createBoldTool('Bold')],
+  inlineTools: [createBoldTool('Bold'), createAlignTool({ left: 'Align left', center: 'Align center', right: 'Align right', justify: 'Align justify' })],
   data: { version: '2.0.0', blocks: [
     { id: 'a', type: 'heading', dataVersion: 2, data: { text: 'Alpha bravo', level: 2 } },
   ] },
@@ -46,7 +47,12 @@ window.__toolbarAudit = {
       authorFocused: active === field(), focus: active?.className ?? null,
       levelFocused: active === holder.querySelector('.oe-inline-toolbar__level-select'),
       actionFocused: active?.dataset.actionId ?? null,
+      toolFocused: active?.dataset.tool ?? null,
+      alignFocused: active?.closest('.oe-inline-toolbar__align-panel') ? active.getAttribute('aria-label') : null,
       expanded: holder.querySelector('.oe-inline-toolbar__level-select')?.getAttribute('aria-expanded'),
+      levels: [...holder.querySelectorAll('.oe-inline-toolbar__level-dropdown [data-action-id]')].map(item => ({
+        id: item.dataset.actionId, checked: item.getAttribute('aria-checked'),
+      })),
       native: { rangeCount: native.rangeCount, text: native.toString(),
         anchor: offset(native.anchorNode, native.anchorOffset), focus: offset(native.focusNode, native.focusOffset) },
       events: structuredClone(events) }
