@@ -1,11 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { getEventListeners } from 'node:events'
 
 import { NativeInputController } from './NativeInputController.js'
 
 function harness(options = {}) {
   const calls = []
-  let now = 0
+  let now = 0, focusVersion = 0
   const field = {
     parentNode: null,
     contains(node) {
@@ -24,13 +25,13 @@ function harness(options = {}) {
           blockId: 'b1',
           fieldKey: 'text',
           element: field,
-          mode: 'rich-text',
+          mode: options.mode ?? 'rich-text',
         }
       }
       return null
     },
     getEditableField(id,key) {
-      return id === 'b1' && key === 'text' ? {element:field,mode:'rich-text'} : null
+      return id === 'b1' && key === 'text' ? {element:field,mode:options.mode ?? 'rich-text'} : null
     },
   }
   const runtime = {
@@ -42,11 +43,10 @@ function harness(options = {}) {
       calls.push({ id, metadata })
     },
   }
-  const root = {
+  const root = Object.assign(new EventTarget(), {
     ownerDocument: { defaultView: { AbortController, performance: { now: () => now } } },
-    addEventListener() {},
     contains(node) { return field.contains(node) },
-  }
+  })
   const controller = new NativeInputController({
     root,
     runtime,
@@ -56,15 +56,18 @@ function harness(options = {}) {
     inlineWidgetInput: options.inlineWidgetInput ?? null,
     selection: options.selection ?? null,
     coalesceMs: options.coalesceMs ?? 300,
+    readNativeFocusVersion: () => focusVersion,
   })
   return {
     calls,
+    root,
     field,
     child,
     runtime,
     reconciler,
     controller,
     advance(ms) { now += ms },
+    moveFocus() { focusVersion++ },
   }
 }
 
@@ -692,3 +695,123 @@ test('retired NativeInputController ignores retained beforeinput cross-selection
   assert.deepEqual(replacements, [],
     'detached editor replaced a cross-block selection after controller destruction')
 })
+
+
+// Model the bubbling event's authoring target while retaining the platform's
+// EventTarget dispatch, cancellation and AbortSignal subscription lifetime.
+// This tests the controller's event port, not trusted browser input.
+function dispatchNativeEvent(h, type, properties = {}) {
+  const event = Object.assign(new Event(type, { cancelable: true }), properties)
+  Object.defineProperty(event, 'target', { value: h.field })
+  assert.equal(h.root.dispatchEvent(event), !event.defaultPrevented)
+  return event
+}
+
+test('native input events reach their own controller and teardown releases every subscription', async t => {
+  const first = harness(), second = harness()
+  const types = ['beforeinput', 'input', 'compositionstart', 'compositionend', 'keydown', 'mousedown']
+  const externalEvents = []
+  const external = event => externalEvents.push(event.type)
+  for (const type of types) first.root.addEventListener(type, external)
+  t.after(() => { first.controller.destroy(); second.controller.destroy() })
+  for (const type of types) {
+    assert.equal(getEventListeners(first.root, type).length, 2, type)
+    assert.equal(getEventListeners(second.root, type).length, 1, type)
+  }
+  assert.equal(dispatchNativeEvent(first, 'beforeinput', { inputType: 'historyUndo' }).defaultPrevented, true)
+  dispatchNativeEvent(first, 'compositionstart')
+  assert.equal(first.controller.isComposing, true)
+  dispatchNativeEvent(first, 'input', { inputType: 'insertCompositionText', isComposing: true })
+  assert.deepEqual(first.calls, [{ history: 'undo' }])
+  dispatchNativeEvent(first, 'compositionend', { data: '日本' })
+  dispatchNativeEvent(first, 'input', { inputType: 'insertText' })
+  await Promise.resolve()
+  assert.equal(first.controller.isComposing, false)
+  assert.equal(first.calls.length, 2)
+  assert.equal(first.calls[1].metadata.name, 'native-input')
+  assert.deepEqual(second.calls, [])
+
+  first.controller.destroy()
+  first.controller.destroy()
+  for (const type of types) {
+    assert.deepEqual(getEventListeners(first.root, type), [external], type)
+    assert.equal(getEventListeners(second.root, type).length, 1, type)
+  }
+  const observed = externalEvents.length
+  assert.equal(dispatchNativeEvent(first, 'beforeinput', { inputType: 'historyRedo' }).defaultPrevented, false)
+  dispatchNativeEvent(first, 'input', { inputType: 'insertText' })
+  assert.deepEqual(externalEvents.slice(observed), ['beforeinput', 'input'])
+  assert.equal(first.calls.length, 2)
+  assert.equal(dispatchNativeEvent(second, 'beforeinput', { inputType: 'historyRedo' }).defaultPrevented, true)
+  dispatchNativeEvent(second, 'input', { inputType: 'insertText' })
+  assert.deepEqual(second.calls[0], { history: 'redo' })
+  assert.equal(second.calls[1].metadata.name, 'native-input')
+  assert.equal(second.calls.length, 2)
+  second.controller.destroy()
+  for (const type of types) assert.deepEqual(getEventListeners(second.root, type), [], type)
+})
+
+for (const [label, changeFocus, restoreAccepted, shouldRestoreSelection] of [
+  ['unchanged focus', () => {}, true, true],
+  ['another focused element', h => { h.root.ownerDocument.activeElement = {} }, true, false],
+  ['a newer focus claim on the same field', h => h.moveFocus(), true, false],
+  ['a retired field projection', () => {}, false, false],
+]) {
+  test(`cancelled plain-text IME restores only the still-owned presentation (${label})`, async t => {
+    const before = {
+      anchor: { blockId: 'b1', fieldKey: 'text', offset: 4 },
+      focus: { blockId: 'b1', fieldKey: 'text', offset: 1 },
+    }
+    let bookmark = structuredClone(before)
+    const restorations = [], attempts = []
+    const h = harness({ mode: 'plain-text', selection: {
+      capture: () => structuredClone(bookmark),
+      restore(value) { restorations.push(value); bookmark = structuredClone(value); return true },
+    } })
+    t.after(() => h.controller.destroy())
+    Object.assign(h.runtime, { health: 'ready', generation: 1, revision: 2, modeEpoch: 3 })
+    h.field.value = 'Draft before composition'
+    h.root.ownerDocument.activeElement = h.field
+    h.reconciler.restoreCancelledComposition = (id, key, element, value) => {
+      attempts.push({ id, key, element, value })
+      if (restoreAccepted) element.value = value
+      return restoreAccepted
+    }
+    // The unit port explicitly models a trusted composition start; no
+    // synthetic browser event is presented as proof of native IME behavior.
+    h.controller.handleCompositionStart({ target: h.field, isTrusted: true })
+    h.field.value = 'Provisional text'
+    bookmark = { anchor: { ...before.anchor, offset: 2 }, focus: { ...before.focus, offset: 2 } }
+    const provisionalSelection = structuredClone(bookmark)
+    h.controller.handleInput({ target: h.field, inputType: 'insertCompositionText', isComposing: true })
+    assert.deepEqual(h.calls, [])
+    h.controller.handleCompositionEnd({ target: h.field, data: '' })
+    h.controller.handleInput({ target: h.field, inputType: 'insertText' })
+    changeFocus(h)
+    await Promise.resolve()
+    assert.equal(h.controller.isComposing, false)
+    assert.deepEqual(attempts, [{ id: 'b1', key: 'text', element: h.field, value: 'Draft before composition' }])
+    assert.equal(h.field.value, restoreAccepted ? 'Draft before composition' : 'Provisional text')
+    assert.deepEqual(restorations, shouldRestoreSelection ? [before] : [])
+    assert.deepEqual(bookmark, shouldRestoreSelection ? before : provisionalSelection)
+    assert.deepEqual(h.calls, [], 'cancellation must never publish an edit or create history')
+  })
+}
+
+for (const property of ['generation', 'modeEpoch']) {
+  test(`queued composition completion cannot cross a changed ${property}`, async t => {
+    const h = harness()
+    t.after(() => h.controller.destroy())
+    Object.assign(h.runtime, { generation: 1, revision: 2, modeEpoch: 3 })
+    h.controller.handleCompositionStart({ target: h.field, isTrusted: true })
+    h.controller.handleCompositionEnd({ target: h.field, data: 'old' })
+    h.runtime[property]++
+    await Promise.resolve()
+    assert.deepEqual(h.calls, [], 'a retired composition must not publish into the new owner')
+    h.controller.handleCompositionStart({ target: h.field, isTrusted: true })
+    h.controller.handleCompositionEnd({ target: h.field, data: 'new' })
+    await Promise.resolve()
+    assert.equal(h.calls.length, 1, 'a new composition must still be admitted')
+    assert.equal(h.calls[0].metadata.origin, 'native-input')
+  })
+}
