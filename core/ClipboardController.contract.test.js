@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
+import { getEventListeners } from 'node:events'
 import { ClipboardController } from './ClipboardController.js'
 import { SelectionController } from './SelectionController.js'
 import { DocumentRuntime } from './DocumentRuntime.js'
@@ -52,7 +53,7 @@ function editor(t, { data = authored, readOnly = false, paste } = {}) {
   }
   // Save time is generated per call, not part of clipboard/history identity.
   const saved = () => { const { time, ...document } = runtime.save(); return document }
-  return { runtime, crossSelection, view, commits, requests, dispatch, saved }
+  return { controller, root, runtime, crossSelection, view, commits, requests, dispatch, saved }
 }
 
 function clipboard(initial = {}, files = []) {
@@ -223,3 +224,47 @@ for (const retirement of ['new selected blocks', 'new committed revision']) {
     assert.deepEqual(h.view.selectedIds, retirement === 'new selected blocks' ? ['last'] : ['first', 'second'])
   })
 }
+
+test('destroy retires pending clipboard work and releases actual subscriptions without affecting another editor', async t => {
+  const requests = [], externalEvents = []
+  const first = editor(t, { paste: { accepts: input => input.kind === 'file',
+    resolve(input, context) { return new Promise(resolve => requests.push({ input, context, resolve })) } } })
+  const second = editor(t)
+  const types = ['copy', 'cut', 'paste']
+  const external = event => externalEvents.push(event.type)
+  const siblingSubscriptions = types.map(type => getEventListeners(second.root, type))
+  for (const [index, type] of types.entries()) {
+    first.root.addEventListener(type, external)
+    assert.equal(getEventListeners(first.root, type).length, 2)
+    assert.equal(siblingSubscriptions[index].length, 1)
+  }
+  first.crossSelection.selectBlocks(['first', 'second'])
+  const file = new File(['Pending'], 'pending.txt')
+  assert.equal(first.dispatch('paste', clipboard({}, [file])), true)
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].input.file, file)
+  const signal = requests[0].context.signal
+  assert.equal(signal.aborted, false)
+  first.controller.destroy()
+  first.controller.destroy()
+  assert.equal(signal.aborted, true)
+  for (const [index, type] of types.entries()) {
+    assert.deepEqual(getEventListeners(first.root, type), [external])
+    assert.deepEqual(getEventListeners(second.root, type), siblingSubscriptions[index])
+    const out = clipboard()
+    assert.equal(first.dispatch(type, out), false)
+    assert.deepEqual([...out.values], [])
+  }
+  requests[0].resolve({ kind: 'block', data: { code: 'Retired data', language: 'auto' } })
+  await setImmediate()
+  assert.deepEqual(externalEvents, ['paste', 'copy', 'cut', 'paste'])
+  assert.deepEqual(first.saved(), authored)
+  assert.deepEqual(first.commits, [])
+  assert.equal(first.runtime.canUndo, false)
+  second.crossSelection.selectBlocks(['first', 'second'])
+  const out = clipboard()
+  assert.equal(second.dispatch('copy', out), true)
+  assert.deepEqual(JSON.parse(out.values.get(mime)), transfer)
+  assert.deepEqual(second.saved(), authored)
+  assert.deepEqual(second.commits, [])
+})
