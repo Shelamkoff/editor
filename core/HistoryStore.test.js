@@ -222,3 +222,41 @@ test('competing prepared replays cannot both advance one history cursor', () => 
   assert.equal(history.redoDepth, 0)
 })
 
+
+// A matching content boundary is necessary but not sufficient to join two
+// author actions. Each witness changes just one admission condition; both
+// records represent real, nonempty edits and have independent bookmarks.
+for (const [name, alter] of [
+  ['origin', next => { next.origin = 'plugin' }],
+  ['operation name', next => { next.name = 'format' }],
+  ['gesture group', next => { next.historyGroup = 'typing:other' }],
+  ['compound edit', next => { next.changes.push({ kind: 'block.insert', index: 1, block: { id: 'y', type: 'paragraph', data: { text: 'Added' } } }) }],
+]) {
+  test(`coalescence refuses a different ${name} without discarding either author action`, () => {
+    const history = new HistoryStore()
+    const prior = { ...record(1, 'Alpha', 'Alpha!'), historyGroup: 'typing:first',
+      selectionBefore: { blockId: 'x', fieldKey: 'text', offset: 5 }, selectionAfter: { blockId: 'x', fieldKey: 'text', offset: 6 } }
+    const next = { ...record(2, 'Alpha!', 'Alpha!?'), historyGroup: 'typing:first',
+      selectionBefore: { blockId: 'x', fieldKey: 'text', offset: 6 }, selectionAfter: { blockId: 'x', fieldKey: 'text', offset: 7 } }
+    alter(next)
+    history.push(prior)
+    assert.equal(history.coalesce(next), false)
+    assert.equal(history.undoDepth, 1)
+    assert.deepEqual(history.peekUndo(), prior)
+    const prepared = history.prepareRecord(next, { coalesce: true })
+    assert.equal(prepared.coalesced, false)
+    assert.deepEqual(history.peekUndo(), prior)
+    prepared.commit()
+    assert.equal(history.undoDepth, 2)
+    assert.deepEqual(history.peekUndo(), next)
+    assert.equal(history.commitUndo(), true)
+    assert.deepEqual(history.peekUndo(), prior)
+    assert.deepEqual(history.peekRedo(), next)
+    assert.equal(history.commitUndo(), true)
+    assert.equal(history.commitRedo(), true)
+    assert.deepEqual(history.peekUndo(), prior)
+    assert.equal(history.commitRedo(), true)
+    assert.deepEqual(history.peekUndo(), next)
+    assert.equal(history.redoDepth, 0)
+  })
+}
