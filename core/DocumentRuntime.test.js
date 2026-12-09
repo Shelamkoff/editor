@@ -2214,3 +2214,47 @@ test('projection target preflight releases the guard without recovering an unsta
     assert.equal(runtime.canUndo, true)
   } finally { runtime.destroy() }
 })
+
+test('runtime forwards asynchronous commit observer failures without losing accepted edits or history', async () => {
+  const failure = new RangeError('Late commit observer failed')
+  const errors = [], events = [], diagnostics = []
+  let reads = 0, invocations = 0, runtime
+  runtime = new DocumentRuntime({
+    registry: registry([paragraphDefinition()]),
+    data: { version: '2.0.0', blocks: [block('a', { text: 'Original' })] },
+    diagnostics: {
+      now() { return 1 }, threshold() { return Infinity },
+      errorName(error) { errors.push(error); return error.name },
+      emit(code, detail) { diagnostics.push({ code, ...detail }) },
+    },
+    onCommit(event) {
+      events.push({ event, data: runtime.get('a').data, canUndo: runtime.canUndo, canRedo: runtime.canRedo })
+      if (event.action === 'commit') return {
+        get then() {
+          reads++
+          return (_resolve, reject) => { invocations++; reject(failure) }
+        },
+      }
+    },
+  })
+  try {
+    runtime.update('a', () => ({ data: { text: 'Accepted' } }))
+    assert.deepEqual(runtime.get('a').data, { text: 'Accepted' })
+    assert.equal(runtime.canUndo, true)
+    assert.equal(runtime.undo(), true)
+    assert.equal(runtime.redo(), true)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(reads, 1)
+    assert.equal(invocations, 1)
+    assert.deepEqual(errors, [failure])
+    assert.deepEqual(diagnostics, [{ code: 'command.failed', operation: 'transaction.observer', errorName: 'RangeError' }])
+    assert.deepEqual(events.map(({ event, data, canUndo, canRedo }) => [event.action, event.sequence, data, canUndo, canRedo]), [
+      ['commit', 1, { text: 'Accepted' }, true, false],
+      ['undo', 2, { text: 'Original' }, false, true],
+      ['redo', 3, { text: 'Accepted' }, true, false],
+    ])
+    assert.equal(runtime.health, 'ready')
+    assert.equal(runtime.revision, 3)
+    assert.deepEqual(runtime.get('a').data, { text: 'Accepted' })
+  } finally { runtime.destroy() }
+})

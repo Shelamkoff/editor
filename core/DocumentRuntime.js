@@ -195,7 +195,7 @@ export class DocumentRuntime {
         // provisional projection or failed transaction can affect references.
         try { this.#objectUrls.applyDocumentChanges(event.changes) }
         catch { this.#objectUrls.invalidate() }
-        if (typeof onCommit === 'function') onCommit(Object.freeze({
+        if (typeof onCommit === 'function') return onCommit(Object.freeze({
           ...event,
           history: Object.freeze({
             canUndo: this.canUndo,
