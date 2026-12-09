@@ -4,6 +4,7 @@ import './regressions/code-lazy-highlight-ownership.js'
 import './regressions/dom-selection-capture.js'
 import { DocumentRuntime } from '../../core/DocumentRuntime.js'
 import { SelectionController } from '../../core/SelectionController.js'
+import { assertDirectedCrossSelection, textOffset } from './verified-cross-selection.js'
 import { InlinePopupHost } from '../../core/InlinePopupHost.js'
 import { test, assert as check, equal, run, make, blockElement, editorRoot, para, editableField, select } from './regressions/harness.js'
 import { CLIPBOARD_FRAGMENT_MIME, encodeClipboardFragment } from '../../core/ClipboardFragment.js'
@@ -2503,7 +2504,7 @@ test('Public keyed focus publishes current block only after its native caret is 
 })
 
 
-test('Native cross-block SelectionController restore preserves backward author direction', () => {
+for (const backward of [false, true]) test(`Native cross-block SelectionController restore preserves ${backward ? 'backward' : 'forward'} author direction`, () => {
   const root=document.createElement('div')
   root.className='oe-test-cross-selection-root'
   document.body.append(root)
@@ -2543,17 +2544,35 @@ test('Native cross-block SelectionController restore preserves backward author d
   const controller=new SelectionController({root,runtime,reconciler,view})
   const selection=window.getSelection()
   try{
-    const bookmark={
-      anchor:{blockId:'b',fieldKey:'text',offset:4},
-      focus:{blockId:'a',fieldKey:'text',offset:1},
-    }
-    check(controller.restore(bookmark),'native backward cross-block restore was rejected')
-    check(fields.get('b').element.contains(selection.anchorNode),'backward anchor owner changed')
-    check(fields.get('a').element.contains(selection.focusNode),'backward focus owner changed')
-    equal(getTextOffset(fields.get('b').element,selection.anchorNode,selection.anchorOffset),4)
-    equal(getTextOffset(fields.get('a').element,selection.focusNode,selection.focusOffset),1)
-    equal(selected,['a','b'])
-    equal(runtime.revision,1,'selection-only restoration wrote a model revision')
+    const first = fields.get('a').element, last = fields.get('b').element
+    const start = { blockId: 'a', fieldKey: 'text', offset: 1 }
+    const end = { blockId: 'b', fieldKey: 'text', offset: 4 }
+    const bookmark = backward ? { anchor: end, focus: start } : { anchor: start, focus: end }
+    check(controller.restore(bookmark), 'native cross-block restore was rejected')
+    equal(controller.bookmark, bookmark, 'directed logical bookmark was not restored')
+    const range = controller.range
+    check(range && !range.collapsed, 'logical selection collapsed')
+    equal(textOffset(first, range.startContainer, range.startOffset), 1)
+    equal(textOffset(last, range.endContainer, range.endOffset), 4)
+    equal(range.toString(), 'lphaBrav')
+    assertDirectedCrossSelection(first, 1, last, 4, backward)
+    equal(selected, ['a', 'b'])
+    equal(runtime.revision, 1, 'selection-only restoration wrote a model revision')
+
+    // A genuine new caret must retire the old cross-field authority without
+    // rewriting the browser's new selection.
+    const next = backward ? last : first
+    next.focus()
+    selection.collapse(next.firstChild, 2)
+    check(selection.isCollapsed && selection.anchorNode === next.firstChild && selection.anchorOffset === 2,
+      'fixture failed to install a new native caret')
+    equal(controller.bookmark, null, 'a newer caret retained the previous logical bookmark')
+    equal(controller.range, null)
+    equal(selected, [])
+    check(!window.CSS.highlights.has('oe-cross-select-v2'), 'retired selection retained its highlight')
+    check(selection.isCollapsed && selection.anchorNode === next.firstChild && selection.anchorOffset === 2,
+      'retiring the old logical selection moved the newer native caret')
+    equal(runtime.revision, 1)
   }finally{
     controller.destroy()
     root.remove()
