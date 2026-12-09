@@ -192,6 +192,10 @@ export function remapCanonicalFragment(input) {
   const sourceInline = cloneEditorData(input.inline ?? {})
   const reserved = new Set(input.reservedIds ?? [])
   const scan = scanRichTextPlaceholders(input.html, sourceInline, input.ownerDocument)
+  // Generated reference IDs must not capture unmatched ordinary tokens in
+  // the fragment. An explicitly protected literal can already share its ID
+  // with an owned reference; that alone does not require renaming the widget.
+  for (const id of scan.literals) if (!scan.references.has(id)) reserved.add(id)
   const remap = new Map()
 
   for (const id of scan.references) {

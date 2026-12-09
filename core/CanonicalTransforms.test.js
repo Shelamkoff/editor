@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { quoteDataSchema } from '../shared/blockSchemas/quote.js'
 
 import {
   assembleCanonicalRecord,
@@ -9,6 +10,8 @@ import {
   remapCanonicalInline,
   remapCanonicalFragment,
   prepareCanonicalInlineMerge,
+  scanCanonicalRichText,
+  filterCanonicalInline,
 } from './CanonicalTransforms.js'
 
 test('captured views retain immutable references/order and never traverse unrelated payloads', () => {
@@ -313,4 +316,89 @@ test('inline remap retains an own __proto__ occurrence without changing object p
   assert.equal(Object.getPrototypeOf(remapped), Object.prototype)
   assert.deepEqual(remapped, source)
   assert.notStrictEqual(remapped['__proto__'], source['__proto__'])
+})
+
+
+test('remapping a conflicting imported reference never captures literal text from that same fragment', () => {
+  const ownerDocument = plainTextOwnerDocument()
+  const inline = { shared: { type: 'mention', dataVersion: 1, data: { name: 'Imported' } } }
+  const candidates = ['literal', 'new-reference']
+  const allocate = createSessionIdAllocator(() => candidates.shift())
+  const reservedIds = new Set(['shared'])
+  const definition = { schema: { mapRichText(data, visit) { return { text: visit(data.text, 'text') } } } }
+  const result = remapCanonicalFragment({ html: '{{shared}} and {{literal}}', inline, reservedIds,
+    ownerDocument, allocateInlineId: ids => allocate('inline', ids) })
+  assert.equal(result.html, '{{new-reference}} and {{literal}}')
+  assert.deepEqual(result.inline, { 'new-reference': inline.shared })
+  assert.deepEqual(filterCanonicalInline(definition, { text: result.html }, result.inline, ownerDocument), result.inline)
+  const scan = scanCanonicalRichText(definition, { text: result.html }, result.inline, ownerDocument)
+  assert.deepEqual([...scan.references], ['new-reference'])
+  assert.deepEqual([...scan.literals], ['literal'])
+  assert.deepEqual([...reservedIds], ['shared'])
+})
+
+
+test('canonical equality distinguishes schema versions, tune changes and inline payloads', () => {
+  const record = { id: 'a', type: 'quote', dataVersion: 1, data: { text: '{{ref}}', caption: 'Author' },
+    tunes: { textAlign: 'center' }, inline: { ref: { type: 'mention', dataVersion: 1, data: { name: 'Ada' } } } }
+  for (const change of [
+    { dataVersion: 2 },
+    { tunes: { textAlign: 'right' } },
+    { inline: { ref: { ...record.inline.ref, data: { name: 'Bob' } } } },
+    { inline: { ref: { ...record.inline.ref, dataVersion: 2 } } },
+  ]) {
+    assert.equal(canonicalRecordsEqual(record, { ...record, ...change }), false)
+    assert.equal(canonicalRecordsEqual({ ...record, ...change }, record), false)
+  }
+  assert.equal(canonicalRecordsEqual(record, structuredClone(record)), true)
+})
+
+test('canonical assembly counts references across all fields and retains only detached referenced sidecars', () => {
+  const ownerDocument = plainTextOwnerDocument()
+  const definition = { schema: quoteDataSchema }
+  const data = { text: 'Quote {{first}} and {{literal}}', caption: 'Author {{second}}' }
+  const inline = {
+    first: { type: 'unknown', dataVersion: 4, data: { labels: ['Quote'] } },
+    second: { type: 'unknown', dataVersion: 5, data: { labels: ['Author'] } },
+    stale: { type: 'unknown', dataVersion: 6, data: { labels: ['Unused'] } },
+  }
+  const scan = scanCanonicalRichText(definition, data, inline, ownerDocument)
+  assert.deepEqual([...scan.references], ['first', 'second'])
+  assert.deepEqual([...scan.literals], ['literal'])
+  assert.deepEqual([...scan.occurrences], [['first', 1], ['second', 1]])
+  const input = { id: 'quote', type: 'quote', definition, data, inlineSource: inline,
+    ownerDocument, normalizeData: (schemaOwner, value) => schemaOwner.schema.encode(value), normalizeTunes: () => undefined }
+  const record = assembleCanonicalRecord(input)
+  assert.deepEqual(record, { id: 'quote', type: 'quote', dataVersion: 1, data,
+    inline: { first: inline.first, second: inline.second } })
+  record.inline.first.data.labels.push('Local edit')
+  assert.deepEqual(inline.first.data.labels, ['Quote'])
+  const duplicate = { ...data, caption: '{{first}} and {{second}}' }
+  const repeated = scanCanonicalRichText(definition, duplicate, inline, ownerDocument)
+  assert.deepEqual([...repeated.occurrences], [['first', 2], ['second', 1]])
+  assert.throws(() => assembleCanonicalRecord({ ...input, data: duplicate }), /Inline widget reference must be unique: first/)
+  assert.deepEqual(data, { text: 'Quote {{first}} and {{literal}}', caption: 'Author {{second}}' })
+})
+
+test('merge reserves literal tokens from both sides before allocating references', () => {
+  const ownerDocument = plainTextOwnerDocument()
+  const definition = { schema: quoteDataSchema }
+  const widget = label => ({ type: 'mention', dataVersion: 1, data: { labels: [label] } })
+  const target = { data: { text: '{{left}} and {{right}}', caption: '{{local-literal}}' },
+    inline: { left: widget('Left'), stale: widget('Unused') } }
+  const source = { data: { text: '{{right}} and {{left}}', caption: '{{remote-literal}}' },
+    inline: { right: widget('Right') } }
+  const before = structuredClone({ target, source })
+  const candidates = ['remote-literal', 'local-literal', 'new-left', 'new-right']
+  const allocate = createSessionIdAllocator(() => candidates.shift())
+  const result = prepareCanonicalInlineMerge({ definition, target, source, ownerDocument,
+    allocateInlineId: ids => allocate('inline', ids) })
+  assert.deepEqual(result, {
+    targetData: { text: '{{new-left}} and {{right}}', caption: '{{local-literal}}' },
+    sourceData: { text: '{{new-right}} and {{left}}', caption: '{{remote-literal}}' },
+    inline: { 'new-left': widget('Left'), 'new-right': widget('Right') },
+  })
+  result.inline['new-left'].data.labels.push('Local edit')
+  result.targetData.caption = 'Local caption'
+  assert.deepEqual({ target, source }, before)
 })
