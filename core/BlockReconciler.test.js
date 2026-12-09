@@ -2428,3 +2428,80 @@ test('committed alignment changes preserve plugin identity and recovery restores
   assert.deepEqual(store.get('0'), initial)
   assert.deepEqual(container.children, [previous, stable])
 })
+
+// Real scopes and tasks exercise the extension ownership port, independently
+// from whether the plugin's destroy hook has been called or a shell removed.
+test('block replacement grants candidate authority only after acceptance and preserves the sibling on rollback', t => {
+  const ownerDocument = new FakeDocument(), container = ownerDocument.createElement('main')
+  const acquired = new Map(), released = []
+  const registry = {
+    hasBlock: () => true,
+    getBlockDefinition: type => ({ type }),
+    getBlockRuntime: type => ({ create(initial, context) {
+      const element = ownerDocument.createElement(type === 'heading' ? 'h2' : 'p')
+      element.textContent = initial.text
+      return { element, read: () => initial, setReadOnly() {}, destroy() {
+        released.push([initial.text, context.signal.aborted])
+      } }
+    } }),
+  }
+  const store = new DocumentStore({ version: '2.0.0', blocks: [block('a', 'Accepted'), block('b', 'Sibling')] })
+  const reconciler = new BlockReconciler({ container, registry,
+    contextFactory(_id, _type, signal, readRecord, scope) {
+      const changes = []
+      const authority = scope.createAuthority({ readData: () => readRecord().data,
+        updateData: producer => changes.push(producer(readRecord().data)), prepareValue: operation => operation() })
+      acquired.set(readRecord().data.text, { authority, signal, changes })
+      return authority
+    },
+  })
+  t.after(() => reconciler.destroy())
+  reconciler.mount(store)
+  const accepted = acquired.get('Accepted'), sibling = acquired.get('Sibling')
+  const acceptedShell = reconciler.getElement('a'), siblingShell = reconciler.getElement('b')
+  const acceptedTask = accepted.authority.beginTask(), siblingTask = sibling.authority.beginTask()
+  const prepare = text => {
+    const draft = store.createDraft()
+    draft.update('a', block('a', text, 'heading'))
+    const projection = reconciler.prepare({ store, draft, changes: draft.changes })
+    return { draft, projection, owner: acquired.get(text) }
+  }
+
+  const rejected = prepare('Rejected')
+  assert.deepEqual(rejected.owner.authority.getData(), { text: 'Rejected' })
+  assert.throws(() => rejected.owner.authority.beginTask(), { name: 'AbortError' })
+  rejected.projection.apply()
+  assert.throws(() => rejected.owner.authority.beginTask(), { name: 'AbortError' })
+  assert.deepEqual(store.get('a').data, { text: 'Accepted' })
+  rejected.projection.recover()
+  assert.equal(rejected.owner.signal.aborted, true)
+  assert.throws(() => rejected.owner.authority.getData(), { name: 'AbortError' })
+  assert.equal(acceptedTask.signal.aborted, false)
+  assert.equal(siblingTask.signal.aborted, false)
+  assert.deepEqual(container.children, [acceptedShell, siblingShell])
+  assert.deepEqual(released, [['Rejected', true]])
+
+  const successor = prepare('Successor')
+  successor.projection.apply()
+  assert.throws(() => successor.owner.authority.beginTask(), { name: 'AbortError' })
+  store.commit(successor.draft)
+  successor.projection.finalize()
+  assert.equal(accepted.signal.aborted, true)
+  assert.equal(acceptedTask.signal.aborted, true)
+  assert.equal(acceptedTask.commit(() => assert.fail('retired block producer ran')), false)
+  assert.throws(() => accepted.authority.getData(), { name: 'AbortError' })
+  assert.equal(sibling.signal.aborted, false)
+  assert.equal(siblingTask.signal.aborted, false)
+  assert.equal(siblingTask.commit(() => ({ text: 'Sibling edit' })), true)
+  assert.deepEqual(sibling.changes, [{ text: 'Sibling edit' }])
+  assert.equal(reconciler.getElement('b'), siblingShell)
+  assert.equal(reconciler.getElement('a').firstElementChild.textContent, 'Successor')
+  assert.deepEqual(successor.owner.authority.getData(), { text: 'Successor' })
+  assert.equal(successor.owner.authority.beginTask().commit(() => ({ text: 'Next edit' })), true)
+  assert.deepEqual(successor.owner.changes, [{ text: 'Next edit' }])
+  assert.deepEqual(released, [['Rejected', true], ['Accepted', true]])
+  reconciler.destroy()
+  assert.deepEqual(released.slice(2).sort(), [['Sibling', true], ['Successor', true]])
+  assert.equal(sibling.signal.aborted, true)
+  assert.equal(successor.owner.signal.aborted, true)
+})
