@@ -1266,3 +1266,126 @@ test('projection and immutable event share the owned journal, without giving pro
   assert.equal(published.changes, captured)
   assert.equal(store.get('a').data.text, 'a')
 })
+
+// The projection port records an independently modeled visible document and
+// its lifecycle. The actual draft, canonical model, history and publication
+// run together. Observe callbacks outside their error-containment boundary.
+function journalFixture(before) {
+  const store = new DocumentStore(before), history = new HistoryStore()
+  let visible = structuredClone(before), fail = false
+  const stages = [], projections = [], observations = []
+  const failure = new Error('Partially applied projection failed')
+  const observe = name => stages.push({ name, document: store.export(), visible: structuredClone(visible),
+    revision: store.revision, generation: store.generation, undo: history.canUndo, redo: history.canRedo })
+  const engine = new TransactionEngine({ store, history, projector: {
+    prepare(request) {
+      const previous = structuredClone(visible), next = request.draft.export()
+      const { store: _store, draft: _draft, ...metadata } = request
+      projections.push(metadata)
+      observe('prepare')
+      return {
+        apply() { visible = next; observe('apply'); if (fail) throw failure },
+        recover() { visible = previous; observe('recover') },
+        discard() { observe('discard') },
+        finalize() { observe('finalize') },
+      }
+    },
+  }, onCommit(event) { observations.push(event); observe('publish') } })
+  return { store, history, engine, stages, projections, observations, observe, failure,
+    fail(value) { fail = value }, visible: () => structuredClone(visible) }
+}
+
+const journalBlock = (id, text) => ({ id, type: 'paragraph', dataVersion: 2, data: { text }, tunes: { textAlign: 'right' } })
+const journalDocument = blocks => ({ version: '2.0.0', blocks })
+
+for (const replace of [false, true]) {
+  test(`${replace ? 'document replacement' : 'compound structural action'} publishes exact forward and inverse journals at the accepted revision`, () => {
+    const a = journalBlock('a', 'Alpha'), b = journalBlock('b', 'Bravo'), c = journalBlock('c', 'Charlie')
+    const x = journalBlock('x', 'Inserted'), edited = journalBlock('a', 'Edited')
+    const before = journalDocument([a, b, c])
+    const after = replace ? journalDocument([x, edited]) : journalDocument([c, edited, x])
+    const forward = replace ? [{ kind: 'document.replace', before, after }] : [
+      { kind: 'block.update', id: 'a', before: a, after: edited },
+      { kind: 'block.insert', index: 2, block: x },
+      { kind: 'block.move', id: 'c', from: 3, to: 0 },
+      { kind: 'block.remove', index: 2, block: b },
+    ]
+    const inverse = replace ? [{ kind: 'document.replace', before: after, after: before }] : [
+      { kind: 'block.insert', index: 2, block: b },
+      { kind: 'block.move', id: 'c', from: 0, to: 3 },
+      { kind: 'block.remove', index: 2, block: x },
+      { kind: 'block.update', id: 'a', before: edited, after: a },
+    ]
+    const h = journalFixture(before), name = replace ? 'document.render' : 'compound-edit'
+    const result = h.engine.execute({ origin: 'plugin', name, selectionCommit: () => h.observe('selection.commit') }, tx => {
+      if (replace) tx.replace(after)
+      else { tx.update('a', edited); tx.insert(2, x); tx.move('c', 0); tx.remove('b') }
+      return 'Author result'
+    })
+    assert.equal(result, 'Author result')
+    assert.deepEqual(h.store.export(), after)
+    assert.deepEqual(h.visible(), after)
+    const generation = replace ? 2 : 1
+    assert.deepEqual(h.stages.map(stage => stage.name), ['prepare', 'apply', 'selection.commit', 'finalize', 'publish'])
+    assert.deepEqual(h.stages.slice(0, 2).map(stage => [stage.document, stage.revision, stage.generation, stage.undo, stage.redo]), [
+      [before, 0, 1, false, false], [before, 0, 1, false, false],
+    ])
+    assert.deepEqual(h.stages.slice(2).map(stage => [stage.document, stage.visible, stage.revision, stage.generation, stage.undo, stage.redo]),
+      Array.from({ length: 3 }, () => [after, after, 1, generation, true, false]))
+    assert.deepEqual(h.history.peekUndo(), { id: 1, origin: 'plugin', name, changes: forward, selectionBefore: null, selectionAfter: null })
+    assert.equal(h.engine.undo(), true)
+    assert.deepEqual(h.store.export(), before)
+    assert.deepEqual(h.visible(), before)
+    assert.equal(h.engine.redo(), true)
+    assert.deepEqual(h.store.export(), after)
+    assert.deepEqual(h.visible(), after)
+    assert.deepEqual(h.observations, [
+      { sequence: 1, origin: 'plugin', action: 'commit', name, changes: forward, history: { canUndo: true, canRedo: false } },
+      { sequence: 2, origin: 'history', action: 'undo', name, changes: inverse, history: { canUndo: false, canRedo: true } },
+      { sequence: 3, origin: 'history', action: 'redo', name, changes: forward, history: { canUndo: true, canRedo: false } },
+    ])
+    assert.deepEqual(h.projections.slice(1), [
+      { changes: inverse, origin: 'history', name, action: 'undo', direction: 'backward', generation: replace ? 3 : 1, revision: 2 },
+      { changes: forward, origin: 'history', name, action: 'redo', direction: 'forward', generation: replace ? 4 : 1, revision: 3 },
+    ])
+    assert.equal(h.store.generation, replace ? 4 : 1)
+    assert.equal(h.engine.phase, 'idle')
+    assert.deepEqual(h.stages.filter(stage => stage.name === 'publish').map(stage => [stage.document, stage.visible, stage.revision]),
+      [[after, after, 1], [before, before, 2], [after, after, 3]])
+  })
+}
+
+for (const action of ['commit', 'undo', 'redo']) {
+  test(`partially applied ${action} projection recovers the visible and canonical documents before a successful retry`, () => {
+    const before = journalDocument([journalBlock('a', 'Alpha')])
+    const after = journalDocument([journalBlock('a', 'Edited')])
+    const h = journalFixture(before)
+    const commit = () => h.engine.execute({ origin: 'user', name: 'edit' }, tx => tx.update('a', after.blocks[0]))
+    if (action !== 'commit') commit()
+    if (action === 'redo') h.engine.undo()
+    const current = action === 'undo' ? after : before, next = action === 'undo' ? before : after
+    const revision = h.store.revision, generation = h.store.generation
+    const cursor = { undo: h.history.peekUndo(), redo: h.history.peekRedo() }
+    const published = h.observations.length
+    h.stages.length = 0
+    const attempt = action === 'commit' ? commit : () => h.engine[action]()
+    h.fail(true)
+    assert.throws(attempt, error => error === h.failure)
+    assert.deepEqual(h.stages.map(stage => stage.name), ['prepare', 'apply', 'recover', 'discard'])
+    assert.deepEqual(h.stages.map(stage => stage.visible), [current, next, current, current])
+    assert.deepEqual(h.visible(), current)
+    assert.deepEqual(h.store.export(), current)
+    assert.deepEqual({ undo: h.history.peekUndo(), redo: h.history.peekRedo() }, cursor)
+    assert.equal(h.store.revision, revision)
+    assert.equal(h.store.generation, generation)
+    assert.equal(h.observations.length, published)
+    assert.equal(h.engine.phase, 'idle')
+    assert.equal(h.engine.health, 'ready')
+    h.fail(false)
+    attempt()
+    assert.deepEqual(h.store.export(), next)
+    assert.deepEqual(h.visible(), next)
+    assert.equal(h.store.revision, revision + 1)
+    assert.equal(h.observations.length, published + 1)
+  })
+}
