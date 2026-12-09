@@ -132,22 +132,10 @@ test('createEditor accepts a holder from its owning browsing realm', () => {
   }
 })
 
-test('createEditor observes accessor-backed plugin array entries once', () => {
-  const previous = globalThis.HTMLElement
-  globalThis.HTMLElement = FakeHolder
-  let reads = 0
-  const definition = {
-    type: 'probe',
-    label: { key: 'title', fallback: 'Probe' },
-    icon: '',
-    schema: {
-      currentVersion: 1,
-      createDefault: () => ({}),
-      decode: ({ data }) => ({ dataVersion: 1, data }),
-      encode: data => ({ dataVersion: 1, data: { ...data } }),
-    },
-    setup() { return { create() { throw new Error('synthetic setup stop') }, destroy() {} } },
-  }
+test('createEditor observes accessor-backed plugin array entries once before acquiring the holder', () => {
+  const stop = new Error('Holder boundary reached')
+  let reads = 0, holderReads = 0
+  const holder = { get ownerDocument() { holderReads++; throw stop } }
   const plugins = []
   Object.defineProperty(plugins, '0', {
     enumerable: true,
@@ -155,18 +143,15 @@ test('createEditor observes accessor-backed plugin array entries once', () => {
     get() {
       reads++
       if (reads > 1) throw new Error('plugin entry was observed more than once')
-      return definition
+      return {}
     },
   })
   plugins.length = 1
-
-  try {
-    assert.throws(() => createEditor({ holder: new FakeHolder(), plugins, defaultBlock: 'probe' }))
-    assert.equal(reads, 1)
-  } finally {
-    globalThis.HTMLElement = previous
-  }
+  assert.throws(() => createEditor({ holder, plugins }), error => error === stop)
+  assert.equal(reads, 1)
+  assert.equal(holderReads, 1)
 })
+
 test('createEditor reports early failure through its shared diagnostics boundary', async () => {
   const events = []
   const previous = globalThis.HTMLElement
@@ -222,4 +207,73 @@ test('diagnostics preserve the original creation error when its name getter thro
   assert.equal(events.length, 1)
   assert.equal(events[0].code, 'editor.create.failed')
   assert.equal(events[0].errorName, 'UnknownError')
+})
+
+
+test('invalid inline tools and content styles fail before inspecting or acquiring editor resources', () => {
+  const tool = { type: 'probe', icon: '', isActive: () => false, toggle() {} }
+  let holderReads = 0
+  const holder = { get ownerDocument() { holderReads++; throw new Error('Resource boundary crossed') } }
+  const cases = [
+    [{ inlineTools: {} }, /inlineTools must be an array/],
+    ...[null, {}, { ...tool, type: '' }].map(value => [{ inlineTools: [value] }, /inline tool must have a non-empty string type/]),
+    ...[{ icon: 3 }, { isActive: false }, { toggle: null }].map(value => [{ inlineTools: [{ ...tool, ...value }] }, /inline tool "probe" is invalid/]),
+    [{ inlineTools: [tool, { ...tool }] }, /Duplicate inline tool type: probe/],
+    [{ contentStyles: 'p {}' }, /contentStyles must be an array of CSS strings/],
+    [{ contentStyles: ['p {}', 2] }, /contentStyles must contain only CSS strings/],
+  ]
+  for (const [options, expected] of cases) {
+    assert.throws(() => createEditor({ holder, plugins: [{}], ...options }), expected)
+    assert.equal(holderReads, 0)
+  }
+})
+
+test('configuration arrays retain their admitted extent and never read appended or inherited entries', () => {
+  const tool = { type: 'probe', icon: '', isActive: () => false, toggle() {} }
+  const stop = new Error('Holder boundary reached')
+  for (const [key, value] of [['plugins', {}], ['inlinePlugins', {}], ['inlineTools', tool], ['contentStyles', 'p {}']]) {
+    let reads = 0, lateReads = 0, holderReads = 0
+    const holder = { get ownerDocument() { holderReads++; throw stop } }
+    const growing = [value]
+    Object.defineProperty(growing, '0', { get() {
+      reads++
+      Object.defineProperty(growing, '1', { get() { lateReads++; throw new Error('Appended entry read') } })
+      return value
+    } })
+    assert.throws(() => createEditor({ holder, plugins: [{}], [key]: growing }), error => error === stop, key)
+    assert.deepEqual([reads, lateReads, holderReads], [1, 0, 1], key)
+
+    const shrinking = [value, value]
+    Object.defineProperty(shrinking, '0', { get() { shrinking.length = 1; return value } })
+    assert.throws(() => createEditor({ holder, plugins: [{}], [key]: shrinking }), /dense array/, key)
+    const inherited = new Array(1)
+    const prototype = Object.create(Array.prototype, { '0': { get() { lateReads++; throw new Error('Inherited entry read') } } })
+    Object.setPrototypeOf(inherited, prototype)
+    assert.throws(() => createEditor({ holder, plugins: [{}], [key]: inherited }), /dense array/, key)
+    assert.deepEqual([lateReads, holderReads], [0, 1], key)
+  }
+})
+
+test('a failed creation releases its holder claim and restores exactly the original children for retry', () => {
+  const holder = new FakeHolder(), first = {}, second = {}, observed = []
+  const original = [first, second]
+  holder.childNodes = [...original]
+  holder.replaceChildren = (...children) => { holder.childNodes = children }
+  const failures = [new Error('First creation failed'), new Error('Retry creation failed')]
+  holder.ownerDocument = {
+    defaultView: { HTMLElement: FakeHolder },
+    createElement(tag) {
+      observed.push(tag)
+      // Model a host that changes its contents during element creation.
+      holder.replaceChildren({ temporary: true })
+      throw failures[observed.length - 1]
+    },
+  }
+  for (const failure of failures) {
+    assert.throws(() => createEditor({ holder, plugins: [{}] }), error => error === failure)
+    assert.deepEqual(holder.childNodes, original)
+    assert.equal(holder.childNodes[0], first)
+    assert.equal(holder.childNodes[1], second)
+  }
+  assert.deepEqual(observed, ['div', 'div'])
 })
