@@ -166,3 +166,48 @@ test('an error observer may attempt a late registration but cannot restore its r
   scope.destroy()
   assert.deepEqual(calls, ['broken', 'late', 'earlier'])
 })
+
+test('retiring a child scope releases only its own subscriptions and preserves the parent and sibling', () => {
+  const parent = new LifecycleScope(), target = new EventTarget(), events = []
+  const subscribe = (scope, label) => {
+    const listener = () => events.push(label)
+    target.addEventListener('change', listener)
+    scope.register({ destroy() { target.removeEventListener('change', listener) } })
+  }
+  subscribe(parent, 'parent')
+  const child = parent.register(new LifecycleScope()), sibling = parent.register(new LifecycleScope())
+  subscribe(child, 'child')
+  subscribe(sibling, 'sibling')
+  try {
+    target.dispatchEvent(new Event('change'))
+    assert.deepEqual(events, ['parent', 'child', 'sibling'])
+    child.destroy()
+    target.dispatchEvent(new Event('change'))
+    assert.deepEqual(events, ['parent', 'child', 'sibling', 'parent', 'sibling'])
+    parent.destroy()
+    target.dispatchEvent(new Event('change'))
+    assert.deepEqual(events, ['parent', 'child', 'sibling', 'parent', 'sibling'])
+  } finally { parent.destroy() }
+})
+
+test('unavailable fallback logging cannot interrupt disposal or lose subsequent failure reports', async t => {
+  const scope = new LifecycleScope(), released = [], warnings = []
+  const original = new Error('Synchronous disposal failure'), late = new Error('Asynchronous disposal failure')
+  let reject
+  const pending = new Promise((_, no) => { reject = no })
+  t.mock.method(console, 'warn', (...args) => { warnings.push(args); throw new Error('Logging unavailable') })
+  scope.register({ destroy() { released.push('first') } })
+  scope.register({ destroy() { released.push('deferred'); return pending } })
+  scope.register({ destroy() { released.push('throwing'); throw original } })
+  assert.doesNotThrow(() => scope.destroy())
+  assert.deepEqual(released, ['throwing', 'deferred', 'first'])
+  assert.equal(warnings.length, 2)
+  assert.equal(warnings[0][1], original)
+  assert.match(warnings[1][1].message, /must complete synchronously/)
+  reject(late)
+  await setImmediate()
+  assert.equal(warnings.length, 3)
+  assert.equal(warnings[2][1], late)
+  scope.destroy()
+  assert.deepEqual(released, ['throwing', 'deferred', 'first'])
+})
