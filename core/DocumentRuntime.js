@@ -1406,8 +1406,12 @@ export class DocumentRuntime {
         ? this.#captureSelection() : null
       observeHistorySelection?.(projectedSelection)
       if (updates.length) {
+        let continueSelection = null
         const selectionAfter = metadata.selectionAfter ?? (() => {
-          this.#restoreSelection(projectedSelection)
+          if (this.#restoreSelection(projectedSelection) === true) {
+            try { continueSelection = this.#selection?.prepareRevisionContinuation?.(projectedSelection) ?? null }
+            catch (error) { this.#reportDiagnosticError('projection.selection.continuation', error) }
+          }
           return projectedSelection
         })
         this.#editingProjection = false
@@ -1416,6 +1420,7 @@ export class DocumentRuntime {
           name: metadata.name ?? 'projection.sync',
           selectionBefore,
           selectionAfter,
+          ...(metadata.selectionAfter === undefined ? { selectionCommit: () => continueSelection?.() } : {}),
           historyGroup: metadata.historyGroup,
           coalesce: metadata.coalesce === true,
           sourceBlockId: metadata.preserveSourceProjection === true && ordered.length === 1
@@ -1669,9 +1674,10 @@ export class DocumentRuntime {
 
   #restoreSelection(bookmark) {
     if (!bookmark || !this.#selection?.restore) return
-    try { this.#selection.restore(cloneEditorData(bookmark)) }
+    try { return this.#selection.restore(cloneEditorData(bookmark)) }
     catch (error) {
       this.#reportDiagnosticError('projection.selection.restore', error)
+      return false
     }
   }
 

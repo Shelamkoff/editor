@@ -63,6 +63,11 @@ function normalizeMetadata(metadata) {
     if (typeof selectionAfter !== 'function') throw new TypeError('selectionAfter must resolve a prepared logical bookmark')
     result.selectionAfter = selectionAfter
   }
+  const selectionCommit = metadata.selectionCommit
+  if (selectionCommit !== undefined) {
+    if (typeof selectionCommit !== 'function') throw new TypeError('selectionCommit must be a synchronous continuation')
+    result.selectionCommit = selectionCommit
+  }
   const selectionBefore = metadata.selectionBefore
   if (selectionBefore !== undefined) result.selectionBefore = cloneEditorData(selectionBefore)
   const historyGroup = metadata.historyGroup
@@ -267,6 +272,14 @@ export class TransactionEngine {
       historyCommit.commit()
 
       this.#phase = 'finalizing'
+      // The projection selection was restored while the old store revision
+      // was still current. Settle its explicitly prepared continuation before
+      // finalization or public observers can see the new committed revision.
+      try {
+        synchronousResult(metadata.selectionCommit?.(), error => this.#diagnostic(error, 'transaction.selection.commit'))
+      } catch (error) {
+        this.#diagnostic(error, 'transaction.selection.commit')
+      }
       this.#finalize(prepared)
 
       this.#phase = 'publishing'

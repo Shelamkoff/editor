@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { SelectionController } from './SelectionController.js'
+import { DocumentStore } from './DocumentStore.js'
+import { HistoryStore } from './HistoryStore.js'
+import { TransactionEngine } from './TransactionEngine.js'
 
 // A whole-block IME session survives as a callback value even after its
 // projection is retired. Control transitions must revoke that callback.
@@ -1221,3 +1224,90 @@ test('verified native clipping does not publish conversion state when the final 
     assert.equal(h.highlights.size, 0)
   } finally { h.controller.destroy() }
 })
+
+for (const backward of [false, true]) {
+  test(`a committed projection edit retains the verified ${backward ? 'backward' : 'forward'} cross-host range before public observers`, () => {
+    const h = clippedRangeFixture()
+    const block = id => ({ id, type: 'paragraph', data: { text: 'Alpha' } })
+    const store = new DocumentStore({ version: '2.0.0', blocks: [block('a'), block('b')] })
+    const history = new HistoryStore()
+    Object.defineProperties(h.runtime, {
+      revision: { get: () => store.revision },
+      generation: { get: () => store.generation },
+    })
+    const bookmark = {
+      anchor: h.point(backward ? 'b' : 'a', backward ? 4 : 1),
+      focus: h.point(backward ? 'a' : 'b', backward ? 1 : 4),
+    }
+    const observed = []
+    const engine = new TransactionEngine({
+      store, history,
+      selection: { capture: () => h.controller.bookmark, restore: value => h.controller.restore(value) },
+      onCommit: () => observed.push({ bookmark: h.controller.bookmark, selected: [...h.view.selectedIds], highlights: h.highlights.size }),
+    })
+    try {
+      assert.equal(h.controller.restore(bookmark), true)
+      let continueSelection
+      engine.execute({
+        origin: 'user', name: 'inline.bold',
+        selectionBefore: bookmark,
+        selectionAfter: () => {
+          assert.equal(h.controller.restore(bookmark), true)
+          continueSelection = h.controller.prepareRevisionContinuation?.(bookmark)
+          return bookmark
+        },
+        selectionCommit: () => continueSelection?.(),
+      }, tx => tx.update('a', { ...block('a'), data: { text: '<b>Alpha</b>' } }))
+      assert.deepEqual(observed, [{ bookmark, selected: ['a', 'b'], highlights: 1 }],
+        'commit observers must receive the complete author selection, not the native clip')
+      assert.deepEqual(h.controller.bookmark, bookmark)
+      assert.equal(h.controller.projected, true)
+      assert.equal(h.controller.active, true)
+      assert.equal(engine.canUndo, true)
+      assert.equal(engine.undo(), true)
+      assert.deepEqual(h.controller.bookmark, bookmark)
+      assert.equal(engine.redo(), true)
+      assert.deepEqual(h.controller.bookmark, bookmark)
+      assert.equal(continueSelection(), false, 'a completed continuation cannot renew an unrelated revision')
+    } finally { h.controller.destroy() }
+  })
+}
+
+test('a prepared revision continuation cannot be obtained for the clipped native interval alone', () => {
+  const h = clippedRangeFixture()
+  try {
+    assert.equal(h.controller.restore({ anchor: h.point('a', 1), focus: h.point('b', 4) }), true)
+    assert.equal(h.controller.prepareRevisionContinuation({ anchor: h.point('a', 1), focus: h.point('a', 5) }), null)
+    h.runtime.revision++
+    assert.equal(h.controller.bookmark, null)
+  } finally { h.controller.destroy() }
+})
+
+for (const retirement of ['native interval', 'foreign focus', 'field replacement', 'mode change', 'generation change', 'skipped revision', 'highlight retired', 'destroy']) {
+  test(`a committed revision continuation never revives a retired projection: ${retirement}`, () => {
+    const h = clippedRangeFixture()
+    const bookmark = { anchor: h.point('a', 1), focus: h.point('b', 4) }
+    try {
+      assert.equal(h.controller.restore(bookmark), true)
+      const continueSelection = h.controller.prepareRevisionContinuation?.(bookmark)
+      assert.equal(typeof continueSelection, 'function')
+      if (retirement === 'native interval') h.native.focusOffset = 3
+      if (retirement === 'foreign focus') h.document.activeElement = {}
+      if (retirement === 'field replacement') h.replace('b')
+      if (retirement === 'mode change') h.runtime.modeEpoch++
+      if (retirement === 'generation change') h.runtime.generation++
+      if (retirement === 'skipped revision') h.runtime.revision++
+      if (retirement === 'highlight retired') h.highlights.clear()
+      if (retirement === 'destroy') h.controller.destroy()
+      h.runtime.revision++
+      const nativeBefore = [h.native.anchorNode, h.native.anchorOffset, h.native.focusNode, h.native.focusOffset]
+      const callsBefore = h.calls.native
+      assert.equal(continueSelection(), false)
+      assert.equal(continueSelection(), false)
+      assert.equal(h.controller.bookmark, null)
+      assert.equal(h.highlights.size, 0)
+      assert.deepEqual([h.native.anchorNode, h.native.anchorOffset, h.native.focusNode, h.native.focusOffset], nativeBefore)
+      assert.equal(h.calls.native, callsBefore, 'continuation must never write a native selection')
+    } finally { h.controller.destroy() }
+  })
+}

@@ -342,12 +342,37 @@ export class SelectionController {
     }
   }
 
-  #projectionIsCurrent(projection, native) {
+  /** Carry only this verified presentation through its own accepted
+   * projection edit. The transaction invokes the one-shot continuation
+   * after the store and history commit, before observers can acquire focus.
+   */
+  prepareRevisionContinuation(restored) {
+    this.#ensureCurrent()
+    const projection = this.#nativeProjection
+    const bookmark = this.#bookmark
+    const samePoint = (a, b) => a && b && a.blockId === b.blockId
+      && a.fieldKey === b.fieldKey && a.offset === b.offset
+    if (!projection || !bookmark || restored?.conversionCaret
+      || !samePoint(bookmark.anchor, restored?.anchor) || !samePoint(bookmark.focus, restored?.focus)) return null
+    const revision = projection.revision
+    let pending = true
+    return () => {
+      if (!pending) return false
+      pending = false
+      if (this.#nativeProjection !== projection || this.#bookmark !== bookmark
+        || projection.revision !== revision || this.#runtime.revision !== revision + 1
+        || !this.#projectionIsCurrent(projection, this.#window?.getSelection?.(), revision + 1)) return false
+      projection.revision = revision + 1
+      return true
+    }
+  }
+
+  #projectionIsCurrent(projection, native, expectedRevision = projection.revision) {
     const bookmark = this.#bookmark
     const owns = () => this.#nativeProjection === projection && this.#bookmark === bookmark
       && !this.#controller.signal.aborted && !this.#runtime.readOnly
       && this.#runtime.health !== 'destroyed' && this.#runtime.health !== 'failed'
-      && projection.generation === this.#runtime.generation && projection.revision === this.#runtime.revision
+      && projection.generation === this.#runtime.generation && expectedRevision === this.#runtime.revision
       && projection.modeEpoch === this.#runtime.modeEpoch && projection.focusVersion === this.#readNativeFocusVersion()
       && this.#document.activeElement === projection.anchorElement
       && this.#window?.CSS?.highlights?.get(HIGHLIGHT_KEY) === this.#highlight

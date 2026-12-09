@@ -2037,3 +2037,60 @@ test('reentrant destruction during commit publication releases the model after t
   assert.equal(store.revision, 1)
   assert.equal(runtime.canUndo, false)
 })
+
+test('projection synchronization settles the restored selection only after a genuine committed edit', () => {
+  const bookmark = {
+    anchor: { blockId: 'a', fieldKey: 'text', offset: 1 },
+    focus: { blockId: 'b', fieldKey: 'text', offset: 4 },
+  }
+  let projected = { text: 'Alpha' }
+  let accepted = true
+  let runtime
+  const calls = []
+  runtime = new DocumentRuntime({
+    registry: registry([paragraphDefinition()]),
+    data: { version: '2.0.0', blocks: [block('a', projected), block('b', { text: 'Bravo' })] },
+    selection: {
+      capture: () => bookmark,
+      restore(value) {
+        calls.push(['restore', value, runtime.revision])
+        return accepted
+      },
+      prepareRevisionContinuation(value) {
+        calls.push(['prepare', value, runtime.revision])
+        return () => calls.push(['settle', runtime.revision, runtime.get('a').data.text, runtime.canUndo])
+      },
+    },
+    projector: {
+      readBlock: () => ({ data: projected }),
+      restore(store) { projected = { ...store.get('a').data } },
+      prepare() { return { apply() {}, recover() {}, finalize() {}, discard() {} } },
+    },
+    onCommit(event) { calls.push(['commit', event.action, runtime.revision]) },
+  })
+  try {
+    runtime.syncBlockFromProjection('a', () => {})
+    assert.deepEqual(calls, [], 'unchanged projection must not obtain a revision continuation')
+    runtime.syncBlockFromProjection('a', () => { projected = { text: '<b>Alpha</b>' } })
+    assert.deepEqual(calls, [
+      ['restore', bookmark, 0],
+      ['prepare', bookmark, 0],
+      ['settle', 1, '<b>Alpha</b>', true],
+      ['commit', 'commit', 1],
+    ])
+    calls.length = 0
+    accepted = false
+    runtime.syncBlockFromProjection('a', () => { projected = { text: 'Alpha' } })
+    assert.deepEqual(calls, [
+      ['restore', bookmark, 1],
+      ['commit', 'commit', 2],
+    ], 'rejected selection restoration must not obtain a continuation')
+    calls.length = 0
+    accepted = true
+    runtime.syncBlockFromProjection('a', () => { projected = { text: '<i>Alpha</i>' } }, {
+      selectionAfter: () => bookmark,
+    })
+    assert.deepEqual(calls, [['commit', 'commit', 3]],
+      'a caller-specified post-action selection must not borrow projection restoration authority')
+  } finally { runtime.destroy() }
+})

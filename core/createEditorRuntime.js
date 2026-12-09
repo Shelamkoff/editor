@@ -300,6 +300,7 @@ export function createEditorRuntime(input){
   let crossSelection=null
   const selectionPort={
     capture:()=>crossSelection?.bookmark??logicalSelection?.capture()??null,
+    prepareRevisionContinuation:bookmark=>crossSelection?.prepareRevisionContinuation(bookmark)??null,
     restore:(bookmark,{reason=''}={})=>{
       const {anchor,focus}=bookmark??{}
       const spansFields=anchor&&focus&&(anchor.blockId!==focus.blockId||anchor.fieldKey!==focus.fieldKey)
