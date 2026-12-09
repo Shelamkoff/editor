@@ -283,6 +283,10 @@ export class SelectionController {
           || this.#document.activeElement!==last.element
           || !this.#nativeSelectionMatches(collapsed,native)) return false
         if (!canRestore()) return false
+        // The intermediate, verified native clip is superseded by the
+        // conversion's own final caret. Keep the complete logical range and
+        // its highlight, not the previous single-host native presentation.
+        projection = null
       }
       this.#activate(bookmark,built.range,projection)
       if (projection) {
@@ -314,7 +318,7 @@ export class SelectionController {
   }
 
   #captureNativeProjection(bookmark, built, native, focusVersion) {
-    if (bookmark.conversionCaret || !this.#window?.Highlight || !this.#window?.CSS?.highlights
+    if (!this.#window?.Highlight || !this.#window?.CSS?.highlights
       || native.rangeCount !== 1 || focusVersion !== this.#readNativeFocusVersion()) return null
     const a = this.#reconciler.getEditableField(bookmark.anchor.blockId, bookmark.anchor.fieldKey)
     const f = this.#reconciler.getEditableField(bookmark.focus.blockId, bookmark.focus.fieldKey)

@@ -1155,3 +1155,69 @@ for (const reason of ['not the host edge', 'different anchor', 'foreign focus', 
     } finally { h.controller.destroy() }
   })
 }
+
+for (const backward of [false, true]) {
+  test(`converted cross-host range retains its logical selection and final caret after native ${backward ? 'backward' : 'forward'} clipping`, () => {
+    const h = clippedRangeFixture()
+    const bookmark = {
+      anchor: h.point(backward ? 'b' : 'a', backward ? 4 : 1),
+      focus: h.point(backward ? 'a' : 'b', backward ? 1 : 4),
+      conversionCaret: true,
+    }
+    h.native.collapse = (node, offset) => {
+      h.native.anchorNode = h.native.focusNode = node
+      h.native.anchorOffset = h.native.focusOffset = offset
+      h.native.rangeCount = 1
+      h.native.isCollapsed = true
+    }
+    try {
+      assert.equal(h.controller.restore(bookmark), true, 'verified native clipping must not prevent the conversion caret')
+      assert.deepEqual(h.controller.bookmark, bookmark)
+      assert.equal(h.controller.active, true)
+      assert.equal(h.controller.projected, false, 'the transient clipped range must not own the final caret')
+      assert.deepEqual(h.view.selectedIds, ['a', 'b'])
+      const focus = h.fields.get(bookmark.focus.blockId)
+      assert.equal(h.view.currentId, bookmark.focus.blockId)
+      assert.equal(h.document.activeElement, focus.element)
+      assert.equal(h.native.anchorNode, focus.child)
+      assert.equal(h.native.focusNode, focus.child)
+      assert.deepEqual([h.native.anchorOffset, h.native.focusOffset], [bookmark.focus.offset, bookmark.focus.offset])
+      const range = h.controller.range
+      assert.equal(range.startContainer, h.fields.get('a').child)
+      assert.equal(range.startOffset, 1)
+      assert.equal(range.endContainer, h.fields.get('b').child)
+      assert.equal(range.endOffset, 4)
+      assert.equal(h.highlights.size, 1, 'the complete converted range must remain highlighted')
+      assert.equal(h.runtime.revision, 1)
+    } finally { h.controller.destroy() }
+    assert.equal(h.highlights.size, 0)
+  })
+}
+
+test('conversion rejects a clipped range with a changed anchor without publishing a caret', () => {
+  const h = clippedRangeFixture({ onSelection({ native }) { native.anchorOffset = 2 } })
+  let collapsed = false
+  h.native.collapse = () => { collapsed = true }
+  try {
+    assert.equal(h.controller.restore({
+      anchor: h.point('a', 1), focus: h.point('b', 4), conversionCaret: true,
+    }), false)
+    assert.equal(collapsed, false)
+    assert.equal(h.controller.active, false)
+    assert.deepEqual(h.view.selectedIds, [])
+    assert.equal(h.highlights.size, 0)
+  } finally { h.controller.destroy() }
+})
+
+test('verified native clipping does not publish conversion state when the final collapse is ignored', () => {
+  const h = clippedRangeFixture()
+  h.native.collapse = () => {}
+  try {
+    assert.equal(h.controller.restore({
+      anchor: h.point('a', 1), focus: h.point('b', 4), conversionCaret: true,
+    }), false)
+    assert.equal(h.controller.active, false)
+    assert.deepEqual(h.view.selectedIds, [])
+    assert.equal(h.highlights.size, 0)
+  } finally { h.controller.destroy() }
+})
