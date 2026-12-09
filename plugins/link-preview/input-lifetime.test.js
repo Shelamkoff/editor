@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { setImmediate as settle } from 'node:timers/promises'
 import { createLinkPreviewPlugin } from './index.js'
 
 // A small signal-aware owning-DOM fixture. These tests exercise the actual
@@ -152,7 +153,7 @@ function mount(config = {}, initialOverrides = {}, options = {}) {
     beginTask() {
       const controller = new AbortController()
       taskSignals.push(controller.signal)
-      owner.signal.addEventListener('abort', () => controller.abort(), { once: true })
+      owner.signal.addEventListener('abort', () => controller.abort(), { once: true, signal: controller.signal })
       return {
         signal: controller.signal,
         cancel() { controller.abort() },
@@ -284,8 +285,7 @@ test('LinkPreview late metadata cannot overwrite a newer host title for the same
 
     h.external({ ...h.model(), title: 'Host-authored title' })
     finish({ title: 'Stale fetched title', description: 'Fetched description' })
-    await Promise.resolve()
-    await Promise.resolve()
+    await settle()
 
     assert.equal(h.model().title, 'Host-authored title',
       'late metadata silently overwrote a more recent host-authored title')
@@ -311,8 +311,7 @@ test('LinkPreview cancels an obsolete metadata request after host replaces its U
     assert.equal(pendingSignal.aborted, true,
       'an obsolete metadata request retained authority after canonical source replacement')
     finish({ title: 'Old URL title' })
-    await Promise.resolve()
-    await Promise.resolve()
+    await settle()
     assert.equal(h.model().url, 'https://example.org/new')
     assert.equal(h.model().title, 'Host replacement')
   } finally { h.destroy() }
@@ -346,8 +345,7 @@ test('LinkPreview initial metadata microtask does not restart an already-submitt
     h.input.dispatch('keydown')
     assert.deepEqual(requests.map(request => request.url), ['https://vimeo.com/123456'])
 
-    await Promise.resolve()
-    await Promise.resolve()
+    await settle()
     assert.deepEqual(requests.map(request => request.url), ['https://vimeo.com/123456'],
       'outdated initial metadata microtask restarted the new URL request')
     assert.equal(requests[0].signal.aborted, false,
@@ -365,9 +363,7 @@ test('LinkPreview initial metadata loads once when the original URL is unchanged
     },
   }, { title: '' })
   try {
-    await Promise.resolve()
-    await Promise.resolve()
-    await Promise.resolve()
+    await settle()
     assert.deepEqual(calls, ['https://example.com/Alpha'])
     assert.equal(h.model().title, 'Loaded title')
     assert.equal(h.model().description, 'Loaded description')
@@ -384,8 +380,7 @@ test('LinkPreview initial enrichment is skipped after the host supplies metadata
   }, { title: '' })
   try {
     h.external({ ...h.model(), title: 'Host-provided title' })
-    await Promise.resolve()
-    await Promise.resolve()
+    await settle()
     assert.deepEqual(calls, [],
       'initial metadata request ignored the title supplied by host before its microtask')
     assert.equal(h.model().title, 'Host-provided title')
@@ -401,8 +396,7 @@ test('LinkPreview restored history projection never restarts initial metadata en
     },
   }, { title: '' }, { restoring: true })
   try {
-    await Promise.resolve()
-    await Promise.resolve()
+    await settle()
     assert.deepEqual(requests, [],
       'history restoration started a fresh network metadata request')
     assert.equal(h.model().title, '')
@@ -487,8 +481,7 @@ test('LinkPreview late metadata cannot overwrite a host field after an ABA host 
     h.external({ ...h.model(), description: 'Author description' })
     h.external({ ...h.model(), description: '' })
     finish({ title: 'Fetched title', description: 'Stale fetched description' })
-    await Promise.resolve()
-    await Promise.resolve()
+    await settle()
 
     assert.equal(h.model().title, 'Fetched title',
       'an untouched title should still accept metadata')
@@ -509,8 +502,7 @@ test('LinkPreview late metadata cannot overwrite a title restored to its request
     h.external({ ...h.model(), title: '' })
 
     finish({ title: 'Old fetched title', description: 'Fresh description' })
-    await Promise.resolve()
-    await Promise.resolve()
+    await settle()
     assert.equal(h.model().title, '',
       'late metadata ignored host title changes that returned to the initial value')
     assert.equal(h.model().description, 'Fresh description')
@@ -526,8 +518,7 @@ test('LinkPreview explicit URL submission requests one guarded history continuat
     h.input.value = 'https://vimeo.com/123456'
     h.input.dispatch('keydown')
     settle({ title: 'Resolved title' })
-    await Promise.resolve()
-    await Promise.resolve()
+    await settle()
     assert.deepEqual(h.taskCommitOptions(), [{ mergeWithPreviousField: 'url' }])
     assert.equal(h.model().title, 'Resolved title')
   } finally { h.destroy() }
@@ -538,9 +529,7 @@ test('LinkPreview automatic initial metadata is not attached to unrelated histor
     fetchMeta: async () => ({ title: 'Automatic title' }),
   }, { title: '' })
   try {
-    await Promise.resolve()
-    await Promise.resolve()
-    await Promise.resolve()
+    await settle()
     assert.equal(h.model().title, 'Automatic title')
     assert.deepEqual(h.taskCommitOptions(), [undefined],
       'initial automatic metadata must not ask to merge with prior authoring history')
@@ -573,13 +562,11 @@ test('LinkPreview refresh preserves a newer metadata request started by an abort
     assert.equal(requests[1].signal.aborted, false)
 
     requests[0].resolve({ title: 'Obsolete title' })
-    await Promise.resolve()
-    await Promise.resolve()
+    await settle()
     assert.equal(h.model().title, 'Alpha')
 
     requests[1].resolve({ title: 'Newest title', description: 'Newest description' })
-    await Promise.resolve()
-    await Promise.resolve()
+    await settle()
     assert.equal(h.model().title, 'Newest title')
     assert.equal(h.model().description, 'Newest description')
   } finally { h.destroy() }
@@ -618,8 +605,7 @@ test('LinkPreview native change after Enter keeps the already pending metadata r
     assert.equal(requests.length, 1)
     h.ownerDocument.activeElement = null
     h.input.dispatch('change')
-    await Promise.resolve()
-    await Promise.resolve()
+    await settle()
     assert.equal(requests.length, 1, 'blur submitted the URL already accepted by Enter again')
     assert.equal(requests[0].signal.aborted, false, 'unrelated focus revoked valid metadata work')
   } finally { h.destroy() }
@@ -637,8 +623,7 @@ test('LinkPreview pending native change cannot start metadata after immediate di
   h.nativeCommit({ ...h.model(), url: h.input.value, title: '', domain: 'next.example' })
   h.input.dispatch('change')
   h.destroy()
-  await Promise.resolve()
-  await Promise.resolve()
+  await settle()
   assert.deepEqual(requests, [], 'a discarded control started an application request')
 })
 
@@ -655,8 +640,7 @@ test('LinkPreview native change without Enter still submits once and completes i
     h.nativeCommit({ ...h.model(), url: h.input.value, title: '', domain: 'next.example' })
     h.ownerDocument.activeElement = null
     h.input.dispatch('change')
-    await Promise.resolve()
-    await Promise.resolve()
+    await settle()
     assert.deepEqual(requests, ['https://next.example/article'])
     assert.deepEqual(h.timerIds(), [])
   } finally { h.destroy() }
@@ -676,8 +660,7 @@ test('LinkPreview mode round trip revokes a queued native change', async () => {
     h.input.dispatch('change')
     h.instance.setReadOnly(true)
     h.instance.setReadOnly(false)
-    await Promise.resolve()
-    await Promise.resolve()
+    await settle()
     assert.deepEqual(requests, [], 'an old change resumed after its mode was retired')
   } finally { h.destroy() }
 })
@@ -698,3 +681,108 @@ test('LinkPreview card activation follows the current editor mode', () => {
     }
   } finally { h.destroy() }
 })
+
+// The metadata provider is the public extension seam. Verify its complete
+// result and the DataTask's lifetime, not the number of internal microtasks.
+test('LinkPreview commits all metadata for the submitted URL and retires the completed task', async () => {
+  const requests = []
+  const h = mount({ async fetchMeta(url, { signal }) {
+    requests.push({ url, signal })
+    return { title: 'Article title', description: 'Article description', image: '/cover.jpg',
+      favicon: '/icon.png', domain: 'Source publication' }
+  } }, { description: 'Previous description', image: '/previous.jpg', favicon: '/previous.ico' })
+  try {
+    h.input.value = 'https://publication.example/article'
+    h.input.dispatch('keydown')
+    assert.deepEqual(h.model(), { url: 'https://publication.example/article', title: '', description: '',
+      image: '', favicon: '', domain: 'publication.example', template: 'horizontal' })
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].url, 'https://publication.example/article')
+    assert.equal(requests[0].signal, h.taskSignals()[0])
+    assert.equal(requests[0].signal.aborted, false)
+    await settle()
+    assert.deepEqual(h.model(), { url: 'https://publication.example/article', title: 'Article title',
+      description: 'Article description', image: '/cover.jpg', favicon: '/icon.png',
+      domain: 'Source publication', template: 'horizontal' })
+    assert.deepEqual(h.taskCommitOptions(), [{ mergeWithPreviousField: 'url' }])
+    assert.equal(requests[0].signal.aborted, true, 'completed metadata task must release its authority')
+  } finally { h.destroy() }
+})
+
+test('LinkPreview preserves newer media and domain metadata while accepting untouched text', async () => {
+  let finish
+  const h = mount({ fetchMeta: () => new Promise(resolve => { finish = resolve }) })
+  try {
+    h.input.value = 'https://publication.example/article'
+    h.input.dispatch('keydown')
+    h.external({ ...h.model(), image: '/host-cover.png', favicon: '/host-icon.png', domain: 'Host publication', template: 'compact' })
+    finish({ title: 'Resolved title', description: 'Resolved description', image: '/old-cover.jpg',
+      favicon: '/old-icon.png', domain: 'Old publication' })
+    await settle()
+    assert.deepEqual(h.model(), { url: 'https://publication.example/article', title: 'Resolved title',
+      description: 'Resolved description', image: '/host-cover.png', favicon: '/host-icon.png',
+      domain: 'Host publication', template: 'compact' })
+    assert.deepEqual(h.taskCommitOptions(), [{ mergeWithPreviousField: 'url' }])
+  } finally { h.destroy() }
+})
+
+test('LinkPreview preserves a submitted URL after a failed provider and accepts a deliberate retry', async t => {
+  const failure = new Error('Metadata provider unavailable')
+  const warnings = [], requests = []
+  t.mock.method(console, 'warn', (...args) => warnings.push(args))
+  const h = mount({ async fetchMeta(url, { signal }) {
+    requests.push({ url, signal })
+    if (requests.length === 1) throw failure
+    return { title: 'Recovered', image: '/recovered.png' }
+  } })
+  try {
+    h.input.value = 'https://publication.example/article'
+    h.input.dispatch('keydown')
+    const submitted = { url: 'https://publication.example/article', title: '', description: '', image: '',
+      favicon: '', domain: 'publication.example', template: 'horizontal' }
+    await settle()
+    assert.deepEqual(h.model(), submitted)
+    assert.deepEqual(h.taskCommitOptions(), [])
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].signal.aborted, true)
+    assert.equal(warnings.length, 1)
+    assert.equal(warnings[0][1], failure)
+    h.input.dispatch('keydown')
+    assert.equal(requests.length, 2)
+    assert.equal(requests[1].url, submitted.url)
+    assert.notEqual(requests[1].signal, requests[0].signal)
+    assert.equal(requests[1].signal.aborted, false)
+    await settle()
+    assert.deepEqual(h.model(), { ...submitted, title: 'Recovered', image: '/recovered.png' })
+    assert.equal(requests[1].signal.aborted, true)
+    assert.equal(warnings.length, 1)
+    assert.deepEqual(h.taskCommitOptions(), [{ mergeWithPreviousField: 'url' }])
+  } finally { h.destroy() }
+})
+
+for (const retirement of ['read-only', 'destroy']) for (const outcome of ['fulfilled', 'rejected']) {
+  test(`LinkPreview ${retirement} cancels pending metadata before a late ${outcome} result`, async t => {
+    let resolve, reject, requestSignal
+    const warnings = []
+    t.mock.method(console, 'warn', (...args) => warnings.push(args))
+    const h = mount({ fetchMeta(_url, { signal }) {
+      requestSignal = signal
+      return new Promise((yes, no) => { resolve = yes; reject = no })
+    } })
+    try {
+      h.input.value = 'https://publication.example/article'
+      h.input.dispatch('keydown')
+      assert.equal(requestSignal.aborted, false)
+      const before = structuredClone(h.model())
+      if (retirement === 'read-only') h.instance.setReadOnly(true)
+      else h.instance.destroy() // verify the plugin itself releases its task
+      assert.equal(requestSignal.aborted, true)
+      if (outcome === 'fulfilled') resolve({ title: 'Retired result', image: '/retired.png' })
+      else reject(new Error('Retired rejection'))
+      await settle()
+      assert.deepEqual(h.model(), before)
+      assert.deepEqual(h.taskCommitOptions(), [])
+      assert.deepEqual(warnings, [])
+    } finally { h.destroy() }
+  })
+}
