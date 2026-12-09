@@ -1311,3 +1311,86 @@ for (const retirement of ['native interval', 'foreign focus', 'field replacement
     } finally { h.controller.destroy() }
   })
 }
+
+for (const backward of [false, true]) {
+  test(`a ${backward ? 'backward' : 'forward'} nonadjacent range preserves document order and detached selection witnesses`, t => {
+    // Deliberately nonlexical IDs, with blocks outside the selected interval.
+    const h = mountedRestoreFixture({ blocks: ['a', 'z', 'm', 'b', 'last'], supportsHighlight: true })
+    t.after(() => h.controller.destroy())
+    const start = h.point('z', 1), end = h.point('b', 4)
+    const requested = backward ? { anchor: end, focus: start } : { anchor: start, focus: end }
+    const expected = structuredClone(requested)
+    assert.equal(h.controller.restore(requested), true)
+    assert.deepEqual(h.view.selectedIds, ['z', 'm', 'b'])
+    assert.equal(h.controller.active, true)
+    assert.deepEqual(h.controller.bookmark, expected)
+    const range = h.controller.range
+    assert.equal(range.startContainer, h.fields.get('z').child)
+    assert.equal(range.startOffset, 1)
+    assert.equal(range.endContainer, h.fields.get('b').child)
+    assert.equal(range.endOffset, 4)
+    assert.equal(h.native.anchorNode, h.fields.get(expected.anchor.blockId).child)
+    assert.equal(h.native.focusNode, h.fields.get(expected.focus.blockId).child)
+    assert.deepEqual([h.native.anchorOffset, h.native.focusOffset], [expected.anchor.offset, expected.focus.offset])
+
+    // Both the caller-owned input and the returned witnesses may be edited
+    // without modifying the already accepted selection or its native range.
+    requested.anchor.offset = 0
+    requested.focus.blockId = 'last'
+    const exposed = h.controller.bookmark
+    exposed.anchor.blockId = 'a'
+    exposed.focus.offset = 5
+    range.setStart(h.fields.get('a').child, 0)
+    range.setEnd(h.fields.get('last').child, 5)
+    assert.deepEqual(h.controller.bookmark, expected)
+    const retained = h.controller.range
+    assert.equal(retained.startContainer, h.fields.get('z').child)
+    assert.equal(retained.startOffset, 1)
+    assert.equal(retained.endContainer, h.fields.get('b').child)
+    assert.equal(retained.endOffset, 4)
+    assert.deepEqual(h.view.selectedIds, ['z', 'm', 'b'])
+    assert.equal(h.highlights.size, 1)
+  })
+}
+
+test('invalid whole-block selection does not replace the preceding author selection', t => {
+  const h = mountedRestoreFixture({ blocks: ['a', 'b', 'c'] })
+  t.after(() => h.controller.destroy())
+  h.controller.selectBlocks(['a', 'c'])
+  assert.deepEqual(h.controller.wholeBlockIds, ['a', 'c'])
+  for (const invalid of [null, 'b']) {
+    assert.throws(() => h.controller.selectBlocks(invalid), TypeError)
+    assert.deepEqual(h.controller.wholeBlockIds, ['a', 'c'])
+  }
+  for (const invalid of [['b', 'missing'], ['b', 3]]) {
+    assert.throws(() => h.controller.selectBlocks(invalid), /Unknown block id/)
+    assert.deepEqual(h.controller.wholeBlockIds, ['a', 'c'])
+  }
+  h.controller.selectBlocks(['b'])
+  assert.deepEqual(h.controller.wholeBlockIds, ['b'])
+  h.controller.clear()
+  assert.deepEqual(h.controller.wholeBlockIds, [])
+  assert.equal(h.controller.active, false)
+})
+
+for (const retirement of ['clear', 'destroy']) {
+  test(`selection ${retirement} cannot remove a successor highlight in the shared document registry`, () => {
+    const h = mountedRestoreFixture({ supportsHighlight: true })
+    try {
+      assert.equal(h.controller.restore({ anchor: h.point('a', 1), focus: h.point('b', 4) }), true)
+      assert.equal(h.highlights.size, 1)
+      const [key, original] = [...h.highlights][0]
+      // A different editor can publish its own highlight under the shared
+      // registry key before this controller's former owner is retired.
+      const successor = { range: {} }
+      assert.notEqual(successor, original)
+      h.highlights.set(key, successor)
+      h.controller[retirement]()
+      assert.equal(h.highlights.size, 1)
+      assert.equal(h.highlights.get(key), successor)
+      assert.equal(h.controller.active, false)
+      assert.equal(h.controller.bookmark, null)
+      assert.deepEqual(h.view.selectedIds, [])
+    } finally { h.controller.destroy() }
+  })
+}
