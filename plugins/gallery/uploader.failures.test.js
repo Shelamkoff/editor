@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { getEventListeners } from 'node:events'
+import { setImmediate } from 'node:timers/promises'
 import { GalleryUploader } from './uploader.js'
 import { controlledFileReader, observeCompletion } from '../../tests/helpers/controlledFileReader.js'
 
@@ -72,11 +73,13 @@ test('GalleryUploader ignores duplicate completion callbacks', async () => {
 test('GalleryUploader empty and already cancelled batches create no readers', async () => {
   const { readers, document, file, controller } = controlledFileReader()
   const uploader = new GalleryUploader({})
-  const unexpected = () => assert.fail('no results should be applied')
+  const delivered = []
+  const unexpected = value => delivered.push(value)
   await uploader.handle([], unexpected, undefined, document)
   controller.abort()
   await uploader.handle([file], unexpected, controller.signal, document)
   assert.equal(readers.length, 0)
+  assert.deepEqual(delivered, [])
 })
 
 test('GalleryUploader aborted batch settles when a FileReader omits its abort event', async () => {
@@ -143,4 +146,87 @@ test('GalleryUploader does not construct the rest of a batch after synchronous o
   assert.equal(committed, 0)
   assert.equal(getEventListeners(controller.signal, 'abort').length, 0)
   assert.deepEqual([readers[0].onload, readers[0].onerror, readers[0].onabort], [null, null, null])
+})
+
+test('GalleryUploader delivers remote files sequentially, skips failures, and publishes one ordered batch', async () => {
+  const { readers, document, controller } = controlledFileReader()
+  const files = ['first', 'failed', 'unsafe', 'last'].map(name => new File([name], name + '.png', { type: 'image/png' }))
+  const calls = [], delivered = []
+  const uploader = new GalleryUploader({ uploadFile(file, context) {
+    return new Promise((resolve, reject) => calls.push({ file, signal: context.signal, resolve, reject }))
+  } })
+  const pending = uploader.handle(files, value => delivered.push(value), controller.signal, document)
+  const outcomes = [
+    call => call.resolve({ url: '/first.png', alt: 'First caption' }),
+    call => call.reject(new Error('Provider failed')),
+    call => call.resolve({ url: 'javascript:alert(1)', alt: 'Unsafe' }),
+    call => call.resolve({ url: '/last.png', alt: 'Last caption' }),
+  ]
+  for (const [index, complete] of outcomes.entries()) {
+    assert.equal(calls.length, index + 1, 'provider must receive only one pending file at a time')
+    assert.equal(calls[index].file, files[index])
+    assert.equal(calls[index].signal, controller.signal)
+    assert.deepEqual(delivered, [], 'gallery must publish only the final batch')
+    complete(calls[index])
+    await setImmediate()
+  }
+  await pending
+  assert.equal(calls.length, 4)
+  assert.equal(readers.length, 0)
+  assert.deepEqual(delivered, [[{ url: '/first.png', caption: 'First caption' }, { url: '/last.png', caption: 'Last caption' }]])
+})
+
+for (const outcome of ['fulfilled', 'rejected']) {
+  test(`GalleryUploader retires the entire remote batch when a pending file is canceled and then ${outcome}`, async () => {
+    const { document, controller } = controlledFileReader()
+    const files = ['first', 'pending', 'never'].map(name => new File([name], name + '.png', { type: 'image/png' }))
+    const calls = [], delivered = []
+    let resolve, reject
+    const waiting = new Promise((yes, no) => { resolve = yes; reject = no })
+    const uploader = new GalleryUploader({ uploadFile: async (file, context) => {
+      calls.push([file, context.signal])
+      if (file === files[1]) return waiting
+      return { url: '/' + file.name }
+    } })
+    const pending = uploader.handle(files, value => delivered.push(value), controller.signal, document)
+    await setImmediate()
+    assert.deepEqual(calls.map(call => call[0]), files.slice(0, 2))
+    assert.ok(calls.every(call => call[1] === controller.signal))
+    assert.deepEqual(delivered, [])
+    controller.abort()
+    if (outcome === 'fulfilled') resolve({ url: '/retired.png' })
+    else reject(new Error('Canceled provider'))
+    await pending
+    assert.deepEqual(calls.map(call => call[0]), files.slice(0, 2), 'a canceled batch started another file')
+    assert.deepEqual(delivered, [], 'cancellation published an earlier successful file')
+    await uploader.handle(files, value => delivered.push(value), controller.signal, document)
+    assert.equal(calls.length, 2, 'already canceled batch invoked the provider')
+    const next = new AbortController()
+    await uploader.handle([files[2]], value => delivered.push(value), next.signal, document)
+    assert.equal(calls.length, 3)
+    assert.equal(calls[2][1], next.signal)
+    assert.deepEqual(delivered, [[{ url: '/never.png', caption: '' }]])
+  })
+}
+
+test('GalleryUploader never publishes an empty remote batch and remains usable', async () => {
+  const { document, file, controller } = controlledFileReader()
+  const delivered = [], calls = []
+  const uploader = new GalleryUploader({ uploadFile: async (actual, context) => {
+    calls.push([actual, context.signal])
+    switch (calls.length) {
+      case 1: throw new Error('Rejected file')
+      case 2: return { url: 'javascript:alert(1)' }
+      case 3: return null
+      default: return { url: '/valid.png' }
+    }
+  } })
+  await uploader.handle([], value => delivered.push(value), controller.signal, document)
+  assert.deepEqual(calls, [])
+  await uploader.handle([file, file, file], value => delivered.push(value), controller.signal, document)
+  assert.equal(calls.length, 3)
+  assert.deepEqual(delivered, [])
+  await uploader.handle([file], value => delivered.push(value), controller.signal, document)
+  assert.equal(calls.length, 4)
+  assert.deepEqual(delivered, [[{ url: '/valid.png', caption: '' }]])
 })

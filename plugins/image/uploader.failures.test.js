@@ -9,10 +9,12 @@ for (const mode of ['local', 'remote']) {
     const { readers, document, file, controller } = controlledFileReader()
     const uploader = new ImageUploader(mode === 'remote'
       ? { uploadFile: async () => ({ url: 'https://example.test/pixel.png' }) } : {})
-    const pending = uploader.handle(file, () => { throw new Error('mutation failed') }, controller.signal, document)
+    let applied = 0
+    const pending = uploader.handle(file, () => { applied++; throw new Error('mutation failed') }, controller.signal, document)
     assert.deepEqual(await observeCompletion(pending, () => readers[0]?.complete()), {
       status: 'fulfilled', rejection: undefined, eventError: undefined,
     })
+    assert.equal(applied, 1, 'the successful provider must reach the throwing application callback')
     assert.equal(getEventListeners(controller.signal, 'abort').length, 0)
   })
 }
@@ -109,4 +111,72 @@ test('ImageUploader settles cancellation triggered during FileReader constructio
   assert.equal(delivered, 0)
   assert.equal(getEventListeners(controller.signal, 'abort').length, 0)
   assert.deepEqual([readers[0].onload, readers[0].onerror, readers[0].onabort], [null, null, null])
+})
+
+test('ImageUploader delivers the selected file and signal to the provider and preserves its authored result', async () => {
+  const { readers, document, file, controller } = controlledFileReader()
+  const calls = [], delivered = []
+  const uploader = new ImageUploader({ uploadFile: async (actual, context) => {
+    calls.push([actual, context.signal])
+    return { url: 'https://example.test/selected.png', alt: 'Photo caption' }
+  } })
+  await uploader.handle(file, value => delivered.push(value), controller.signal, document)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0][0], file)
+  assert.equal(calls[0][1], controller.signal)
+  assert.deepEqual(delivered, [{ url: 'https://example.test/selected.png', alt: 'Photo caption' }])
+  assert.equal(readers.length, 0, 'remote upload must not acquire a local file reader')
+})
+
+for (const outcome of ['fulfilled', 'rejected']) {
+  test(`ImageUploader ignores a remote ${outcome} result after cancellation and accepts a new upload`, async () => {
+    const { document, file, controller } = controlledFileReader()
+    const delivered = [], calls = []
+    let resolve, reject
+    const result = new Promise((yes, no) => { resolve = yes; reject = no })
+    const uploader = new ImageUploader({ uploadFile: (actual, context) => {
+      calls.push([actual, context.signal])
+      return calls.length === 1 ? result : Promise.resolve({ url: '/new.png' })
+    } })
+    const pending = uploader.handle(file, value => delivered.push(value), controller.signal, document)
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0][1], controller.signal)
+    controller.abort()
+    assert.equal(calls[0][1].aborted, true)
+    if (outcome === 'fulfilled') resolve({ url: '/retired.png', alt: 'Retired' })
+    else reject(new Error('Canceled provider'))
+    await pending
+    assert.deepEqual(delivered, [], 'canceled upload published a result')
+    await uploader.handle(file, value => delivered.push(value), controller.signal, document)
+    assert.equal(calls.length, 1, 'already canceled request invoked the provider')
+    const next = new AbortController()
+    await uploader.handle(file, value => delivered.push(value), next.signal, document)
+    assert.equal(calls.length, 2)
+    assert.equal(calls[1][1], next.signal)
+    assert.deepEqual(delivered, [{ url: '/new.png', alt: undefined }])
+  })
+}
+
+test('ImageUploader does not publish an invalid remote result and can retry', async () => {
+  const { document, file } = controlledFileReader()
+  const delivered = []
+  const results = [{ url: '' }, null, { url: 'javascript:alert(1)' }, { url: '/accepted.png', alt: 42 }]
+  const uploader = new ImageUploader({ uploadFile: async () => results.shift() })
+  for (let index = 0; index < 3; index++) {
+    await uploader.handle(file, value => delivered.push(value), undefined, document)
+    assert.deepEqual(delivered, [])
+  }
+  await uploader.handle(file, value => delivered.push(value), undefined, document)
+  assert.deepEqual(delivered, [{ url: '/accepted.png', alt: undefined }])
+})
+
+test('ImageUploader reads the actual file supplied by the caller', async () => {
+  const { readers, document, file } = controlledFileReader()
+  const delivered = []
+  const pending = new ImageUploader({}).handle(file, value => delivered.push(value), undefined, document)
+  assert.equal(readers.length, 1)
+  assert.equal(readers[0].file, file)
+  readers[0].complete('data:image/png;base64,AQ==')
+  await pending
+  assert.deepEqual(delivered, [{ url: 'data:image/png;base64,AQ==' }])
 })
