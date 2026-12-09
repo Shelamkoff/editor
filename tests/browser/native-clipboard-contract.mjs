@@ -10,3 +10,12 @@ export function assertClipboardEvent(events, previousCount, expected) {
   }
   return event
 }
+
+/** Interpret an independent native transfer; never substitute for the Rector test. */
+export function inspectClipboardTransport(events, payload) {
+  assertClipboardEvent(events.slice(0, 1), 0, { ...payload, type: 'copy', target: 'probe-source', prevented: true })
+  const pasted = assertClipboardEvent(events, 1, { type: 'paste', target: 'probe-destination', prevented: false, text: payload.text })
+  assert.ok(typeof pasted.html === 'string' && pasted.html.includes(payload.text), 'Independent native HTML transfer failed')
+  assert.equal(typeof pasted.fragment, 'string', 'Custom clipboard format was not observable')
+  return { customMime: pasted.fragment === payload.fragment ? 'preserved' : pasted.fragment === '' ? 'stripped' : 'altered' }
+}

@@ -14,7 +14,10 @@ const events = []
 const controller = new AbortController()
 for (const type of ['copy', 'cut', 'paste']) {
   document.addEventListener(type, event => {
-    const target = event.target.closest('#source, #destination, #outside-source, #outside-destination')
+    // Cut can replace the source block before the event reaches document.
+    // The dispatch path preserves the original owner even after detachment.
+    const target = event.composedPath().find(node => node === sourceHolder || node === destinationHolder
+      || node === document.querySelector('#outside-source') || node === document.querySelector('#outside-destination'))
     const data = event.clipboardData
     events.push({ type, target: target?.id ?? null, trusted: event.isTrusted,
       prevented: event.defaultPrevented, text: data?.getData('text/plain') ?? null,

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { assertClipboardEvent } from './native-clipboard-contract.mjs'
+import { probeNativeClipboardTransport } from './native-clipboard-environment.mjs'
 
 const sourceText = '<b>Alpha</b> Bravo'
 const visibleSource = 'Alpha Bravo'
@@ -67,16 +68,23 @@ const cases = [
     const copied = await clipboardAction(page, 'Control+c', { type: 'copy', target: 'source', prevented: true, text: visibleSource })
     assert.ok(copied.fragment, 'Rector did not publish its private fragment')
     await page.locator(destination).click()
-    await clipboardAction(page, 'Control+v', { type: 'paste', target: 'destination', prevented: true, fragment: copied.fragment })
+    const pasted = await clipboardAction(page, 'Control+v', { type: 'paste', target: 'destination', prevented: true, text: visibleSource })
     await awaitText(page, 'destination', [sourceText])
     assert.deepEqual(text((await read(page)).source), [sourceText])
     assert.deepEqual(history((await read(page)).source), [false, false])
     await undoRedo(page, 'destination', [''], [sourceText])
+    // Check the user-visible transfer and history before reporting the exact
+    // private-format failure. HTML fallback must not count as private transfer.
+    assert.equal(pasted.fragment, copied.fragment, 'Native private clipboard format was lost')
   }],
 ]
 
 /** Native clipboard coverage is separate from the synthetic DOM fixture inventory. */
 export async function runPortableNativeClipboard(browser, origin) {
+  let transport
+  try { transport = await probeNativeClipboardTransport(browser, origin) }
+  catch (error) { transport = { verified: false, customMime: 'unknown', error: error?.stack || String(error) } }
+  console.log('Independent native clipboard transport: ' + JSON.stringify(transport))
   const results = []
   for (const [name, run] of cases) {
     const result = { name, status: 'FAIL', pageErrors: [], observations: null, error: null }
@@ -107,6 +115,6 @@ export async function runPortableNativeClipboard(browser, origin) {
       if (result.status !== 'PASS') console.error(result.error)
     }
   }
-  return { planned: cases.length, completed: results.length === cases.length, results,
-    passed: results.length === cases.length && results.every(result => result.status === 'PASS') }
+  return { planned: cases.length, completed: results.length === cases.length, transport, results,
+    passed: transport.verified === true && results.length === cases.length && results.every(result => result.status === 'PASS') }
 }
