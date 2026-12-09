@@ -68,3 +68,17 @@ test('the page admits one outstanding gesture and ignores a stale acknowledgemen
   assert.equal(view.__resolveToolbarKey(view.__toolbarKeyRequest.id, null), true)
   await next
 })
+
+for (const failedStage of ['keyDown', 'keyUp']) {
+  test(`failed ${failedStage} delivery cannot acknowledge a native Enter gesture`, async () => {
+    const failure = new Error(`Browser refused ${failedStage}`)
+    const delivered = []
+    const client = { async send(method, params) {
+      assert.equal(method, 'Input.dispatchKeyEvent')
+      delivered.push(params.type)
+      if (params.type === failedStage) throw failure
+    } }
+    await assert.rejects(dispatchToolbarCdpKey(client, { id: 1, key: 'Enter' }), error => error === failure)
+    assert.deepEqual(delivered, failedStage === 'keyDown' ? ['keyDown'] : ['keyDown', 'keyUp'])
+  })
+}
