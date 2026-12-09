@@ -160,13 +160,35 @@ for (const [name, type, editing] of surfaces) test(`${name}: scriptless content 
         await pause(10)
       }
       let trusted = false
-      child.defaultView.addEventListener('keydown', event => { trusted ||= event.isTrusted && event.code === 'Space' }, { capture: true })
-      video.focus()
-      await dispatchKey(' ', 'Space', 32)
-      await pause(100)
-      assert(trusted && !video.paused && video.played.length > 0, 'Native controls did not start actual playback')
-      retire(); await pause(50)
-      assert(video.paused, 'Retired child content kept playing its native media')
+      const view = child.defaultView
+      const onKey = event => {
+        trusted ||= event.isTrusted && event.code === 'Space' && event.target === video
+      }
+      view.addEventListener('keydown', onKey, { capture: true })
+      try {
+        video.focus()
+        assert(child.activeElement === video, 'Native video did not acquire keyboard focus')
+        await dispatchKey(' ', 'Space', 32)
+        assert(trusted, 'Trusted Space did not reach the native video control')
+        // Playback starts asynchronously. Observe actual played media rather
+        // than assume a decoder and the CI scheduler settle in 100 ms.
+        const playbackDeadline = performance.now() + 3000
+        const hasPlayed = () => {
+          const played = video.played
+          return !video.paused && played.length > 0 && played.end(0) > played.start(0)
+        }
+        while (!hasPlayed() && !video.error && performance.now() < playbackDeadline) await pause(10)
+        const played = video.played
+        assert(hasPlayed(), `Native controls did not start actual playback: ${JSON.stringify({
+          paused: video.paused, currentTime: video.currentTime, readyState: video.readyState,
+          networkState: video.networkState, error: video.error?.code ?? null,
+          played: Array.from({ length: played.length }, (_, i) => [played.start(i), played.end(i)]),
+        })}`)
+        retire(); await pause(50)
+        assert(video.paused, 'Retired child content kept playing its native media')
+      } finally {
+        view.removeEventListener('keydown', onKey, true)
+      }
     })
     const reference = document.createElement('video'); reference.src = url; reference.preload = 'auto'; document.body.append(reference)
     try {
