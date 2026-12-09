@@ -1,5 +1,6 @@
 import { createScriptTool } from '../../inline-tools/scriptTool.js'
 import { test, assert, equal, run, make, para, editorHolder } from './regressions/harness.js'
+import { selectAcross } from './native-input-helpers.js'
 
 const labels = { sup: 'Superscript', sub: 'Subscript', none: 'Normal' }
 const modeButton = (panel, mode) => panel.querySelector(`button[aria-label="${labels[mode]}"]`)
@@ -23,37 +24,69 @@ const textLeaf = element => document.createTreeWalker(element, NodeFilter.SHOW_T
 async function open(editor, backward = false) {
   const hosts = fields(editor)
   const first = textLeaf(hosts[0]), last = textLeaf(hosts.at(-1))
-  hosts[0].focus()
-  const native = window.getSelection()
-  if (backward) native.setBaseAndExtent(last, last.length, first, 0)
-  else native.setBaseAndExtent(first, 0, last, last.length)
-  document.dispatchEvent(new Event('selectionchange'))
-  document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+  if (hosts.length > 1) {
+    // Separate editing hosts need the editor's cross-field gesture. A native
+    // Selection setter alone may be clipped before the editor sees the range.
+    // The portable native suite independently exercises trusted pointer input.
+    await selectAcross(editor, hosts[0], 0, hosts.at(-1), last.length, backward)
+  } else {
+    hosts[0].focus()
+    const native = window.getSelection()
+    if (backward) native.setBaseAndExtent(last, last.length, first, 0)
+    else native.setBaseAndExtent(first, 0, last, last.length)
+    document.dispatchEvent(new Event('selectionchange'))
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+  }
   await new Promise(requestAnimationFrame)
   await new Promise(requestAnimationFrame)
+  checkDirection(editor, backward)
   editorHolder(editor).querySelector('[data-tool="script"]').click()
   const panel = editorHolder(editor).querySelector('.oe-inline-toolbar__script-panel')
   assert(panel, 'Script action panel did not open')
   return panel
 }
 
+// Read authored text offsets independently of Rector's offset mapper.
+function offsetIn(host, node, offset) {
+  assert(host.contains(node), 'selection endpoint changed owner')
+  const prefix = document.createRange()
+  prefix.selectNodeContents(host)
+  prefix.setEnd(node, offset)
+  return prefix.toString().length
+}
+
 function checkDirection(editor, backward) {
   const hosts = fields(editor), native = window.getSelection()
-  // Native Selection text can be clipped to its focused editing host. The
-  // supported formatting port must still expose the complete author range.
+  const first = hosts[0], last = hosts.at(-1)
+  const expectedText = hosts.map(host => host.textContent).join('')
   const range = selectionPorts.get(editor)()
   assert(range && !range.collapsed, 'formatting range was lost')
-  equal(range.toString().replace(/\r?\n/g, ''), hosts.map(host => host.textContent).join(''), 'selected text changed')
-  const anchorHost = backward ? hosts.at(-1) : hosts[0]
-  const focusHost = backward ? hosts[0] : hosts.at(-1)
-  assert(anchorHost.contains(native.anchorNode), 'selection anchor changed owner')
-  assert(focusHost.contains(native.focusNode), 'selection focus changed owner')
-  // Equivalent element/text boundary representations have the same logical
-  // offset and must not fail merely because formatting split a Text node.
-  const prefix = document.createRange()
-  prefix.selectNodeContents(anchorHost)
-  prefix.setEnd(native.anchorNode, native.anchorOffset)
-  equal(prefix.toString().length, backward ? anchorHost.textContent.length : 0, 'selection direction changed')
+  equal(range.toString().replace(/\r?\n/g, ''), expectedText, 'selected text changed')
+  equal(offsetIn(first, range.startContainer, range.startOffset), 0, 'logical start changed')
+  equal(offsetIn(last, range.endContainer, range.endOffset), last.textContent.length, 'logical end changed')
+
+  const anchorHost = backward ? last : first
+  const focusHost = backward ? first : last
+  equal(offsetIn(anchorHost, native.anchorNode, native.anchorOffset),
+    backward ? anchorHost.textContent.length : 0, 'selection anchor or direction changed')
+  if (focusHost.contains(native.focusNode)) {
+    equal(offsetIn(focusHost, native.focusNode, native.focusOffset),
+      backward ? 0 : focusHost.textContent.length, 'native focus changed')
+  } else {
+    // A clipped native presentation is valid only when the complete logical
+    // range is visibly highlighted and the anchor host owns the exact clip.
+    assert(hosts.length > 1 && !native.isCollapsed && native.rangeCount === 1,
+      'native selection disappeared instead of retaining a directed clip')
+    assert(document.activeElement === anchorHost, 'clipped selection changed focus owner')
+    equal(offsetIn(anchorHost, native.focusNode, native.focusOffset),
+      backward ? 0 : anchorHost.textContent.length, 'native clip changed its boundary')
+    const highlight = globalThis.CSS?.highlights?.get('oe-cross-select-v2')
+    assert(highlight && highlight.size === 1, 'complete logical range is not highlighted')
+    const [visible] = highlight
+    equal(offsetIn(first, visible.startContainer, visible.startOffset), 0, 'highlight start changed')
+    equal(offsetIn(last, visible.endContainer, visible.endOffset), last.textContent.length, 'highlight end changed')
+    equal(visible.toString().replace(/\r?\n/g, ''), expectedText, 'highlight lost authored text')
+  }
 }
 
 for (const backward of [false, true]) {
@@ -97,8 +130,11 @@ for (const backward of [false, true]) {
     equal(editor.undo(), true)
     equal(editor.save().blocks, before)
     equal(editor.canUndo, false)
+    checkDirection(editor, backward)
     equal(editor.redo(), true)
     equal(editor.save().blocks.map(block => block.data.text), ['<sup>Alpha</sup>', '<sup>Bravo</sup>'])
+    equal(editor.canRedo, false)
+    checkDirection(editor, backward)
   })
 }
 
