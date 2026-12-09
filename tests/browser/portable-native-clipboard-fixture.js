@@ -1,0 +1,30 @@
+import { createEditor } from '../../core/index.js'
+import { createParagraphPlugin } from '../../plugins/paragraph/index.js'
+import { CLIPBOARD_FRAGMENT_MIME } from '../../core/ClipboardFragment.js'
+
+const sourceHolder = document.querySelector('#source')
+const destinationHolder = document.querySelector('#destination')
+const create = (holder, id, text) => createEditor({
+  holder, injectStyles: true, plugins: [createParagraphPlugin()],
+  data: { version: '2.0.0', blocks: [{ id, type: 'paragraph', dataVersion: 2, data: { text } }] },
+})
+const source = create(sourceHolder, 'source', '<b>Alpha</b> Bravo')
+const destination = create(destinationHolder, 'destination', '')
+const events = []
+const controller = new AbortController()
+for (const type of ['copy', 'cut', 'paste']) {
+  document.addEventListener(type, event => {
+    const target = event.target.closest('#source, #destination, #outside-source, #outside-destination')
+    const data = event.clipboardData
+    events.push({ type, target: target?.id ?? null, trusted: event.isTrusted,
+      prevented: event.defaultPrevented, text: data?.getData('text/plain') ?? null,
+      html: data?.getData('text/html') ?? null, fragment: data?.getData(CLIPBOARD_FRAGMENT_MIME) ?? null })
+  }, { signal: controller.signal })
+}
+const state = editor => ({ blocks: editor.save().blocks, undo: editor.canUndo, redo: editor.canRedo })
+window.__clipboardAudit = {
+  read: () => ({ source: state(source), destination: state(destination),
+    outside: document.querySelector('#outside-destination').value,
+    selection: window.getSelection()?.toString(), events: structuredClone(events) }),
+  destroy() { controller.abort(); try { destination.destroy() } finally { source.destroy() } },
+}

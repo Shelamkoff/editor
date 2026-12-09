@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Native Clipboard transfer between independent editing hosts</title>
+  <style>body { margin: 24px; font: 16px sans-serif; } section { width: 640px; margin: 24px 0; } textarea { display: block; width: 480px; height: 64px; }</style>
+</head>
+<body>
+  <label for="outside-source">External source</label>
+  <textarea id="outside-source">External text</textarea>
+  <section id="source"></section>
+  <section id="destination"></section>
+  <label for="outside-destination">External destination</label>
+  <textarea id="outside-destination"></textarea>
+  <script type="module" src="./portable-native-clipboard-fixture.js"></script>
+</body>
+</html>
