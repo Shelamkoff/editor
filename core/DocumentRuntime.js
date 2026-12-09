@@ -1341,37 +1341,34 @@ export class DocumentRuntime {
 
   syncBlocksFromProjection(ids, operation, metadata = {}) {
     this.#assertInteractionMutation()
-    if (!Array.isArray(ids) || ids.length === 0) return undefined
-    if (typeof operation !== 'function') throw new TypeError('DOM mutation operation must be a function')
-
-    const ordered = []
-    const seen = new Set()
-    for (let index = 0; index < ids.length; index++) {
-      if (!Object.hasOwn(ids, index)) throw new TypeError('Projection block ids must be a dense array')
-      const id = ids[index]
-      if (typeof id !== 'string' || !id) throw new TypeError('Projection block id must be a non-empty string')
-      if (seen.has(id)) continue
-      if (!this.#store.has(id)) throw new Error(`Unknown block id: ${id}`)
-      if (this.activation(id)?.kind !== 'active') throw new Error(`Unregistered block cannot be synchronized: ${id}`)
-      seen.add(id)
-      ordered.push(id)
-    }
-
-    // Selection capture and bookmark accessors are callback boundaries too.
-    // Protect them before the admitted DOM producer can observe a mode change
-    // or an unrelated write that slipped in after its initial admission.
+    // Target enumeration and selection capture may execute caller-owned
+    // accessors. Protect both before the admitted DOM producer can observe
+    // a mode change or unrelated authoring operation.
     this.#editingProjection = true
     let selectionBefore
+    let started = false
     try {
+      const count = Array.isArray(ids) ? ids.length : 0
+      if (this.#destroyed) throw new Error('DocumentRuntime is destroyed')
+      if (count === 0) return undefined
+      if (typeof operation !== 'function') throw new TypeError('DOM mutation operation must be a function')
+      const ordered = []
+      const seen = new Set()
+      for (let index = 0; index < count; index++) {
+        if (!Object.hasOwn(ids, index)) throw new TypeError('Projection block ids must be a dense array')
+        const id = ids[index]
+        if (this.#destroyed) throw new Error('DocumentRuntime is destroyed')
+        if (typeof id !== 'string' || !id) throw new TypeError('Projection block id must be a non-empty string')
+        if (seen.has(id)) continue
+        if (!this.#store.has(id)) throw new Error(`Unknown block id: ${id}`)
+        if (this.activation(id)?.kind !== 'active') throw new Error(`Unregistered block cannot be synchronized: ${id}`)
+        seen.add(id)
+        ordered.push(id)
+      }
       const bookmark = metadata.selectionBefore
       selectionBefore = bookmark === undefined ? this.#captureSelection() : cloneEditorData(bookmark)
-    } catch (error) {
-      // Input capture failed before any DOM action. Release the guard without
-      // borrowing the projection recovery owner for an unstarted edit.
-      this.#editingProjection = false
-      throw error
-    }
-    try {
+      if (this.#destroyed) throw new Error('DocumentRuntime is destroyed')
+      started = true
       const result = synchronousResult(operation(), error => {
         this.#reportDiagnosticError('projection.edit', error)
       })
@@ -1433,6 +1430,8 @@ export class DocumentRuntime {
       }
       return result
     } catch (error) {
+      // Preflight failed before any DOM action. There is nothing to recover.
+      if (!started) throw error
       this.#editingProjection = true
       try {
         this.#projector?.restore?.(this.#store)

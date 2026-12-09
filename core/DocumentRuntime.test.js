@@ -2101,3 +2101,116 @@ test('projection synchronization settles the restored selection only after a gen
       'a caller-specified post-action selection must not borrow projection restoration authority')
   } finally { runtime.destroy() }
 })
+
+// The projection input is caller-owned; its accessors are callbacks just as
+// selection capture is. Observe authority and the accepted state, not the
+// implementation's guard flag.
+test('projection target capture cannot change mode or author a second edit before the admitted DOM operation', () => {
+  let projected = { text: 'Original' }, reads = 0, producers = 0
+  const denials = [], commits = []
+  const runtime = new DocumentRuntime({
+    registry: registry([paragraphDefinition()]),
+    data: { version: '2.0.0', blocks: [block('a', projected)] },
+    projector: {
+      readBlock() { return { data: projected } },
+      setReadOnly() {},
+      restore(store) { projected = { ...store.get('a').data } },
+      prepare({ draft }) {
+        const before = projected
+        return { apply() { projected = { ...draft.get('a').data } }, recover() { projected = before }, finalize() {}, discard() {} }
+      },
+    },
+    onCommit(event) { commits.push(event) },
+  })
+  try {
+    const ids = ['a']
+    Object.defineProperty(ids, '0', { get() {
+      reads++
+      for (const attempt of [() => runtime.setReadOnly(true), () => runtime.update('a', () => {
+        producers++
+        return { data: { text: 'Nested' } }
+      }, 'host')]) {
+        try { attempt() } catch (error) { denials.push(error.message) }
+      }
+      return 'a'
+    } })
+    runtime.syncBlocksFromProjection(ids, () => { projected = { text: 'Accepted' } })
+    assert.equal(reads, 1)
+    assert.equal(producers, 0)
+    assert.deepEqual(denials, Array(2).fill('Cannot mutate document during protected projection edit'))
+    assert.equal(runtime.readOnly, false)
+    assert.deepEqual(runtime.save().blocks, [block('a', { text: 'Accepted' })])
+    assert.equal(runtime.revision, 1)
+    assert.equal(commits.length, 1)
+    assert.equal(runtime.undo(), true)
+    assert.deepEqual(runtime.save().blocks, [block('a', { text: 'Original' })])
+    assert.deepEqual(projected, { text: 'Original' })
+    assert.equal(runtime.canUndo, false)
+  } finally { runtime.destroy() }
+})
+
+for (const boundary of ['target', 'selection']) {
+  test(`destroy during projection ${boundary} capture prevents the unstarted DOM operation`, () => {
+    let runtime, retire = false, produced = 0, restores = 0, destroyed = 0
+    const commits = []
+    runtime = new DocumentRuntime({
+      registry: registry([paragraphDefinition()]),
+      data: { version: '2.0.0', blocks: [block('a', { text: 'Original' })] },
+      selection: { capture() {
+        if (retire && boundary === 'selection') runtime.destroy()
+        return null
+      } },
+      projector: {
+        readBlock() { return { data: { text: 'Original' } } },
+        restore() { restores++ },
+        destroy() { destroyed++ },
+        prepare() { return { apply() {}, recover() {}, finalize() {}, discard() {} } },
+      },
+      onCommit(event) { commits.push(event) },
+    })
+    try {
+      const ids = ['a']
+      if (boundary === 'target') Object.defineProperty(ids, '0', { get() { runtime.destroy(); return 'a' } })
+      retire = true
+      let failure
+      try { runtime.syncBlocksFromProjection(ids, () => { produced++ }) } catch (error) { failure = error }
+      assert.equal(runtime.health, 'destroyed')
+      assert.equal(produced, 0)
+      assert.equal(restores, 0, 'unstarted edit must not attempt recovery on a retired projector')
+      assert.match(failure?.message ?? '', /destroyed/)
+      assert.equal(destroyed, 1)
+      assert.equal(runtime.revision, 0)
+      assert.deepEqual(commits, [])
+    } finally { runtime.destroy() }
+  })
+}
+
+test('projection target preflight releases the guard without recovering an unstarted edit', () => {
+  let projected = { text: 'Original' }, producers = 0, restores = 0
+  const failure = new Error('Target accessor failed')
+  const runtime = new DocumentRuntime({
+    registry: registry([paragraphDefinition()]),
+    data: { version: '2.0.0', blocks: [block('a', projected)] },
+    projector: {
+      readBlock() { return { data: projected } },
+      restore() { restores++ },
+      prepare() { return { apply() {}, recover() {}, finalize() {}, discard() {} } },
+    },
+  })
+  try {
+    const operation = () => { producers++ }
+    const ids = ['a']
+    Object.defineProperty(ids, '0', { get() { throw failure } })
+    assert.throws(() => runtime.syncBlocksFromProjection(ids, operation), error => error === failure)
+    assert.equal(runtime.syncBlocksFromProjection([], operation), undefined)
+    assert.throws(() => runtime.syncBlocksFromProjection(['missing'], operation), /Unknown block id/)
+    assert.equal(producers, 0)
+    assert.equal(restores, 0)
+    assert.equal(runtime.revision, 0)
+    assert.equal(runtime.health, 'ready')
+    runtime.syncBlocksFromProjection(['a', 'a'], () => { projected = { text: 'Accepted' } })
+    assert.equal(runtime.get('a').data.text, 'Accepted')
+    assert.equal(runtime.revision, 1)
+    assert.equal(runtime.canUndo, true)
+  } finally { runtime.destroy() }
+})
