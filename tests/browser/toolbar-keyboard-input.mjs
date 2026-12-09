@@ -13,7 +13,12 @@ export function validateToolbarKey(request) {
 export async function dispatchToolbarCdpKey(client, request) {
   const key = validateToolbarKey(request), code = codes[key]
   const params = { key, code: key, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code }
-  await client.send('Input.dispatchKeyEvent', { ...params, type: 'rawKeyDown' })
+  // Enter has a native carriage-return keypress/default activation. A raw
+  // keydown alone can reach a button's listener without activating it.
+  const down = key === 'Enter'
+    ? { ...params, type: 'keyDown', text: '\r', unmodifiedText: '\r' }
+    : { ...params, type: 'rawKeyDown' }
+  await client.send('Input.dispatchKeyEvent', down)
   await client.send('Input.dispatchKeyEvent', { ...params, type: 'keyUp' })
 }
 

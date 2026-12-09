@@ -28,9 +28,14 @@ test('native toolbar input admits only the documented key gestures and positive 
     const request = { id: 2, key }, calls = []
     assert.equal(validateToolbarKey(request), key)
     await dispatchToolbarCdpKey({ async send(method, params) { calls.push([method, params]) } }, request)
-    assert.deepEqual(calls, ['rawKeyDown', 'keyUp'].map(type => ['Input.dispatchKeyEvent', {
-      key, code: key, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code, type,
-    }]))
+    const params = { key, code: key, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code }
+    const down = key === 'Enter'
+      ? { ...params, type: 'keyDown', text: '\r', unmodifiedText: '\r' }
+      : { ...params, type: 'rawKeyDown' }
+    assert.deepEqual(calls, [
+      ['Input.dispatchKeyEvent', down],
+      ['Input.dispatchKeyEvent', { ...params, type: 'keyUp' }],
+    ])
   }
   const invalid = [null, {}, { id: 0, key: 'Tab' }, { id: 1.5, key: 'Tab' }, { id: '1', key: 'Tab' },
     { id: 1, key: ['Tab'] }, { id: 1, key: 'constructor' }, { id: 1, key: 'Control+a' }, { id: 1, key: 'Input.insertText' }]
