@@ -143,3 +143,45 @@ test('HTML decoding does not treat non-ASCII numeric references or nested escape
   ]))
   assert.equal(index.has(url), false)
 })
+
+test('accepted insert and update journals refresh exact and prefix queries without losing shared references', () => {
+  const index = new ObjectUrlReferences()
+  const first = block('a', url + '#preview'), sibling = block('b', url + '#preview')
+  const updated = block('a', other + '#preview')
+  assert.equal(index.has(url), false)
+  index.applyDocumentChanges([{ kind: 'block.insert', block: first }, { kind: 'block.insert', block: sibling }])
+  assert.equal(index.has(url), true)
+  assert.equal(index.has(other), false)
+  index.applyDocumentChanges([{ kind: 'block.update', before: first, after: updated }])
+  assert.equal(index.has(url), true)
+  assert.equal(index.has(other), true)
+  index.applyDocumentChanges([{ kind: 'block.remove', block: sibling }])
+  assert.equal(index.has(url), false)
+  assert.equal(index.has(other), true)
+  assert.equal(index.has(' \t' + other + '\r\n '), true)
+  index.applyDocumentChanges([{ kind: 'block.remove', block: updated }])
+  assert.equal(index.has(other), false)
+})
+
+for (const [cause, corrupt] of [
+  ['missing reference', index => index.remove(new Set([other]))],
+  ['unknown journal entry', index => index.applyDocumentChanges([{ kind: 'unknown' }])],
+  ['explicit invalidation', index => index.invalidate()],
+]) {
+  test(`an unreliable derived index retains unknown resources after ${cause} until rebuilt`, () => {
+    const index = new ObjectUrlReferences()
+    index.add(collectObjectUrlReferences(url + '#preview'))
+    assert.equal(index.has(url), true)
+    assert.equal(index.has(other), false)
+    corrupt(index)
+    index.remove(collectObjectUrlReferences(url + '#preview'))
+    assert.equal(index.has(url), true)
+    assert.equal(index.has(other), true)
+    index.clear()
+    assert.equal(index.has(url), false)
+    assert.equal(index.has(other), false)
+    index.add(collectObjectUrlReferences(other + '#preview'))
+    assert.equal(index.has(other), true)
+    assert.equal(index.has(url), false)
+  })
+}
