@@ -12,10 +12,17 @@ const bookmark = (blockId, offset) => ({ anchor: point(blockId, offset), focus: 
 function fixture({ observer = () => {}, project = true, destination = 'a',
   destinationOffset = 8, paste = '#fff tail' } = {}) {
   let current = bookmark('a', 2), focusVersion = 0, changeDuringRead = false
+  let nextReadFailure = null, reviseDuringRead = false
   const carets = [], afters = [], writes = [], commands = []
   const selection = {
     capture() {
       if (changeDuringRead) { changeDuringRead = false; focusVersion++ }
+      if (reviseDuringRead) { reviseDuringRead = false; runtime.revision++ }
+      if (nextReadFailure) {
+        const error = nextReadFailure
+        nextReadFailure = null
+        throw error
+      }
       return structuredClone(current)
     },
     setCaret(blockId, target) { carets.push({ blockId, ...target }); current = bookmark(blockId, target.offset) },
@@ -36,7 +43,9 @@ function fixture({ observer = () => {}, project = true, destination = 'a',
         this.revision++
       }
       observer({ setSelection: value => { current = value }, runtime: this,
-        focusChanged() { focusVersion++ }, changeFocusDuringNextRead() { changeDuringRead = true } })
+        focusChanged() { focusVersion++ }, changeFocusDuringNextRead() { changeDuringRead = true },
+        failNextSelectionRead(error) { nextReadFailure = error },
+        changeRevisionDuringNextRead() { reviseDuringRead = true } })
       return result
     },
   }
@@ -115,3 +124,20 @@ test('a successful command without a projection callback may still complete its 
   assert.deepEqual(h.carets, [point('a', 8)])
   assert.deepEqual(h.afters, [], 'fixture incorrectly invoked a skipped projection stage')
 })
+
+
+for (const action of ['insert', 'paste', 'typed']) {
+  test(`${action} remains committed when the post-commit selection reader fails`, () => {
+    const failure = new Error('Selection host became unavailable')
+    const h = fixture({ observer({ failNextSelectionRead }) { failNextSelectionRead(failure) } })
+    assert.equal(h.perform(action), true)
+    assertCommittedPlan(h, action)
+    assert.deepEqual(h.carets, [], 'an unavailable native selection cannot be restored')
+  })
+  test(`${action} cannot restore its previous caret when reading the committed selection advances the revision`, () => {
+    const h = fixture({ observer({ changeRevisionDuringNextRead }) { changeRevisionDuringNextRead() } })
+    assert.equal(h.perform(action), true)
+    assertCommittedPlan(h, action)
+    assert.deepEqual(h.carets, [], 'a newer document revision owns the caret')
+  })
+}

@@ -796,3 +796,22 @@ test('typed inline matcher cannot convert the former word after it moves the aut
   assert.deepEqual(h.calls, [], 'the obsolete typed word changed canonical content')
   assert.deepEqual(h.carets, [], 'typed conversion reclaimed the newer author caret')
 })
+
+test('inline Paste owns each matcher result before requesting the next word', () => {
+  const h = harness()
+  const reused = { value: '', details: { tokens: [] } }
+  h.definition.paste.fromMatch = word => {
+    reused.value = word
+    reused.details.tokens.splice(0, reused.details.tokens.length, word)
+    return reused
+  }
+  assert.equal(h.controller.pasteText('#abc \t #def'), true)
+  const expected = [
+    { kind: 'widget', type: 'color', data: { value: '#abc', details: { tokens: ['#abc'] } } },
+    { kind: 'text', text: ' \t ' },
+    { kind: 'widget', type: 'color', data: { value: '#def', details: { tokens: ['#def'] } } },
+  ]
+  assert.deepEqual(h.calls, [{ blockId: 'a', fieldKey: 'text', range: { start: 2, end: 2 }, segments: expected }])
+  reused.details.tokens.push('late change')
+  assert.deepEqual(h.calls[0].segments, expected)
+})
