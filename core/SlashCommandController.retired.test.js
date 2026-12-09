@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { getEventListeners } from 'node:events'
 import { SlashCommandController } from './SlashCommandController.js'
 
 function fixture() {
@@ -274,12 +275,12 @@ function activeSlashKeyHarness({ blockItem = false, inlineItem = false } = {}) {
     remove() { this.removed = true },
     contains() { return false },
   }
-  const ownerDocument = {
-    defaultView: {
+  let composing = false
+  const ownerDocument = Object.assign(new EventTarget(), {
+    defaultView: Object.assign(new EventTarget(), {
       AbortController, innerWidth: 1000, innerHeight: 1000,
       getSelection() { return { focusNode: text, focusOffset: 1, rangeCount: 1, isCollapsed: true } },
-      addEventListener() {},
-    },
+    }),
     createElement(tag) {
       if (tag === 'ul') return menu
       return {
@@ -296,16 +297,18 @@ function activeSlashKeyHarness({ blockItem = false, inlineItem = false } = {}) {
         getBoundingClientRect() { return { left: 20, top: 10, bottom: 30 } },
       }
     },
-    addEventListener() {},
-  }
+  })
   field.ownerDocument = ownerDocument
-  const root = {
+  const root = Object.assign(new EventTarget(), {
     ownerDocument,
     getBoundingClientRect() { return { left: 0, top: 0, right: 1000, bottom: 1000 } },
     contains(node) { return node === field },
     appendChild() {},
-    addEventListener(type, handler) { handlers.set(type, handler) },
-  }
+    addEventListener(type, handler, options) {
+      handlers.set(type, handler)
+      EventTarget.prototype.addEventListener.call(this, type, handler, options)
+    },
+  })
   const runtime = {
     readOnly: false, modeEpoch: 0, generation: 1, revision: 1,
     has() { return true },
@@ -347,7 +350,7 @@ function activeSlashKeyHarness({ blockItem = false, inlineItem = false } = {}) {
       getBlockDefinition() { return { type: 'quote', icon: '' } },
       getInlineDefinition() { return { type: 'color', icon: '' } },
     },
-    reconciler, selection, view, inlineCommands,
+    reconciler, selection, view, inlineCommands, isComposing: () => composing,
   })
   const input = () => handlers.get('input')({ target: field, isComposing: false })
   const keydown = key => {
@@ -360,7 +363,7 @@ function activeSlashKeyHarness({ blockItem = false, inlineItem = false } = {}) {
     return { prevented, stopped }
   }
   return { controller, runtime, reconciler, selection, root, field, menu,
-    handlers, actions, input, keydown }
+    handlers, actions, input, keydown, setComposing(value) { composing = value } }
 }
 
 test('Slash keydown cannot delete author text after an ownership callback destroys the menu', () => {
@@ -505,3 +508,93 @@ for (const kind of ['caret', 'range']) {
     h.controller.destroy()
   })
 }
+
+// Native dispatch and AbortSignal subscription lifetime are real. The field
+// target and selection geometry model the platform boundary only.
+function dispatchSlash(h, type, properties = {}) {
+  const event = new Event(type, { cancelable: true })
+  Object.defineProperty(event, 'target', { value: h.field })
+  Object.assign(event, properties)
+  assert.equal(h.root.dispatchEvent(event), !event.defaultPrevented)
+  return event
+}
+
+test('Slash subscriptions are released on destroy without removing another editor or external listeners', t => {
+  const first = activeSlashKeyHarness({ inlineItem: true }), second = activeSlashKeyHarness({ inlineItem: true })
+  t.after(() => { first.controller.destroy(); second.controller.destroy() })
+  const sources = h => [
+    ...['mousedown', 'input', 'compositionstart', 'keydown', 'focusout'].map(type => [h.root, type]),
+    ...['selectionchange', 'scroll'].map(type => [h.root.ownerDocument, type]),
+    [h.root.ownerDocument.defaultView, 'resize'],
+  ]
+  const external = () => {}
+  const siblingSubscriptions = sources(second).map(([target, type]) => getEventListeners(target, type))
+  for (const [index, [target, type]] of sources(first).entries()) {
+    assert.equal(getEventListeners(target, type).length, 1, type)
+    assert.equal(siblingSubscriptions[index].length, 1, type)
+    target.addEventListener(type, external)
+  }
+  dispatchSlash(first, 'input')
+  dispatchSlash(second, 'input')
+  assert.equal(first.controller.isOpen, true)
+  assert.equal(second.controller.isOpen, true)
+  first.controller.destroy()
+  first.controller.destroy()
+  for (const [target, type] of sources(first)) assert.deepEqual(getEventListeners(target, type), [external], type)
+  for (const [index, [target, type]] of sources(second).entries()) assert.deepEqual(getEventListeners(target, type), siblingSubscriptions[index], type)
+  assert.equal(dispatchSlash(first, 'keydown', { key: 'Enter' }).defaultPrevented, false)
+  assert.deepEqual(first.actions, [])
+  assert.equal(dispatchSlash(second, 'keydown', { key: 'Enter' }).defaultPrevented, true)
+  assert.deepEqual(second.actions, ['restore selection', 'insert inline'])
+  second.controller.destroy()
+  for (const [target, type] of sources(second)) assert.deepEqual(getEventListeners(target, type), [], type)
+})
+
+test('Slash leaves composing and previously prevented keys to their owner and reopens after composition', t => {
+  const h = activeSlashKeyHarness({ inlineItem: true })
+  t.after(() => h.controller.destroy())
+  dispatchSlash(h, 'input')
+  assert.equal(h.controller.isOpen, true)
+  for (const properties of [{ isComposing: true }, { keyCode: 229 }]) {
+    assert.equal(dispatchSlash(h, 'keydown', { key: 'Enter', ...properties }).defaultPrevented, false)
+    assert.equal(h.controller.isOpen, true)
+  }
+  const prevented = new Event('keydown', { cancelable: true })
+  Object.defineProperty(prevented, 'target', { value: h.field })
+  prevented.key = 'Enter'
+  prevented.preventDefault()
+  h.root.dispatchEvent(prevented)
+  assert.equal(h.controller.isOpen, true)
+  h.setComposing(true)
+  assert.equal(dispatchSlash(h, 'keydown', { key: 'Enter' }).defaultPrevented, false)
+  dispatchSlash(h, 'compositionstart')
+  assert.equal(h.controller.isOpen, false)
+  dispatchSlash(h, 'input')
+  assert.equal(h.controller.isOpen, false)
+  h.setComposing(false)
+  dispatchSlash(h, 'input', { isComposing: true })
+  assert.equal(h.controller.isOpen, false)
+  assert.deepEqual(h.actions, [])
+  dispatchSlash(h, 'input')
+  assert.equal(h.controller.isOpen, true)
+  assert.equal(dispatchSlash(h, 'keydown', { key: 'Enter' }).defaultPrevented, true)
+  assert.deepEqual(h.actions, ['restore selection', 'insert inline'])
+})
+
+test('a native selectionchange retires a Slash query immediately when the author caret moves', t => {
+  const h = activeSlashKeyHarness({ inlineItem: true })
+  t.after(() => h.controller.destroy())
+  dispatchSlash(h, 'input')
+  const doc = h.root.ownerDocument, view = doc.defaultView
+  assert.equal(h.controller.isOpen, true)
+  doc.dispatchEvent(new Event('selectionchange'))
+  assert.equal(h.controller.isOpen, true)
+  const original = view.getSelection
+  view.getSelection = () => ({ ...original(), focusOffset: 0 })
+  doc.dispatchEvent(new Event('selectionchange'))
+  assert.equal(h.controller.isOpen, false)
+  assert.deepEqual(h.menu.children, [])
+  assert.equal(h.menu.style.display, 'none')
+  assert.equal(dispatchSlash(h, 'keydown', { key: 'Enter' }).defaultPrevented, false)
+  assert.deepEqual(h.actions, [])
+})
