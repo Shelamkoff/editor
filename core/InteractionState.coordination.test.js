@@ -196,3 +196,83 @@ test('a delayed native focus notification cannot overwrite a newer active owner'
   assert.equal(h.state.currentId, 'c')
   assert.deepEqual(h.events.map(event => event.id), ['c'])
 })
+
+test('focus acknowledgment is published only after the requested caret and current block are accepted', () => {
+  const h = fixture(), observed = [], changes = []
+  let position = null
+  const state = new InteractionState({ runtime: h.runtime, reconciler: h.reconciler,
+    onChange: event => changes.push(event.currentId),
+    onFocus: id => observed.push({ id, current: state.currentId, position, changes: [...changes] }),
+  })
+  const focus = h.reconciler.focus
+  h.reconciler.focus = id => {
+    focus(id)
+    state.observeNativeFocus(h.elements.get(id))
+    return true
+  }
+  const selection = {
+    capture: () => null,
+    setCaret(id, target) {
+      position = target.offset
+      state.observeNativeFocus(h.elements.get(id))
+      return true
+    },
+  }
+  assert.equal(state.focus('b', { fieldKey: 'text', offset: 3 }, { selection }), true)
+  assert.deepEqual(observed, [{ id: 'b', current: 'b', position: 3, changes: ['b'] }])
+  selection.setCaret = () => false
+  assert.equal(state.focus('c', { fieldKey: 'missing', offset: 1 }, { selection }), false)
+  assert.equal(state.currentId, 'b')
+  assert.equal(observed.length, 1, 'a rejected caret must not publish focus')
+  // An actual native focus of another live block still notifies the owner.
+  h.document.activeElement = h.elements.get('a')
+  assert.equal(state.observeNativeFocus(h.elements.get('a')), 'a')
+  assert.deepEqual(observed[1], { id: 'a', current: 'a', position: 3, changes: ['b', 'a'] })
+})
+
+test('a newer focus from the change observer supersedes only the old focus notification', () => {
+  const h = fixture(), changes = [], focused = [], nested = []
+  const state = new InteractionState({ runtime: h.runtime, reconciler: h.reconciler,
+    onChange(event) {
+      changes.push(event.currentId)
+      if (event.currentId === 'b') nested.push(state.focus('c'))
+    },
+    onFocus: id => focused.push({ id, current: state.currentId, active: h.document.activeElement.id }),
+  })
+  assert.equal(state.focus('b'), true)
+  assert.deepEqual(nested, [true])
+  assert.equal(state.currentId, 'c')
+  assert.deepEqual(changes, ['b', 'c'])
+  assert.deepEqual(focused, [{ id: 'c', current: 'c', active: 'c' }])
+})
+
+for (const outcome of ['throw', 'reject']) {
+  test(`a ${outcome}ing focus observer reports its original error without invalidating accepted focus`, async () => {
+    const h = fixture(), focused = [], errors = []
+    const failure = new Error('Focus observer failed')
+    let reject
+    const state = new InteractionState({ runtime: h.runtime, reconciler: h.reconciler,
+      onFocus(id) {
+        focused.push(id)
+        if (id !== 'b') return
+        if (outcome === 'throw') throw failure
+        return new Promise((_, no) => { reject = no })
+      },
+      onError: error => errors.push(error),
+    })
+    assert.equal(state.focus('b'), true)
+    assert.equal(state.currentId, 'b')
+    assert.deepEqual(focused, ['b'])
+    assert.deepEqual(errors, outcome === 'throw' ? [failure] : [])
+    assert.equal(state.focus('c'), true)
+    if (outcome === 'reject') {
+      assert.equal(typeof reject, 'function')
+      reject(failure)
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    assert.deepEqual(errors, [failure])
+    assert.equal(state.currentId, 'c')
+    assert.equal(h.document.activeElement, h.elements.get('c'))
+    assert.deepEqual(focused, ['b', 'c'])
+  })
+}
