@@ -1434,3 +1434,102 @@ test('each inline extension keeps a stable popup owner and forwards its actual p
     assert.equal(presentations[4].args[0], owners[3])
   } finally { a.destroy(); b.destroy() }
 })
+
+// A runtime can call back into the registry during cleanup. Observe the
+// actual outcome outside the disposer so a swallowed assertion cannot pass.
+for (const kind of ['block', 'inline']) {
+  test(`${kind} runtime revokes retained producers before a throwing, reentrant disposer`, () => {
+    const doc = documentStub(), calls = [], outcomes = []
+    const failure = new Error('Extension cleanup failed')
+    let retiring
+    const attempt = (name, action) => {
+      try { outcomes.push([name, 'returned', action()]) }
+      catch (error) { outcomes.push([name, 'threw', error]) }
+    }
+    const setup = () => ({
+      create(...args) { calls.push(['create', ...args]); return { type: kind } },
+      onTriggerQuery(query) { calls.push(['query', query]); return null },
+      onTriggerKeydown(event) { calls.push(['keydown', event.key]); return null },
+      onTriggerCancel() { calls.push(['cancel']); return null },
+      destroy() {
+        calls.push(['destroy', kind])
+        attempt('create', () => retiring.create())
+        if (kind === 'inline') {
+          attempt('query', () => retiring.onTriggerQuery('late'))
+          attempt('keydown', () => retiring.onTriggerKeydown({ key: 'Enter' }))
+          attempt('cancel', () => retiring.onTriggerCancel())
+        }
+        attempt('reentrant destroy', () => retiring.destroy())
+        throw failure
+      },
+    })
+    const registry = new ExtensionRegistry({ ownerDocument: doc,
+      blocks: [blockDefinition('paragraph'), { ...blockDefinition('probe'), ...(kind === 'block' ? { setup } : {}) }],
+      inline: [{ ...inlineDefinition('badge', '#'), ...(kind === 'inline' ? { setup } : {}) }],
+    })
+    try {
+      retiring = kind === 'block' ? registry.getBlockRuntime('probe') : registry.getInlineRuntime('badge')
+      assert.deepEqual(retiring.create('live'), { type: kind })
+      assert.throws(() => retiring.destroy(), error => error === failure)
+      const denied = kind === 'block' ? ['create'] : ['create', 'query', 'keydown', 'cancel']
+      assert.deepEqual(outcomes.map(([name, status]) => [name, status]), [
+        ...denied.map(name => [name, 'threw']), ['reentrant destroy', 'returned'],
+      ])
+      for (const [, , error] of outcomes.slice(0, -1)) assert.match(error.message, /destroyed|revoked/i)
+      assert.deepEqual(calls, [['create', 'live'], ['destroy', kind]])
+      assert.throws(() => retiring.create(), /destroyed|revoked/i)
+      retiring.destroy()
+      registry.destroy()
+      assert.deepEqual(calls, [['create', 'live'], ['destroy', kind]])
+    } finally { registry.destroy() }
+  })
+}
+
+test('failed inline registration releases provisional resources without touching a live registry', () => {
+  const doc = documentStub(), contexts = [], disposed = []
+  const failure = new Error('Inline runtime create getter failed')
+  const makeBlock = (type, styles) => ({ ...blockDefinition(type), styles, setup(context) {
+    contexts.push({ type, signal: context.signal })
+    return { create() { return { type } }, destroy() { disposed.push({ type, signal: context.signal }) } }
+  } })
+  const makeInline = (type, trigger, styles) => ({ ...inlineDefinition(type, trigger), styles, setup(context) {
+    contexts.push({ type, signal: context.signal })
+    return { create() { return { type } }, destroy() { disposed.push({ type, signal: context.signal }) } }
+  } })
+  const live = new ExtensionRegistry({ ownerDocument: doc, blocks: [makeBlock('live', ['/shared.css'])],
+    inline: [makeInline('live-badge', '#', ['/live.css'])] })
+  let retry
+  try {
+    const acceptedLinks = [...doc.links], liveSignal = contexts[0].signal
+    const broken = { ...inlineDefinition('broken', '@'), styles: ['/broken.css'], setup(context) {
+      contexts.push({ type: 'broken', signal: context.signal })
+      return { get create() { throw failure }, destroy() { disposed.push({ type: 'broken', signal: context.signal }) } }
+    } }
+    const attempt = () => new ExtensionRegistry({ ownerDocument: doc,
+      blocks: [makeBlock('candidate', ['/shared.css', '/candidate.css'])],
+      inline: [makeInline('candidate-badge', '#', ['/badge.css']), broken],
+    })
+    assert.throws(attempt, error => error === failure)
+    const candidateSignal = contexts[2].signal
+    assert.notEqual(candidateSignal, liveSignal)
+    assert.ok(contexts.slice(2).every(entry => entry.signal === candidateSignal))
+    assert.equal(candidateSignal.aborted, true)
+    assert.equal(liveSignal.aborted, false)
+    assert.deepEqual(disposed.map(entry => entry.type).sort(), ['broken', 'candidate', 'candidate-badge'])
+    assert.ok(disposed.every(entry => entry.signal === candidateSignal))
+    assert.deepEqual(doc.links, acceptedLinks)
+    assert.ok(doc.links.every((link, index) => link === acceptedLinks[index]))
+    assert.deepEqual(live.getBlockRuntime('live').create(), { type: 'live' })
+    assert.deepEqual(live.getInlineRuntime('live-badge').create(), { type: 'live-badge' })
+    retry = new ExtensionRegistry({ ownerDocument: doc, blocks: [makeBlock('candidate', ['/shared.css', '/candidate.css'])],
+      inline: [makeInline('candidate-badge', '#', ['/badge.css']), makeInline('broken', '@', ['/broken.css'])],
+    })
+    assert.equal(doc.links.filter(link => link.href === '/shared.css').length, 1)
+    live.destroy()
+    assert.equal(liveSignal.aborted, true)
+    assert.deepEqual(doc.links.map(link => link.href).sort(), ['/badge.css', '/broken.css', '/candidate.css', '/shared.css'])
+    assert.deepEqual(retry.getInlineRuntime('broken').create(), { type: 'broken' })
+    retry.destroy()
+    assert.deepEqual(doc.links, [])
+  } finally { live.destroy(); retry?.destroy() }
+})
