@@ -7,6 +7,12 @@ function clonePoint(point) {
   return point ? { blockId: point.blockId, fieldKey: point.fieldKey, offset: point.offset } : null
 }
 
+/** Compare a native observation without allocating a new range or moving focus. */
+function sameNativePresentation(native, snapshot) {
+  return native?.rangeCount === 1 && native.anchorNode === snapshot[0] && native.anchorOffset === snapshot[1]
+    && native.focusNode === snapshot[2] && native.focusOffset === snapshot[3]
+}
+
 export class SelectionController {
   #root
   #runtime
@@ -18,6 +24,7 @@ export class SelectionController {
   #dragStart = null
   #bookmark = null
   #range = null
+  #nativeProjection = null
   #wholeBlocks = false
   #conversionCaret = false
   #stagingComposition = false
@@ -49,6 +56,11 @@ export class SelectionController {
       this.#document.addEventListener('mousemove', event => this.#onMouseMove(event), { signal })
       this.#document.addEventListener('mouseup', () => this.#onMouseUp(), { signal })
       this.#document.addEventListener('selectionchange', () => this.#ensureCurrent(), { signal })
+      // A projected range cannot survive a new native focus owner, even if
+      // the browser retains the same Selection and emits no selectionchange.
+      this.#document.addEventListener('focusin', () => {
+        if (this.#nativeProjection) this.#ensureCurrent()
+      }, { capture: true, signal })
       this.#document.addEventListener('mousedown', event => {
         const target = event.target
         if (target && typeof target === 'object' && 'nodeType' in target && !root.contains(target)) {
@@ -82,6 +94,12 @@ export class SelectionController {
 
   get dragging() {
     return this.#dragStart !== null
+  }
+
+  /** A verified single-host native presentation of the full logical range. */
+  get projected() {
+    this.#ensureCurrent()
+    return this.#nativeProjection !== null
   }
 
   get wholeBlockIds() {
@@ -229,6 +247,7 @@ export class SelectionController {
       if (!canRestore() || !this.#ownsRangeEndpoints(bookmark,built)) return false
       field.element.focus()
       if (!canRestore() || !this.#ownsRangeEndpoints(bookmark,built)) return false
+      const focusVersion = this.#readNativeFocusVersion()
       if (hasBaseAndExtent) {
         native.setBaseAndExtent(built.anchor.node,built.anchor.offset,built.focus.node,built.focus.offset)
       } else if (hasCollapseExtend) {
@@ -239,8 +258,16 @@ export class SelectionController {
         native.removeAllRanges()
         native.addRange(built.range)
       }
-      if (!canRestore() || !this.#ownsRangeEndpoints(bookmark,built)
-        || !this.#nativeSelectionMatches(bookmark,native)) return false
+      if (!canRestore() || !this.#ownsRangeEndpoints(bookmark,built)) return false
+      let projection = null
+      if (!this.#nativeSelectionMatches(bookmark,native)) {
+        // Some engines constrain Selection to the anchor editing host. A
+        // logical Range is independent of that native presentation. Accept
+        // only its precisely clipped representation, never an arbitrary
+        // rejected setter, redirected focus or collapsed replacement caret.
+        projection = this.#captureNativeProjection(bookmark, built, native, focusVersion)
+        if (!projection || !canRestore() || !this.#ownsRangeEndpoints(bookmark,built)) return false
+      }
       if(bookmark.conversionCaret){
         // Conversion's final native collapsed caret is part of the same
         // successful author gesture. Publishing highlight/current blocks
@@ -257,7 +284,11 @@ export class SelectionController {
           || !this.#nativeSelectionMatches(collapsed,native)) return false
         if (!canRestore()) return false
       }
-      this.#activate(bookmark,built.range)
+      this.#activate(bookmark,built.range,projection)
+      if (projection) {
+        this.#ensureCurrent()
+        if (this.#nativeProjection !== projection) return false
+      }
       if (!canRestore()) return false
       if(bookmark.conversionCaret){
         this.#conversionCaret=true
@@ -280,6 +311,55 @@ export class SelectionController {
     }
     return matches(native.anchorNode,native.anchorOffset,bookmark.anchor)
       &&matches(native.focusNode,native.focusOffset,bookmark.focus)
+  }
+
+  #captureNativeProjection(bookmark, built, native, focusVersion) {
+    if (bookmark.conversionCaret || !this.#window?.Highlight || !this.#window?.CSS?.highlights
+      || native.rangeCount !== 1 || focusVersion !== this.#readNativeFocusVersion()) return null
+    const a = this.#reconciler.getEditableField(bookmark.anchor.blockId, bookmark.anchor.fieldKey)
+    const f = this.#reconciler.getEditableField(bookmark.focus.blockId, bookmark.focus.fieldKey)
+    if (!a || !f || a.mode !== 'rich-text' || f.mode !== 'rich-text' || a.element === f.element
+      || !this.#root.contains(a.element) || !this.#root.contains(f.element)
+      || this.#document.activeElement !== a.element
+      || !a.element.contains(built.anchor.node) || !f.element.contains(built.focus.node)
+      || getTextOffset(a.element, built.anchor.node, built.anchor.offset) !== bookmark.anchor.offset
+      || getTextOffset(f.element, built.focus.node, built.focus.offset) !== bookmark.focus.offset) return null
+    const direction = this.#comparePoints(bookmark.anchor, bookmark.focus)
+    const clipped = { anchor: bookmark.anchor, focus: { ...bookmark.anchor,
+      offset: direction < 0 ? getTextLength(a.element) : 0 } }
+    const presentation = [native.anchorNode, native.anchorOffset, native.focusNode, native.focusOffset]
+    if (!direction || !this.#nativeSelectionMatches(clipped,native)
+      || focusVersion !== this.#readNativeFocusVersion() || this.#document.activeElement !== a.element
+      || !sameNativePresentation(native, presentation)) return null
+    return {
+      generation: this.#runtime.generation, revision: this.#runtime.revision, modeEpoch: this.#runtime.modeEpoch,
+      focusVersion, anchorElement: a.element, focusElement: f.element, built, clipped,
+      native: presentation,
+    }
+  }
+
+  #projectionIsCurrent(projection, native) {
+    const bookmark = this.#bookmark
+    const owns = () => this.#nativeProjection === projection && this.#bookmark === bookmark
+      && !this.#controller.signal.aborted && !this.#runtime.readOnly
+      && this.#runtime.health !== 'destroyed' && this.#runtime.health !== 'failed'
+      && projection.generation === this.#runtime.generation && projection.revision === this.#runtime.revision
+      && projection.modeEpoch === this.#runtime.modeEpoch && projection.focusVersion === this.#readNativeFocusVersion()
+      && this.#document.activeElement === projection.anchorElement
+      && this.#window?.CSS?.highlights?.get(HIGHLIGHT_KEY) === this.#highlight
+      && this.#highlight !== null && sameNativePresentation(native, projection.native)
+    if (!bookmark || !owns()) return false
+    const a = this.#reconciler.getEditableField(bookmark.anchor.blockId, bookmark.anchor.fieldKey)
+    const f = this.#reconciler.getEditableField(bookmark.focus.blockId, bookmark.focus.fieldKey)
+    return a?.element === projection.anchorElement && f?.element === projection.focusElement
+      && a.mode === 'rich-text' && f.mode === 'rich-text'
+      && this.#root.contains(a.element) && this.#root.contains(f.element)
+      && this.#ownsRangeEndpoints(bookmark, projection.built)
+      && getTextOffset(a.element, projection.built.anchor.node, projection.built.anchor.offset) === bookmark.anchor.offset
+      && getTextOffset(f.element, projection.built.focus.node, projection.built.focus.offset) === bookmark.focus.offset
+      && this.#nativeSelectionMatches(projection.clipped,native)
+      && projection.clipped.focus.offset === (this.#comparePoints(bookmark.anchor, bookmark.focus) < 0 ? getTextLength(a.element) : 0)
+      && owns()
   }
 
   #ownsRangeEndpoints(bookmark,built) {
@@ -676,6 +756,7 @@ export class SelectionController {
     this.#bookmark = null
     this.#conversionCaret = false
     this.#range = null
+    this.#nativeProjection = null
     this.#wholeBlocks = false
     try { this.#root.classList.remove('oe-editor--cross-selecting') } catch {}
     try { this.#view.clearSelection() } catch {}
@@ -707,6 +788,7 @@ export class SelectionController {
     this.#bookmark = null
     this.#conversionCaret = false
     this.#range = null
+    this.#nativeProjection = null
     this.#wholeBlocks = false
     this.#root.classList.remove('oe-editor--cross-selecting')
     if (clearBlocks) this.#view.clearSelection()
@@ -723,6 +805,11 @@ export class SelectionController {
       return
     }
     const native = this.#window?.getSelection?.()
+    const projection = this.#nativeProjection
+    if (projection) {
+      if (!this.#projectionIsCurrent(projection, native) && this.#nativeProjection === projection) this.clear()
+      return
+    }
     if (!this.#dragStart && !this.#wholeBlocks && native?.rangeCount === 0) {
       this.clear()
       return
@@ -825,8 +912,9 @@ export class SelectionController {
     this.restore(drag.bookmark)
   }
 
-  #activate(bookmark, range) {
+  #activate(bookmark, range, projection = null) {
     this.#conversionCaret = false
+    this.#nativeProjection = projection
     this.#generation = this.#runtime.generation
     this.#bookmark = { anchor: clonePoint(bookmark.anchor), focus: clonePoint(bookmark.focus) }
     this.#range = range.cloneRange()

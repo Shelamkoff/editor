@@ -222,7 +222,7 @@ for (const action of ['removeWholeBlocks', 'replace']) {
 }
 
 
-function mountedRestoreFixture({ onFocus, onSelection, blocks = ['a','b'] } = {}) {
+function mountedRestoreFixture({ onFocus, onSelection, blocks = ['a','b'], supportsHighlight = false } = {}) {
   const calls = { native: 0, selection: 0, focus: 0, selected: 0 }
   const fields = new Map()
   const native = {
@@ -248,9 +248,14 @@ function mountedRestoreFixture({ onFocus, onSelection, blocks = ['a','b'] } = {}
       onSelection?.(context)
     },
   }
+  const highlights = new Map()
   const document = {
     activeElement: null,
-    defaultView: { AbortController, getSelection: () => native },
+    defaultView: { AbortController, getSelection: () => native,
+      ...(supportsHighlight ? { CSS: { highlights }, Highlight: class {
+        constructor(range) { this.range = range }
+      } } : {}),
+    },
     addEventListener() {},
     createRange() {
       const range = {
@@ -326,7 +331,7 @@ function mountedRestoreFixture({ onFocus, onSelection, blocks = ['a','b'] } = {}
   }
   const controller = new SelectionController({ root, runtime, reconciler, view })
   const context = {
-    controller, document, runtime, reconciler, view, fields, native, selections, calls,
+    controller, document, runtime, reconciler, view, fields, native, selections, calls, highlights,
     replace(id) { fields.set(id, field(id)); return fields.get(id) },
   }
   const point = (id, offset) => ({ blockId: id, fieldKey: 'text', offset })
@@ -1062,3 +1067,91 @@ test('cross-selection destroy revokes events even if UI cleanup throws', () => {
     'a callback captured before destruction still inspected detached selection')
   assert.equal(h.controller.dragging, false)
 })
+
+
+// Model the independently observed editing-host boundary, not the editor's
+// decision about which logical interval owns subsequent commands.
+function clippedRangeFixture(options = {}) {
+  return mountedRestoreFixture({ supportsHighlight: true, ...options,
+    onSelection(context) {
+      const { native, fields } = context
+      const ids = [...fields.keys()]
+      const first = ids.findIndex(id => fields.get(id).element.contains(native.anchorNode))
+      const last = ids.findIndex(id => fields.get(id).element.contains(native.focusNode))
+      if (first !== last && first >= 0 && last >= 0) {
+        native.focusNode = native.anchorNode
+        native.focusOffset = first < last ? native.anchorNode.textContent.length : 0
+        native.isCollapsed = native.anchorOffset === native.focusOffset
+      }
+      options.onSelection?.(context)
+    },
+  })
+}
+
+for (const backward of [false, true]) {
+  test(`logical cross-host selection retains its full directed interval when the platform clips the native ${backward ? 'backward' : 'forward'} range`, () => {
+    const h = clippedRangeFixture()
+    const bookmark = { anchor: h.point(backward ? 'b' : 'a', backward ? 4 : 1), focus: h.point(backward ? 'a' : 'b', backward ? 1 : 4) }
+    try {
+      assert.equal(h.controller.restore(bookmark), true, 'the accepted logical selection must survive native clipping')
+      assert.deepEqual(h.controller.bookmark, bookmark)
+      assert.equal(h.controller.active, true)
+      assert.deepEqual(h.view.selectedIds, ['a', 'b'])
+      const range = h.controller.range
+      assert.equal(range.startContainer, h.fields.get('a').child)
+      assert.equal(range.startOffset, 1)
+      assert.equal(range.endContainer, h.fields.get('b').child)
+      assert.equal(range.endOffset, 4)
+      assert.equal(h.highlights.size, 1, 'a logical projection must remain visible')
+      assert.equal(h.native.anchorNode, h.native.focusNode, 'the browser itself is still limited to one host')
+      assert.deepEqual([h.native.anchorOffset, h.native.focusOffset], backward ? [4, 0] : [1, 5])
+    } finally { h.controller.destroy() }
+    assert.equal(h.highlights.size, 0)
+  })
+}
+
+for (const retirement of ['new native interval', 'collapsed caret', 'foreign focus', 'document revision', 'mode change', 'same-key field replacement', 'highlight retired']) {
+  test(`projected logical selection expires without overwriting a newer browser owner: ${retirement}`, () => {
+    const h = clippedRangeFixture()
+    const bookmark = { anchor: h.point('a', 1), focus: h.point('b', 4) }
+    try {
+      assert.equal(h.controller.restore(bookmark), true)
+      assert.equal(h.controller.projected, true)
+      if (retirement === 'new native interval') h.native.focusOffset = 3
+      if (retirement === 'collapsed caret') {
+        h.native.focusOffset = h.native.anchorOffset
+        h.native.isCollapsed = true
+      }
+      if (retirement === 'foreign focus') h.document.activeElement = {}
+      if (retirement === 'document revision') h.runtime.revision++
+      if (retirement === 'mode change') h.runtime.modeEpoch++
+      if (retirement === 'same-key field replacement') h.replace('b')
+      if (retirement === 'highlight retired') h.highlights.clear()
+      const nativeBefore = [h.native.anchorNode, h.native.anchorOffset, h.native.focusNode, h.native.focusOffset]
+      assert.equal(h.controller.active, false)
+      assert.equal(h.controller.projected, false)
+      assert.equal(h.controller.bookmark, null)
+      assert.equal(h.controller.range, null)
+      assert.deepEqual(h.view.selectedIds, [])
+      assert.equal(h.highlights.size, 0)
+      assert.deepEqual([h.native.anchorNode, h.native.anchorOffset, h.native.focusNode, h.native.focusOffset], nativeBefore,
+        'Retiring a logical projection must not rewrite a new native selection')
+    } finally { h.controller.destroy() }
+  })
+}
+
+for (const reason of ['not the host edge', 'different anchor', 'foreign focus', 'no visual highlight']) {
+  test(`native clipping cannot admit an unverified logical projection: ${reason}`, () => {
+    const h = clippedRangeFixture({ supportsHighlight: reason !== 'no visual highlight', onSelection(context) {
+      if (reason === 'not the host edge') context.native.focusOffset = 3
+      if (reason === 'different anchor') context.native.anchorOffset = 2
+      if (reason === 'foreign focus') context.document.activeElement = {}
+    } })
+    try {
+      assert.equal(h.controller.restore({ anchor: h.point('a', 1), focus: h.point('b', 4) }), false)
+      assert.equal(h.controller.active, false)
+      assert.deepEqual(h.view.selectedIds, [])
+      assert.equal(h.highlights.size, 0)
+    } finally { h.controller.destroy() }
+  })
+}

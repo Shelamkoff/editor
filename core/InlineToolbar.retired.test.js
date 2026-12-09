@@ -301,3 +301,67 @@ for (const retirement of ['document revision', 'same-key field replacement']) {
     } finally { h.toolbar.destroy() }
   })
 }
+
+test('inline tools observe the full author interval when the selection owner presents a clipped native range', () => {
+  const win = {
+    AbortController, setTimeout, clearTimeout, innerWidth: 1200, innerHeight: 800,
+    addEventListener() {}, removeEventListener() {}, getSelection: () => native,
+  }
+  const document = Object.assign(new EventTarget(), {
+    defaultView: win,
+    createElement(tag) { return new FakeNode(tag, document) },
+    createDocumentFragment() { return new FakeNode('fragment', document) },
+  })
+  const root = document.createElement('main')
+  const ids = ['a', 'b'], blocks = new Map(), fields = new Map()
+  for (const id of ids) {
+    const block = document.createElement('section'), field = document.createElement('p')
+    field.contentEditable = 'true'
+    field.setAttribute('contenteditable', 'true')
+    const text = document.createElement('text')
+    text.nodeType = 3; text.textContent = id === 'a' ? 'Alpha' : 'Bravo'
+    field.append(text); block.append(field); root.append(block)
+    blocks.set(id, block)
+    fields.set(id, { blockId: id, fieldKey: 'text', key: 'text', element: field, text, mode: 'rich-text' })
+  }
+  const a = fields.get('a'), b = fields.get('b')
+  document.activeElement = a.element
+  const full = { startContainer: a.text, startOffset: 1, endContainer: b.text, endOffset: 4,
+    collapsed: false, cloneRange() { return { ...this } }, intersectsNode: node => node === a.element || node === b.element,
+    toString: () => 'lphaBrav', getBoundingClientRect: () => a.element.getBoundingClientRect() }
+  const clipped = { ...full, endContainer: a.text, endOffset: 5, toString: () => 'lpha' }
+  const native = { rangeCount: 1, isCollapsed: false, anchorNode: a.text, anchorOffset: 1,
+    focusNode: a.text, focusOffset: 5, getRangeAt: () => clipped }
+  const point = (blockId, offset) => ({ blockId, fieldKey: 'text', offset })
+  const bookmark = { anchor: point('a', 1), focus: point('b', 4) }
+  let active = true
+  const selectionPort = {
+    get projected() { return active }, get range() { return active ? full : null },
+    get bookmark() { return active ? bookmark : null },
+    deactivate() { active = false }, activate() { throw new Error('Already owned projected range must not be re-admitted from native Selection') },
+  }
+  const selection = { capture: () => ({ anchor: point('a', 1), focus: point('a', 5) }) }
+  const runtime = {
+    health: 'ready', readOnly: false, generation: 1, revision: 0,
+    prepareExtensionValue: callback => callback(), canAccessFormattingSelection: () => true,
+    get: id => blocks.has(id) ? { id, type: 'paragraph', data: {} } : null,
+    indexOf: id => ids.indexOf(id), ids: () => ids, getTextAlign: () => null,
+  }
+  const reconciler = {
+    resolveEditableTarget: node => [...fields.values()].find(field => field.element.contains(node)),
+    getEditableField: (id, key) => key === 'text' ? fields.get(id) : null,
+    getEditableFields: id => fields.has(id) ? [fields.get(id)] : [],
+    getElement: id => blocks.get(id),
+  }
+  const observed = []
+  const registry = { blockTypes: ['paragraph'], getBlockDefinition: () => ({ type: 'paragraph',
+    capabilities: { formatting: { inlineTools: true } } }) }
+  const toolbar = new InlineToolbar({ root, runtime, registry, reconciler, selection, selectionPort,
+    view: { element: reconciler.getElement }, tools: [{ type: 'bold', icon: '',
+      isActive(current) { observed.push({ blockIds: current.blockIds, text: current.text }); return false }, toggle() {} }] })
+  try {
+    toolbar.show()
+    assert.deepEqual(observed, [{ blockIds: ids, text: 'lphaBrav' }], 'The toolbar must use the full logical interval')
+    assert.equal(active, true, 'Reading the clipped native range retired the valid logical selection')
+  } finally { toolbar.destroy() }
+})

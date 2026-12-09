@@ -709,7 +709,11 @@ export class InlineToolbar {
 
   #resolveSelection() {
     const native = this.#root.ownerDocument.defaultView?.getSelection()
+    const projected = this.#selectionPort?.projected === true
     let stored = this.#selectionPort?.range ?? null
+    // A verified logical projection owns the full directed interval. Its
+    // native presentation intentionally contains only the anchor host.
+    if (projected && !stored) return null
     const nativeRange = (
       native && !native.isCollapsed && native.rangeCount > 0
         ? native.getRangeAt(0)
@@ -718,7 +722,7 @@ export class InlineToolbar {
     const ownsNativeRange = nativeRange
       && this.#root.contains(nativeRange.startContainer)
       && this.#root.contains(nativeRange.endContainer)
-    const range = this.#selectionPort?.wholeBlockIds?.length
+    const range = projected || this.#selectionPort?.wholeBlockIds?.length
       ? stored
       : ownsNativeRange ? nativeRange : stored
     if (!range || range.collapsed) return null
@@ -729,12 +733,12 @@ export class InlineToolbar {
     if (!start || !end) return null
 
     if (
-      ownsNativeRange
+      !projected && ownsNativeRange
       && (start.blockId !== end.blockId || start.fieldKey !== end.fieldKey)
       && this.#selectionPort?.activate
     ) {
       this.#selectionPort.activate(range)
-    } else if (ownsNativeRange && stored) {
+    } else if (!projected && ownsNativeRange && stored) {
       this.#selectionPort?.deactivate?.()
       stored = null
     }

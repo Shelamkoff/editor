@@ -9,6 +9,7 @@ import { validatePortableResult } from './portable-result.mjs'
 import { formatBrowserFailure } from './failure-report.mjs'
 import { inspectNativeSelectionEnvironment } from './selection-environment.mjs'
 import { runPortableNativeClipboard } from './portable-native-clipboard.mjs'
+import { runPortableNativeSelection } from './portable-native-selection.mjs'
 
 const engine = process.argv[2]
 if (!['firefox', 'webkit'].includes(engine)) throw new Error('Select firefox or webkit')
@@ -90,10 +91,13 @@ try {
   if (!selection) {
     report.nativeClipboard = await runPortableNativeClipboard(browser, origin)
     await writeFile(join(directory, 'native-clipboard-' + engine + '.json'), JSON.stringify(report.nativeClipboard, null, 2) + '\n')
+    report.nativeSelection = await runPortableNativeSelection(browser, origin)
+    await writeFile(join(directory, 'native-selection-' + engine + '.json'), JSON.stringify(report.nativeSelection, null, 2) + '\n')
   }
-  report.completed = report.pages.length === pages.length && (Boolean(selection) || report.nativeClipboard?.completed === true)
+  report.completed = report.pages.length === pages.length && (Boolean(selection)
+    || (report.nativeClipboard?.completed === true && report.nativeSelection?.completed === true))
   if (!report.completed || report.pages.some(result => result.status !== 'pass')
-    || (!selection && !report.nativeClipboard?.passed)) process.exitCode = 1
+    || (!selection && (!report.nativeClipboard?.passed || !report.nativeSelection?.passed))) process.exitCode = 1
 } catch (error) {
   report.fatalError = error?.stack || String(error)
   process.exitCode = 1
