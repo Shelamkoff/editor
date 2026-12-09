@@ -495,3 +495,103 @@ test('keyed focus cannot invoke a plugin after selection capture destroys its ow
   assert.equal(focusCalls, 0)
   assert.equal(h.view.currentId, 'a')
 })
+
+// Only the native input/layout port is modeled by nativePlainFocusHarness.
+// Keep the real focus coordinator and logical range capture/restore paths.
+function historyDisclosureFixture({ hidden = true } = {}) {
+  let visible = !hidden
+  const requests = []
+  const h = nativePlainFocusHarness({ onPluginFocus(id, target) {
+    if (id === 'b') { requests.push(target); visible = true }
+  } })
+  const getFields = h.reconciler.getEditableFields.bind(h.reconciler)
+  h.reconciler.getEditableFields = id => id === 'b' && !visible ? [] : getFields(id)
+  const point = offset => ({ blockId: 'b', fieldKey: 'text', offset })
+  return { ...h, requests, field: h.fields.get('b').element,
+    bookmark: { anchor: point(5), focus: point(1) } }
+}
+
+for (const hidden of [true, false]) {
+  test(`history restores an exact backward selection in an ${hidden ? 'initially hidden' : 'already mounted'} field`, () => {
+    const h = historyDisclosureFixture({ hidden })
+    assert.equal(h.view.restoreHistorySelection(h.bookmark), true)
+    assert.equal(h.ownerDocument.activeElement, h.field)
+    assert.deepEqual([h.field.selectionStart, h.field.selectionEnd, h.field.selectionDirection], [1, 5, 'backward'])
+    assert.deepEqual(h.selection.capture(), h.bookmark)
+    assert.deepEqual(h.requests, [hidden ? { fieldKey: 'text', offset: 5 } : { fieldKey: 'text' }])
+    if (hidden) assert.equal(h.view.currentId, 'b')
+  })
+}
+
+for (const [boundary, supersede] of [
+  ['generation', h => { h.runtime.generation++ }],
+  ['revision', h => { h.runtime.revision++ }],
+  ['mode epoch', h => { h.runtime.modeEpoch++ }],
+  ['native focus', h => { h.fields.get('c').element.focus() }],
+  ['explicit current claim', h => { h.interaction.setCurrent('a') }],
+  ['mounted block', h => {
+    const get = h.reconciler.getElement.bind(h.reconciler)
+    const replacement = { ...get('b') }
+    h.reconciler.getElement = id => id === 'b' ? replacement : get(id)
+  }],
+]) {
+  test(`history does not disclose a field after ${boundary} changes during discovery`, () => {
+    const h = historyDisclosureFixture()
+    const discover = h.reconciler.getEditableFields.bind(h.reconciler)
+    let changed = false
+    h.reconciler.getEditableFields = id => {
+      const fields = discover(id)
+      if (id === 'b' && !changed) { changed = true; supersede(h) }
+      return fields
+    }
+    assert.equal(h.view.restoreHistorySelection(h.bookmark), false)
+    assert.equal(changed, true)
+    assert.deepEqual(h.requests, [])
+    assert.equal(h.view.currentId, 'a')
+    assert.deepEqual([h.field.selectionStart, h.field.selectionEnd], [2, 2])
+    assert.equal(h.ownerDocument.activeElement, h.fields.get(boundary === 'native focus' ? 'c' : 'a').element)
+  })
+}
+
+for (const [name, change] of [
+  ['revision', h => { h.runtime.revision++ }],
+  ['explicit current claim', h => { h.interaction.setCurrent('b') }],
+  ['native focus', h => { h.fields.get('c').element.focus() }],
+]) {
+  test(`history does not expand the revealed caret when capture supersedes its ${name}`, () => {
+    const h = historyDisclosureFixture()
+    const capture = h.selection.capture.bind(h.selection)
+    let changed = false
+    h.selection.capture = () => {
+      const result = capture()
+      if (h.ownerDocument.activeElement === h.field && !changed) {
+        changed = true
+        change(h)
+      }
+      return result
+    }
+    assert.equal(h.view.restoreHistorySelection(h.bookmark), false)
+    assert.equal(changed, true)
+    assert.deepEqual(h.requests, [{ fieldKey: 'text', offset: 5 }])
+    assert.deepEqual([h.field.selectionStart, h.field.selectionEnd], [5, 5])
+    assert.equal(h.ownerDocument.activeElement, name === 'native focus' ? h.fields.get('c').element : h.field)
+  })
+}
+
+for (const direction of ['forward', 'backward']) {
+  test(`history never expands a revealed caret that another native range moved (${direction})`, () => {
+    const h = historyDisclosureFixture()
+    const capture = h.selection.capture.bind(h.selection)
+    let changed = false
+    h.selection.capture = () => {
+      if (h.ownerDocument.activeElement === h.field && !changed) {
+        changed = true
+        h.field.setSelectionRange(3, 5, direction)
+      }
+      return capture()
+    }
+    assert.equal(h.view.restoreHistorySelection(h.bookmark), false)
+    assert.equal(changed, true)
+    assert.deepEqual([h.field.selectionStart, h.field.selectionEnd, h.field.selectionDirection], [3, 5, direction])
+  })
+}
