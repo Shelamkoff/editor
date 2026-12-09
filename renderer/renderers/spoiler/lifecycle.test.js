@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { getEventListeners } from 'node:events'
 import { createSpoilerRenderer } from './index.js'
 
 function createDocument() {
@@ -27,26 +28,68 @@ function createDocument() {
   return document
 }
 
-test('Spoiler releases only the disposed instance listener and retired controls cannot reveal content', () => {
+test('Spoiler exposes independent disclosure states and releases only the retired listener', () => {
   const document = createDocument()
-  const renderer = createSpoilerRenderer('editor', {})
-  const block = { data: { label: 'Title', content: 'Body' } }
-  const render = () => renderer.render(block, () => document.createElement(), { ownerDocument: document })
-  const first = render(), second = render()
+  const renderer = createSpoilerRenderer('editor', { 'renderer.spoiler.toggle': 'Show details' })
+  const render = (id, label, content) => renderer.render(
+    { id, type: 'spoiler', dataVersion: 1, data: { label, content } },
+    value => Object.assign(document.createElement(), { textContent: value }),
+    { ownerDocument: document },
+  )
+  const first = render('a', 'First title', 'First body')
+  const second = render('b', 'Second title', 'Second body')
   const button = first.children[0].children[0], body = first.children[1]
-  button.dispatchEvent(new Event('click'))
-  assert.equal(body.hidden, false)
-  renderer.destroy(first)
-  renderer.destroy(first)
-  button.dispatchEvent(new Event('click'))
-  assert.equal(body.hidden, false)
-  assert.equal(button.getAttribute('aria-expanded'), 'true')
-  second.children[0].children[0].dispatchEvent(new Event('click'))
-  assert.equal(second.children[1].hidden, false)
-  renderer.destroy(second)
+  const otherButton = second.children[0].children[0], otherBody = second.children[1]
+  let externalClicks = 0
+  const external = () => { externalClicks++ }
+  button.addEventListener('click', external)
+  const listeners = getEventListeners(otherButton, 'click')
+  const state = (control, content, open) => {
+    assert.equal(content.hidden, !open)
+    assert.equal(control.getAttribute('aria-expanded'), String(open))
+  }
+  const click = control => control.dispatchEvent(new Event('click'))
+  try {
+    assert.equal(first.children[0].children[1].children[0].textContent, 'First title')
+    assert.equal(body.children[0].textContent, 'First body')
+    assert.equal(otherBody.children[0].textContent, 'Second body')
+    assert.equal(button.getAttribute('aria-label'), 'Show details')
+    for (const [control, content] of [[button, body], [otherButton, otherBody]]) {
+      assert.ok(content.id)
+      assert.equal(control.getAttribute('aria-controls'), content.id)
+      state(control, content, false)
+    }
+    assert.notEqual(body.id, otherBody.id, 'each disclosure must control its own content')
+    assert.equal(getEventListeners(button, 'click').length, 2)
+    assert.equal(listeners.length, 1)
+    click(button)
+    state(button, body, true)
+    state(otherButton, otherBody, false)
+    click(button)
+    state(button, body, false)
+    click(otherButton)
+    state(otherButton, otherBody, true)
+    state(button, body, false)
+
+    renderer.destroy(first)
+    renderer.destroy(first)
+    assert.deepEqual(getEventListeners(button, 'click'), [external], 'disposal must remove the actual subscription')
+    assert.deepEqual(getEventListeners(otherButton, 'click'), listeners, 'disposing one output must preserve its sibling subscription')
+    click(button)
+    assert.equal(externalClicks, 3)
+    state(button, body, false)
+    click(otherButton)
+    state(otherButton, otherBody, false)
+    click(otherButton)
+    state(otherButton, otherBody, true)
+    renderer.destroy(second)
+    assert.deepEqual(getEventListeners(otherButton, 'click'), [])
+    click(otherButton)
+    state(otherButton, otherBody, true)
+  } finally { renderer.destroy(first); renderer.destroy(second) }
 })
 
-test('failed Spoiler inline rendering never installs a click handler', () => {
+for (const failedField of ['Title', 'Body']) test(`failed Spoiler ${failedField} rendering never installs a click handler`, () => {
   const document = createDocument()
   const createElement = document.createElement
   let attached = 0
@@ -57,6 +100,10 @@ test('failed Spoiler inline rendering never installs a click handler', () => {
     return element
   }
   const renderer = createSpoilerRenderer('editor', {})
-  assert.throws(() => renderer.render({ data: { label: 'Title', content: 'Body' } }, () => { throw new Error('parse failure') }, { ownerDocument: document }), /parse failure/)
+  const failure = new Error('parse failure')
+  assert.throws(() => renderer.render({ data: { label: 'Title', content: 'Body' } }, value => {
+    if (value === failedField) throw failure
+    return document.createElement()
+  }, { ownerDocument: document }), error => error === failure)
   assert.equal(attached, 0)
 })
