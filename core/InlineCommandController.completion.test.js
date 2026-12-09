@@ -4,19 +4,29 @@ import { InlineCommandController } from './InlineCommandController.js'
 
 const point = (blockId, offset) => ({ blockId, fieldKey: 'text', offset })
 const bookmark = (blockId, offset) => ({ anchor: point(blockId, offset), focus: point(blockId, offset) })
-function fixture({ observer = () => {}, project = true, destination = 'a' } = {}) {
-  let current = bookmark('a', 2)
-  const carets = [], afters = []
+
+// This fixture represents only the DocumentRuntime and native selection ports
+// of the controller. It does not claim to implement a real DOM, store or
+// history. Record the requested operation and supply the runtime's independent
+// result, so returning an incorrect command cannot pass a focus-only test.
+function fixture({ observer = () => {}, project = true, destination = 'a',
+  destinationOffset = 8, paste = '#fff tail' } = {}) {
+  let current = bookmark('a', 2), focusVersion = 0, changeDuringRead = false
+  const carets = [], afters = [], writes = [], commands = []
   const selection = {
-    capture: () => structuredClone(current),
+    capture() {
+      if (changeDuringRead) { changeDuringRead = false; focusVersion++ }
+      return structuredClone(current)
+    },
     setCaret(blockId, target) { carets.push({ blockId, ...target }); current = bookmark(blockId, target.offset) },
   }
   const runtime = {
     readOnly: false, health: 'ready', generation: 1, modeEpoch: 0, revision: 0,
     prepareExtensionValue: operation => operation(),
-    insertInlineWidget: () => 'new-widget',
-    replaceRichTextWithInlineSegments: () => point(destination, 6),
-    interact(_name, operation, after) {
+    insertInlineWidget(...args) { writes.push(['widget', ...args]); return 'new-widget' },
+    replaceRichTextWithInlineSegments(...args) { writes.push(['segments', ...args]); return point(destination, destinationOffset) },
+    interact(name, operation, after) {
+      commands.push(name)
       const result = operation()
       if (project) {
         // DOM reconciliation can collapse the source caret before the
@@ -25,7 +35,8 @@ function fixture({ observer = () => {}, project = true, destination = 'a' } = {}
         afters.push(after(result))
         this.revision++
       }
-      observer({ setSelection: value => { current = value }, runtime: this })
+      observer({ setSelection: value => { current = value }, runtime: this,
+        focusChanged() { focusVersion++ }, changeFocusDuringNextRead() { changeDuringRead = true } })
       return result
     },
   }
@@ -33,20 +44,39 @@ function fixture({ observer = () => {}, project = true, destination = 'a' } = {}
     schema: { createDefault: () => ({ value: '#fff' }) },
     paste: { patterns: [/^#[0-9a-f]{3}$/], fromMatch: value => ({ value }) },
   }
-  const controller = new InlineCommandController({ runtime, selection,
+  const controller = new InlineCommandController({ runtime, selection, readNativeFocusVersion: () => focusVersion,
     registry: { inlineTypes: ['color'], getInlineDefinition: () => definition },
   })
-  const perform = kind => kind === 'insert' ? controller.insert('color')
-    : kind === 'paste' ? controller.pasteText('#fff tail')
-      : controller.commitTypedPattern('#fff', { blockId: 'a', fieldKey: 'text', range: { start: 0, end: 4 } }, ' ')
-  return { perform, carets, afters }
+  const perform = kind => {
+    if (kind === 'insert') return controller.insert('color')
+    if (kind === 'paste') return controller.pasteText(paste)
+    current = bookmark('a', 4)
+    destinationOffset = 2
+    return controller.commitTypedPattern('#fff', { blockId: 'a', fieldKey: 'text', range: { start: 0, end: 4 } }, ' ')
+  }
+  return { perform, carets, afters, writes, commands }
+}
+
+const color = { kind: 'widget', type: 'color', data: { value: '#fff' } }
+const plans = {
+  insert: { command: 'inline.insert', write: ['widget', 'a', 'text', { start: 2, end: 2 }, 'color', { value: '#fff' }, { trailingText: '' }], offset: 3 },
+  paste: { command: 'inline.paste', write: ['segments', 'a', 'text', { start: 2, end: 2 }, [color, { kind: 'text', text: ' tail' }]], offset: 8 },
+  typed: { command: 'inline.typed-pattern', write: ['segments', 'a', 'text', { start: 0, end: 4 }, [color, { kind: 'text', text: ' ' }]], offset: 2 },
+}
+function assertCommittedPlan(h, action) {
+  const plan = plans[action]
+  assert.deepEqual(h.commands, [plan.command])
+  assert.deepEqual(h.writes, [plan.write])
+  assert.deepEqual(h.afters, [bookmark('a', plan.offset)], 'the history selection must match the accepted command result')
 }
 
 test('multiline paste may complete in its newly created field while the untouched projection caret stays in the source', () => {
-  const h = fixture({ destination: 'new-block' })
+  const h = fixture({ destination: 'new-block', destinationOffset: 4, paste: '#fff\nTail' })
   assert.equal(h.perform('paste'), true)
-  assert.deepEqual(h.carets, [point('new-block', 6)])
-  assert.deepEqual(h.afters, [bookmark('new-block', 6)])
+  assert.deepEqual(h.commands, ['inline.paste'])
+  assert.deepEqual(h.writes, [['segments', 'a', 'text', { start: 2, end: 2 }, [color, { kind: 'text', text: '\nTail' }]]])
+  assert.deepEqual(h.carets, [point('new-block', 4)])
+  assert.deepEqual(h.afters, [bookmark('new-block', 4)])
 })
 
 for (const action of ['insert', 'paste', 'typed']) {
@@ -55,18 +85,33 @@ for (const action of ['insert', 'paste', 'typed']) {
       setSelection({ anchor: point('a', 7), focus: point('a', 1) })
     } })
     assert.equal(h.perform(action), true)
+    assertCommittedPlan(h, action)
     assert.deepEqual(h.carets, [], 'completion overwrote an accepted observer selection')
   })
   test(`${action} may restore after its own projection changed the old native offset`, () => {
     const h = fixture()
     assert.equal(h.perform(action), true)
-    assert.deepEqual(h.carets, [point('a', action === 'insert' ? 3 : 6)])
+    assertCommittedPlan(h, action)
+    assert.deepEqual(h.carets, [point('a', plans[action].offset)])
   })
+  for (const [description, observer] of [
+    ['the focus owner changed without changing the saved selection', ({ focusChanged }) => focusChanged()],
+    ['reading the native selection itself changed focus', ({ changeFocusDuringNextRead }) => changeFocusDuringNextRead()],
+  ]) {
+    test(`${action} preserves a successful transaction but does not restore focus when ${description}`, () => {
+      const h = fixture({ observer })
+      assert.equal(h.perform(action), true)
+      assertCommittedPlan(h, action)
+      assert.deepEqual(h.carets, [], 'the completed command reclaimed a newer native focus owner')
+    })
+  }
 }
 
-test('a canonical no-op may still complete its planned inline caret', () => {
+test('a successful command without a projection callback may still complete its planned inline caret', () => {
   const h = fixture({ project: false })
   assert.equal(h.perform('paste'), true)
-  assert.deepEqual(h.carets, [point('a', 6)])
+  assert.deepEqual(h.commands, [plans.paste.command])
+  assert.deepEqual(h.writes, [plans.paste.write])
+  assert.deepEqual(h.carets, [point('a', 8)])
   assert.deepEqual(h.afters, [], 'fixture incorrectly invoked a skipped projection stage')
 })

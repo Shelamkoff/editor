@@ -44,10 +44,10 @@ function harness({ onFreshText = null } = {}) {
     setCaret(blockId, target) { carets.push({ blockId, target }); return true },
   }
   const controller = new InlineCommandController({ runtime, registry, selection, onFreshText })
-  return { controller, runtime, selection, calls, carets, definition, isPreparing: () => preparing }
+  return { controller, runtime, registry, selection, calls, carets, definition, isPreparing: () => preparing }
 }
 
-test('pasteText chooses the longest overlapping pattern and keeps surrounding text', () => {
+test('pasteText recognizes a complete six-digit color and keeps surrounding text', () => {
   const { controller, calls, carets } = harness()
 
   assert.equal(controller.pasteText('#ff0000 tail'), true)
@@ -67,7 +67,7 @@ test('pasteText chooses the longest overlapping pattern and keeps surrounding te
   }])
 })
 
-test('pasteText converts multiple non-overlapping matches in registration order', () => {
+test('pasteText converts multiple non-overlapping words in source order', () => {
   const { controller, calls } = harness()
 
   assert.equal(controller.pasteText('#f00 mid #00ff00 tail'), true)
@@ -143,57 +143,123 @@ test('trigger encoding is guarded before invoking the insertion command', () => 
   assert.equal(calls.length, 0)
 })
 
-test('refused inline widget insert does not claim success or move the caret', () => {
-  const { controller, runtime, definition, carets } = harness()
-  definition.schema = { createDefault: () => ({ value: '#fff' }) }
-  runtime.insertInlineWidget = () => false
+// A declined model command must actually be reached. A controller that
+// rejects every request at admission would otherwise pass negative tests.
+for (const kind of ['insert', 'trigger']) {
+  test(`a refused ${kind} widget command does not claim success or move the caret`, () => {
+    const { controller, runtime, definition, carets } = harness()
+    const attempted = []
+    definition.schema = { createDefault: () => ({ value: '#fff' }),
+      encode: data => ({ dataVersion: 1, data }) }
+    runtime.insertInlineWidget = (...args) => { attempted.push(args); return false }
+    const target = { blockId: 'a', fieldKey: 'text', range: { start: 0, end: 2 } }
+    const result = kind === 'insert' ? controller.insert('color')
+      : controller.commitTrigger('color', target, { value: '#fff' })
+    assert.equal(result, false)
+    assert.deepEqual(attempted, [['a', 'text', kind === 'insert' ? { start: 2, end: 2 } : target.range,
+      'color', { value: '#fff' }, { trailingText: '' }]])
+    assert.deepEqual(carets, [], 'rejected widget insert displaced the caret')
+  })
+}
 
-  assert.equal(controller.insert('color'), false,
-    'a rejected insertion was still reported successful')
-  assert.deepEqual(carets, [], 'rejected widget insert displaced the caret')
-})
+for (const source of ['default', 'factory', 'explicit']) {
+  test(`widget insertion preserves the selected interval, ${source} payload and configured trailing text`, () => {
+    const h = harness()
+    const writes = [], observed = [], preparations = []
+    const data = Object.freeze({ value: '#a1B2c3' })
+    h.selection.capture = () => ({
+      anchor: { blockId: 'selected', fieldKey: 'caption', offset: 7 },
+      focus: { blockId: 'selected', fieldKey: 'caption', offset: 2 },
+    })
+    h.definition.schema = { createDefault() {
+      preparations.push('default')
+      return source === 'default' ? data : { value: '#000' }
+    } }
+    h.definition.insertion = { trailingText: '\u00a0' }
+    if (source !== 'default') h.definition.insertion.createInitial = () => {
+      preparations.push('factory'); return { kind: 'widget', data }
+    }
+    h.runtime.insertInlineWidget = (...args) => { writes.push(args); return 'widget-42' }
+    h.runtime.interact = (name, operation, after) => {
+      const result = operation()
+      observed.push({ name, selectionAfter: after(result) })
+      return result
+    }
+    assert.equal(h.controller.insert('color', source === 'explicit' ? data : undefined), true)
+    assert.deepEqual(preparations, source === 'explicit' ? [] : [source])
+    assert.deepEqual(writes, [['selected', 'caption', { start: 2, end: 7 }, 'color',
+      { value: '#a1B2c3' }, { trailingText: '\u00a0' }]])
+    const point = { blockId: 'selected', fieldKey: 'caption', offset: 4 }
+    assert.deepEqual(observed, [{ name: 'inline.insert', selectionAfter: { anchor: point, focus: point } }])
+    assert.deepEqual(h.carets, [{ blockId: 'selected', target: { fieldKey: 'caption', offset: 4 } }])
+    assert.deepEqual(data, { value: '#a1B2c3' })
+  })
+}
 
-test('refused trigger widget insert keeps its trigger session alive', () => {
-  const { controller, runtime, definition, carets } = harness()
-  definition.schema = { encode: data => ({ dataVersion: 1, data }) }
-  runtime.insertInlineWidget = () => false
-
-  assert.equal(controller.commitTrigger('color', {
-    blockId: 'a', fieldKey: 'text', range: { start: 0, end: 2 },
-  }, { value: '#fff' }), false,
-  'a failed widget insertion made the trigger controller retire its query')
-  assert.deepEqual(carets, [])
-})
-
-test('a successful widget insertion preserves the expected caret and true return', () => {
-  const { controller, runtime, definition, carets } = harness()
-  definition.schema = { createDefault: () => ({ value: '#fff' }) }
-  runtime.insertInlineWidget = () => 'inline-1'
-
-  assert.equal(controller.insert('color'), true)
-  assert.deepEqual(carets, [{ blockId: 'a', target: { fieldKey: 'text', offset: 3 } }])
-})
-
-test('fresh inline text insertion succeeds when its rich-text command returns void', () => {
-  const { controller, runtime, definition, carets } = harness()
-  let replacements = 0
-  runtime.replaceRichText = () => { replacements++ }
-  definition.insertion = { createInitial: () => ({ kind: 'text', text: 'Hello' }) }
-  assert.equal(controller.insert('color'), true)
-  assert.equal(replacements, 1)
-  assert.deepEqual(carets, [{ blockId: 'a', target: { fieldKey: 'text', offset: 7 } }])
+test('fresh inline text inserts the actual authored Unicode text before notifying the trigger', () => {
+  const writes = [], notices = [], observed = []
+  const h = harness({ onFreshText: details => notices.push({ details, writes: writes.length }) })
+  h.runtime.replaceRichText = (...args) => { writes.push(args) }
+  h.runtime.interact = (name, operation, after) => {
+    const result = operation()
+    observed.push({ name, selectionAfter: after(result) })
+    return result
+  }
+  h.definition.insertion = { createInitial: () => ({ kind: 'text', text: '@🦊' }) }
+  assert.equal(h.controller.insert('color'), true)
+  assert.deepEqual(writes, [['a', 'text', { start: 2, end: 2 }, { kind: 'text', text: '@🦊' }]])
+  const point = { blockId: 'a', fieldKey: 'text', offset: 5 }
+  assert.deepEqual(observed, [{ name: 'inline.insert', selectionAfter: { anchor: point, focus: point } }])
+  assert.deepEqual(h.carets, [{ blockId: 'a', target: { fieldKey: 'text', offset: 5 } }])
+  assert.deepEqual(notices, [{ details: { type: 'color', blockId: 'a', fieldKey: 'text' }, writes: 1 }])
 })
 
 test('rejected fresh inline text insertion cannot fire the success observer', () => {
-  const calls = []
-  const { controller, runtime, definition, carets } = harness()
-  runtime.replaceRichText = () => false
+  const notices = [], writes = []
+  const { controller, runtime, definition, carets } = harness({ onFreshText: details => notices.push(details) })
+  runtime.replaceRichText = (...args) => { writes.push(args); return false }
   definition.insertion = { createInitial: () => ({ kind: 'text', text: 'Hello' }) }
-  // A failed authoring transaction must not act like fresh text for triggers.
-  const runtimeResult = controller.insert('color')
-  assert.equal(runtimeResult, false)
+  assert.equal(controller.insert('color'), false)
+  assert.deepEqual(writes, [['a', 'text', { start: 2, end: 2 }, { kind: 'text', text: 'Hello' }]])
+  assert.deepEqual(notices, [], 'rejected insertion notified a fresh trigger')
   assert.deepEqual(carets, [])
 })
+
+for (const [options, trailingText, expectedOffset] of [[{}, ' ', 5], [{ trailingText: '' }, '', 4], [{ trailingText: '\u00a0🦊' }, '\u00a0🦊', 7]]) {
+  test(`trigger commit uses the encoded value and ${JSON.stringify(options)} trailing-text override`, () => {
+    const { controller, runtime, definition, carets, isPreparing } = harness()
+    const encoded = [], writes = []
+    const source = Object.freeze({ value: '  #abc  ' })
+    const session = { blockId: 'mention-owner', fieldKey: 'caption', range: { start: 3, end: 10 } }
+    definition.schema = { encode(data) {
+      encoded.push([data, isPreparing()])
+      return { dataVersion: 1, data: { value: '#abc' } }
+    } }
+    definition.insertion = { trailingText: ' ' }
+    runtime.insertInlineWidget = (...args) => { writes.push(args); return 'accepted-widget' }
+    assert.equal(controller.commitTrigger('color', session, source, options), true)
+    assert.deepEqual(encoded, [[source, true]])
+    assert.deepEqual(writes, [['mention-owner', 'caption', { start: 3, end: 10 },
+      'color', { value: '#abc' }, { trailingText }]])
+    assert.deepEqual(carets, [{ blockId: 'mention-owner', target: { fieldKey: 'caption', offset: expectedOffset } }])
+    assert.deepEqual(source, { value: '  #abc  ' })
+  })
+}
+
+for (const kind of ['explicit', 'factory', 'trigger']) {
+  test(`${kind} widget insertion rejects a multiline trailing-text declaration without model edits`, () => {
+    const h = harness(), writes = []
+    h.definition.schema = { createDefault: () => ({ value: '#abc' }), encode: data => ({ dataVersion: 1, data }) }
+    h.definition.insertion = { trailingText: '\n', createInitial: () => ({ kind: 'widget', data: { value: '#abc' } }) }
+    h.runtime.insertInlineWidget = (...args) => { writes.push(args); return 'widget-1' }
+    const data = { value: '#abc' }
+    assert.throws(() => kind === 'trigger'
+      ? h.controller.commitTrigger('color', { blockId: 'a', fieldKey: 'text', range: { start: 0, end: 2 } }, data)
+      : h.controller.insert('color', kind === 'explicit' ? data : undefined), /single-line string/)
+    assert.deepEqual(writes, [])
+    assert.deepEqual(h.carets, [])
+  })
+}
 
 test('frozen inline Paste patterns remain usable without writable lastIndex', () => {
   const { controller, calls, definition } = harness()
@@ -607,13 +673,54 @@ test('unanchored inline Paste pattern replaces the entire v1 word, not its subst
   ])
 })
 
-test('a pasted word satisfying multiple patterns creates only its first registered widget', () => {
+test('a pasted word satisfying multiple patterns of one extension creates only one widget', () => {
   const { controller, definition, calls } = harness()
   definition.paste.patterns = [/foo/, /bar/]
   assert.equal(controller.pasteText('foobar'), true)
   assert.deepEqual(calls[0].segments, [
     { kind: 'widget', type: 'color', data: { value: 'foobar' } },
   ], 'the same source word created multiple overlapping inline widgets')
+})
+
+for (const operation of ['paste', 'typed']) {
+  test(`${operation} respects registration order and a declined candidate without duplicating widgets`, () => {
+    const h = harness(), matched = []
+    h.registry.inlineTypes = ['first', 'second', 'third']
+    const definitions = {
+      first: { paste: { patterns: [/^#abc$/], fromMatch(word) { matched.push(['first', word]); return null } } },
+      second: { paste: { patterns: [/^#abc$/], fromMatch(word) { matched.push(['second', word]); return { value: 'second:' + word } } } },
+      third: { paste: { patterns: [/^#abc$/], fromMatch(word) { matched.push(['third', word]); return { value: 'third:' + word } } } },
+    }
+    h.registry.getInlineDefinition = type => definitions[type]
+    h.selection.capture = () => ({ anchor: { blockId: 'a', fieldKey: 'text', offset: 6 },
+      focus: { blockId: 'a', fieldKey: 'text', offset: 6 } })
+    const accepted = operation === 'paste' ? h.controller.pasteText('#abc') : h.controller.commitTypedPattern('#abc', {
+      blockId: 'a', fieldKey: 'text', range: { start: 2, end: 6 },
+    }, 'Enter')
+    assert.equal(accepted, true)
+    assert.deepEqual(matched, [['first', '#abc'], ['second', '#abc']])
+    assert.deepEqual(h.calls, [{ blockId: 'a', fieldKey: 'text',
+      range: { start: operation === 'paste' ? 6 : 2, end: 6 },
+      segments: [{ kind: 'widget', type: 'second', data: { value: 'second:#abc' } }],
+    }])
+  })
+}
+
+test('typed conversion rejects a mismatched word span or unsupported delimiter before invoking the matcher', () => {
+  const h = harness(), accepted = []
+  h.definition.paste.fromMatch = value => { accepted.push(value); return { value } }
+  h.selection.capture = () => ({ anchor: { blockId: 'a', fieldKey: 'text', offset: 6 },
+    focus: { blockId: 'a', fieldKey: 'text', offset: 6 } })
+  const target = { blockId: 'a', fieldKey: 'text', range: { start: 2, end: 6 } }
+  for (const [word, range, delimiter] of [['#abc', { start: 2, end: 5 }, ' '], ['#abc', target.range, 'Tab']]) {
+    assert.equal(h.controller.commitTypedPattern(word, { ...target, range }, delimiter), false)
+  }
+  assert.deepEqual(accepted, [])
+  assert.deepEqual(h.calls, [])
+  assert.deepEqual(h.carets, [])
+  assert.equal(h.controller.commitTypedPattern('#abc', target, 'Enter'), true)
+  assert.deepEqual(accepted, ['#abc'])
+  assert.deepEqual(h.calls, [{ ...target, segments: [{ kind: 'widget', type: 'color', data: { value: '#abc' } }] }])
 })
 
 test('inline Paste matches only complete whitespace-delimited tokens, including punctuation', () => {
