@@ -207,7 +207,7 @@ export class BlockToolbar {
     document.defaultView?.addEventListener('resize', this.#viewportChange)
     const ResizeObserverCtor = document.defaultView?.ResizeObserver
     if (ResizeObserverCtor) {
-      this.#resizeObserver = new ResizeObserverCtor(() => this.refresh())
+      this.#resizeObserver = new ResizeObserverCtor(() => this.#schedulePositionFrame())
       this.#resizeObserver.observe(root)
       // Deferred custom controls can resize the menu without resizing its root.
       this.#resizeObserver.observe(this.#settings)
@@ -251,12 +251,22 @@ export class BlockToolbar {
       (animation.playState === 'running' || animation.pending)
       && Number.isFinite(animation.effect?.getComputedTiming().endTime),
     )
-    if (moving && this.#positionFrame === null) {
-      this.#positionFrame = this.#root.ownerDocument.defaultView?.requestAnimationFrame(() => {
-        this.#positionFrame = null
-        this.refresh()
-      }) ?? null
-    }
+    if (moving) this.#schedulePositionFrame()
+  }
+
+  #schedulePositionFrame() {
+    if (this.#destroyed || this.#runtime.readOnly || this.#toolbar.style.display === 'none'
+      || this.#positionFrame !== null) return
+    const view = this.#root.ownerDocument.defaultView
+    if (!view) return
+    // Positioning can change an observed menu's dimensions. Apply layout
+    // outside ResizeObserver delivery and share the animation refresh frame.
+    const frame = view.requestAnimationFrame(() => {
+      if (this.#positionFrame !== frame) return
+      this.#positionFrame = null
+      this.refresh()
+    })
+    this.#positionFrame = frame
   }
 
   #cancelPositionFrame() {

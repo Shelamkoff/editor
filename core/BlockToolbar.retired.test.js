@@ -63,11 +63,11 @@ class FakeElement {
   getAnimations() { return [] }
 }
 
-function fixture() {
+function fixture(windowOptions = {}) {
   const win = {
     AbortController,
     addEventListener() {}, removeEventListener() {},
-    setTimeout, clearTimeout, innerWidth: 1200, innerHeight: 800,
+    setTimeout, clearTimeout, innerWidth: 1200, innerHeight: 800, ...windowOptions,
   }
   const document = Object.assign(new EventTarget(), {
     defaultView: win,
@@ -293,3 +293,60 @@ test('focus reentry cannot renew the old toolbar interval even if the menu regai
     assert.deepEqual(h.restorations, [])
   } finally { h.toolbar.destroy() }
 })
+
+
+// Model delivery of ResizeObserver notifications and animation frames only.
+// Toolbar positioning and teardown use the real implementation.
+function resizeFixture() {
+  const frames = new Map()
+  let notify, disconnected = false, nextId = 0
+  const h = fixture({
+    ResizeObserver: class {
+      constructor(callback) { notify = callback }
+      observe() {}
+      disconnect() { disconnected = true }
+    },
+    requestAnimationFrame(callback) { const id = ++nextId; frames.set(id, callback); return id },
+    cancelAnimationFrame(id) { frames.delete(id) },
+  })
+  let top = 60
+  h.block.getBoundingClientRect = () => ({ top, bottom: top + 30, left: 0, right: 500, width: 500, height: 30 })
+  return { ...h, frames, notify: () => notify(), move: value => { top = value },
+    get disconnected() { return disconnected },
+    flush() { for (const [id, callback] of [...frames]) { frames.delete(id); callback(0) } },
+  }
+}
+
+test('BlockToolbar applies observer-driven geometry outside delivery and coalesces the latest layout', () => {
+  const h = resizeFixture()
+  try {
+    assert.equal(h.toolbarNode.style.top, '0px')
+    h.notify()
+    h.move(80)
+    h.notify()
+    assert.equal(h.toolbarNode.style.top, '0px', 'observer delivery wrote layout synchronously')
+    assert.equal(h.frames.size, 1, 'multiple notifications should share one pending layout frame')
+    h.flush()
+    assert.equal(h.toolbarNode.style.top, '70px', 'frame must use the latest block geometry')
+    assert.equal(h.frames.size, 0)
+  } finally { h.toolbar.destroy() }
+})
+
+for (const retire of ['hide', 'destroy']) {
+  test(`BlockToolbar ${retire} cancels observer-driven layout and rejects late callbacks`, () => {
+    const h = resizeFixture()
+    try {
+      h.notify()
+      assert.equal(h.frames.size, 1)
+      const callback = [...h.frames.values()][0]
+      h.toolbar[retire]()
+      assert.equal(h.frames.size, 0)
+      h.move(100)
+      callback(0)
+      h.notify()
+      assert.equal(h.toolbarNode.style.top, '0px', 'retired resize callback changed presentation')
+      assert.equal(h.frames.size, 0)
+      if (retire === 'destroy') assert.equal(h.disconnected, true)
+    } finally { h.toolbar.destroy() }
+  })
+}
