@@ -72,3 +72,48 @@ test('regional Russian primary and English fallback follow their respective lang
   assert.equal(i18n.plural('native', 21), 'one:21')
   assert.equal(i18n.plural('fallback', 21), 'other')
 })
+
+test('primary and fallback locale merges own their forms and cannot change a frozen editor dictionary', () => {
+  const primary = { text: 'Primary', amount: { one: 'one:{count}', other: 'other:{count}' } }
+  const fallback = { text: 'Fallback', amount: { one: 'fallback one', other: 'fallback other' } }
+  const first = new I18n(primary, fallback, 'ru')
+  const second = new I18n(primary, fallback, 'ru')
+  const forms = { one: 'first {count}', few: 'few {count}', other: 'many {count}' }
+  const translated = { one: 'fallback {count}', other: 'fallback many {count}' }
+  first.merge({ amount: forms, empty: '' })
+  first.mergeFallback({ added: translated, empty: 'not empty' })
+  forms.one = 'caller change'
+  translated.other = 'caller change'
+  assert.equal(first.t('text'), 'Primary')
+  assert.equal(first.t('empty'), '')
+  assert.equal(first.has('added'), true)
+  assert.equal(second.has('added'), false)
+  assert.equal(first.plural('amount', 21), 'first 21')
+  assert.equal(first.plural('added', 21), 'fallback many 21')
+  assert.equal(second.plural('amount', 21), 'one:21')
+  assert.equal(first.isFrozen, false)
+  first.freeze()
+  first.freeze()
+  assert.equal(first.isFrozen, true)
+  assert.throws(() => first.merge({ text: 'late' }), /frozen/)
+  assert.throws(() => first.mergeFallback({ added: 'late' }), /frozen/)
+  assert.equal(first.t('text'), 'Primary')
+  assert.equal(first.plural('added', 21), 'fallback many 21')
+  assert.equal(Object.isFrozen(forms), false)
+  assert.equal(Object.isFrozen(translated), false)
+  second.merge({ text: 'Second editor' })
+  assert.equal(second.t('text'), 'Second editor')
+  assert.equal(first.t('text'), 'Primary')
+})
+
+test('plural fallback forms preserve empty messages, inject the actual count and support ordinary strings', () => {
+  const i18n = new I18n({ amount: { one: '', other: 'Count {count}: {label}' },
+    partial: { few: 'Few {count}' }, plain: 'Count {count}: {label}' }, undefined, 'ru')
+  const params = { count: 99, label: 'items' }
+  assert.equal(i18n.plural('amount', 1, params), '')
+  assert.equal(i18n.plural('amount', 2, params), 'Count 2: items')
+  assert.equal(i18n.plural('partial', 1), 'Few 1')
+  assert.equal(i18n.t('partial'), 'Few {count}')
+  assert.equal(i18n.plural('plain', 3, params), 'Count 3: items')
+  assert.deepEqual(params, { count: 99, label: 'items' })
+})
