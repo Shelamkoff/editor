@@ -629,3 +629,44 @@ test('external native control focus does not authorize a stale selection inside 
     focus: { blockId: 'a', fieldKey: 'text', offset: 4 },
   }, 'A legitimately focused rich-text field was blocked by the external-control guard')
 })
+
+for (const direction of ['forward', 'backward']) {
+  test(`plain-text restoration preserves the directed UTF-16 range (${direction})`, () => {
+    const h = fixture({ mode: 'plain-text' })
+    const { element } = h.field()
+    element.value = 'A🙂BC'
+    const point = offset => ({ blockId: 'a', fieldKey: 'text', offset })
+    const bookmark = direction === 'backward'
+      ? { anchor: point(4), focus: point(1) }
+      : { anchor: point(1), focus: point(4) }
+    h.reconciler.resolveEditableTarget = node => node === element
+      ? { ...h.field(), blockId: 'a', fieldKey: 'text' } : null
+    assert.equal(h.selection.restore(bookmark), true)
+    assert.deepEqual([element.selectionStart, element.selectionEnd, element.selectionDirection], [1, 4, direction])
+    assert.deepEqual(h.selection.capture(), bookmark)
+  })
+
+  test(`plain-text restoration rejects a reversed native direction (${direction})`, () => {
+    const h = fixture({ mode: 'plain-text' })
+    const { element } = h.field()
+    const point = offset => ({ blockId: 'a', fieldKey: 'text', offset })
+    const bookmark = direction === 'backward'
+      ? { anchor: point(4), focus: point(1) }
+      : { anchor: point(1), focus: point(4) }
+    const setRange = element.setSelectionRange.bind(element)
+    element.setSelectionRange = (start, end) => setRange(start, end, direction === 'backward' ? 'forward' : 'backward')
+    assert.equal(h.selection.restore(bookmark), false, 'matching numeric endpoints alone do not prove the directed bookmark')
+    assert.deepEqual([element.selectionStart, element.selectionEnd], [1, 4])
+  })
+}
+
+test('native none direction is equivalent to forward, and a collapsed range has no direction', () => {
+  const h = fixture({ mode: 'plain-text' })
+  const { element } = h.field()
+  const setRange = element.setSelectionRange.bind(element)
+  element.setSelectionRange = (start, end) => setRange(start, end, 'none')
+  const point = offset => ({ blockId: 'a', fieldKey: 'text', offset })
+  assert.equal(h.selection.restore({ anchor: point(1), focus: point(4) }), true)
+  assert.equal(h.selection.restore({ anchor: point(4), focus: point(1) }), false)
+  assert.equal(h.selection.restore({ anchor: point(2), focus: point(2) }), true)
+})

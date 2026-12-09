@@ -175,7 +175,10 @@ export class LogicalSelection {
         element.setSelectionRange(start,end,a<=f?'forward':'backward')
         // Some native input controls silently ignore selection setters.
         // Do not report success unless the intended UTF-16 range is present.
+        // Plain-text capture treats native "none" as forward. For a
+        // noncollapsed range, matching offsets alone do not prove direction.
         return element.selectionStart===start && element.selectionEnd===end
+          && (start===end || (element.selectionDirection==='backward')===(a>f))
           && this.#sameCurrentOwners(bookmark,anchor,focus)
           && this.#root.ownerDocument.activeElement===element
       } catch {
