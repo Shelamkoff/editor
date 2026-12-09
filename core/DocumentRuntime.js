@@ -344,10 +344,14 @@ export class DocumentRuntime {
     }
   }
 
-  /** Commit a controller action with its planned caret after projection. */
-  interact(name, operation, selectionAfter) {
+  /** Commit a controller action with its planned selection after projection.
+   * A controller that has already verified the author interval before taking
+   * menu focus can also supply that interval for Undo. Otherwise the engine
+   * captures the live selection as before.
+   */
+  interact(name, operation, selectionAfter, selectionBefore = undefined) {
     this.#assertInteractionMutation()
-    return this.#engine.execute({ origin: 'user', name, selectionAfter }, operation)
+    return this.#engine.execute({ origin: 'user', name, selectionAfter, selectionBefore }, operation)
   }
 
   /** Shared internal boundary for completely captured synchronous extension values.

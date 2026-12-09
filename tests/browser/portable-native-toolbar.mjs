@@ -67,11 +67,13 @@ export async function runPortableNativeToolbar(browser, origin) {
       state = await read(page)
       assert.deepEqual(state.blocks, initial.blocks)
       assert.deepEqual(history(state), [false, true])
+      assert.deepEqual([state.native.anchor, state.native.focus], expected, 'Undo lost the directed author range')
       await page.keyboard.press('Control+Shift+z')
       await awaitLevel(page, 3)
       state = await read(page)
       assert.deepEqual(state.blocks, after.blocks)
       assert.deepEqual(history(state), [true, false])
+      assert.deepEqual([state.native.anchor, state.native.focus], expected, 'Redo lost the directed author range')
       result.status = 'PASS'
     } catch (error) { result.error = error?.stack || String(error) }
     finally {

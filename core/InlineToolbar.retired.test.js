@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { getEventListeners } from 'node:events'
 import { InlineToolbar } from './InlineToolbar.js'
+import { DocumentRuntime } from './DocumentRuntime.js'
+import { createHeadingPlugin } from '../plugins/heading/index.js'
 
 class FakeNode {
   constructor(tag, ownerDocument) {
@@ -174,7 +176,7 @@ test('InlineToolbar releases its document focus acquisition listener on destroy'
 
 // Exercise the real toolbar and selection token admission. The double only
 // supplies the platform's directed Selection and mounted field geometry.
-function directedToolbarFixture({ clearOnToolbarFocus = false, focusEvents = clearOnToolbarFocus } = {}) {
+function directedToolbarFixture({ clearOnToolbarFocus = false, focusEvents = clearOnToolbarFocus, realHistory = false, backward = false } = {}) {
   const win = {
     AbortController, setTimeout, clearTimeout, innerWidth: 1200, innerHeight: 800,
     addEventListener() {}, removeEventListener() {}, getSelection: () => native,
@@ -203,8 +205,8 @@ function directedToolbarFixture({ clearOnToolbarFocus = false, focusEvents = cle
     getBoundingClientRect: () => field.getBoundingClientRect(),
     toString: () => 'eading',
   }
-  const native = { rangeCount: 1, isCollapsed: false, anchorNode: text, anchorOffset: 1,
-    focusNode: text, focusOffset: 7, getRangeAt: () => range }
+  const native = { rangeCount: 1, isCollapsed: false, anchorNode: text, anchorOffset: backward ? 7 : 1,
+    focusNode: text, focusOffset: backward ? 1 : 7, getRangeAt: () => range }
   const clearNative = () => Object.assign(native, { rangeCount: 0, isCollapsed: true, anchorNode: null, focusNode: null, anchorOffset: 0, focusOffset: 0 })
   if (focusEvents) document.focusElement = target => {
     if (document.activeElement === target) return
@@ -216,10 +218,15 @@ function directedToolbarFixture({ clearOnToolbarFocus = false, focusEvents = cle
     document.dispatchEvent(event)
   }
   const point = offset => ({ blockId: 'a', fieldKey: 'text', offset })
-  const selection = { capture: () => ({ anchor: point(native.anchorOffset), focus: point(native.focusOffset) }) }
+  const restored = []
+  const selection = {
+    capture: () => realHistory && document.activeElement !== field ? null
+      : ({ anchor: point(native.anchorOffset), focus: point(native.focusOffset) }),
+    restore(bookmark) { restored.push(bookmark); return true },
+  }
   const record = { id: 'a', type: 'heading', data: { text: 'Heading text', level: 2 } }
   const conversions = []
-  const runtime = {
+  let runtime = {
     health: 'ready', readOnly: false, generation: 1, revision: 0,
     prepareExtensionValue: callback => callback(), canAccessFormattingSelection: () => true,
     get: id => id === 'a' ? record : null, indexOf: id => id === 'a' ? 0 : -1, ids: () => ['a'],
@@ -233,14 +240,21 @@ function directedToolbarFixture({ clearOnToolbarFocus = false, focusEvents = cle
     getEditableFields: id => id === 'a' ? [descriptor] : [],
     getElement: id => id === 'a' ? block : null,
   }
-  const registry = { blockTypes: ['heading', 'paragraph'], getBlockDefinition: type => type === 'paragraph'
+  let registry = { blockTypes: ['heading', 'paragraph'], getBlockDefinition: type => type === 'paragraph'
     ? { type, label: { key: 'title', fallback: 'Paragraph' } } : ({ type: 'heading',
     label: { key: 'title', fallback: 'Heading' }, capabilities: { inlineControls: {
       kind: 'actions', actions: () => [{ id: 'h2', label: { key: 'h2', fallback: 'Heading 2' }, active: true }],
       apply: data => data,
     } },
   }) }
-  const toolbar = new InlineToolbar({ root, runtime, registry, reconciler, selection, view: { element: reconciler.getElement } })
+  if (realHistory) {
+    const heading = createHeadingPlugin({ injectStyles: false })
+    registry = { blockTypes: ['heading'], defaultBlockType: 'heading',
+      hasBlock: type => type === 'heading', getBlockDefinition: type => type === 'heading' ? heading : undefined,
+      getInlineDefinition: () => undefined }
+    runtime = new DocumentRuntime({ registry, data: { version: '2.0.0', blocks: [{ ...record, dataVersion: 2 }] }, selection })
+  }
+  const toolbar = new InlineToolbar({ root, runtime, registry, reconciler, selection, view: { element: reconciler.getElement, reconcileInteraction() {} } })
   toolbar.show()
   const element = root.children.find(node => node.className === 'oe-inline-toolbar')
   const panel = element.children.find(node => node.className === 'oe-inline-toolbar__panel')
@@ -257,7 +271,7 @@ function directedToolbarFixture({ clearOnToolbarFocus = false, focusEvents = cle
     assert.ok(item, 'fixture must present the conversion action')
     return () => item.captured('click')({ preventDefault() {}, stopPropagation() {} })
   }
-  return { toolbar, control, native, open, field, text, runtime, descriptor, conversions, openType, clearNative, root, document, element }
+  return { toolbar, control, native, open, field, text, runtime, descriptor, conversions, openType, clearNative, root, document, element, restored }
 }
 
 test('a toolbar level menu accepts its original directed native selection', () => {
@@ -532,3 +546,34 @@ test('a rejected newer native interval cannot revive the transferred range when 
     assert.equal(h.control.getAttribute('aria-expanded'), 'false', 'a previously rejected interval revived an older transfer')
   } finally { h.toolbar.destroy() }
 })
+
+// Real toolbar, Heading capability, document runtime and history. Only the
+// browser focus/selection boundary is modelled: a menu button cannot capture
+// an author bookmark after it takes focus.
+for (const backward of [false, true]) {
+  test(`heading level action records its admitted ${backward ? 'backward' : 'forward'} author interval for Undo and Redo`, () => {
+    const h = directedToolbarFixture({ realHistory: true, backward })
+    try {
+      const point = offset => ({ blockId: 'a', fieldKey: 'text', offset })
+      const bookmark = { anchor: point(backward ? 7 : 1), focus: point(backward ? 1 : 7) }
+      h.control.focus()
+      h.open()
+      assert.equal(h.control.getAttribute('aria-expanded'), 'true')
+      const menu = h.element.children.find(node => node.className === 'oe-inline-toolbar__level-dropdown')
+      const action = menu.children[0].children.find(node => node.dataset.actionId === 'h3')
+      assert.ok(action, 'Heading level 3 must be available')
+      action.focus()
+      action.captured('click')({ preventDefault() {}, stopPropagation() {} })
+      assert.deepEqual(h.runtime.get('a').data, { text: 'Heading text', level: 3 })
+      assert.equal(h.runtime.canUndo, true)
+      assert.equal(h.runtime.undo(), true)
+      assert.deepEqual(h.runtime.get('a').data, { text: 'Heading text', level: 2 })
+      assert.deepEqual(h.restored.at(-1), bookmark, 'Undo must restore the author interval, not the menu focus')
+      assert.equal(h.runtime.canUndo, false)
+      assert.equal(h.runtime.redo(), true)
+      assert.deepEqual(h.runtime.get('a').data, { text: 'Heading text', level: 3 })
+      assert.deepEqual(h.restored.at(-1), bookmark)
+      assert.equal(h.runtime.canRedo, false)
+    } finally { h.toolbar.destroy(); h.runtime.destroy() }
+  })
+}
