@@ -701,3 +701,60 @@ test('a hidden descendant cannot receive a retained token during its owning muta
   assert.equal(state.port.restore(token), false)
   assert.deepEqual(state.applied, [])
 })
+
+for (const separateBlocks of [false, true]) {
+  test(`backward selection follows declared ${separateBlocks ? 'block' : 'field'} order rather than endpoint offsets`, () => {
+    const h = fixture()
+    const second = { ...h.field, childNodes: [] }
+    const secondText = { ...h.text, textContent: 'Bravo', parentNode: second, parentElement: second }
+    second.childNodes.push(secondText)
+    h.root.contains = node => h.field.contains(node) || second.contains(node)
+    const firstId = separateBlocks ? 'z' : 'block'
+    const secondId = separateBlocks ? 'a' : 'block'
+    const firstField = { key: 'text', mode: 'rich-text', element: h.field }
+    const secondField = { key: 'caption', mode: 'rich-text', element: second }
+    const firstShell = { contains: node => h.field.contains(node) || (!separateBlocks && second.contains(node)) }
+    const secondShell = separateBlocks ? { contains: node => second.contains(node) } : firstShell
+    h.runtime.indexOf = id => id === firstId ? 0 : id === secondId ? 1 : -1
+    h.reconciler.getElement = id => id === firstId ? firstShell : id === secondId ? secondShell : null
+    h.reconciler.getEditableFields = id => separateBlocks
+      ? id === firstId ? [firstField] : id === secondId ? [secondField] : []
+      : id === firstId ? [firstField, secondField] : []
+    h.reconciler.getEditableField = (id, key) => h.reconciler.getEditableFields(id).find(field => field.key === key)
+    const start = { blockId: firstId, fieldKey: 'text', offset: 4 }
+    const end = { blockId: secondId, fieldKey: 'caption', offset: 1 }
+    const selected = { anchor: end, focus: start }
+    h.setBookmark(selected)
+    h.setRange({ startContainer: h.text, startOffset: 4, endContainer: secondText, endOffset: 1,
+      collapsed: false, cloneRange() { return { ...this } } })
+    h.port.activate()
+    const token = h.port.capture()
+    assert.ok(token)
+    assert.equal(h.port.isValid(token), true)
+    const range = h.port.resolveOwnResult(selected)
+    assert.equal(range.startContainer, h.text)
+    assert.equal(range.startOffset, 4)
+    assert.equal(range.endContainer, secondText)
+    assert.equal(range.endOffset, 1)
+    assert.deepEqual(h.applied, [])
+    assert.equal(h.port.restore(token), true)
+    h.setMutation(true)
+    assert.equal(h.port.restore(token, { endOffsetDelta: 2 }), true)
+    assert.deepEqual(h.applied, [selected, { anchor: { ...end, offset: 3 }, focus: start }])
+  })
+}
+
+test('range cloning cannot return a snapshot after the native adapter retires its owner', () => {
+  const h = fixture()
+  h.port.activate()
+  let cloned = 0
+  h.setRange({ ...h.port.range, cloneRange() {
+    cloned++
+    h.port.revoke()
+    return { ...this }
+  } })
+  assert.equal(h.port.range, null)
+  assert.equal(cloned, 1)
+  assert.equal(h.port.capture(), null)
+  assert.deepEqual(h.applied, [])
+})
