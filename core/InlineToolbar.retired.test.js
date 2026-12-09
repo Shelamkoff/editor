@@ -6,6 +6,7 @@ import { InlineToolbar } from './InlineToolbar.js'
 class FakeNode {
   constructor(tag, ownerDocument) {
     this.tagName = tag.toUpperCase()
+    this.nodeType = 1
     this.ownerDocument = ownerDocument
     this.children = []
     this.listeners = new Map()
@@ -35,6 +36,14 @@ class FakeNode {
     if (index >= 0) this.parentElement.children.splice(index, 1)
     this.parentElement = null
   }
+  get childNodes() { return this.children }
+  get parentNode() { return this.parentElement }
+  get previousSibling() {
+    const siblings = this.parentElement?.children ?? []
+    return siblings[siblings.indexOf(this) - 1] ?? null
+  }
+  hasAttribute(name) { return this.attributes.has(name) }
+  closest() { return null }
   setAttribute(name, value) { this.attributes.set(name, String(value)) }
   getAttribute(name) { return this.attributes.get(name) ?? null }
   removeAttribute(name) { this.attributes.delete(name) }
@@ -157,4 +166,92 @@ test('InlineToolbar releases its document focus acquisition listener on destroy'
   h.toolbar.destroy()
   assert.equal(getEventListeners(h.document, 'focusin').length, 0,
     'document retained the destroyed inline toolbar focus listener')
+})
+
+
+// Exercise the real toolbar and selection token admission. The double only
+// supplies the platform's directed Selection and mounted field geometry.
+function directedToolbarFixture() {
+  const win = {
+    AbortController, setTimeout, clearTimeout, innerWidth: 1200, innerHeight: 800,
+    addEventListener() {}, removeEventListener() {}, getSelection: () => native,
+  }
+  const document = Object.assign(new EventTarget(), {
+    defaultView: win,
+    createElement(tag) { return new FakeNode(tag, document) },
+    createDocumentFragment() { return new FakeNode('fragment', document) },
+  })
+  const root = document.createElement('main')
+  const block = document.createElement('section')
+  const field = document.createElement('h2')
+  field.contentEditable = 'true'
+  field.setAttribute('contenteditable', 'true')
+  const text = document.createElement('text')
+  text.nodeType = 3
+  text.textContent = 'Heading text'
+  field.append(text)
+  block.append(field)
+  root.append(block)
+  document.activeElement = field
+  const range = {
+    startContainer: text, startOffset: 1, endContainer: text, endOffset: 7,
+    collapsed: false, cloneRange() { return { ...this } },
+    intersectsNode: node => node === field,
+    getBoundingClientRect: () => field.getBoundingClientRect(),
+    toString: () => 'eading',
+  }
+  const native = { rangeCount: 1, isCollapsed: false, anchorNode: text, anchorOffset: 1,
+    focusNode: text, focusOffset: 7, getRangeAt: () => range }
+  const point = offset => ({ blockId: 'a', fieldKey: 'text', offset })
+  const selection = { capture: () => ({ anchor: point(native.anchorOffset), focus: point(native.focusOffset) }) }
+  const record = { id: 'a', type: 'heading', data: { text: 'Heading text', level: 2 } }
+  const runtime = {
+    health: 'ready', readOnly: false, generation: 1, revision: 0,
+    prepareExtensionValue: callback => callback(), canAccessFormattingSelection: () => true,
+    get: id => id === 'a' ? record : null, indexOf: id => id === 'a' ? 0 : -1, ids: () => ['a'],
+  }
+  const descriptor = { key: 'text', fieldKey: 'text', blockId: 'a', element: field, mode: 'rich-text' }
+  const reconciler = {
+    resolveEditableTarget: node => field.contains(node) ? descriptor : null,
+    getEditableField: (id, key) => id === 'a' && key === 'text' ? descriptor : null,
+    getEditableFields: id => id === 'a' ? [descriptor] : [],
+    getElement: id => id === 'a' ? block : null,
+  }
+  const registry = { blockTypes: ['heading'], getBlockDefinition: () => ({ type: 'heading',
+    label: { key: 'title', fallback: 'Heading' }, capabilities: { inlineControls: {
+      kind: 'actions', actions: () => [{ id: 'h2', label: { key: 'h2', fallback: 'Heading 2' }, active: true }],
+      apply: data => data,
+    } },
+  }) }
+  const toolbar = new InlineToolbar({ root, runtime, registry, reconciler, selection, view: { element: reconciler.getElement } })
+  toolbar.show()
+  const element = root.children.find(node => node.className === 'oe-inline-toolbar')
+  const panel = element.children.find(node => node.className === 'oe-inline-toolbar__panel')
+  const control = panel.children.find(node => node.className === 'oe-inline-toolbar__level-select')
+  const open = () => control.captured('click')({ preventDefault() {}, stopPropagation() {} })
+  assert.equal(element.style.display, 'flex', 'fixture must present the accepted author selection')
+  assert.equal(control.disabled, false, 'fixture must present the heading level control')
+  return { toolbar, control, native, open, field, text }
+}
+
+test('a toolbar level menu accepts its original directed native selection', () => {
+  const h = directedToolbarFixture()
+  try {
+    h.control.focus()
+    h.open()
+    assert.equal(h.control.getAttribute('aria-expanded'), 'true')
+  } finally { h.toolbar.destroy() }
+})
+
+test('reversing a native selection without changing its ordered range retires the old toolbar token', () => {
+  const h = directedToolbarFixture()
+  try {
+    h.control.focus()
+    // Native selectionchange is queued. The ordered Range remains identical.
+    h.native.anchorOffset = 7
+    h.native.focusOffset = 1
+    h.open()
+    assert.equal(h.control.getAttribute('aria-expanded'), 'false', 'a reversed interval renewed old authority')
+    assert.deepEqual([h.native.anchorOffset, h.native.focusOffset], [7, 1])
+  } finally { h.toolbar.destroy() }
 })

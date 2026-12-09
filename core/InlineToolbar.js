@@ -8,6 +8,7 @@ import { InlineToolMounts } from './InlineToolMounts.js'
 import { InlineSelectionAuthority } from './InlineSelectionAuthority.js'
 import { synchronousResult } from '../shared/synchronousResult.js'
 import { shortcutKey } from '../shared/shortcutKey.js'
+import { getTextOffset } from '../shared/textOffset.js'
 
 function matchesShortcut(combo, event) {
   if (!combo || typeof combo !== 'string') return false
@@ -124,7 +125,24 @@ export class InlineToolbar {
           && this.#bookmark?.anchor.fieldKey === this.#bookmark?.focus.fieldKey
           && !this.#bookmark?.conversionCaret
         const range = local ? nativeRange : this.#selectionPort?.range ?? nativeRange
-        return range && this.#bookmark ? { range, bookmark: this.#bookmark } : null
+        const bookmark = this.#bookmark
+        if (!range || !bookmark) return null
+        if (local) {
+          // Range orders its boundaries regardless of the native gesture's
+          // direction. A reversed selection with the same extent must not
+          // authorize a previously issued token before selectionchange runs.
+          const { anchorNode, anchorOffset, focusNode, focusOffset } = native
+          const active = document.activeElement
+          const field = this.#reconciler.getEditableField(bookmark.anchor.blockId, bookmark.anchor.fieldKey)
+          if (!field || field.mode !== 'rich-text' || !anchorNode || !focusNode
+            || !field.element.contains(anchorNode) || !field.element.contains(focusNode)
+            || getTextOffset(field.element, anchorNode, anchorOffset) !== bookmark.anchor.offset
+            || getTextOffset(field.element, focusNode, focusOffset) !== bookmark.focus.offset
+            || native.anchorNode !== anchorNode || native.anchorOffset !== anchorOffset
+            || native.focusNode !== focusNode || native.focusOffset !== focusOffset
+            || document.activeElement !== active || this.#bookmark !== bookmark) return null
+        }
+        return { range, bookmark }
       },
       restoreSelection: bookmark => this.#restoreSelection(bookmark),
       canAccess: () => !this.#destroyed && !this.#readOnly

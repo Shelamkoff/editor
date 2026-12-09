@@ -126,6 +126,22 @@ for (const retirement of ['document revision', 'same-key field replacement', 'na
   })
 }
 
+test('reversing the directed author range immediately retires the previous keyboard menu token', async () => {
+  const h = await setup(false)
+  const before = h.editor.save().blocks
+  h.button.focus()
+  const native = window.getSelection()
+  // The actual native selection changes direction, but not its DOM Range.
+  // Do not wait for selectionchange: the old command must already be inert.
+  native.setBaseAndExtent(h.field.firstChild, 7, h.field.firstChild, 1)
+  equal([native.anchorOffset, native.focusOffset], [7, 1], 'Fixture failed to reverse the selection')
+  key(h.button, 'ArrowDown')
+  equal(h.button.getAttribute('aria-expanded'), 'false', 'Reversed native range authorized a stale menu')
+  equal(h.editor.save().blocks, before)
+  equal(h.editor.canUndo, false)
+  equal([native.anchorOffset, native.focusOffset], [7, 1], 'Rejected action changed the newer direction')
+})
+
 for (const change of ['selection', 'foreign focus']) {
   test(`an open Heading menu cannot apply its old selection after a newer ${change}`, async () => {
     const h = await setup()
