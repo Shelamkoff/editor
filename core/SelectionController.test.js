@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { getEventListeners } from 'node:events'
 import { SelectionController } from './SelectionController.js'
 import { DocumentStore } from './DocumentStore.js'
 import { HistoryStore } from './HistoryStore.js'
@@ -252,14 +253,13 @@ function mountedRestoreFixture({ onFocus, onSelection, blocks = ['a','b'], suppo
     },
   }
   const highlights = new Map()
-  const document = {
+  const document = Object.assign(new EventTarget(), {
     activeElement: null,
     defaultView: { AbortController, getSelection: () => native,
       ...(supportsHighlight ? { CSS: { highlights }, Highlight: class {
         constructor(range) { this.range = range }
       } } : {}),
     },
-    addEventListener() {},
     createRange() {
       const range = {
         startContainer: null, endContainer: null,
@@ -271,7 +271,7 @@ function mountedRestoreFixture({ onFocus, onSelection, blocks = ['a','b'], suppo
       }
       return range
     },
-  }
+  })
   function field(id) {
     const element = {
       nodeType: 1, tagName: 'DIV', childNodes: [],
@@ -326,15 +326,14 @@ function mountedRestoreFixture({ onFocus, onSelection, blocks = ['a','b'], suppo
       return null
     },
   }
-  const root = {
+  const root = Object.assign(new EventTarget(), {
     ownerDocument: document,
-    addEventListener() {},
     classList: { add() {}, remove() {} },
     contains() { return true },
-  }
+  })
   const controller = new SelectionController({ root, runtime, reconciler, view })
   const context = {
-    controller, document, runtime, reconciler, view, fields, native, selections, calls, highlights,
+    controller, root, document, runtime, reconciler, view, fields, native, selections, calls, highlights,
     replace(id) { fields.set(id, field(id)); return fields.get(id) },
   }
   const point = (id, offset) => ({ blockId: id, fieldKey: 'text', offset })
@@ -1394,3 +1393,103 @@ for (const retirement of ['clear', 'destroy']) {
     } finally { h.controller.destroy() }
   })
 }
+
+
+// Keep the real event subscriptions and the observable selection/highlight
+// ports. Only the native Selection and DOM geometry are modeled here.
+for (const [type, retire] of [
+  ['focusin', h => { h.document.activeElement = { nodeType: 1 } }],
+  ['selectionchange', h => { h.native.focusOffset = 3 }],
+]) {
+  test(`projected selection retires immediately on ${type} without a logical getter`, t => {
+    const h = clippedRangeFixture()
+    t.after(() => h.controller.destroy())
+    const bookmark = { anchor: h.point('a', 1), focus: h.point('b', 4) }
+    assert.equal(h.controller.restore(bookmark), true)
+    assert.equal(h.highlights.size, 1)
+    assert.deepEqual(h.view.selectedIds, ['a', 'b'])
+    // An event without a changed native owner must leave the range intact.
+    h.document.dispatchEvent(new Event(type))
+    assert.equal(h.highlights.size, 1)
+    assert.deepEqual(h.view.selectedIds, ['a', 'b'])
+    retire(h)
+    const nativeBefore = [h.native.anchorNode, h.native.anchorOffset, h.native.focusNode, h.native.focusOffset]
+    const activeBefore = h.document.activeElement
+    h.document.dispatchEvent(new Event(type))
+    // Do not call active, range or bookmark before these assertions: those
+    // getters also reconcile ownership and would hide a missing listener.
+    assert.equal(h.highlights.size, 0, 'retired selection is still highlighted after event delivery')
+    assert.deepEqual(h.view.selectedIds, [])
+    assert.equal(h.document.activeElement, activeBefore)
+    assert.deepEqual([h.native.anchorNode, h.native.anchorOffset, h.native.focusNode, h.native.focusOffset], nativeBefore)
+    assert.equal(h.controller.bookmark, null)
+  })
+}
+
+test('document pointer events clear only the retired editor-owned native selection', t => {
+  const h = mountedRestoreFixture({ supportsHighlight: true })
+  t.after(() => h.controller.destroy())
+  h.root.contains = node => [...h.fields.values()].some(field => field.element.contains(node))
+  const bookmark = { anchor: h.point('a', 1), focus: h.point('b', 4) }
+  const pointer = target => {
+    const event = new Event('mousedown', { cancelable: true })
+    Object.defineProperty(event, 'target', { value: target })
+    assert.equal(h.document.dispatchEvent(event), true)
+  }
+  assert.equal(h.controller.restore(bookmark), true)
+  pointer(h.fields.get('a').element)
+  assert.equal(h.highlights.size, 1)
+  assert.deepEqual(h.view.selectedIds, ['a', 'b'])
+  assert.equal(h.native.rangeCount, 1)
+  const outside = { nodeType: 1 }
+  pointer(outside)
+  assert.equal(h.highlights.size, 0)
+  assert.deepEqual(h.view.selectedIds, [])
+  assert.equal(h.native.rangeCount, 0)
+
+  h.controller.selectBlocks(['a'])
+  const foreignText = { nodeType: 3 }
+  Object.assign(h.native, { anchorNode: foreignText, focusNode: foreignText, anchorOffset: 1, focusOffset: 2, rangeCount: 1 })
+  pointer(outside)
+  assert.deepEqual(h.view.selectedIds, [])
+  assert.equal(h.native.rangeCount, 1, 'another owner’s native selection must remain intact')
+  assert.equal(h.native.anchorNode, foreignText)
+  assert.equal(h.native.focusNode, foreignText)
+  assert.deepEqual([h.native.anchorOffset, h.native.focusOffset], [1, 2])
+})
+
+test('destroy removes actual selection subscriptions without affecting another editor in the same document', t => {
+  const h = mountedRestoreFixture()
+  const types = ['mousemove', 'mouseup', 'selectionchange', 'focusin', 'mousedown']
+  const rootTypes = ['mousedown', 'dragstart']
+  const siblingRoot = Object.assign(new EventTarget(), {
+    ownerDocument: h.document,
+    classList: { add() {}, remove() {} }, contains: () => false,
+  })
+  const siblingView = { selectedIds: [], clearSelection() { this.selectedIds = [] } }
+  const sibling = new SelectionController({ root: siblingRoot, runtime: h.runtime, reconciler: h.reconciler, view: siblingView })
+  t.after(() => { h.controller.destroy(); sibling.destroy() })
+  const external = () => {}
+  const surviving = new Map()
+  for (const type of types) {
+    h.document.addEventListener(type, external)
+    const listeners = getEventListeners(h.document, type)
+    assert.equal(listeners.length, 3, type)
+    surviving.set(type, listeners.slice(1))
+  }
+  for (const type of rootTypes) {
+    h.root.addEventListener(type, external)
+    assert.equal(getEventListeners(h.root, type).length, 2, type)
+    assert.equal(getEventListeners(siblingRoot, type).length, 1, type)
+  }
+  h.controller.destroy()
+  h.controller.destroy()
+  for (const type of types) assert.deepEqual(getEventListeners(h.document, type), surviving.get(type), type)
+  for (const type of rootTypes) {
+    assert.deepEqual(getEventListeners(h.root, type), [external], type)
+    assert.equal(getEventListeners(siblingRoot, type).length, 1, type)
+  }
+  sibling.destroy()
+  for (const type of types) assert.deepEqual(getEventListeners(h.document, type), [external], type)
+  for (const type of rootTypes) assert.deepEqual(getEventListeners(siblingRoot, type), [], type)
+})
