@@ -38,9 +38,35 @@ test('cross-item Enter retains empty endpoints as the authored new line',()=>{
   assert.deepEqual(result,{data:{items:[{id:'a',text:''},{id:'b',text:''}]},focus:{fieldKey:'item:b',offset:0}})
 })
 
-test('item split declines same-field, reversed, missing and unsliceable boundaries',()=>{
-  const capability=createItemSelectionSlice(),data={items:[{id:'a',text:'A'},{id:'b',text:'B'}]},context={sliceField:()=>null,createId(){throw Error('No allocation')}}
-  for(const[start,end]of[['a','a'],['b','a'],['missing','b'],['a','b']]){
-    assert.equal(capability.split(data,{fieldKey:'item:'+start,offset:0},{fieldKey:'item:'+end,offset:1},context),null)
+test('item split declines same-field, reversed and missing boundaries even when the slice provider returns valid text',()=>{
+  const capability=createItemSelectionSlice(),data={items:[{id:'a',text:'Alpha'},{id:'b',text:'Bravo'}]}
+  const context={
+    sliceField(key){
+      if(key==='item:a')return {before:'Al',selected:'pha',after:''}
+      if(key==='item:b')return {before:'',selected:'Bra',after:'vo'}
+      return null
+    },
+    createId:prefix=>prefix+'-new',
   }
+  for(const[start,end]of[['a','a'],['b','a'],['missing','b'],['a','missing']]){
+    assert.equal(capability.split(data,{fieldKey:'item:'+start,offset:2},{fieldKey:'item:'+end,offset:3},context),null)
+  }
+  assert.deepEqual(data,{items:[{id:'a',text:'Alpha'},{id:'b',text:'Bravo'}]})
 })
+
+for(const unavailable of ['item:a','item:b']){
+  test(`item split declines a valid range when its endpoint ${unavailable} cannot be sliced`,()=>{
+    const capability=createItemSelectionSlice(),data={items:[{id:'a',text:'Alpha'},{id:'b',text:'Bravo'}]}
+    const context={
+      sliceField(key){
+        if(key===unavailable)return null
+        if(key==='item:a')return {before:'Al',selected:'pha',after:''}
+        if(key==='item:b')return {before:'',selected:'Bra',after:'vo'}
+        throw new Error('Unexpected field: '+key)
+      },
+      createId:prefix=>prefix+'-new',
+    }
+    assert.equal(capability.split(data,{fieldKey:'item:a',offset:2},{fieldKey:'item:b',offset:3},context),null)
+    assert.deepEqual(data,{items:[{id:'a',text:'Alpha'},{id:'b',text:'Bravo'}]})
+  })
+}

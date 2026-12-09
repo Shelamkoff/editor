@@ -13,11 +13,17 @@ test('fully selected List item is removed despite empty mark wrappers, retaining
 
 test('partly selected List item retains its authored break and ID without requiring DOM parsing',()=>{
  const result=slice({style:'unordered',items:[{id:'b',text:'<b>Alpha</b><br>'}]},{field:key=>({fieldKey:key,before:'<b></b>',selected:'<b>Alpha</b>',after:'<br>',whole:false}),createId(){throw Error('An unselected authored break remains')}})
- assert.deepEqual(result.remaining,{style:'unordered',items:[{id:'b',text:'<b></b><br>'}]})
+ assert.deepEqual(result,{parts:[{kind:'local-block',data:{style:'unordered',items:[{id:'b',text:'<b>Alpha</b>'}]}}],remaining:{style:'unordered',items:[{id:'b',text:'<b></b><br>'}]},focus:null})
 })
 
 test('whole sole item Cut retains exactly one fresh empty editing item',()=>{
  const allocated=[],result=slice({style:'ordered',items:[{id:'b',text:'<b>Alpha</b>'}]},{field:key=>({fieldKey:key,before:'<b></b>',selected:'<b>Alpha</b>',after:'',whole:true}),createId(prefix){allocated.push(prefix);return'replacement'}})
- assert.deepEqual(result.remaining,{style:'ordered',items:[{id:'replacement',text:''}]})
+ assert.deepEqual(result,{parts:[{kind:'local-block',data:{style:'ordered',items:[{id:'b',text:'<b>Alpha</b>'}]}}],remaining:{style:'ordered',items:[{id:'replacement',text:''}]},focus:null})
  assert.deepEqual(allocated,['item'])
+})
+
+test('List clipboard rejects a range that intersects no item',()=>{
+ const data={style:'unordered',items:[{id:'a',text:'Alpha'}]}
+ assert.throws(()=>slice(data,{field:()=>null,createId:prefix=>prefix+'-new'}),/selection is empty/)
+ assert.deepEqual(data,{style:'unordered',items:[{id:'a',text:'Alpha'}]})
 })

@@ -10,9 +10,15 @@ test('fully selected Checklist item leaves no mark-only ghost while unchecked/ch
 })
 test('partly selected Checklist item retains its authored break and checked state without DOM parsing',()=>{
  const result=slice({items:[{id:'b',text:'<b>Alpha</b><br>',checked:true}]},{field:key=>({fieldKey:key,before:'<b></b>',selected:'<b>Alpha</b>',after:'<br>',whole:false}),createId(){throw Error('Unselected break remains')}})
- assert.deepEqual(result.remaining,{items:[{id:'b',text:'<b></b><br>',checked:true}]})
+ assert.deepEqual(result,{parts:[{kind:'local-block',data:{items:[{id:'b',text:'<b>Alpha</b>',checked:true}]}}],remaining:{items:[{id:'b',text:'<b></b><br>',checked:true}]},focus:null})
 })
 test('whole sole Checklist item Cut creates exactly one unchecked empty editing item',()=>{
  const ids=[],result=slice({items:[{id:'b',text:'<b>Alpha</b>',checked:true}]},{field:key=>({fieldKey:key,before:'<b></b>',selected:'<b>Alpha</b>',after:'',whole:true}),createId(prefix){ids.push(prefix);return'replacement'}})
- assert.deepEqual(result.remaining,{items:[{id:'replacement',text:'',checked:false}]});assert.deepEqual(ids,['item'])
+ assert.deepEqual(result,{parts:[{kind:'local-block',data:{items:[{id:'b',text:'<b>Alpha</b>',checked:true}]}}],remaining:{items:[{id:'replacement',text:'',checked:false}]},focus:null});assert.deepEqual(ids,['item'])
+})
+
+test('Checklist clipboard rejects a range that intersects no item',()=>{
+ const data={items:[{id:'a',text:'Alpha',checked:true}]}
+ assert.throws(()=>slice(data,{field:()=>null,createId:prefix=>prefix+'-new'}),/selection is empty/)
+ assert.deepEqual(data,{items:[{id:'a',text:'Alpha',checked:true}]})
 })

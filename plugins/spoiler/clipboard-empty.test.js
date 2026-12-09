@@ -1,52 +1,76 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createSpoilerPlugin } from './index.js'
+import { clipboardFields } from '../../tests/helpers/clipboardFields.js'
 
-function ownerDocument() {
-  return {
-    createElement(tag) {
-      assert.equal(tag, 'template')
-      let html = ''
-      return {
-        set innerHTML(value) { html = String(value) },
-        get content() { return { textContent: html.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ') } },
-      }
-    },
-  }
+const clipboard = createSpoilerPlugin({ injectStyles: false }).capabilities.clipboard
+
+for (const [residual, meaning] of [['<strong></strong>', ''], ['<br>', ''], ['&nbsp;', '\u00a0']]) {
+  test(`Spoiler Cut removes an otherwise empty residual block: ${residual}`, () => {
+    const data = Object.freeze({ label: `${residual}<b>Author</b>`, content: '' })
+    const context = clipboardFields({
+      label: { before: residual, selected: '<b>Author</b>', after: '', whole: false },
+    }, new Map([[residual, meaning]]))
+    assert.deepEqual(clipboard.slice(data, context), {
+      parts: [{ kind: 'local-block', data: { label: '<b>Author</b>', content: '' } }],
+      remaining: null,
+      focus: null,
+    })
+  })
 }
 
-const slice = () => createSpoilerPlugin({ injectStyles: false }).capabilities.clipboard.slice
-function context(leftover, untouched = '') {
-  return {
-    ownerDocument: ownerDocument(),
-    createId: prefix => prefix + '-1',
-    field(key) {
-      if (key === 'label') return {
-        before: leftover, selected: 'Author', after: '', whole: false,
-      }
-      if (key === 'content' && untouched) return {
-        before: untouched, selected: '', after: '', whole: false,
-      }
-      return null
-    },
-  }
-}
-
-test('spoiler Cut removes a visually empty HTML residual block', () => {
-  const original = { label: '<b>Author</b>', content: '' }
-  for (const html of ['<strong></strong>', '<br>', '&nbsp;']) {
-    const result = slice()(original, context(html))
-    assert.equal(result.parts.length, 1)
-    assert.equal(result.parts[0].kind, 'local-block')
-    assert.equal(result.remaining, null,
-      'spoiler retained a block containing only invisible HTML: ' + html)
-  }
+test('Spoiler Cut preserves the unselected field and excludes it from the copied block', () => {
+  const data = Object.freeze({ label: '<b>Before Author After</b>', content: 'Untouched secondary' })
+  const context = clipboardFields({
+    label: { before: '<b>Before </b>', selected: '<b>Author</b>', after: '<b> After</b>', whole: false },
+  }, new Map([['<b>Before </b><b> After</b>', 'Before  After']]))
+  assert.deepEqual(clipboard.slice(data, context), {
+    parts: [{ kind: 'local-block', data: { label: '<b>Author</b>', content: '' } }],
+    remaining: { label: '<b>Before </b><b> After</b>', content: 'Untouched secondary' },
+    focus: null,
+  })
+  assert.deepEqual(data, { label: '<b>Before Author After</b>', content: 'Untouched secondary' })
 })
 
-test('spoiler Cut keeps visible residual text and untouched secondary content', () => {
-  const original = { label: '<b>Author</b>', content: 'Secondary' }
-  const visible = slice()(original, context('<b>Visible</b>'))
-  assert.deepEqual(visible.remaining, { label: '<b>Visible</b>', content: 'Secondary' })
-  const titleBlank = slice()(original, context('<b></b>'))
-  assert.deepEqual(titleBlank.remaining, { label: '<b></b>', content: 'Secondary' })
+test('Spoiler Cut does not remove a block with meaningful secondary content', () => {
+  const data = Object.freeze({ label: '<b>Author</b>', content: 'Secondary' })
+  const context = clipboardFields({
+    label: { before: '<b></b>', selected: '<b>Author</b>', after: '', whole: true },
+  }, new Map([['<b></b>', '']]))
+  assert.deepEqual(clipboard.slice(data, context), {
+    parts: [{ kind: 'local-block', data: { label: '<b>Author</b>', content: '' } }],
+    remaining: { label: '<b></b>', content: 'Secondary' },
+    focus: null,
+  })
+})
+
+test('Spoiler Cut of the secondary field alone preserves the unselected primary field', () => {
+  const data = Object.freeze({ label: 'Unselected primary', content: 'Before <i>Chosen</i> after' })
+  const context = clipboardFields({
+    content: { before: 'Before ', selected: '<i>Chosen</i>', after: ' after', whole: false },
+  })
+  assert.deepEqual(clipboard.slice(data, context), {
+    parts: [{ kind: 'local-block', data: { label: '', content: '<i>Chosen</i>' } }],
+    remaining: { label: 'Unselected primary', content: 'Before  after' },
+    focus: null,
+  })
+})
+
+test('Spoiler Cut spanning both fields keeps their exact formatted fragments and residuals', () => {
+  const data = Object.freeze({ label: 'Keep <b>First</b>', content: '<i>Second</i> tail' })
+  const context = clipboardFields({
+    label: { before: 'Keep ', selected: '<b>First</b>', after: '', whole: false },
+    content: { before: '', selected: '<i>Second</i>', after: ' tail', whole: false },
+  })
+  assert.deepEqual(clipboard.slice(data, context), {
+    parts: [{ kind: 'local-block', data: { label: '<b>First</b>', content: '<i>Second</i>' } }],
+    remaining: { label: 'Keep ', content: ' tail' },
+    focus: null,
+  })
+})
+
+test('Spoiler rejects a selection that intersects neither field', () => {
+  const data = Object.freeze({ label: 'Author', content: 'Secondary' })
+  assert.throws(() => clipboard.slice(data, clipboardFields({})), /does not intersect a field/)
+  assert.deepEqual(data, { label: 'Author', content: 'Secondary' })
 })

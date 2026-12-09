@@ -1,52 +1,76 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createTogglePlugin } from './index.js'
+import { clipboardFields } from '../../tests/helpers/clipboardFields.js'
 
-function ownerDocument() {
-  return {
-    createElement(tag) {
-      assert.equal(tag, 'template')
-      let html = ''
-      return {
-        set innerHTML(value) { html = String(value) },
-        get content() { return { textContent: html.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ') } },
-      }
-    },
-  }
+const clipboard = createTogglePlugin({ injectStyles: false }).capabilities.clipboard
+
+for (const [residual, meaning] of [['<strong></strong>', ''], ['<br>', ''], ['&nbsp;', '\u00a0']]) {
+  test(`Toggle Cut removes an otherwise empty residual block: ${residual}`, () => {
+    const data = Object.freeze({ title: `${residual}<b>Author</b>`, content: '', open: true })
+    const context = clipboardFields({
+      title: { before: residual, selected: '<b>Author</b>', after: '', whole: false },
+    }, new Map([[residual, meaning]]))
+    assert.deepEqual(clipboard.slice(data, context), {
+      parts: [{ kind: 'local-block', data: { title: '<b>Author</b>', content: '', open: true } }],
+      remaining: null,
+      focus: null,
+    })
+  })
 }
 
-const slice = () => createTogglePlugin({ injectStyles: false }).capabilities.clipboard.slice
-function context(leftover, untouched = '') {
-  return {
-    ownerDocument: ownerDocument(),
-    createId: prefix => prefix + '-1',
-    field(key) {
-      if (key === 'title') return {
-        before: leftover, selected: 'Author', after: '', whole: false,
-      }
-      if (key === 'content' && untouched) return {
-        before: untouched, selected: '', after: '', whole: false,
-      }
-      return null
-    },
-  }
-}
-
-test('toggle Cut removes a visually empty HTML residual block', () => {
-  const original = { open: true, title: '<b>Author</b>', content: '' }
-  for (const html of ['<strong></strong>', '<br>', '&nbsp;']) {
-    const result = slice()(original, context(html))
-    assert.equal(result.parts.length, 1)
-    assert.equal(result.parts[0].kind, 'local-block')
-    assert.equal(result.remaining, null,
-      'toggle retained a block containing only invisible HTML: ' + html)
-  }
+test('Toggle Cut preserves the unselected field and excludes it from the copied block', () => {
+  const data = Object.freeze({ title: '<b>Before Author After</b>', content: 'Untouched secondary', open: true })
+  const context = clipboardFields({
+    title: { before: '<b>Before </b>', selected: '<b>Author</b>', after: '<b> After</b>', whole: false },
+  }, new Map([['<b>Before </b><b> After</b>', 'Before  After']]))
+  assert.deepEqual(clipboard.slice(data, context), {
+    parts: [{ kind: 'local-block', data: { title: '<b>Author</b>', content: '', open: true } }],
+    remaining: { title: '<b>Before </b><b> After</b>', content: 'Untouched secondary', open: true },
+    focus: null,
+  })
+  assert.deepEqual(data, { title: '<b>Before Author After</b>', content: 'Untouched secondary', open: true })
 })
 
-test('toggle Cut keeps visible residual text and untouched secondary content', () => {
-  const original = { open: true, title: '<b>Author</b>', content: 'Secondary' }
-  const visible = slice()(original, context('<b>Visible</b>'))
-  assert.deepEqual(visible.remaining, { open: true, title: '<b>Visible</b>', content: 'Secondary' })
-  const titleBlank = slice()(original, context('<b></b>'))
-  assert.deepEqual(titleBlank.remaining, { open: true, title: '<b></b>', content: 'Secondary' })
+test('Toggle Cut does not remove a block with meaningful secondary content', () => {
+  const data = Object.freeze({ title: '<b>Author</b>', content: 'Secondary', open: true })
+  const context = clipboardFields({
+    title: { before: '<b></b>', selected: '<b>Author</b>', after: '', whole: true },
+  }, new Map([['<b></b>', '']]))
+  assert.deepEqual(clipboard.slice(data, context), {
+    parts: [{ kind: 'local-block', data: { title: '<b>Author</b>', content: '', open: true } }],
+    remaining: { title: '<b></b>', content: 'Secondary', open: true },
+    focus: null,
+  })
+})
+
+test('Toggle Cut of the secondary field alone preserves the unselected primary field', () => {
+  const data = Object.freeze({ title: 'Unselected primary', content: 'Before <i>Chosen</i> after', open: true })
+  const context = clipboardFields({
+    content: { before: 'Before ', selected: '<i>Chosen</i>', after: ' after', whole: false },
+  })
+  assert.deepEqual(clipboard.slice(data, context), {
+    parts: [{ kind: 'local-block', data: { title: '', content: '<i>Chosen</i>', open: true } }],
+    remaining: { title: 'Unselected primary', content: 'Before  after', open: true },
+    focus: null,
+  })
+})
+
+test('Toggle Cut spanning both fields keeps their exact formatted fragments and residuals', () => {
+  const data = Object.freeze({ title: 'Keep <b>First</b>', content: '<i>Second</i> tail', open: false })
+  const context = clipboardFields({
+    title: { before: 'Keep ', selected: '<b>First</b>', after: '', whole: false },
+    content: { before: '', selected: '<i>Second</i>', after: ' tail', whole: false },
+  })
+  assert.deepEqual(clipboard.slice(data, context), {
+    parts: [{ kind: 'local-block', data: { title: '<b>First</b>', content: '<i>Second</i>', open: false } }],
+    remaining: { title: 'Keep ', content: ' tail', open: false },
+    focus: null,
+  })
+})
+
+test('Toggle rejects a selection that intersects neither field', () => {
+  const data = Object.freeze({ title: 'Author', content: 'Secondary', open: true })
+  assert.throws(() => clipboard.slice(data, clipboardFields({})), /does not intersect a field/)
+  assert.deepEqual(data, { title: 'Author', content: 'Secondary', open: true })
 })

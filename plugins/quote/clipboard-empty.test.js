@@ -1,48 +1,76 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createQuotePlugin } from './index.js'
+import { clipboardFields } from '../../tests/helpers/clipboardFields.js'
 
-function ownerDocument() {
-  return {
-    createElement(tag) {
-      assert.equal(tag, 'template')
-      let html = ''
-      return {
-        set innerHTML(value) { html = String(value) },
-        get content() { return { textContent: html.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ') } },
-      }
-    },
-  }
+const clipboard = createQuotePlugin({ injectStyles: false }).capabilities.clipboard
+
+for (const [residual, meaning] of [['<strong></strong>', ''], ['<br>', ''], ['&nbsp;', '\u00a0']]) {
+  test(`Quote Cut removes an otherwise empty residual block: ${residual}`, () => {
+    const data = Object.freeze({ text: `${residual}<b>Author</b>`, caption: '' })
+    const context = clipboardFields({
+      text: { before: residual, selected: '<b>Author</b>', after: '', whole: false },
+    }, new Map([[residual, meaning]]))
+    assert.deepEqual(clipboard.slice(data, context), {
+      parts: [{ kind: 'local-block', data: { text: '<b>Author</b>', caption: '' } }],
+      remaining: null,
+      focus: null,
+    })
+  })
 }
 
-const quote = () => createQuotePlugin({ injectStyles: false }).capabilities.clipboard
-
-function context(remainingHtml, caption = '') {
-  return {
-    ownerDocument: ownerDocument(),
-    createId: prefix => prefix + '-1',
-    field: key => key === 'text'
-      ? { before: remainingHtml, selected: 'Alpha', after: '', whole: false }
-      : key === 'caption' && caption
-        ? { before: caption, selected: '', after: '', whole: false }
-        : null,
-  }
-}
-
-test('Quote Cut removes an author block whose only residual is visually empty markup', () => {
-  const data = { text: '<strong>Alpha</strong>', caption: '' }
-  for (const residual of ['<strong></strong>', '<br>', '&nbsp;']) {
-    const sliced = quote().slice(data, context(residual))
-    assert.deepEqual(sliced.parts, [{ kind: 'local-block', data: { text: 'Alpha', caption: '' } }])
-    assert.equal(sliced.remaining, null, 'Quote left a visually empty block after Cut: ' + residual)
-  }
+test('Quote Cut preserves the unselected field and excludes it from the copied block', () => {
+  const data = Object.freeze({ text: '<b>Before Author After</b>', caption: 'Untouched secondary' })
+  const context = clipboardFields({
+    text: { before: '<b>Before </b>', selected: '<b>Author</b>', after: '<b> After</b>', whole: false },
+  }, new Map([['<b>Before </b><b> After</b>', 'Before  After']]))
+  assert.deepEqual(clipboard.slice(data, context), {
+    parts: [{ kind: 'local-block', data: { text: '<b>Author</b>', caption: '' } }],
+    remaining: { text: '<b>Before </b><b> After</b>', caption: 'Untouched secondary' },
+    focus: null,
+  })
+  assert.deepEqual(data, { text: '<b>Before Author After</b>', caption: 'Untouched secondary' })
 })
 
-test('Quote Cut retains meaningful rich-text residuals and an untouched caption', () => {
-  const data = { text: '<b>Alpha</b>', caption: 'Author' }
-  assert.deepEqual(quote().slice(data, context('<b>B</b>')).remaining,
-    { text: '<b>B</b>', caption: 'Author' })
-  assert.deepEqual(quote().slice(data, context('<b></b>')).remaining,
-    { text: '<b></b>', caption: 'Author' },
-    'a nonempty caption must prevent removal of the Quote block')
+test('Quote Cut does not remove a block with meaningful secondary content', () => {
+  const data = Object.freeze({ text: '<b>Author</b>', caption: 'Secondary' })
+  const context = clipboardFields({
+    text: { before: '<b></b>', selected: '<b>Author</b>', after: '', whole: true },
+  }, new Map([['<b></b>', '']]))
+  assert.deepEqual(clipboard.slice(data, context), {
+    parts: [{ kind: 'local-block', data: { text: '<b>Author</b>', caption: '' } }],
+    remaining: { text: '<b></b>', caption: 'Secondary' },
+    focus: null,
+  })
+})
+
+test('Quote Cut of the secondary field alone preserves the unselected primary field', () => {
+  const data = Object.freeze({ text: 'Unselected primary', caption: 'Before <i>Chosen</i> after' })
+  const context = clipboardFields({
+    caption: { before: 'Before ', selected: '<i>Chosen</i>', after: ' after', whole: false },
+  })
+  assert.deepEqual(clipboard.slice(data, context), {
+    parts: [{ kind: 'local-block', data: { text: '', caption: '<i>Chosen</i>' } }],
+    remaining: { text: 'Unselected primary', caption: 'Before  after' },
+    focus: null,
+  })
+})
+
+test('Quote Cut spanning both fields keeps their exact formatted fragments and residuals', () => {
+  const data = Object.freeze({ text: 'Keep <b>First</b>', caption: '<i>Second</i> tail' })
+  const context = clipboardFields({
+    text: { before: 'Keep ', selected: '<b>First</b>', after: '', whole: false },
+    caption: { before: '', selected: '<i>Second</i>', after: ' tail', whole: false },
+  })
+  assert.deepEqual(clipboard.slice(data, context), {
+    parts: [{ kind: 'local-block', data: { text: '<b>First</b>', caption: '<i>Second</i>' } }],
+    remaining: { text: 'Keep ', caption: ' tail' },
+    focus: null,
+  })
+})
+
+test('Quote rejects a selection that intersects neither field', () => {
+  const data = Object.freeze({ text: 'Author', caption: 'Secondary' })
+  assert.throws(() => clipboard.slice(data, clipboardFields({})), /does not intersect a field/)
+  assert.deepEqual(data, { text: 'Author', caption: 'Secondary' })
 })
