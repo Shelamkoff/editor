@@ -52,13 +52,17 @@ export class Tooltip {
       // presenter. The older event must never claim the resulting successor.
       if (this.#destroyed) return
       const priorEpoch = this.#timerEpoch
+      let presenting = false
       try {
         const title = label()
         if (this.#destroyed || priorEpoch !== this.#timerEpoch) return
+        presenting = true
         this.show(anchor, title, shortcut)
       }
       catch (error) {
-        this.hide()
+        // A failing label may have installed a newer presentation before
+        // throwing. Its obsolete error path cannot dismiss that owner.
+        if (!this.#destroyed && (presenting || priorEpoch === this.#timerEpoch)) this.hide()
         try { console.warn('[Tooltip] Failed to present tooltip:', error) } catch {}
       }
     }

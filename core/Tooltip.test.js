@@ -1,21 +1,20 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { Tooltip } from './Tooltip.js'
+import { getEventListeners } from 'node:events'
+import { Tooltip, formatShortcut } from './Tooltip.js'
 
 function tooltipHarness() {
   const callbacks = []
   const cleared = []
   const attributes = new Map()
-  const anchor = {
+  const anchor = Object.assign(new EventTarget(), {
     getBoundingClientRect: () => ({ left: 20, width: 80, top: 20, bottom: 40, height: 20 }),
     getAttribute: name => attributes.get(name) ?? null,
     setAttribute: (name, value) => attributes.set(name, value),
     removeAttribute: name => attributes.delete(name),
-    addEventListener() {},
-  }
+  })
   let popup = null
-  const document = {
-    addEventListener() {},
+  const document = Object.assign(new EventTarget(), {
     createElement() {
       return {
         className: '',
@@ -30,23 +29,21 @@ function tooltipHarness() {
         remove() { this.removed = true },
       }
     },
-  }
-  document.defaultView = {
+  })
+  document.defaultView = Object.assign(new EventTarget(), {
     AbortController,
     navigator: { userAgent: 'Test' },
     innerWidth: 400,
     innerHeight: 300,
-    addEventListener() {},
     setTimeout(callback) { callbacks.push(callback); return callbacks.length },
     clearTimeout(id) { cleared.push(id) },
-  }
-  const root = {
+  })
+  const root = Object.assign(new EventTarget(), {
     ownerDocument: document,
     isConnected: true,
     contains: candidate => candidate === anchor,
     append(element) { popup = element },
-    addEventListener() {},
-  }
+  })
   return { root, anchor, callbacks, cleared, get popup() { return popup } }
 }
 
@@ -364,4 +361,117 @@ test('tooltip ARIA read reentry cannot assign a retired description', () => {
   assert.equal(h.popup.children[0].textContent, 'Newest')
   assert.equal(successor.getAttribute('aria-describedby'), h.popup.id)
   tooltip.destroy()
+})
+
+
+// Real event subscriptions and a deterministic timer/geometry port. This does
+// not claim to model browser layout, native bubbling, or actual timer timing.
+test('tooltip dismisses on its document events and removes only its own subscriptions', t => {
+  const h = tooltipHarness(), doc = h.root.ownerDocument, view = doc.defaultView
+  const eventSources = [[h.root, 'mousedown'], [doc, 'scroll'], [view, 'resize'],
+    ...['mouseenter', 'mouseleave', 'focus', 'blur'].map(type => [h.anchor, type])]
+  const external = () => {}
+  for (const [target, type] of eventSources) target.addEventListener(type, external)
+  const tooltip = new Tooltip(h.root)
+  t.after(() => tooltip.destroy())
+  let labels = 0
+  tooltip.bind(h.anchor, () => { labels++; return 'Editor action' })
+  for (const [target, type] of eventSources) assert.equal(getEventListeners(target, type).length, 2, type)
+  for (const [target, type] of eventSources.slice(0, 3)) {
+    h.anchor.dispatchEvent(new Event('mouseenter'))
+    const queued = h.callbacks.at(-1)
+    target.dispatchEvent(new Event(type))
+    queued() // A callback already queued by the host cannot revive the tooltip.
+    assert.equal(h.popup.style.display, 'none')
+    assert.equal(h.anchor.getAttribute('aria-describedby'), null)
+    h.anchor.dispatchEvent(new Event('focus'))
+    h.callbacks.at(-1)()
+    assert.equal(h.popup.style.display, 'flex')
+    target.dispatchEvent(new Event(type))
+    assert.equal(h.popup.style.display, 'none')
+    assert.equal(h.anchor.getAttribute('aria-describedby'), null)
+  }
+  tooltip.destroy()
+  tooltip.destroy()
+  for (const [target, type] of eventSources) assert.deepEqual(getEventListeners(target, type), [external], type)
+  assert.equal(labels, 6)
+  h.anchor.dispatchEvent(new Event('focus'))
+  assert.equal(labels, 6)
+  assert.equal(h.popup.removed, true)
+})
+
+test('tooltip keeps unrelated accessible descriptions and positions its own presentation in the viewport', t => {
+  const h = tooltipHarness(), view = h.root.ownerDocument.defaultView
+  const tooltip = new Tooltip(h.root)
+  t.after(() => tooltip.destroy())
+  view.navigator.userAgent = 'Macintosh'
+  h.anchor.setAttribute('aria-describedby', 'description hint')
+  h.anchor.getBoundingClientRect = () => ({ left: 370, width: 20, top: 265, bottom: 285, height: 20 })
+  tooltip.show(h.anchor, 'Undo', 'Mod+Shift+Z')
+  h.callbacks.at(-1)()
+  assert.equal(h.popup.attributes.get('role'), 'tooltip')
+  assert.equal(h.popup.style.display, 'flex')
+  assert.equal(h.popup.style.left, '344px')
+  assert.equal(h.popup.style.top, '235px')
+  assert.deepEqual(h.popup.children.map(child => child.textContent), ['Undo', '⌘⇧Z'])
+  assert.equal(h.anchor.getAttribute('aria-describedby'), 'description hint ' + h.popup.id)
+  // Another feature can acquire an accessible description while the tooltip is visible.
+  h.anchor.setAttribute('aria-describedby', h.anchor.getAttribute('aria-describedby') + ' validation')
+  tooltip.hide()
+  assert.equal(h.anchor.getAttribute('aria-describedby'), 'description hint validation')
+  h.anchor.getBoundingClientRect = () => ({ left: 0, width: 10, top: 20, bottom: 40, height: 20 })
+  tooltip.show(h.anchor, 'Plain label')
+  h.callbacks.at(-1)()
+  assert.equal(h.popup.style.left, '56px')
+  assert.equal(h.popup.style.top, '46px')
+  assert.deepEqual(h.popup.children.map(child => child.textContent), ['Plain label'])
+  tooltip.destroy()
+  assert.equal(h.anchor.getAttribute('aria-describedby'), 'description hint validation')
+})
+
+for (const [label, invalidate] of [
+  ['disconnected editor', h => { h.root.isConnected = false }],
+  ['detached anchor', h => { h.root.contains = () => false }],
+  ['zero width', h => { h.anchor.getBoundingClientRect = () => ({ width: 0, height: 20 }) }],
+  ['zero height', h => { h.anchor.getBoundingClientRect = () => ({ width: 20, height: 0 }) }],
+]) {
+  test(`queued tooltip does not present a ${label}`, t => {
+    const h = tooltipHarness(), tooltip = new Tooltip(h.root)
+    t.after(() => tooltip.destroy())
+    tooltip.show(h.anchor, 'Pending')
+    invalidate(h)
+    h.callbacks[0]()
+    assert.equal(h.popup.style.display, 'none')
+    assert.equal(h.anchor.getAttribute('aria-describedby'), null)
+    assert.deepEqual(h.popup.children, [])
+  })
+}
+
+test('shortcut presentation uses the navigator of its owning realm', () => {
+  assert.equal(formatShortcut('Mod+Alt+K', { userAgent: 'Macintosh' }), '⌘⌥K')
+  assert.equal(formatShortcut('Mod+Shift+Z', { userAgent: 'Windows NT', platform: 'Win32' }), 'Ctrl+Shift+Z')
+  assert.equal(formatShortcut('Mod+Enter', { userAgent: '', platform: 'MacIntel' }), '⌘Enter')
+  assert.equal(formatShortcut('', {}), '')
+})
+
+test('a label failure after reentrant presentation cannot retire the newer tooltip', t => {
+  const h = tooltipHarness(), successor = boundAnchor()
+  h.root.contains = node => node === h.anchor || node === successor
+  const tooltip = new Tooltip(h.root)
+  t.after(() => tooltip.destroy())
+  const failure = new Error('Retired label failed'), warnings = []
+  t.mock.method(console, 'warn', (...args) => warnings.push(args))
+  tooltip.bind(h.anchor, () => {
+    tooltip.show(successor, 'Current')
+    throw failure
+  })
+  h.anchor.dispatchEvent(new Event('mouseenter'))
+  assert.equal(h.callbacks.length, 1)
+  h.callbacks[0]()
+  assert.equal(h.popup.style.display, 'flex')
+  assert.equal(h.popup.children[0].textContent, 'Current')
+  assert.equal(successor.getAttribute('aria-describedby'), h.popup.id)
+  assert.equal(h.anchor.getAttribute('aria-describedby'), null)
+  assert.equal(warnings.length, 1)
+  assert.equal(warnings[0][1], failure)
 })
