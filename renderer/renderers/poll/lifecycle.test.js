@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setImmediate as settle } from 'node:timers/promises'
 import { createPollRenderer } from './index.js'
+import { createRendererAsync, createDefaultRenderersAsync } from '../async.js'
 import { createPollPlugin } from '../../../plugins/poll/index.js'
 import { plainTextTemplate } from '../../../tests/helpers/plainTextTemplate.js'
 
@@ -770,5 +771,87 @@ for (const outcome of ['fulfilled', 'rejected']) {
     await settle()
     assert.ok(poll.element.children.length === children.length && poll.element.children.every((node, index) => node === children[index]))
     assert.deepEqual(errors, [])
+  })
+}
+
+// Exercise the real async factory and the mounted renderer together. Counting
+// reads of config getters alone cannot prove that the captured values are used.
+for (const [label, create] of [
+  ['single renderer', (locale, config) => createRendererAsync('poll', 'async-poll', locale, config)],
+  ['renderer map', async (locale, config) => (await createDefaultRenderersAsync('async-poll', locale, ['poll'], { poll: config })).get('poll')],
+]) {
+  test(`${label} applies the captured locale and original Poll provider to live results`, async t => {
+    const calls = [], errors = [], retiredCalls = []
+    let publish, unsubscribes = 0
+    const adapter = {
+      session: 'before',
+      async load(request) {
+        calls.push({ operation: 'load', receiver: this, session: this.session, request })
+        return { ...revisionResult('10', 3, 1), currentUserVote: ['yes'] }
+      },
+      async vote(request) {
+        calls.push({ operation: 'vote', receiver: this, session: this.session, request })
+        return { ...revisionResult('11', 3, 3), currentUserVote: ['no'] }
+      },
+      subscribe(request) {
+        calls.push({ operation: 'subscribe', receiver: this, session: this.session, request })
+        publish = request.onUpdate
+        return () => { unsubscribes++ }
+      },
+    }
+    const locale = { 'renderer.poll.vote': 'Cast captured ballot', 'renderer.poll.loading': 'Captured loading label' }
+    const config = { dataSource: adapter, onError: error => errors.push(error) }
+    const pending = create(locale, config)
+    // The adapter's own state remains live, but replacing the source or its
+    // methods and locale entries must not replace the admitted configuration.
+    adapter.session = 'after'
+    const retired = () => { retiredCalls.push('unexpected provider'); throw new Error('Replaced provider invoked') }
+    adapter.load = adapter.vote = adapter.subscribe = retired
+    config.dataSource = { load: retired, vote: retired, subscribe: retired }
+    locale['renderer.poll.vote'] = 'Replacement vote label'
+    locale['renderer.poll.loading'] = 'Replacement loading label'
+
+    const renderer = await pending
+    const doc = ownerDocument()
+    const element = renderer.render({ ...block, dataVersion: 1, data: { ...block.data, question: 'Choose an option' } },
+      value => ({ textContent: value }), { ownerDocument: doc })
+    t.after(() => renderer.destroy(element))
+    const find = name => element.querySelector('.async-poll-poll__' + name)
+    const markers = () => element.querySelectorAll('.async-poll-poll__marker')
+    const percentages = () => element.querySelectorAll('.async-poll-poll__pct').map(node => node.textContent)
+    assert.equal(find('status')?.textContent, 'Captured loading label')
+    await settle()
+    assert.equal(find('submit')?.textContent, 'Cast captured ballot')
+    assert.deepEqual(percentages(), ['75%', '25%'])
+    assert.equal(find('status'), null)
+    assert.equal(calls.filter(call => call.operation === 'load').length, 1)
+    assert.equal(calls.filter(call => call.operation === 'subscribe').length, 1)
+    const signal = calls.find(call => call.operation === 'load').request.signal
+    assert.ok(signal instanceof AbortSignal && !signal.aborted)
+
+    markers()[1].listeners.get('click')()
+    find('submit').listeners.get('click')()
+    await settle()
+    assert.deepEqual(percentages(), ['50%', '50%'])
+    assert.deepEqual(markers().map(marker => marker.getAttribute('aria-pressed')), ['false', 'true'])
+    const votes = calls.filter(call => call.operation === 'vote')
+    assert.equal(votes.length, 1)
+    assert.deepEqual(votes[0].request, { pollId: 'p', optionIds: ['no'], revision: '10', signal })
+    assert.equal(calls.length, 3)
+    for (const call of calls) {
+      assert.equal(call.receiver, adapter)
+      assert.equal(call.session, 'after')
+      assert.equal(call.request.pollId, 'p')
+      assert.equal(call.request.signal, signal)
+    }
+    assert.equal(typeof publish, 'function')
+    publish(revisionResult('12', 1, 3))
+    assert.deepEqual(percentages(), ['25%', '75%'])
+    assert.deepEqual(retiredCalls, [])
+    assert.deepEqual(errors, [])
+    renderer.destroy(element)
+    renderer.destroy(element)
+    assert.equal(signal.aborted, true)
+    assert.equal(unsubscribes, 1)
   })
 }
