@@ -85,7 +85,8 @@ export async function paste(element, values) {
   await pause(20)
 }
 export const texts = editor => editor.save().blocks.map(block => block.data.text)
-export async function run() {
+export async function run({ caseTimeoutMs = new URL(location.href).searchParams.has('ui-driver') || typeof window.__rectorTestInput === 'function'
+  ? 120_000 : 10_000 } = {}) {
   const results = []
   const filter = new URL(location.href).searchParams.get('test-filter')
   const selected = cases.filter(entry => !filter || entry.name.includes(filter))
@@ -111,15 +112,17 @@ export async function run() {
     window.addEventListener('error', capture)
     window.addEventListener('unhandledrejection', capture)
     const failures = []
-    let timer
+    let timer, timedOut = false
     try {
       await Promise.race([
         Promise.resolve().then(run),
         new Promise((_, reject) => {
           timer = setTimeout(
-            () => reject(new Error(`Audit case timed out: ${name}`)),
-            new URL(location.href).searchParams.has('ui-driver') || typeof window.__rectorTestInput === 'function'
-              ? 120_000 : 10_000,
+            () => {
+              timedOut = true
+              reject(new Error(`Audit case timed out: ${name}`))
+            },
+            caseTimeoutMs,
           )
         }),
       ])
@@ -142,13 +145,21 @@ export async function run() {
     for (const item of errors.expected) {
       if (!item.seen) failures.push(`Expected browser error was not raised: ${item.pattern}`)
     }
+    if (timedOut && results.length + 1 < selected.length) {
+      failures.push(`Fixture stopped after timeout; ${selected.length - results.length - 1} remaining case(s) not run`)
+    }
     results.push(failures.length
       ? { name, status: 'FAIL', error: failures.join('\n') }
       : { name, status: 'PASS' })
     progress.completed = results.length; progress.active = null
+    // A race does not cancel the original Promise. Never run another case
+    // in the same realm after an unfinished body has lost its authority.
+    if (timedOut) break
   }
   window.__auditResults = results
   const failed = results.filter(result => result.status !== 'PASS')
-  document.querySelector('#result').textContent = JSON.stringify(results, null, 2)
-  document.body.dataset.status = failed.length ? 'fail' : 'pass'
+  document.querySelector('#result').textContent = JSON.stringify(selected.length ? results : {
+    error: 'No matching audit cases', filter,
+  }, null, 2)
+  document.body.dataset.status = failed.length || !selected.length ? 'fail' : 'pass'
 }
