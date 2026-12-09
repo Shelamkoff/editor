@@ -400,11 +400,15 @@ for (const maxBytes of [1, 700, 2000]) {
     const undo = []
     const redo = []
     let seed = 0x51c0ffee
-    const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0)
+    const random = max => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      return Math.floor(seed / 0x100000000 * max)
+    }
+    let completedRedo = 0
     for (let index = 1; index <= 1000; index++) {
-      const action = random() % 12
+      const action = random(12)
       if (action < 7) {
-        const next = record(index, 'prior', '🦎Я'.repeat(random() % 200))
+        const next = record(index, 'prior', '🦎Я'.repeat(random(200)))
         history.push(next)
         redo.length = 0
         undo.push(next)
@@ -419,7 +423,7 @@ for (const maxBytes of [1, 700, 2000]) {
         if (undo.length) redo.push(undo.pop())
       } else if (action === 8) {
         assert.equal(history.commitRedo(), redo.length > 0)
-        if (redo.length) undo.push(redo.pop())
+        if (redo.length) { completedRedo++; undo.push(redo.pop()) }
       } else if (action === 9) {
         history.prepareRecord(record(index, 'ignored', 'abandoned'.repeat(500)))
       } else if (action === 10) {
@@ -436,6 +440,7 @@ for (const maxBytes of [1, 700, 2000]) {
       const retained = [...undo, ...redo]
       assert.ok(retained.length <= 1 || retained.reduce((total, item) => total + bytes(item), 0) <= maxBytes)
     }
+    assert.ok(completedRedo > 0, 'the budget model must exercise actual Redo transfers')
     assert.deepEqual(undoRecords(history), [...undo].reverse())
   })
 }

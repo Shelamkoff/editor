@@ -11,7 +11,9 @@ function random(seed) {
   let state = seed >>> 0
   return max => {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0
-    return state % max
+    // LCG low bits are correlated (the lowest bit alternates on every draw).
+    // Map the full state into the range so action choices and groups vary.
+    return Math.floor(state / 0x100000000 * max)
   }
 }
 
@@ -35,6 +37,7 @@ for (const seed of [1, 7, 19, 41, 97, 257, 1021, 65537]) {
       },
     } })
     const retained = []
+    let completedRedo = 0
 
     for (let step = 0; step < 2500; step++) {
       const operation = next(12)
@@ -54,6 +57,7 @@ for (const seed of [1, 7, 19, 41, 97, 257, 1021, 65537]) {
         } else {
           assert.equal(engine[direction](), Boolean(entry), label)
           if (entry) {
+            if (direction === 'redo') completedRedo++
             source.pop()
             ;(direction === 'undo' ? redo : undo).push(entry)
             expected = copy(direction === 'undo' ? entry.before : entry.after)
@@ -138,6 +142,7 @@ for (const seed of [1, 7, 19, 41, 97, 257, 1021, 65537]) {
       assert.equal(engine.phase, 'idle', label)
       assert.equal(engine.health, 'ready', label)
     }
+    assert.ok(completedRedo > 0, 'each deterministic sequence must actually replay Redo')
     for (const { snapshot, value } of retained) assert.deepEqual(snapshot.export(), value)
   })
 }
