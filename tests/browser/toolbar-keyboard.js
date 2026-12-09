@@ -126,6 +126,24 @@ for (const retirement of ['document revision', 'same-key field replacement', 'na
   })
 }
 
+for (const retirement of ['document revision', 'same-key field replacement']) {
+  test(`retained type menu cannot convert the author interval after ${retirement}`, async () => {
+    const h = await setup(false, retirement === 'same-key field replacement')
+    const trigger = h.toolbar.querySelector('.oe-inline-toolbar__type-select')
+    trigger.click()
+    equal(trigger.getAttribute('aria-expanded'), 'true', 'Fixture failed to open the type menu')
+    const action = h.toolbar.querySelector('.oe-inline-toolbar__type-dropdown [data-plugin-type="paragraph"]')
+    assert(action, 'Fixture did not expose a conversion action')
+    if (retirement === 'document revision') h.editor.blocks.update('b', () => ({ data: { text: 'Changed elsewhere' } }))
+    else assert(h.replaceField() !== h.field, 'Fixture failed to replace the registered field')
+    const before = h.editor.save().blocks, undo = h.editor.canUndo
+    // Invoke the retained callback immediately, before queued selection events.
+    action.click()
+    equal(h.editor.save().blocks, before, 'Retired type menu changed the document')
+    equal(h.editor.canUndo, undo, 'Retired type menu changed the history')
+  })
+}
+
 test('reversing the directed author range immediately retires the previous keyboard menu token', async () => {
   const h = await setup(false)
   const before = h.editor.save().blocks

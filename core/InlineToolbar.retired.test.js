@@ -205,10 +205,13 @@ function directedToolbarFixture() {
   const point = offset => ({ blockId: 'a', fieldKey: 'text', offset })
   const selection = { capture: () => ({ anchor: point(native.anchorOffset), focus: point(native.focusOffset) }) }
   const record = { id: 'a', type: 'heading', data: { text: 'Heading text', level: 2 } }
+  const conversions = []
   const runtime = {
     health: 'ready', readOnly: false, generation: 1, revision: 0,
     prepareExtensionValue: callback => callback(), canAccessFormattingSelection: () => true,
     get: id => id === 'a' ? record : null, indexOf: id => id === 'a' ? 0 : -1, ids: () => ['a'],
+    interact: (_name, operation) => operation(),
+    convertLogicalSelection(bookmark, target) { conversions.push({ bookmark, target }) },
   }
   const descriptor = { key: 'text', fieldKey: 'text', blockId: 'a', element: field, mode: 'rich-text' }
   const reconciler = {
@@ -217,7 +220,8 @@ function directedToolbarFixture() {
     getEditableFields: id => id === 'a' ? [descriptor] : [],
     getElement: id => id === 'a' ? block : null,
   }
-  const registry = { blockTypes: ['heading'], getBlockDefinition: () => ({ type: 'heading',
+  const registry = { blockTypes: ['heading', 'paragraph'], getBlockDefinition: type => type === 'paragraph'
+    ? { type, label: { key: 'title', fallback: 'Paragraph' } } : ({ type: 'heading',
     label: { key: 'title', fallback: 'Heading' }, capabilities: { inlineControls: {
       kind: 'actions', actions: () => [{ id: 'h2', label: { key: 'h2', fallback: 'Heading 2' }, active: true }],
       apply: data => data,
@@ -231,7 +235,16 @@ function directedToolbarFixture() {
   const open = () => control.captured('click')({ preventDefault() {}, stopPropagation() {} })
   assert.equal(element.style.display, 'flex', 'fixture must present the accepted author selection')
   assert.equal(control.disabled, false, 'fixture must present the heading level control')
-  return { toolbar, control, native, open, field, text }
+  const typeButton = panel.children.find(node => node.className === 'oe-inline-toolbar__type-select')
+  const typeMenu = element.children.find(node => node.className === 'oe-inline-toolbar__type-dropdown')
+  const openType = () => {
+    typeButton.captured('click')({ preventDefault() {}, stopPropagation() {} })
+    assert.equal(typeButton.getAttribute('aria-expanded'), 'true')
+    const item = typeMenu.children.find(node => node.dataset.pluginType === 'paragraph')
+    assert.ok(item, 'fixture must present the conversion action')
+    return () => item.captured('click')({ preventDefault() {}, stopPropagation() {} })
+  }
+  return { toolbar, control, native, open, field, text, runtime, descriptor, conversions, openType }
 }
 
 test('a toolbar level menu accepts its original directed native selection', () => {
@@ -255,3 +268,36 @@ test('reversing a native selection without changing its ordered range retires th
     assert.deepEqual([h.native.anchorOffset, h.native.focusOffset], [7, 1])
   } finally { h.toolbar.destroy() }
 })
+
+
+test('current type menu dispatches the selected conversion exactly once', () => {
+  const h = directedToolbarFixture()
+  try {
+    const convert = h.openType()
+    convert()
+    assert.deepEqual(h.conversions, [{
+      bookmark: { anchor: { blockId: 'a', fieldKey: 'text', offset: 1 }, focus: { blockId: 'a', fieldKey: 'text', offset: 7 } },
+      target: { type: 'paragraph' },
+    }])
+    convert()
+    assert.equal(h.conversions.length, 1)
+  } finally { h.toolbar.destroy() }
+})
+
+for (const retirement of ['document revision', 'same-key field replacement']) {
+  test(`retained type menu cannot dispatch conversion after ${retirement}`, () => {
+    const h = directedToolbarFixture()
+    try {
+      const convert = h.openType()
+      if (retirement === 'document revision') h.runtime.revision++
+      else {
+        const replacement = h.field.ownerDocument.createElement('h2')
+        h.field.parentNode.append(replacement)
+        h.descriptor.element = replacement
+        h.field.remove()
+      }
+      convert()
+      assert.deepEqual(h.conversions, [], 'retired menu dispatched a conversion')
+    } finally { h.toolbar.destroy() }
+  })
+}

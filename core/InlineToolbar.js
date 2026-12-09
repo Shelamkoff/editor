@@ -949,8 +949,20 @@ export class InlineToolbar {
     this.#closeControlDropdown()
     const version = ++this.#typeVersion
     const generation = this.#runtime.generation
+    const revision = this.#runtime.revision
+    const modeEpoch = this.#runtime.modeEpoch
+    const lease = this.#selectionVersion
+    const isCurrent = () => version === this.#typeVersion && generation === this.#runtime.generation
+      && revision === this.#runtime.revision && modeEpoch === this.#runtime.modeEpoch
+      && lease === this.#selectionVersion && !this.#readOnly && !this.#destroyed
     const owners = this.#blockIdsBetween(bookmark.anchor.blockId, bookmark.focus.blockId)
       .map(blockId => ({ blockId, element: this.#view.element(blockId) }))
+    const endpoints = [bookmark.anchor, bookmark.focus].map(point => ({
+      point, element: this.#reconciler.getEditableField(point.blockId, point.fieldKey)?.element,
+    }))
+    const ownsEndpoints = () => endpoints.every(({ point, element }) => element?.isConnected
+      && this.#reconciler.getEditableField(point.blockId, point.fieldKey)?.element === element)
+    if (!isCurrent() || !ownsEndpoints() || !isCurrent()) return
     this.#typeDropdown.replaceChildren()
 
     if (this.#registry.blockTypes.length > 7) {
@@ -996,8 +1008,9 @@ export class InlineToolbar {
       item.addEventListener('click', event => {
         event.preventDefault()
         event.stopPropagation()
-        if (version !== this.#typeVersion || generation !== this.#runtime.generation || this.#readOnly || this.#destroyed) return
-        if (owners.some(owner => owner.element !== this.#view.element(owner.blockId))) return
+        if (!isCurrent()) return
+        if (owners.some(owner => owner.element !== this.#view.element(owner.blockId))
+          || !ownsEndpoints() || !isCurrent()) return
         this.#convertType(bookmark, type)
       })
       this.#typeDropdown.append(item)
