@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 import { InlineSelectionAuthority } from './InlineSelectionAuthority.js'
 
-function fixture({ onReadSelection = null } = {}) {
+function fixture({ onReadSelection = null, restoreResult = true } = {}) {
   const ownerDocument = {
     createRange() {
       return {
@@ -79,7 +79,7 @@ function fixture({ onReadSelection = null } = {}) {
       onReadSelection?.()
       return { range, bookmark }
     },
-    restoreSelection(value) { applied.push(value); return true },
+    restoreSelection(value) { applied.push(value); return restoreResult },
     lease: () => lease,
     canAccess: () => access,
     isMutating: () => mutating,
@@ -143,23 +143,44 @@ test('scoped restore preserves the owner-defined converted-range caret presentat
   }])
 })
 
-test('revision, generation, native lease, read-only and phase expire old restoration rights', () => {
-  const state = fixture()
-  state.port.activate()
-  const first = state.port.capture()
-  for (const change of [
-    () => { state.runtime.revision++ },
-    () => { state.runtime.generation++ },
-    () => { state.setLease(9) },
-    () => { state.runtime.readOnly = true },
-    () => { state.setAccess(false) },
-    () => { state.root.isConnected = false },
-  ]) {
-    change()
-    assert.equal(state.port.restore(first), false)
-  }
-  assert.deepEqual(state.applied, [])
-})
+// Each condition starts with a live token. Never use an already stale token
+// to prove that a second, independent authority boundary rejects restoration.
+for (const [name, retire, permitsFreshCapture] of [
+  ['revision', state => { state.runtime.revision++ }, true],
+  ['generation', state => { state.runtime.generation++ }, true],
+  ['native lease', state => state.setLease(9), true],
+  ['read-only mode', state => { state.runtime.readOnly = true }, false],
+  ['disallowed phase', state => state.setAccess(false), false],
+  ['detached root', state => { state.root.isConnected = false }, false],
+  ['failed runtime', state => { state.runtime.health = 'failed' }, false],
+  ['destroyed runtime', state => { state.runtime.health = 'destroyed' }, false],
+]) {
+  test(`${name} independently retires a previously valid restoration token`, () => {
+    const state = fixture()
+    state.port.activate()
+    const token = state.port.capture()
+    assert.ok(token)
+    assert.equal(state.port.isValid(token), true)
+    retire(state)
+    let optionReads = 0
+    assert.equal(state.port.isValid(token), false)
+    assert.equal(state.port.restore(token, { get endOffsetDelta() { optionReads++; return 0 } }), false)
+    assert.equal(optionReads, 0, 'retired authority evaluated caller options')
+    assert.deepEqual(state.applied, [])
+    if (permitsFreshCapture) {
+      const fresh = state.port.capture()
+      assert.ok(fresh, 'the current presentation must still be usable')
+      assert.equal(state.port.restore(fresh), true)
+      assert.deepEqual(state.applied, [{
+        anchor: { blockId: 'block', fieldKey: 'text', offset: 1 },
+        focus: { blockId: 'block', fieldKey: 'text', offset: 4 },
+      }])
+    } else {
+      assert.equal(state.port.range, null)
+      assert.equal(state.port.capture(), null)
+    }
+  })
+}
 
 test('bookmark restore preserves direction, is non-cumulative and adjusts only DOM-order end', () => {
   const state = fixture()
@@ -184,7 +205,11 @@ test('invalid end adjustments have no effect and malformed options reject before
   const state = fixture()
   state.port.activate()
   const token = state.port.capture()
+  assert.ok(token)
   state.setMutation(true)
+  for (const options of [null, [], 7, 'delta']) {
+    assert.throws(() => state.port.restore(token, options), TypeError)
+  }
   for (const offset of [NaN, Infinity, 0.5, '1']) {
     assert.throws(() => state.port.restore(token, { endOffsetDelta: offset }), TypeError)
   }
@@ -193,46 +218,101 @@ test('invalid end adjustments have no effect and malformed options reject before
   assert.deepEqual(state.applied, [])
 })
 
-test('read of caller-owned stale range cannot mint new rights', () => {
+test('a stale start or end boundary alone cannot mint new rights', () => {
   const state = fixture()
   state.port.activate()
-  const staleRange = {
-    startContainer: state.text, startOffset: 0,
-    endContainer: state.text, endOffset: 3,
+  const current = state.port.range
+  assert.ok(current)
+  for (const staleRange of [{ ...current, startOffset: 0 }, { ...current, endOffset: 3 }]) {
+    assert.equal(state.port.capture(staleRange), null)
   }
-  assert.equal(state.port.capture(staleRange), null)
+  assert.ok(state.port.capture(current))
+  const second = state.port.range
+  assert.notEqual(current, second)
+  // Consumers can edit their own snapshot, not the live presentation.
+  current.startOffset = 0
+  assert.equal(state.port.range.startOffset, 1)
+  assert.equal(state.port.range.endOffset, 4)
   const token = state.port.capture()
   assert.ok(token)
-  const currentRange = state.port.range
-  assert.notEqual(currentRange, null)
-  assert.notEqual(currentRange, state.port.range)
+  assert.equal(state.port.restore(token), true)
+  assert.deepEqual(state.applied, [{
+    anchor: { blockId: 'block', fieldKey: 'text', offset: 1 },
+    focus: { blockId: 'block', fieldKey: 'text', offset: 4 },
+  }])
 })
 
-test('widget-local range endpoints and surrogate-pair boundaries are rejected', () => {
+test('a native boundary inside an inline widget is rejected even at the correct logical offset', () => {
   const state = fixture()
-  state.port.activate()
   const widget = {
-    nodeType: 1,
+    nodeType: 1, tagName: 'SPAN', ownerDocument: state.ownerDocument,
+    childNodes: [], parentNode: state.field, parentElement: state.field,
+    previousSibling: null, hasAttribute: key => key === 'data-inline-plugin',
+    getAttribute: () => null,
     closest(query) { return query === '[data-inline-plugin]' ? this : null },
   }
-  state.setRange({
-    startContainer: widget, startOffset: 0,
-    endContainer: state.text, endOffset: 4,
-    collapsed: false,
-  })
-  assert.equal(state.port.capture(), null)
-
-  state.setRange({
-    startContainer: state.text, startOffset: 1,
-    endContainer: state.text, endOffset: 4,
-    collapsed: false,
-  })
-  state.text.textContent = 'A😀Z'
+  state.text.previousSibling = widget
+  state.field.childNodes = [widget, state.text]
+  state.root.contains = node => state.field.contains(node)
   state.setBookmark({
-    anchor: { blockId: 'block', fieldKey: 'text', offset: 2 },
-    focus: { blockId: 'block', fieldKey: 'text', offset: 4 },
+    anchor: { blockId: 'block', fieldKey: 'text', offset: 0 },
+    focus: { blockId: 'block', fieldKey: 'text', offset: 3 },
   })
+  const legal = {
+    startContainer: state.field, startOffset: 0,
+    endContainer: state.text, endOffset: 2,
+    collapsed: false, cloneRange() { return { ...this } },
+  }
+  state.port.activate()
+  state.setRange(legal)
+  const token = state.port.capture()
+  assert.ok(token, 'the surrounding author boundary must be admitted')
+  // Both starts map to offset zero. Only the native ownership is different.
+  state.setRange({ ...legal, startContainer: widget })
+  assert.equal(state.port.range, null)
   assert.equal(state.port.capture(), null)
+  assert.equal(state.port.isValid(token), false)
+  assert.equal(state.port.restore(token), false)
+  assert.deepEqual(state.applied, [])
+})
+
+test('native endpoints that agree with the bookmark cannot divide a Unicode character', () => {
+  const state = fixture()
+  state.text.textContent = 'A😀Z'
+  state.port.activate()
+  const select = (start, end) => {
+    state.setBookmark({ anchor: { blockId: 'block', fieldKey: 'text', offset: start },
+      focus: { blockId: 'block', fieldKey: 'text', offset: end } })
+    state.setRange({ startContainer: state.text, startOffset: start, endContainer: state.text, endOffset: end,
+      collapsed: false, cloneRange() { return { ...this } } })
+  }
+  select(1, 3)
+  const token = state.port.capture()
+  assert.ok(token, 'selecting the entire character must work')
+  assert.equal(state.port.restore(token), true)
+  assert.deepEqual(state.applied, [{
+    anchor: { blockId: 'block', fieldKey: 'text', offset: 1 },
+    focus: { blockId: 'block', fieldKey: 'text', offset: 3 },
+  }])
+  for (const [start, end] of [[2, 4], [0, 2]]) {
+    select(start, end)
+    assert.equal(state.port.range, null)
+    assert.equal(state.port.capture(), null)
+  }
+  assert.equal(state.applied.length, 1)
+})
+
+test('restoration returns the actual acceptance of its native selection owner', () => {
+  const state = fixture({ restoreResult: false })
+  state.port.activate()
+  const token = state.port.capture()
+  assert.ok(token)
+  assert.equal(state.port.isValid(token), true)
+  assert.equal(state.port.restore(token), false)
+  assert.deepEqual(state.applied, [{
+    anchor: { blockId: 'block', fieldKey: 'text', offset: 1 },
+    focus: { blockId: 'block', fieldKey: 'text', offset: 4 },
+  }])
 })
 
 test('split surrogate pair across authored text nodes is not an admissible logical caret', () => {
@@ -339,24 +419,22 @@ test('native selection drift rejects an old token before a queued selectionchang
   assert.deepEqual(state.applied, [])
 })
 
-test('a mismatched native range cannot be used to mint a fresh logical token', () => {
-  const state = fixture()
-  state.port.activate()
-  state.setRange({
-    startContainer: state.text, startOffset: 0,
-    endContainer: state.text, endOffset: 3,
-    collapsed: false,
-    compareBoundaryPoints(which, expected) {
-      return which === 0
-        ? this.startOffset - expected.startOffset
-        : this.endOffset - expected.endOffset
-    },
-    cloneRange() { return { ...this } },
+for (const [name, change] of [['start', { startOffset: 0 }], ['end', { endOffset: 3 }]]) {
+  test(`a mismatched native ${name} boundary cannot mint or restore formatting authority`, () => {
+    const state = fixture()
+    state.port.activate()
+    const current = state.port.range
+    const token = state.port.capture()
+    assert.ok(token)
+    assert.equal(state.port.isValid(token), true)
+    state.setRange({ ...current, ...change })
+    assert.equal(state.port.range, null)
+    assert.equal(state.port.capture(), null)
+    assert.equal(state.port.isValid(token), false)
+    assert.equal(state.port.restore(token), false)
+    assert.deepEqual(state.applied, [])
   })
-  assert.equal(state.port.range, null)
-  assert.equal(state.port.capture(), null)
-  assert.deepEqual(state.applied, [])
-})
+}
 
 test('hidden and no-longer-editable rich fields cannot receive scoped restorations', () => {
   const state = fixture()
