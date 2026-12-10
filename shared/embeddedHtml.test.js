@@ -155,3 +155,136 @@ test('embedded HTML never mounts for an already aborted owner', async () => {
   assert.deepEqual(h.events, [])
   assertReleased(h)
 })
+
+// First-document admission is exercised with real EventTarget/AbortSignal
+// and the production dynamic-import boundary. No HTML parser or layout is
+// simulated: retire the admitted resource before the child initializer runs.
+function admissionFixture() {
+  const h = fixture()
+  const child = { URL: 'about:srcdoc' }
+  const observers = []
+  h.frame.contentDocument = child
+  h.frame.hasAttribute = name => name === 'srcdoc' && !!h.frame.srcdoc
+  h.frame.ownerDocument.defaultView.MutationObserver = class {
+    constructor(callback) {
+      this.callback = callback
+      this.target = null
+      this.disconnects = 0
+      observers.push(this)
+    }
+    observe(target) { this.target = target }
+    disconnect() { this.target = null; this.disconnects++ }
+  }
+  return { ...h, child, observers, load() { h.frame.dispatchEvent(new Event('load')) } }
+}
+
+// A non-admitted load must settle readiness rather than leave a permanently
+// pending projection. The sentinel also makes regressions fail without hanging.
+const readiness = projection => Promise.race([
+  projection.ready,
+  new Promise(resolve => setImmediate(() => resolve('pending'))),
+])
+
+test('embedded HTML retires a connected frame whose loaded document is unavailable', async () => {
+  const h = admissionFixture()
+  const projection = h.mount()
+  try {
+    h.frame.contentDocument = null
+    h.load()
+    assert.equal(await readiness(projection), false)
+    assertReleased(h)
+    assert.deepEqual(h.observers, [])
+  } finally { projection.destroy() }
+})
+
+for (const replacement of ['source', 'document']) {
+  test('embedded HTML rejects a loaded ' + replacement + ' other than its initial document', async () => {
+    const h = admissionFixture()
+    const projection = h.mount()
+    try {
+      if (replacement === 'source') h.frame.srcdoc = '<p>Replacement document</p>'
+      else h.frame.contentDocument = { URL: 'about:blank' }
+      h.load()
+      assert.equal(await readiness(projection), false)
+      assertReleased(h)
+      assert.deepEqual(h.observers, [])
+    } finally { projection.destroy() }
+  })
+}
+
+test('embedded HTML does not acquire observers when reading the loaded document retires its owner', async () => {
+  const h = admissionFixture()
+  const projection = h.mount()
+  try {
+    let reads = 0, validationReads = 0
+    Object.defineProperty(h.frame, 'contentDocument', { get() {
+      reads++
+      h.controller.abort()
+      return h.child
+    } })
+    const hasAttribute = h.frame.hasAttribute
+    h.frame.hasAttribute = name => { validationReads++; return hasAttribute(name) }
+    h.load()
+    assert.equal(reads, 1, 'admission reread the document after retirement')
+    assert.equal(validationReads, 0, 'retired admission inspected the source')
+    assert.equal(await readiness(projection), false)
+    assertReleased(h)
+    assert.deepEqual(h.observers, [], 'retired admission acquired an observer')
+  } finally { projection.destroy() }
+})
+
+test('embedded HTML never admits a replacement document returned during first-document capture', async () => {
+  const h = admissionFixture()
+  const projection = h.mount()
+  try {
+    // The first read observes the expected document, then the platform
+    // replaces it. Even another about:srcdoc document is not the first owner.
+    let current = h.child, replacementReads = 0
+    const replacement = { get URL() { replacementReads++; return 'about:srcdoc' } }
+    Object.defineProperty(h.frame, 'contentDocument', { get() {
+      const observed = current
+      current = replacement
+      return observed
+    } })
+    h.load()
+    assert.equal(replacementReads, 0, 'admission inspected a replacement document')
+    assert.deepEqual(h.observers, [], 'replacement document acquired the original admission')
+    assert.equal(await readiness(projection), false)
+    assertReleased(h)
+  } finally { projection.destroy() }
+})
+
+test('embedded HTML releases the admitted observer when retired before asynchronous initialization', async () => {
+  const h = admissionFixture()
+  const projection = h.mount()
+  try {
+    h.load()
+    assert.equal(h.observers.length, 1)
+    const [observer] = h.observers
+    assert.equal(observer.target, h.container)
+    h.controller.abort()
+    assert.equal(await readiness(projection), false)
+    assert.equal(observer.target, null)
+    assert.equal(observer.disconnects, 1)
+    assertReleased(h)
+    observer.callback([{ removedNodes: [h.frame] }])
+    projection.destroy()
+    assert.equal(observer.disconnects, 1)
+  } finally { projection.destroy() }
+})
+
+test('embedded HTML retires an admitted document when a subsequent load replaces it', async () => {
+  const h = admissionFixture()
+  const projection = h.mount()
+  try {
+    h.load()
+    assert.equal(h.observers.length, 1)
+    const [observer] = h.observers
+    h.frame.contentDocument = { URL: 'about:srcdoc' }
+    h.load()
+    assert.equal(await readiness(projection), false)
+    assert.equal(observer.disconnects, 1)
+    assert.equal(h.observers.length, 1)
+    assertReleased(h)
+  } finally { projection.destroy() }
+})

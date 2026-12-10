@@ -62,16 +62,24 @@ export function mountEmbeddedHtml(container, html, options = {}) {
 
   function initialize() {
     if (accepted) { automaticDestroy(); return }
-    if (!live || !frame.isConnected || frame.parentNode !== container || !frame.contentDocument) return
-    if (!frame.hasAttribute('srcdoc') || frame.srcdoc !== EMPTY_DOCUMENT || frame.contentDocument.URL !== 'about:srcdoc') {
+    if (!live || !frame.isConnected || frame.parentNode !== container) return
+    const loaded = frame.contentDocument
+    if (!live) return
+    // A connected frame that completed loading without its expected document
+    // cannot become ready. Retire it instead of leaving a pending projection.
+    if (!loaded || !frame.hasAttribute('srcdoc') || frame.srcdoc !== EMPTY_DOCUMENT || loaded.URL !== 'about:srcdoc') {
       automaticDestroy(); return
     }
+    if (!live) return
     // Detached output can be adopted before admission. Bind before awaiting
     // code so a later load or move cannot acquire the replacement document.
     ownerDocument = container.ownerDocument
     parent = ownerDocument.defaultView
     if (!parent || !sameContainer()) { automaticDestroy(); return }
-    accepted = frame.contentDocument
+    accepted = loaded
+    // Admission belongs to the exact document that passed validation. A
+    // replacement must not inherit that authority through another read.
+    if (!owns()) { automaticDestroy(); return }
     /** @type {MutationObserver | null} */
     let observer = null
     try {
