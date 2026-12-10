@@ -60,11 +60,15 @@ export function normalizePollResults(input, optionIds, maxVoters = 50, selection
     ? Math.max(0, Math.floor(maxVoters))
     : 50
   const byId = new Map()
-  if (Array.isArray(source.options)) {
-    for (const option of source.options) {
-      if (!isRecord(option) || typeof option.id !== 'string' || !allowed.has(option.id)) continue
+  // Validate and retain the same provider-owned value at each boundary.
+  const sourceOptions = source.options
+  if (Array.isArray(sourceOptions)) {
+    for (const option of sourceOptions) {
+      if (!isRecord(option)) continue
+      const id = option.id
+      if (typeof id !== 'string' || !allowed.has(id)) continue
       const votes = pollResultNumber(option.votes)
-      byId.set(option.id, Number.isFinite(votes) && votes >= 0 ? Math.floor(votes) : 0)
+      byId.set(id, Number.isFinite(votes) && votes >= 0 ? Math.floor(votes) : 0)
     }
   }
   const options = optionIds.map(id => ({ id, votes: byId.get(id) ?? 0 }))
@@ -76,14 +80,17 @@ export function normalizePollResults(input, optionIds, maxVoters = 50, selection
 
   /** @type {PollResults} */
   const result = { total, options }
-  if (typeof source.revision === 'string' && source.revision) result.revision = source.revision
-  if (Array.isArray(source.currentUserVote)) {
-    result.currentUserVote = retainSelection(source.currentUserVote)
+  const revision = source.revision
+  if (typeof revision === 'string' && revision) result.revision = revision
+  const currentUserVote = source.currentUserVote
+  if (Array.isArray(currentUserVote)) {
+    result.currentUserVote = retainSelection(currentUserVote)
   }
-  if (typeof source.votersTotal === 'number'
-    && Number.isFinite(source.votersTotal)
-    && source.votersTotal >= 0) {
-    result.votersTotal = Math.floor(source.votersTotal)
+  const votersTotal = source.votersTotal
+  if (typeof votersTotal === 'number'
+    && Number.isFinite(votersTotal)
+    && votersTotal >= 0) {
+    result.votersTotal = Math.floor(votersTotal)
   }
   const voters = source.voters
   if (Array.isArray(voters)) {
@@ -97,11 +104,14 @@ export function normalizePollResults(input, optionIds, maxVoters = 50, selection
       voterIds.add(id)
       /** @type {PollVoter} */
       const safe = { id }
-      if (typeof voter.name === 'string') safe.name = voter.name
-      const avatar = sanitizeUrl(typeof voter.avatar === 'string' ? voter.avatar : '', { policy: 'media', fallback: '' })
+      const name = voter.name
+      if (typeof name === 'string') safe.name = name
+      const rawAvatar = voter.avatar
+      const avatar = sanitizeUrl(typeof rawAvatar === 'string' ? rawAvatar : '', { policy: 'media', fallback: '' })
       if (avatar) safe.avatar = avatar
-      if (Array.isArray(voter.optionIds)) {
-        safe.optionIds = retainSelection(voter.optionIds)
+      const selection = voter.optionIds
+      if (Array.isArray(selection)) {
+        safe.optionIds = retainSelection(selection)
       }
       result.voters.push(safe)
     }
