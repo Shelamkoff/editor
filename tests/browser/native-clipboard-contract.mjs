@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
 
 /** Validate the observable effect of one physical clipboard action. */
 export function assertClipboardEvent(events, previousCount, expected) {
@@ -20,21 +21,33 @@ export function inspectClipboardTransport(events, payload) {
   return { customMime: pasted.fragment === payload.fragment ? 'preserved' : pasted.fragment === '' ? 'stripped' : 'altered' }
 }
 
-/** Check the canonical wire payload against an independent authored literal,
- * not by encoding it with the same production codec under test. The simple
- * authored copy/cut fixture also supplies its independent standard HTML
- * expectation; native paste can add transport-specific wrappers. */
+/** Inspect the actual HTML carrier against an independent literal fragment.
+ * Source HTML must also preserve the ordinary presentation exactly. */
+export function assertRectorHtmlCarrier(event, expected, { standardHtml } = {}) {
+  assert.ok(Array.isArray(event.formats) && event.formats.includes('text/html'), 'HTML format is missing')
+  assert.ok(typeof event.html === 'string' && event.html.trim(), 'Standard HTML clipboard representation was missing')
+  assert.ok(Array.isArray(event.carriers) && event.carriers.length === 1, 'Expected exactly one HTML clipboard carrier')
+  const carrier = event.carriers[0]
+  assert.equal(carrier.valid, true, 'HTML clipboard carrier is not an empty HTML span')
+  assert.ok(typeof carrier.value === 'string' && carrier.value, 'HTML clipboard carrier has no payload')
+  const bytes = Buffer.from(carrier.value, 'base64')
+  assert.equal(bytes.toString('base64'), carrier.value, 'Invalid HTML clipboard base64')
+  assert.deepEqual(JSON.parse(bytes.toString('utf8')), expected, 'HTML clipboard carrier did not describe the authored fragment')
+  if (standardHtml !== undefined) {
+    assert.equal(event.html, '<span data-rector-clipboard="' + carrier.value + '"></span>' + standardHtml,
+      'Standard HTML clipboard representation differed from the authored selection')
+  }
+}
+
+/** Check the canonical private wire payload independently of the HTML carrier. */
 export function assertRectorRichTextExport(event, html, { standardHtml } = {}) {
   assert.ok(Array.isArray(event.formats), 'Clipboard format inventory is unavailable')
   for (const format of ['text/plain', 'text/html', 'application/x-rector-fragment']) {
     assert.ok(event.formats.includes(format), 'Missing clipboard format: ' + format)
   }
-  assert.ok(typeof event.html === 'string' && event.html.trim(), 'Standard HTML clipboard representation was missing')
-  if (standardHtml !== undefined) {
-    assert.equal(event.html, standardHtml, 'Standard HTML clipboard representation differed from the authored selection')
-  }
-  assert.deepEqual(JSON.parse(event.fragment), { version: 2, parts: [{ kind: 'rich-text', html }] },
-    'Private fragment did not describe the actual authored rich text')
+  const expected = { version: 2, parts: [{ kind: 'rich-text', html }] }
+  assert.deepEqual(JSON.parse(event.fragment), expected, 'Private fragment did not describe the actual authored rich text')
+  assertRectorHtmlCarrier(event, expected, { standardHtml })
 }
 
 /** A real HTML fallback test must prove that the private path was absent. */
@@ -43,5 +56,6 @@ export function assertStandardHtmlOnly(event) {
     'Standard HTML and plain text must both be available')
   assert.ok(!event.formats.includes('application/x-rector-fragment'), 'Unexpected private format can bypass HTML import')
   assert.equal(event.fragment, '', 'Standard HTML case must not carry a private fragment')
+  assert.deepEqual(event.carriers, [], 'Standard external HTML must not carry a canonical fragment')
   assert.ok(typeof event.html === 'string' && event.html.trim(), 'Standard HTML payload is missing')
 }

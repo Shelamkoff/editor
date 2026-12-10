@@ -4,6 +4,7 @@ import { createColorSwatchPlugin } from '../../inline-plugins/color.js'
 import { createMentionPlugin } from '../../inline-plugins/mention/index.js'
 import { toTrustedHtml } from '../../shared/sanitize/trustedHtml.js'
 import { createParagraphPlugin, createTablePlugin } from '../../plugins/index.js'
+import { createCodePlugin } from '../../plugins/code/index.js'
 import { getTextLength, restoreSelectionByOffsets } from '../../shared/textOffset.js'
 import { CLIPBOARD_FRAGMENT_MIME, CLIPBOARD_FRAGMENT_VERSION } from '../../core/ClipboardFragment.js'
 import { test, make, para, editableField, editorRoot, select, paste, assert, equal, texts, run } from './regressions/harness.js'
@@ -1023,6 +1024,62 @@ for (const path of ['local', 'cross-field', 'whole-block']) for (const operation
       'Standard HTML lost a visible widget or exported the hidden label')
   })
 }
+
+// Independent HTML-only witnesses: no production carrier encoder or
+// private MIME may substitute for the fallback branch under test.
+const carrierHtml = (fragment, presentation) => '<span data-rector-clipboard="' + btoa(JSON.stringify(fragment)) + '"></span>' + presentation
+
+test('HTML-only canonical carrier restores structural block data and Undo/Redo', async () => {
+  const editor = make([para('a', '')], { plugins: [createParagraphPlugin(), createCodePlugin({ injectStyles: false })] })
+  const before = editor.save().blocks
+  const block = { type: 'code', dataVersion: 1, data: { code: 'const x = 42;', language: 'javascript' }, tunes: { textAlign: 'right' } }
+  select(editableField(editor, 'a'), 0)
+  await paste(editableField(editor, 'a'), {
+    'text/html': carrierHtml({ version: 2, parts: [{ kind: 'block', block }] }, '<pre>const x = 42;</pre>'),
+    'text/plain': 'const x = 42;',
+  })
+  const after = editor.save().blocks
+  equal(after.length, 1)
+  const { id, ...transferred } = after[0]
+  assert(id !== 'a', 'Structural transfer must receive its own block identity')
+  equal(transferred, block, 'HTML-only transfer lost canonical code language or block settings')
+  assert(editor.undo())
+  equal(editor.save().blocks, before)
+  equal(editor.canUndo, false)
+  assert(editor.redo())
+  equal(editor.save().blocks, after)
+  equal(editor.canRedo, false)
+})
+
+for (const invalid of [
+  '<span data-rector-clipboard="%%%"></span>',
+  carrierHtml({ version: 1, parts: [{ kind: 'rich-text', html: 'Wrong' }] }, ''),
+  carrierHtml({ version: 2, parts: [{ kind: 'rich-text', html: 'First' }, { kind: 'block', block: { type: 'paragraph', data: { text: 'Missing version' } } }] }, ''),
+  carrierHtml({ version: 2, parts: [{ kind: 'rich-text', html: 'Wrong' }] }, '').repeat(2),
+]) test('invalid HTML canonical carrier rejects the entire owned paste', async () => {
+  const editor = make([para('a', 'Keep this')])
+  const before = editor.save().blocks
+  select(editableField(editor, 'a'), 0, 4)
+  let prevented = false
+  editorRoot(editor).addEventListener('paste', event => { prevented = event.defaultPrevented }, { once: true })
+  await paste(editableField(editor, 'a'), { 'text/html': invalid + '<b>Wrong fallback</b>', 'text/plain': 'Wrong fallback' })
+  assert(prevented, 'Malformed canonical carrier fell through to native Paste')
+  equal(editor.save().blocks, before)
+  equal(editor.canUndo, false)
+})
+
+test('present private fragment remains authoritative over contradictory HTML carrier', async () => {
+  const editor = make([para('a', '')])
+  select(editableField(editor, 'a'), 0)
+  await paste(editableField(editor, 'a'), {
+    [CLIPBOARD_FRAGMENT_MIME]: '{"version":2,"parts":[{"kind":"rich-text","html":"Correct"}]}',
+    'text/html': '<span data-rector-clipboard="%%%"></span>Wrong',
+    'text/plain': 'Wrong',
+  })
+  equal(texts(editor), ['Correct'])
+  assert(editor.undo())
+  equal(texts(editor), [''])
+})
 
 registerCommitFocusCases('clipboard')
 

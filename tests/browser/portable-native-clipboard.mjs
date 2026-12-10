@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict'
-import { assertClipboardEvent, assertRectorRichTextExport, assertStandardHtmlOnly } from './native-clipboard-contract.mjs'
+import { assertClipboardEvent, assertRectorHtmlCarrier, assertRectorRichTextExport, assertStandardHtmlOnly } from './native-clipboard-contract.mjs'
 import { probeNativeClipboardTransport } from './native-clipboard-environment.mjs'
 
 const sourceText = '<b>Alpha</b> Bravo'
 const visibleSource = 'Alpha Bravo'
 const source = '#source [contenteditable="true"]'
 const destination = '#destination [contenteditable="true"]'
+const complexSource = '#complex-source [contenteditable="true"]'
+const mime = 'application/x-rector-fragment'
+const complexText = '<b>Alpha</b> {{who}} Bravo'
+const complexInline = { type: 'mention', dataVersion: 1, data: { id: 'person:42', name: 'Ada' } }
+const complexFragment = { version: 2, parts: [{ kind: 'rich-text', html: complexText, inline: { who: complexInline } }] }
 const read = page => page.evaluate(() => window.__clipboardAudit.read())
 const text = state => state.blocks.map(block => block.data.text)
 const history = state => [state.undo, state.redo]
@@ -13,11 +18,11 @@ async function awaitText(page, owner, expected) {
   await page.waitForFunction(({ owner, expected }) => JSON.stringify(window.__clipboardAudit.read()[owner].blocks.map(block => block.data.text)) === JSON.stringify(expected),
     { owner, expected }, { timeout: 5000 })
 }
-async function selectSource(page) {
-  await page.locator(source).click()
+async function selectSource(page, selector = source, selected = visibleSource) {
+  await page.locator(selector).click()
   await page.keyboard.press('Home')
   await page.keyboard.press('Shift+End')
-  assert.equal((await read(page)).selection, visibleSource, 'Native selection did not cover the author text')
+  if (selected !== null) assert.equal((await read(page)).selection, selected, 'Native selection did not cover the author text')
 }
 async function clipboardAction(page, shortcut, expected) {
   const count = (await read(page)).events.length
@@ -32,6 +37,31 @@ async function undoRedo(page, owner, before, after) {
   await page.keyboard.press('Control+Shift+z')
   await awaitText(page, owner, after)
   assert.deepEqual(history((await read(page))[owner]), [true, false])
+}
+
+function assertCanonicalTransfer(copied, pasted, expected) {
+  assertRectorHtmlCarrier(pasted, expected)
+  if (pasted.formats.includes(mime)) {
+    assert.equal(pasted.fragment, copied.fragment, 'Present private MIME changed during native transport')
+  } else {
+    assert.equal(pasted.fragment, '', 'Absent private MIME has contradictory payload evidence')
+  }
+}
+async function assertMentionPaste(page) {
+  await page.waitForFunction(() => {
+    const blocks = window.__clipboardAudit.read().destination.blocks
+    return blocks.length === 1 && Object.keys(blocks[0].inline ?? {}).length === 1
+  }, null, { timeout: 5000 })
+  const state = (await read(page)).destination
+  assert.equal(state.blocks.length, 1)
+  const block = state.blocks[0]
+  const [id] = Object.keys(block.inline)
+  assert.deepEqual(block.inline[id], complexInline, 'Paste lost canonical mention identity')
+  assert.equal(block.data.text, '<b>Alpha</b> {{' + id + '}} Bravo', 'Paste lost canonical rich text')
+  assert.deepEqual(history(state), [true, false])
+  assert.equal(await page.locator(destination).innerText(), 'Alpha @Ada Bravo')
+  await undoRedo(page, 'destination', [''], [block.data.text])
+  assert.deepEqual((await read(page)).destination.blocks, state.blocks, 'Redo changed canonical mention payload')
 }
 
 const cases = [
@@ -83,7 +113,7 @@ const cases = [
       await undoRedo(page, 'source', [sourceText], [''])
     } else assert.deepEqual(text((await read(page)).source), [sourceText])
   }]),
-  ['native clipboard preserves the private fragment between Rector instances', async page => {
+  ['native clipboard preserves exact canonical content between Rector instances', async page => {
     await selectSource(page)
     const copied = await clipboardAction(page, 'Control+c', { type: 'copy', target: 'source', prevented: true, text: visibleSource })
     assertRectorRichTextExport(copied, sourceText, { standardHtml: sourceText })
@@ -93,11 +123,57 @@ const cases = [
     assert.deepEqual(text((await read(page)).source), [sourceText])
     assert.deepEqual(history((await read(page)).source), [false, false])
     await undoRedo(page, 'destination', [''], [sourceText])
-    // Check the user-visible transfer and history before reporting the exact
-    // private-format failure. HTML fallback must not count as private transfer.
-    assert.equal(pasted.fragment, copied.fragment, 'Native private clipboard format was lost')
-    assertRectorRichTextExport(pasted, sourceText)
+    // Raw MIME remains a separately recorded platform diagnostic. The
+    // editor contract is exact canonical transfer even when it is stripped.
+    assertCanonicalTransfer(copied, pasted, { version: 2, parts: [{ kind: 'rich-text', html: sourceText }] })
   }],
+  ['native HTML-only canonical carrier restores mention data without private MIME', async page => {
+    await page.locator('#outside-canonical-source').click()
+    await page.keyboard.press('Control+a')
+    const copied = await clipboardAction(page, 'Control+c', {
+      type: 'copy', target: 'outside-canonical-source', prevented: true, text: 'Alpha @Ada Bravo',
+    })
+    assert.equal(copied.fragment, '')
+    assert.ok(!copied.formats.includes(mime))
+    assertRectorHtmlCarrier(copied, complexFragment, { standardHtml: '<b>Alpha</b> @Ada Bravo' })
+    await page.locator(destination).click()
+    const pasted = await clipboardAction(page, 'Control+v', {
+      type: 'paste', target: 'destination', prevented: true, text: 'Alpha @Ada Bravo',
+    })
+    assert.equal(pasted.fragment, '')
+    assert.ok(!pasted.formats.includes(mime), 'Forced HTML-only case unexpectedly retained private MIME')
+    assertRectorHtmlCarrier(pasted, complexFragment)
+    await assertMentionPaste(page)
+  }],
+  ...['copy', 'cut'].map(operation => ['native ' + operation + '/paste preserves a complete mention between Rector instances', async page => {
+    const before = (await read(page)).complex
+    assert.deepEqual(before.blocks[0].inline, { who: complexInline })
+    assert.equal(before.blocks[0].data.text, complexText)
+    await selectSource(page, complexSource, null)
+    const copied = await clipboardAction(page, operation === 'copy' ? 'Control+c' : 'Control+x', {
+      type: operation, target: 'complex-source', prevented: true, text: 'Alpha @Ada Bravo',
+    })
+    assert.deepEqual(JSON.parse(copied.fragment), complexFragment)
+    assertRectorHtmlCarrier(copied, complexFragment)
+    const sourceAfter = (await read(page)).complex
+    if (operation === 'copy') assert.deepEqual(sourceAfter, before)
+    else {
+      assert.deepEqual(text(sourceAfter), [''])
+      assert.deepEqual(history(sourceAfter), [true, false])
+      assert.ok(!sourceAfter.blocks[0].inline || !Object.keys(sourceAfter.blocks[0].inline).length)
+    }
+    await page.locator(destination).click()
+    const pasted = await clipboardAction(page, 'Control+v', {
+      type: 'paste', target: 'destination', prevented: true, text: 'Alpha @Ada Bravo',
+    })
+    assertCanonicalTransfer(copied, pasted, complexFragment)
+    await assertMentionPaste(page)
+    if (operation === 'cut') {
+      await page.locator(complexSource).click()
+      await undoRedo(page, 'complex', [complexText], [''])
+      assert.deepEqual((await read(page)).complex.blocks, sourceAfter.blocks)
+    }
+  }]),
 ]
 
 /** Native clipboard coverage is separate from the synthetic DOM fixture inventory. */

@@ -1,6 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { assertClipboardEvent, assertRectorRichTextExport, assertStandardHtmlOnly } from './native-clipboard-contract.mjs'
+import { Buffer } from 'node:buffer'
+import { assertClipboardEvent, assertRectorHtmlCarrier, assertRectorRichTextExport, assertStandardHtmlOnly } from './native-clipboard-contract.mjs'
+
+function htmlWitness(fragment, presentation) {
+  const value = Buffer.from(fragment, 'utf8').toString('base64')
+  return { html: '<span data-rector-clipboard="' + value + '"></span>' + presentation, carriers: [{ valid: true, value }] }
+}
 
 const event = { type: 'paste', target: 'destination', trusted: true, prevented: true, text: 'External text' }
 const expected = { type: 'paste', target: 'destination', prevented: true, text: 'External text' }
@@ -32,8 +38,9 @@ test('native transport diagnosis distinguishes a missing custom format from a co
 
 test('rich-text export evidence rejects stale, malformed or missing canonical fragment data', () => {
   const html = '<b>Alpha</b> Bravo'
+  const fragment = '{"version":2,"parts":[{"kind":"rich-text","html":"<b>Alpha</b> Bravo"}]}'
   const event = { formats: ['text/plain', 'text/html', 'application/x-rector-fragment'],
-    html, fragment: '{"version":2,"parts":[{"kind":"rich-text","html":"<b>Alpha</b> Bravo"}]}' }
+    ...htmlWitness(fragment, html), fragment }
   assert.doesNotThrow(() => assertRectorRichTextExport(event, html))
   for (const invalid of [
     { ...event, formats: ['text/plain', 'text/html'] },
@@ -45,26 +52,42 @@ test('rich-text export evidence rejects stale, malformed or missing canonical fr
 })
 
 test('standard HTML-only transfer evidence cannot be satisfied by a private clipboard fragment', () => {
-  const event = { formats: ['text/plain', 'text/html'], html: '<b>External</b>', fragment: '' }
+  const event = { formats: ['text/plain', 'text/html'], html: '<b>External</b>', fragment: '', carriers: [] }
   assert.doesNotThrow(() => assertStandardHtmlOnly(event))
   for (const invalid of [
     { ...event, formats: ['text/plain'] }, { ...event, html: '' },
     { ...event, formats: [...event.formats, 'application/x-rector-fragment'] },
     { ...event, fragment: '{"version":2,"parts":[]}' }, { ...event, fragment: null },
+    { ...event, ...htmlWitness('{"version":2,"parts":[]}', '<b>External</b>') },
   ]) assert.throws(() => assertStandardHtmlOnly(invalid))
 })
 
 test('source-side HTML export preserves authored formatting independently of the private format', () => {
   const html = '<b>Alpha</b> Bravo'
   const options = { standardHtml: html }
+  const fragment = '{"version":2,"parts":[{"kind":"rich-text","html":"<b>Alpha</b> Bravo"}]}'
   const event = { formats: ['text/plain', 'text/html', 'application/x-rector-fragment'],
-    html, fragment: '{"version":2,"parts":[{"kind":"rich-text","html":"<b>Alpha</b> Bravo"}]}' }
+    ...htmlWitness(fragment, html), fragment }
   assert.doesNotThrow(() => assertRectorRichTextExport(event, html, options))
   for (const incorrectHtml of ['Alpha Bravo', '<i>Alpha</i> Bravo', '<b>Other</b> Bravo', '<b>Alpha Bravo</b>']) {
-    assert.throws(() => assertRectorRichTextExport({ ...event, html: incorrectHtml }, html, options),
+    assert.throws(() => assertRectorRichTextExport({ ...event, ...htmlWitness(fragment, incorrectHtml) }, html, options),
       /Standard HTML clipboard representation differed from the authored selection/)
   }
   // Native paste can wrap HTML in transport-specific markup. The exact
   // source-side serialization check is not a requirement on the OS transport.
-  assert.doesNotThrow(() => assertRectorRichTextExport({ ...event, html: '<div><b>Alpha</b> Bravo</div>' }, html))
+  assert.doesNotThrow(() => assertRectorRichTextExport({ ...event, html: '<div>' + event.html + '</div>' }, html))
+})
+
+test('HTML carrier evidence independently rejects missing, duplicate and corrupted canonical data', () => {
+  const fragment = '{"version":2,"parts":[{"kind":"rich-text","html":"<b>Alpha</b> Bravo"}]}'
+  const expected = JSON.parse(fragment)
+  const event = { formats: ['text/plain', 'text/html'], ...htmlWitness(fragment, '<b>Alpha</b> Bravo') }
+  assert.doesNotThrow(() => assertRectorHtmlCarrier(event, expected, { standardHtml: '<b>Alpha</b> Bravo' }))
+  for (const invalid of [
+    { ...event, carriers: [] },
+    { ...event, carriers: [...event.carriers, ...event.carriers] },
+    { ...event, carriers: [{ ...event.carriers[0], valid: false }] },
+    { ...event, carriers: [{ valid: true, value: '%%%' }] },
+    { ...event, ...htmlWitness('{"version":2,"parts":[{"kind":"rich-text","html":"Wrong"}]}', '<b>Alpha</b> Bravo') },
+  ]) assert.throws(() => assertRectorHtmlCarrier(invalid, expected))
 })

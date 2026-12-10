@@ -6,6 +6,7 @@ import {
   encodeClipboardFragment,
   transferBlockFromRecord,
 } from './ClipboardFragment.js'
+import { readClipboardHtmlCarrier, writeClipboardHtmlCarrier } from './ClipboardHtmlCarrier.js'
 import { escapeHtml } from '../shared/sanitize/escapeHtml.js'
 import { toTrustedHtml } from '../shared/sanitize/trustedHtml.js'
 import { sanitizeSubtree } from '../shared/sanitize/walker.js'
@@ -383,7 +384,7 @@ export class ClipboardController {
     const encoded=encodeClipboardFragment(fragment)
     try{
       data.setData('text/plain',String(text??''))
-      if(html)data.setData('text/html',String(html))
+      data.setData('text/html',writeClipboardHtmlCarrier(encoded,String(html)))
       data.setData(CLIPBOARD_FRAGMENT_MIME,encoded)
       return data.getData(CLIPBOARD_FRAGMENT_MIME)===encoded
     }catch{
@@ -642,13 +643,25 @@ export class ClipboardController {
 
     // Reading a ClipboardData implementation's formats may run host code.
     // A retired owner cannot claim that event, even if its MIME remains valid.
-    const privateFormatPresent = Array.from(data.types ?? []).includes(CLIPBOARD_FRAGMENT_MIME)
+    const formats = Array.from(data.types ?? [])
+    const privateFormatPresent = formats.includes(CLIPBOARD_FRAGMENT_MIME)
     if (!this.#canPaste(modeEpoch,turn,event)) return
-    if (privateFormatPresent) {
+    // The operating system or browser may retain standard HTML while stripping
+    // custom MIME. Read the advertised HTML only once and use its explicit
+    // canonical carrier through the same validated, atomic fragment path.
+    let htmlForPaste
+    let htmlCarrier = null
+    if (!privateFormatPresent && formats.includes('text/html')) {
+      htmlForPaste = data.getData('text/html')
+      if (!this.#canPaste(modeEpoch,turn,event)) return
+      htmlCarrier = readClipboardHtmlCarrier(htmlForPaste, this.#root.ownerDocument)
+      if (!this.#canPaste(modeEpoch,turn,event)) return
+    }
+    if (privateFormatPresent || htmlCarrier !== null) {
       event.preventDefault()
       let fragment
       try {
-        const privatePayload = data.getData(CLIPBOARD_FRAGMENT_MIME)
+        const privatePayload = privateFormatPresent ? data.getData(CLIPBOARD_FRAGMENT_MIME) : htmlCarrier
         if (!this.#canPaste(modeEpoch,turn,event)) return
         fragment = decodeClipboardFragment(privatePayload)
         if (!this.#canPaste(modeEpoch,turn,event)) return
@@ -718,7 +731,7 @@ export class ClipboardController {
           return
         }
       }
-      const html=data.getData('text/html')
+      const html=htmlForPaste ?? data.getData('text/html')
       if(!this.#canPaste(modeEpoch,turn,event))return
       const text=data.getData('text/plain')
       if(!this.#canPaste(modeEpoch,turn,event))return
@@ -788,7 +801,7 @@ export class ClipboardController {
       return
     }
 
-    const html = data.getData('text/html')
+    const html = htmlForPaste ?? data.getData('text/html')
     if (!this.#canPaste(modeEpoch,turn,event)) return
     const text = data.getData('text/plain')
     if (!this.#canPaste(modeEpoch,turn,event)) return
