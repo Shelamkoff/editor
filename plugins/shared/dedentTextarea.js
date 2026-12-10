@@ -19,12 +19,13 @@ export function dedentTextarea(textarea, width) {
   let removedBeforeStart = 0
   let removedBeforeEnd = 0
   const selected = value.slice(firstLine, limit)
-  const dedented = selected.replace(/^(?:\t| +)/gm, (indentation, offset) => {
+  // Textarea line boundaries are LF; multiline anchors also match Unicode separators.
+  const dedented = selected.replace(/(^|\n)(\t| +)/g, (_match, lineBreak, indentation, offset) => {
     const count = indentation === '\t' ? 1 : Math.min(width, indentation.length)
-    const position = firstLine + offset
+    const position = firstLine + offset + lineBreak.length
     removedBeforeStart += Math.min(count, Math.max(0, start - position))
     removedBeforeEnd += Math.min(count, Math.max(0, end - position))
-    return indentation.slice(count)
+    return lineBreak + indentation.slice(count)
   })
   if (dedented === selected) return false
   textarea.value = value.slice(0, firstLine) + dedented + value.slice(limit)

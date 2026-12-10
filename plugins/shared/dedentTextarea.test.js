@@ -84,3 +84,32 @@ test('dedent without leading whitespace preserves source, interior tabs and its 
   assert.equal(field.value, 'Alpha\tBravo\n\tTail')
   assert.deepEqual(selection(field), [2, 4, 'backward'])
 })
+
+for (const [name, separator] of [['line separator', '\u2028'], ['paragraph separator', '\u2029']]) {
+  test(`dedent preserves interior whitespace after a Unicode ${name} in literal source`, () => {
+    const field = textarea(`  A${separator}  B\n\tC\n  D`, 3, 10, 'backward')
+
+    assert.equal(dedentTextarea(field, 2), true)
+
+    assert.equal(field.value, `A${separator}  B\nC\n  D`)
+    assert.deepEqual(selection(field), [1, 7, 'backward'])
+  })
+
+  test(`dedent does not change unindented source containing a Unicode ${name}`, () => {
+    const field = textarea(`A${separator}\tB`, 3)
+
+    assert.equal(dedentTextarea(field, 2), false)
+
+    assert.equal(field.value, `A${separator}\tB`)
+    assert.deepEqual(selection(field), [3, 3, 'none'])
+  })
+}
+
+test('dedent a partial multiline range preserves blank lines and untouched surrounding lines', () => {
+  const field = textarea('  Keep\n    A\n\n  B\n\tTail', 9, 15, 'forward')
+
+  assert.equal(dedentTextarea(field, 2), true)
+
+  assert.equal(field.value, '  Keep\n  A\n\nB\n\tTail')
+  assert.deepEqual(selection(field), [7, 12, 'forward'])
+})
