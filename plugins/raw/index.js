@@ -76,14 +76,15 @@ export function createRawPlugin(config = {}) {
           let showPreview = readOnly
           let instanceDestroyed = false
           let previewProjection = null
+          let previewRevision = 0
           const view = document.defaultView
-          /** @type {number | null} */
+          /** @type {{ id: number | null } | null} */
           let resizeFrame = null
 
           const cancelResize = () => {
             const pending = resizeFrame
             resizeFrame = null
-            if (pending !== null) view?.cancelAnimationFrame?.(pending)
+            if (pending?.id != null) view?.cancelAnimationFrame?.(pending.id)
           }
 
           const resize = () => {
@@ -94,32 +95,59 @@ export function createRawPlugin(config = {}) {
 
           const scheduleResize = () => {
             if (instanceDestroyed || context.signal.aborted || resizeFrame !== null || !view?.requestAnimationFrame) return
-            resizeFrame = view.requestAnimationFrame(() => {
-              resizeFrame = null
-              resize()
-            })
+            // Reserve before entering the owning scheduler. A cancelled
+            // callback must not clear the reservation for a newer view.
+            const pending = { id: /** @type {number | null} */ (null) }
+            resizeFrame = pending
+            try {
+              const id = view.requestAnimationFrame(() => {
+                if (resizeFrame !== pending) return
+                resizeFrame = null
+                resize()
+              })
+              if (resizeFrame === pending) pending.id = id
+              else view.cancelAnimationFrame?.(id)
+            } catch (error) {
+              if (resizeFrame === pending) resizeFrame = null
+              throw error
+            }
           }
           context.signal.addEventListener('abort', cancelResize, { once: true })
 
+          const retirePreview = () => {
+            const previous = previewProjection
+            previewProjection = null
+            previous?.destroy()
+          }
+
           const renderPreview = () => {
             if (instanceDestroyed || context.signal.aborted) return
+            const revision = ++previewRevision
+            const current = () => !instanceDestroyed && !context.signal.aborted && previewRevision === revision
             toggle.setAttribute('aria-pressed', String(showPreview))
             toggle.classList.toggle('oe-raw__toggle--active', showPreview)
             textarea.style.display = showPreview ? 'none' : ''
             preview.style.display = showPreview ? '' : 'none'
-            previewProjection?.destroy()
-            previewProjection = null
+            retirePreview()
+            if (!current()) return
             if (!showPreview) {
               scheduleResize()
               return
             }
             cancelResize()
-            previewProjection = mountEmbeddedHtml(preview, textarea.value, {
+            if (!current()) return
+            const title = runtimeContext.t('previewFrame', 'HTML preview')
+            if (!current()) return
+            const projection = mountEmbeddedHtml(preview, textarea.value, {
               contentStyles: runtimeContext.contentStyles,
               minimumHeight: 100,
-              title: runtimeContext.t('previewFrame', 'HTML preview'),
+              title,
               signal: context.signal,
             })
+            // Mounting can synchronously switch modes, update the source,
+            // or destroy this instance. Never publish an obsolete projection.
+            if (current()) previewProjection = projection
+            else projection.destroy()
           }
 
           toggle.addEventListener('mousedown', event => event.preventDefault(), { signal: context.signal })
@@ -196,8 +224,7 @@ export function createRawPlugin(config = {}) {
               instanceDestroyed = true
               context.signal.removeEventListener('abort', cancelResize)
               cancelResize()
-              previewProjection?.destroy()
-              previewProjection = null
+              retirePreview()
             },
           }
         },
