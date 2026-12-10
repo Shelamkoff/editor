@@ -144,3 +144,67 @@ for (const action of ['undo', 'redo']) {
     assert.equal(history.canRedo, action === 'undo')
   })
 }
+
+function range(anchor, focus = anchor) {
+  const point = offset => ({ blockId: 'a', fieldKey: 'text', offset })
+  return { anchor: point(anchor), focus: point(focus) }
+}
+
+for (const action of ['undo', 'redo']) {
+  for (const owner of ['unchanged', 'moved']) {
+    test('deferred ' + action + ' restores its exact historical range only for the ' + owner + ' live owner', async () => {
+      const initialText = 'Alpha Beta', finalText = 'Alpha Gamma Beta'
+      const store = new DocumentStore({ version: '2.0.0', blocks: [block(initialText)] })
+      const history = new HistoryStore()
+      const before = range(4, 2), after = range(6, 9)
+      const settled = range(3), moved = range(1)
+      let active = structuredClone(before)
+      let adjustImmediate = false
+      const calls = []
+      const engine = new TransactionEngine({
+        store, history,
+        selection: {
+          capture: () => structuredClone(active),
+          restore(value, context) {
+            calls.push({ value: structuredClone(value), context: structuredClone(context),
+              document: store.export(), revision: store.revision,
+              undo: history.canUndo, redo: history.canRedo })
+            // A projection may settle the immediate restore at a different
+            // live boundary. That boundary grants the deferred retry, but
+            // cannot replace the original historical range to be restored.
+            active = structuredClone(adjustImmediate ? settled : value)
+            adjustImmediate = false
+            return true
+          },
+        },
+      })
+      engine.execute({ origin: 'user', name: 'edit', selectionAfter: () => structuredClone(after) },
+        tx => tx.update('a', block(finalText)))
+      active = structuredClone(after)
+      if (action === 'redo') {
+        assert.equal(engine.undo(), true)
+        await Promise.resolve()
+        assert.deepEqual(active, before)
+      }
+      calls.length = 0
+      adjustImmediate = true
+      assert.equal(engine[action](), true)
+      const expectedRange = action === 'undo' ? before : after
+      const expectedDocument = { version: '2.0.0', blocks: [block(action === 'undo' ? initialText : finalText)] }
+      const expectedCall = { value: expectedRange, context: { reason: 'history' },
+        document: expectedDocument, revision: action === 'undo' ? 2 : 3,
+        undo: action === 'redo', redo: action === 'undo' }
+      assert.deepEqual(calls, [expectedCall])
+      assert.deepEqual(active, settled)
+      if (owner === 'moved') active = structuredClone(moved)
+      await Promise.resolve()
+      assert.deepEqual(calls, owner === 'unchanged' ? [expectedCall, expectedCall] : [expectedCall])
+      assert.deepEqual(active, owner === 'unchanged' ? expectedRange : moved)
+      assert.deepEqual(store.export(), expectedDocument)
+      assert.equal(store.revision, expectedCall.revision)
+      assert.equal(engine.canUndo, expectedCall.undo)
+      assert.equal(engine.canRedo, expectedCall.redo)
+      engine.destroy()
+    })
+  }
+}
