@@ -129,19 +129,33 @@ export class InstanceScope{
 
   revoke(){
     if(this.#state==='revoked')return false
+    const retired=[]
+    const subscriptions=[]
+    this.#retireSubtree(retired,subscriptions)
+    abortRetiredTasks(retired)
+    for(const {signal,listener} of subscriptions){
+      try{signal.removeEventListener('abort',listener)}catch{}
+    }
+    return true
+  }
+
+  /** @param {AbortController[]} retired @param {{signal:AbortSignal,listener:()=>void}[]} subscriptions */
+  #retireSubtree(retired,subscriptions){
+    if(this.#state==='revoked')return
+    // Retire every owned lifetime before delivering a task's cancellation.
+    // External listeners may synchronously observe or dispose another scope.
     this.#state='revoked'
     this.#interactionEpoch++
-    this.#cancelTasks()
-    for(const child of [...this.#children])child.revoke()
+    this.#retireTasks(retired)
+    for(const child of this.#children)child.#retireSubtree(retired,subscriptions)
     this.#children.clear()
     if(this.#parent)this.#parent.#children.delete(this)
     this.#parent=null
     if(this.#signal&&this.#abortListener){
-      try{this.#signal.removeEventListener('abort',this.#abortListener)}catch{}
+      subscriptions.push({signal:this.#signal,listener:this.#abortListener})
     }
     this.#signal=null
     this.#abortListener=null
-    return true
   }
 
   setReadOnly(value){
@@ -468,11 +482,5 @@ export class InstanceScope{
       retired.push(task.controller)
     }
     this.#tasks.clear()
-  }
-
-  #cancelTasks(){
-    const retired=[]
-    this.#retireTasks(retired)
-    abortRetiredTasks(retired)
   }
 }
