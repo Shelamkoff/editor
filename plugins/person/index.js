@@ -216,8 +216,13 @@ export function createPersonPlugin(config={}){
           const retireAllAvatarRequests=()=>retireAvatarRequests()
           context.signal.addEventListener('abort',retireAllAvatarRequests,{once:true})
 
-          const beginAvatarTask=request=>{
-            if(request.picker.signal.aborted||context.isReadOnly())return null
+          const ownsAvatarTask=(personId,request,task)=>!destroyed&&!dead&&!readOnly
+            &&!context.signal.aborted&&!request.picker.signal.aborted
+            &&avatarRequests.get(personId)===request&&request.task===task&&!task.signal.aborted
+
+          const beginAvatarTask=(personId,request)=>{
+            if(destroyed||dead||readOnly||context.signal.aborted||request.picker.signal.aborted
+              ||avatarRequests.get(personId)!==request||context.isReadOnly())return null
             const previous=request.task
             const task=context.beginTask()
             request.task=task
@@ -230,7 +235,10 @@ export function createPersonPlugin(config={}){
               }
             },{once:true})
             previous?.cancel()
-            return request.task===task&&!task.signal.aborted?task:null
+            if(ownsAvatarTask(personId,request,task))return task
+            task.cancel()
+            if(request.task===task)request.task=null
+            return null
           }
 
           const readAvatar=async(file,signal)=>{
@@ -241,7 +249,7 @@ export function createPersonPlugin(config={}){
           }
 
           const selectAvatar=personId=>{
-            if(readOnly||dead||context.isReadOnly()||!data.persons.some(person=>person.id===personId))return
+            if(destroyed||readOnly||dead||context.isReadOnly()||!data.persons.some(person=>person.id===personId))return
             const request=avatarRequests.get(personId)??{picker:new AbortControllerCtor(),task:null}
             avatarRequests.set(personId,request)
             triggerFileInput({
@@ -252,7 +260,7 @@ export function createPersonPlugin(config={}){
                 const file=files[0]
                 if(!file||!isSupportedImageFile(file))return
                 void (async()=>{
-                  const task=beginAvatarTask(request)
+                  const task=beginAvatarTask(personId,request)
                   if(!task)return
                   try{
                     let blob=/** @type {Blob} */(file)
@@ -282,16 +290,19 @@ export function createPersonPlugin(config={}){
                         }
                       }
                     }
+                    if(!ownsAvatarTask(personId,request,task))return
                     let url=''
                     if(snapshot.uploadFile){
                       const FileCtor=document.defaultView?.File??File
                       const upload=new FileCtor([blob],filename,{type:mime})
+                      if(!ownsAvatarTask(personId,request,task))return
                       const result=await snapshot.uploadFile(upload,{signal:task.signal})
+                      if(!ownsAvatarTask(personId,request,task))return
                       url=sanitizeUrl(result?.url??'',{policy:'media',fallback:''})
                     }else{
                       url=String(await readAvatar(blob,task.signal))
                     }
-                    if(task.signal.aborted||!url||dead)return
+                    if(!url||!ownsAvatarTask(personId,request,task))return
                     retainControlFocus(wrapper,()=>task.commit(current=>({
                       persons:current.persons.map(person=>person.id===personId?{...person,avatar:url}:person),
                     })))

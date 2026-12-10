@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { plainTextTemplate } from '../../tests/helpers/plainTextTemplate.js'
 import { createPersonPlugin } from './index.js'
+import { InstanceScope } from '../../core/InstanceScope.js'
+import { setImmediate as settle } from 'node:timers/promises'
 
 // Minimal DOM ownership fixture. The tests concern whether update() moves a
 // mounted editing host, not browser parsing or rich-text sanitation. The
@@ -60,6 +62,7 @@ class FakeElement {
     for (let node = target; node; node = node.parentNode) if (node === this) return true
     return false
   }
+  click() { this.dispatch('click') }
   focus() { this.ownerDocument.activeElement = this }
   addEventListener(type, listener, options = {}) {
     if (options.signal?.aborted) return
@@ -447,3 +450,200 @@ test('Person keeps a natively edited link URL when a different person changes', 
   assert.equal(instance.read().persons[0].links[0].url, 'https://example.com/AlXpha')
   instance.destroy()
 })
+
+
+// Exercise the actual file-input and DataTask boundaries. This document is
+// deliberately distinct from the cropper realm; cropping is covered by the
+// native browser fixtures, not emulated by these provider tests.
+function mountAvatars() {
+  let canonical = input()
+  const owner = new AbortController()
+  const scope = new InstanceScope({ generation: 1 })
+  scope.configure({ signal: owner.signal })
+  const requests = [], writes = [], tasks = []
+  const ownerDocument = {
+    activeElement: null,
+    defaultView: { AbortController, File },
+    createElement(tag) {
+      return tag === 'template' ? plainTextTemplate(ownerDocument) : new FakeElement(tag, ownerDocument)
+    },
+  }
+  ownerDocument.body = ownerDocument.createElement('body')
+  const definition = createPersonPlugin({
+    injectStyles: false,
+    uploadFile(file, { signal }) {
+      return new Promise((resolve, reject) => requests.push({ file, signal, resolve, reject }))
+    },
+  })
+  let instance
+  const authority = scope.createAuthority({
+    prepareValue: operation => operation(),
+    readData: () => canonical,
+    updateData(producer, _options, assertCurrent) {
+      const previous = canonical
+      const next = definition.schema.encode(producer(canonical)).data
+      assertCurrent?.()
+      canonical = next
+      writes.push(structuredClone(next))
+      instance.update(next, previous)
+    },
+  })
+  const runtime = definition.setup({ t: (_key, fallback) => fallback })
+  instance = runtime.create(canonical, {
+    ...authority,
+    ownerDocument,
+    signal: owner.signal,
+    getFieldText: key => canonical.persons.find(item => key === 'person:' + item.id + ':name')?.name ?? '',
+    beginTask() {
+      const task = authority.beginTask()
+      tasks.push(task)
+      return task
+    },
+  })
+  const open = id => {
+    instance.focus({ fieldKey: 'person:' + id + ':name' })
+    assert.equal(instance.editableFields()[0]?.key, 'person:' + id + ':name')
+    const button = instance.element.querySelector('.oe-person__avatar-upload')
+    assert.ok(button, 'active profile must have its upload control')
+    // Native file selection moves focus out of the editor.
+    ownerDocument.activeElement = null
+    button.dispatch('click')
+    const picker = ownerDocument.body.children.find(node => node.type === 'file')
+    assert.ok(picker, 'avatar action must open its own file picker')
+    assert.equal(picker.accept, 'image/*')
+    return picker
+  }
+  const choose = (id, name) => {
+    const picker = open(id)
+    const file = new File(['avatar ' + name], name + '.png', { type: 'image/png' })
+    picker.files = [file]
+    picker.dispatch('change')
+    assert.equal(picker.parentNode, null)
+    return file
+  }
+  return {
+    instance, requests, writes, tasks, open, choose,
+    model: () => canonical,
+    external(next) {
+      const previous = canonical
+      canonical = structuredClone(next)
+      instance.update(canonical, previous)
+    },
+    mode(value) { scope.setReadOnly(value); instance.setReadOnly(value) },
+    destroy() { scope.revoke(); instance.destroy(); owner.abort(); runtime.destroy() },
+  }
+}
+
+async function assertAvatarFile(actual, selected) {
+  assert.equal(actual.name, selected.name)
+  assert.equal(actual.type, selected.type)
+  assert.equal(actual.size, selected.size)
+  assert.deepEqual(new Uint8Array(await actual.arrayBuffer()), new Uint8Array(await selected.arrayBuffer()))
+}
+
+test('Person independently commits avatars to their original profile IDs after reordering', async () => {
+  const h = mountAvatars()
+  try {
+    const a = h.choose('a', 'alpha'), b = h.choose('b', 'bravo')
+    assert.equal(h.requests.length, 2)
+    await assertAvatarFile(h.requests[0].file, a)
+    await assertAvatarFile(h.requests[1].file, b)
+    assert.equal(h.requests[0].signal, h.tasks[0].signal)
+    assert.equal(h.requests[1].signal, h.tasks[1].signal)
+    assert.ok(h.requests.every(request => !request.signal.aborted))
+    const edited = { persons: [{ ...person('b'), role: 'Editor' }, person('a')] }
+    h.external(edited)
+    h.requests[1].resolve({ url: '/bravo.png' })
+    await settle()
+    const first = { persons: [{ ...edited.persons[0], avatar: '/bravo.png' }, edited.persons[1]] }
+    assert.deepEqual(h.model(), first)
+    assert.deepEqual(h.writes, [first])
+    assert.equal(h.requests[0].signal.aborted, false, 'another profile must not cancel the pending upload')
+    h.requests[0].resolve({ url: '/alpha.png' })
+    await settle()
+    const second = { persons: [first.persons[0], { ...first.persons[1], avatar: '/alpha.png' }] }
+    assert.deepEqual(h.model(), second)
+    assert.deepEqual(h.writes, [first, second])
+    assert.ok(h.tasks.every(task => !task.signal.aborted))
+    for (const task of h.tasks) assert.equal(task.commit(() => { throw new Error('completed task reused') }), false)
+  } finally { h.destroy() }
+})
+
+test('Person replacement upload never reads an obsolete response or cancels its successor', async () => {
+  const h = mountAvatars()
+  try {
+    const first = h.choose('a', 'old')
+    await assertAvatarFile(h.requests[0].file, first)
+    const next = h.choose('a', 'new')
+    await assertAvatarFile(h.requests[1].file, next)
+    assert.equal(h.requests[0].signal.aborted, true)
+    assert.equal(h.requests[1].signal.aborted, false)
+    const before = structuredClone(h.model())
+    let reads = 0
+    h.requests[0].resolve({ get url() { reads++; return '/obsolete.png' } })
+    await settle()
+    assert.equal(reads, 0, 'retired avatar provider result must not be inspected')
+    assert.deepEqual(h.model(), before)
+    assert.deepEqual(h.writes, [])
+    assert.equal(h.requests[1].signal.aborted, false)
+    h.requests[1].resolve({ url: '/current.png' })
+    await settle()
+    const expected = { persons: [{ ...before.persons[0], avatar: '/current.png' }, before.persons[1]] }
+    assert.deepEqual(h.model(), expected)
+    assert.deepEqual(h.writes, [expected])
+  } finally { h.destroy() }
+})
+
+test('Person removed and restored profile cannot regain the authority of an old upload', async () => {
+  const h = mountAvatars()
+  try {
+    h.choose('a', 'removed')
+    const old = h.requests[0]
+    h.external({ persons: [person('b')] })
+    assert.equal(old.signal.aborted, true)
+    const restored = { persons: [person('b'), { ...person('a'), name: 'Restored profile' }] }
+    h.external(restored)
+    const selected = h.choose('a', 'restored')
+    assert.equal(h.requests.length, 2)
+    await assertAvatarFile(h.requests[1].file, selected)
+    let reads = 0
+    old.resolve({ get url() { reads++; return '/removed.png' } })
+    await settle()
+    assert.equal(reads, 0)
+    assert.deepEqual(h.model(), restored)
+    assert.deepEqual(h.writes, [])
+    assert.equal(h.requests[1].signal.aborted, false)
+    h.requests[1].resolve({ url: '/restored.png' })
+    await settle()
+    const expected = { persons: [restored.persons[0], { ...restored.persons[1], avatar: '/restored.png' }] }
+    assert.deepEqual(h.model(), expected)
+    assert.deepEqual(h.writes, [expected])
+  } finally { h.destroy() }
+})
+
+for (const retirement of ['read-only round trip', 'destruction']) {
+  test('Person does not inspect a pending avatar result after ' + retirement, async () => {
+    const h = mountAvatars()
+    try {
+      h.choose('a', 'pending')
+      assert.equal(h.requests.length, 1)
+      const before = structuredClone(h.model())
+      if (retirement === 'destruction') h.destroy()
+      else { h.mode(true); h.mode(false) }
+      assert.equal(h.requests[0].signal.aborted, true)
+      let reads = 0
+      h.requests[0].resolve({ get url() { reads++; return '/retired.png' } })
+      await settle()
+      assert.equal(reads, 0)
+      assert.deepEqual(h.model(), before)
+      assert.deepEqual(h.writes, [])
+      if (retirement === 'destruction') return
+      h.choose('a', 'fresh')
+      assert.equal(h.requests.length, 2)
+      assert.equal(h.requests[1].signal.aborted, false)
+      h.requests[1].resolve({ url: '/fresh.png' })
+      await settle()
+      assert.deepEqual(h.writes, [{ persons: [{ ...before.persons[0], avatar: '/fresh.png' }, before.persons[1]] }])
+    } finally { h.destroy() }
+  })
+}
