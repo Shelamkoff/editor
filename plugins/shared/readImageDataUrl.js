@@ -15,12 +15,15 @@ export function readImageDataUrl(file, onResolve, signal, ownerDocument = global
       const FileReaderCtor = ownerDocument?.defaultView?.FileReader ?? FileReader
       const reader = new FileReaderCtor()
       let settled = false
-      const finish = () => {
-        if (settled) return
+      const retire = () => {
+        if (settled) return false
         settled = true
         reader.onload = reader.onerror = reader.onabort = null
         signal?.removeEventListener('abort', abort)
-        resolve()
+        return true
+      }
+      const finish = () => {
+        if (retire()) resolve()
       }
       const abort = () => {
         // Abort dispatch is the authoritative task cancellation. FileReader
@@ -31,7 +34,9 @@ export function readImageDataUrl(file, onResolve, signal, ownerDocument = global
       signal?.addEventListener('abort', abort, { once: true })
 
       reader.onload = () => {
-        if (settled) return
+        // Retire the read before application code can reenter a saved
+        // callback or cancel the task during delivery.
+        if (!retire()) return
         try {
           const url = typeof reader.result === 'string' ? sanitizeMediaUrl(reader.result) : ''
           if (!signal?.aborted && url) onResolve({ url })
@@ -39,7 +44,7 @@ export function readImageDataUrl(file, onResolve, signal, ownerDocument = global
           // Match the remote path's contained-failure contract. A finally
           // alone would resolve handle() AND throw from the FileReader event.
         } finally {
-          finish()
+          resolve()
         }
       }
       reader.onerror = finish
