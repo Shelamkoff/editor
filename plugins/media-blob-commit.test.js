@@ -253,7 +253,7 @@ for (const [name, factory, file] of [
   })
 }
 
-function remoteAttachesFixture(t, uploadFile) {
+function remoteAttachesFixture(t, uploadFile, actions = []) {
   const document = {
     defaultView: Object.assign(new EventTarget(), { AbortController }),
     createElement(tag) {
@@ -273,7 +273,7 @@ function remoteAttachesFixture(t, uploadFile) {
   const owner = new AbortController()
   const scope = new InstanceScope({ generation: 1 })
   scope.configure({ signal: owner.signal })
-  const definition = createAttachesPlugin({ injectStyles: false, uploadFile })
+  const definition = createAttachesPlugin({ injectStyles: false, uploadFile, actions })
   let model = definition.schema.createDefault()
   const updates = [], ids = [], requests = []
   let instance
@@ -312,6 +312,12 @@ function remoteAttachesFixture(t, uploadFile) {
   }
   return {
     drop, updates, requests, ids, model: () => model,
+    selectSource() {
+      const button = instance.element.querySelector('.oe-attaches__select-action')
+        ?? instance.element.querySelectorAll('button').find(node => node.textContent === 'Library')
+      assert.ok(button, 'the custom attachment source must be available')
+      button.dispatch('click')
+    },
     mode(value) { scope.setReadOnly(value); instance.setReadOnly(value) },
     destroy() { scope.revoke(); instance.destroy(); owner.abort(); runtime.destroy() },
   }
@@ -411,3 +417,98 @@ for (const during of ['url', 'size']) {
     assert.deepEqual(h.ids, [])
   })
 }
+
+for (const during of ['entry', 'url', 'name', 'size', 'extension']) {
+  test('Attaches custom source stops capturing a batch when ' + during + ' retires the task', async t => {
+    const calls = [], reads = []
+    const fields = ['url', 'name', 'size', 'extension']
+    const values = { url: '/retired.pdf', name: 'Retired.pdf', size: 15, extension: 'pdf' }
+    let h
+    h = remoteAttachesFixture(t, undefined, [{ label: 'Library', handler({ signal }) {
+      calls.push(signal)
+      if (calls.length > 1) return Promise.resolve([
+        { url: '/successor.pdf', name: 'Successor.pdf', size: 22, extension: 'pdf' },
+      ])
+      const entry = Object.fromEntries([])
+      for (const field of fields) Object.defineProperty(entry, field, {
+        get() {
+          reads.push(field)
+          if (during === field) { h.mode(true); h.mode(false) }
+          return values[field]
+        },
+      })
+      const result = [
+        { url: '/first.txt', name: 'First.txt', size: 3 },
+        entry,
+        { get url() { reads.push('later file'); return '/later.pdf' }, name: 'Later.pdf' },
+      ]
+      if (during === 'entry') Object.defineProperty(result, 1, {
+        get() { reads.push('entry'); h.mode(true); h.mode(false); return entry },
+      })
+      return Promise.resolve(result)
+    } }])
+    h.selectSource()
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0], h.requests[0].signal)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(calls[0].aborted, true)
+    assert.deepEqual(reads, during === 'entry' ? ['entry'] : fields.slice(0, fields.indexOf(during) + 1),
+      'a retired source must not read further metadata or later files')
+    assert.deepEqual(h.updates, [])
+    assert.deepEqual(h.model(), { variant: 'f', files: [] })
+    assert.deepEqual(h.ids, [])
+    h.selectSource()
+    await new Promise(resolve => setImmediate(resolve))
+    const expected = { variant: 'f', files: [
+      { id: 'file-1', url: '/successor.pdf', name: 'Successor.pdf', size: 22, extension: 'pdf' },
+    ] }
+    assert.equal(calls.length, 2)
+    assert.equal(calls[1], h.requests[1].signal)
+    assert.equal(calls[1].aborted, false)
+    assert.deepEqual(h.updates, [expected])
+    assert.deepEqual(h.model(), expected)
+    assert.deepEqual(h.ids, ['file-1'])
+  })
+}
+
+test('Attaches custom source applies a complete accepted batch once and remains usable after a capture failure', async t => {
+  const calls = []
+  const h = remoteAttachesFixture(t, undefined, [{ label: 'Library', handler({ signal }) {
+    calls.push(signal)
+    if (calls.length === 1) return Promise.resolve([
+      { url: '/not-applied.pdf', name: 'Not applied.pdf', size: 5 },
+      { get name() { throw new Error('Provider metadata failed') }, url: '/failed.pdf' },
+    ])
+    if (calls.length === 2) return Promise.resolve([
+      { url: '/first.pdf', name: 'First.pdf', size: 7 },
+      , // An omitted array member has no attachment.
+      { url: '', name: 'Invalid' },
+      { url: '/last.txt', name: 'Last.txt', size: 0, extension: 'txt' },
+    ])
+    return Promise.resolve([{ url: '/extra.txt', name: 'Extra.txt', size: 9 }])
+  } }])
+  h.selectSource()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(calls[0].aborted, true)
+  assert.deepEqual(h.updates, [])
+  assert.deepEqual(h.ids, [])
+  h.selectSource()
+  await new Promise(resolve => setImmediate(resolve))
+  const first = { variant: 'f', files: [
+    { id: 'file-1', url: '/first.pdf', name: 'First.pdf', size: 7, extension: 'pdf' },
+    { id: 'file-2', url: '/last.txt', name: 'Last.txt', size: 0, extension: 'txt' },
+  ] }
+  assert.deepEqual(h.updates, [first])
+  assert.deepEqual(h.model(), first)
+  h.selectSource()
+  await new Promise(resolve => setImmediate(resolve))
+  const second = { variant: 'f', files: [...first.files,
+    { id: 'file-3', url: '/extra.txt', name: 'Extra.txt', size: 9, extension: 'txt' },
+  ] }
+  assert.equal(calls.length, 3)
+  assert.equal(calls[1].aborted, false)
+  assert.equal(calls[2].aborted, false)
+  assert.deepEqual(h.updates, [first, second])
+  assert.deepEqual(h.model(), second)
+  assert.deepEqual(h.ids, ['file-1', 'file-2', 'file-3'])
+})

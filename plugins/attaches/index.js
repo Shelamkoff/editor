@@ -221,19 +221,34 @@ export function createAttachesPlugin(config={}){
           }
 
           const runAction=async action=>{
-            if(readOnly||dead)return
+            if(destroyed||readOnly||dead)return
             const task=beginMediaTask(context,tasks,syncLoading)
             if(!task)return
+            const active=()=>!destroyed&&!dead&&!readOnly&&!task.signal.aborted
             try{
               const result=await action.handler({signal:task.signal})
-              if(task.signal.aborted||!Array.isArray(result))return
-              addResolved(result.map(entry=>({
-                id:'',
-                url:String(entry?.url||''),
-                name:String(entry?.name||''),
-                size:Number(entry?.size)||0,
-                extension:String(entry?.extension||''),
-              })),task)
+              if(!active()||!Array.isArray(result))return
+              /** @type {FileEntry[]} */
+              const entries=[]
+              // Source metadata can invoke application code during capture.
+              // Stop at the revoked boundary, including before later files.
+              for(let index=0,length=result.length;index<length;index++){
+                if(!active())return
+                if(!(index in result))continue
+                if(!active())return
+                const entry=result[index]
+                if(!active())return
+                const url=String(entry?.url||'')
+                if(!active())return
+                const name=String(entry?.name||'')
+                if(!active())return
+                const size=Number(entry?.size)||0
+                if(!active())return
+                const extension=String(entry?.extension||'')
+                if(!active())return
+                entries.push({id:'',url,name,size,extension})
+              }
+              if(active())addResolved(entries,task)
             }catch(error){
               if(!task.signal.aborted)console.warn('[Attaches] Source action failed',error)
             }finally{
