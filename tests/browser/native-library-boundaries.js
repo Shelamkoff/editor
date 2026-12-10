@@ -8,7 +8,7 @@ import { createImagePlugin } from '../../plugins/image/index.js'
 import { pixel } from './plugin-parity-fixtures.js'
 import { getTextOffset } from '../../plugin-kit/index.js'
 import { test, make, blockElement, editorRoot, equal, assert, pause, run } from './regressions/harness.js'
-import { clickNative, dispatchKey, printable } from './native-input-helpers.js'
+import { clickNative, dispatchKey, printable, waitForStyles } from './native-input-helpers.js'
 
 function editableBadgeDefinition(action,edits=[]){
  return {
@@ -38,15 +38,35 @@ for(const formatted of [false,true])for(const action of ['remove','update'])test
  const editor=make([{id:'a',type:'paragraph',dataVersion:2,data:{text:formatted?'<b>Alpha {{badge}}</b> Omega':'Alpha {{badge}} Omega'},inline:{badge:{type:definition.type,dataVersion:1,data:{name:'Badge'}}}}],{plugins:[createParagraphPlugin()],inlinePlugins:[definition],injectStyles:true})
  const before=editor.save().blocks
  const field=blockElement(editor,'a').querySelector('.oe-paragraph'),widget=field.querySelector('[data-inline-plugin="editableBadge"]')
+ // These gestures assume the paragraph's shipped whitespace-preserving CSS.
+ // In Chromium a native insertion between adjacent spaces under the default
+ // collapsing CSS can discard the second space, before Rector reads the DOM.
+ // Wait for the actual stylesheet rather than relying on a delay or a mock.
+ await waitForStyles(field.ownerDocument)
+ equal(getComputedStyle(field).whiteSpace,'pre-wrap','Paragraph stylesheet is not ready for native editing')
  field.focus();window.getSelection().setBaseAndExtent(widget.firstChild,2,widget.firstChild,2)
  if(action==='remove')await dispatchKey('Backspace','Backspace',8)
  else await printable('!')
  const changed=editor.save().blocks
+ const expectedChanged=formatted
+  ?(action==='remove'?'<b>Alpha </b> Omega':'<b>Alpha {{badge}}</b> Omega')
+  :(action==='remove'?'Alpha  Omega':'Alpha {{badge}} Omega')
+ equal(changed[0].data.text,expectedChanged,'Widget edit changed neighboring canonical text')
+ if(action==='remove'){
+  equal(changed[0].inline??{}, {}, 'Removed widget remained in canonical inline data')
+  equal(field.textContent,'Alpha  Omega','Widget removal lost a neighboring DOM space')
+ }else{
+  equal(changed[0].inline,{badge:{type:definition.type,dataVersion:1,data:{name:'Badge!'}}})
+ }
  const native=window.getSelection()
+ assert(native.isCollapsed&&field.contains(native.anchorNode)&&field.contains(native.focusNode),'Widget edit lost the owning collapsed selection')
  equal(getTextOffset(field,native.anchorNode,native.anchorOffset),action==='remove'?6:7,'Editing the widget moved the caret into the prefix')
+ equal(getComputedStyle(field).whiteSpace,'pre-wrap','Paragraph whitespace policy changed before follow-up typing')
+ const beforeTyping={html:field.innerHTML,text:field.textContent,whiteSpace:getComputedStyle(field).whiteSpace,
+  anchorOffset:native.anchorOffset,anchorText:native.anchorNode?.textContent}
  await printable('X')
  const typed=editor.save().blocks
- equal(typed[0].data.text.replace(/<[^>]+>/g,''),action==='remove'?'Alpha X Omega':'Alpha {{badge}}X Omega','Follow-up input misplaced: '+JSON.stringify({edits,widget:typed[0].inline}))
+ equal(typed[0].data.text.replace(/<[^>]+>/g,''),action==='remove'?'Alpha X Omega':'Alpha {{badge}}X Omega','Follow-up input misplaced: '+JSON.stringify({beforeTyping,afterTyping:{html:field.innerHTML,text:field.textContent,whiteSpace:getComputedStyle(field).whiteSpace},edits,widget:typed[0].inline}))
  if(formatted)assert(typed[0].data.text.startsWith('<b>Alpha '),'Widget editing discarded authored formatting')
  if(formatted&&action==='update')equal(typed[0].data.text,'<b>Alpha {{badge}}</b>X Omega','Typing outside a formatted widget inherited its formatting')
  if(action==='update')equal(typed[0].inline.badge.data.name,'Badge!')
@@ -78,6 +98,8 @@ test('Custom inline editing receives the native Unicode deletion interval as pla
  const edits=[],definition=editableBadgeDefinition('native-delete',edits)
  const editor=make([{id:'a',type:'paragraph',dataVersion:2,data:{text:'Alpha {{badge}} Omega'},inline:{badge:{type:definition.type,dataVersion:1,data:{name:'X👍🏽'}}}}],{inlinePlugins:[definition],injectStyles:true})
  const before=editor.save().blocks,field=blockElement(editor,'a').querySelector('.oe-paragraph'),widget=field.querySelector('[data-inline-plugin="editableBadge"]')
+ await waitForStyles(field.ownerDocument)
+ equal(getComputedStyle(field).whiteSpace,'pre-wrap','Paragraph stylesheet is not ready for Unicode editing')
  field.focus();window.getSelection().setBaseAndExtent(widget.firstChild,5,widget.firstChild,5)
  await dispatchKey('Backspace','Backspace',8)
  const changed=editor.save().blocks
