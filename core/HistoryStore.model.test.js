@@ -25,7 +25,10 @@ for (const seed of [1, 7, 19, 41, 97, 257, 1021, 65537]) {
     const limit = 1 + next(12)
     let expected = { version: '2.0.0', blocks: [block('a'), block('b'), block('__proto__')] }
     let undo = [], redo = [], gesture = 0, revision = 0, generation = 1
-    const store = new DocumentStore(expected)
+    const initial = copy(expected)
+    const store = new DocumentStore(initial)
+    assert.deepEqual(initial, expected, 'initialization must not mutate caller data')
+    assert.deepEqual(store.export(), expected, 'initial document must match the independent oracle')
     const history = new HistoryStore({ maxStack: limit })
     let failProjection = false
     const engine = new TransactionEngine({ store, history, projector: {
@@ -108,6 +111,11 @@ for (const seed of [1, 7, 19, 41, 97, 257, 1021, 65537]) {
           origin: typing ? 'native-input' : 'external', name,
           coalesce: typing, historyGroup: group,
         }
+        // Capture the oracle's intended value before any production command can
+        // observe its input. The after object is intentionally also the source
+        // of command arguments, so verify that successful and rejected commands
+        // leave those arguments intact rather than letting them rewrite the oracle.
+        const plannedAfter = copy(after)
         failProjection = next(13) === 0
         if (failProjection) {
           assert.throws(() => engine.execute(metadata, execute), /controlled projection failure/, label)
@@ -119,18 +127,19 @@ for (const seed of [1, 7, 19, 41, 97, 257, 1021, 65537]) {
           // the input controller's still-cached group string.
           if (typing && last?.typing && last.gesture === gesture
             && last.target === target.id && last.group === group) {
-            last.after = copy(after)
+            last.after = copy(plannedAfter)
           } else {
-            undo.push({ before, after: copy(after), gesture, group,
+            undo.push({ before, after: copy(plannedAfter), gesture, group,
               typing, target: target?.id, replacement })
             if (undo.length > limit) undo.shift()
           }
           redo = []
-          expected = after
+          expected = plannedAfter
           revision++
           if (replacement) generation++
         }
         failProjection = false
+        assert.deepEqual(after, plannedAfter, `${label}: command mutated its caller data`)
       }
       assert.deepEqual(store.export(), expected, label)
       assert.equal(engine.canUndo, undo.length > 0, label)
