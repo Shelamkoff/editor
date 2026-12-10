@@ -1,6 +1,7 @@
 // Internal transaction contract comparison against immutable Git objects.
 // Controlled projector faults exercise atomicity; no native gestures are claimed.
 import assert from 'node:assert/strict'
+import { inspectTransactionAtomicityCandidate } from './transaction-atomicity-evidence.mjs'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
@@ -16,6 +17,9 @@ const startedAt = new Date().toISOString()
 const group = 'transaction-atomicity'
 const runnerBytes = await readFile(fileURLToPath(import.meta.url))
 assert.deepEqual(runnerBytes,git('show',headBefore+':scripts/parity/transaction-atomicity.mjs'),'Runner differs from committed source')
+const evidencePath = 'scripts/parity/transaction-atomicity-evidence.mjs'
+const evidenceBytes = git('show', headBefore + ':' + evidencePath)
+assert.deepEqual(await readFile(join(repo, evidencePath)), evidenceBytes, 'Evidence validator differs from committed source')
 
 
 
@@ -109,22 +113,18 @@ try {
   assert.equal(headAfter, headBefore, 'HEAD changed during comparison')
   assert.equal(git('diff', '--name-only', 'HEAD').toString().trim(), '', 'Tracked source changed during comparison')
   assert.deepEqual(await readFile(fileURLToPath(import.meta.url)), runnerBytes, 'Runner changed during comparison')
-  const passed = row => row.policyEnforced===row.trustedPolicy && !row.externalRequests.length && !row.pageErrors.length && !row.inputErrors.length && row.cases.length > 0 && row.cases.every(value =>
-    !value.error && value.planned.length > 0
-      && JSON.stringify(value.completedPhases) === JSON.stringify(value.planned)
-      && (row.source !== 'candidate' || !value.unsupported.length)
-      && value.observations.length > 0 && value.observations.every(observation => observation.status === 'PASS'))
-  const candidate = results.filter(row => row.source === 'candidate')
-  const candidatePass = !serverErrors.length && candidate.length===2 && candidate.every(passed)
+  assert.deepEqual(await readFile(join(repo, evidencePath)), evidenceBytes, 'Evidence validator changed during comparison')
+  const evidence = inspectTransactionAtomicityCandidate(results, { serverErrors, filter: process.env.EDITOR_TRANSACTION_ATOMICITY_FILTER ?? '' })
+  const candidatePass = evidence.passed
   console.log(JSON.stringify({ startedAt, finishedAt: new Date().toISOString(), node: process.version,
     browser: browser.version(), platform: `${process.platform} ${process.arch}`, headBefore, headAfter,
-    runnerSha256: digest(runnerBytes), fixtureSha256: digest(fixture),
+    runnerSha256: digest(runnerBytes), fixtureSha256: digest(fixture), evidenceSha256: digest(evidenceBytes),
     packageLockSha256: digest(await readFile(join(repo, 'package-lock.json'))),
     sourceIdentity: 'Every production module is served unchanged from its exact Git object. The same internal contract actor runs on each source where the module exists.',
     filter: process.env.EDITOR_TRANSACTION_ATOMICITY_FILTER ?? '',
     group,
     scope: `Internal DocumentStore/HistoryStore/TransactionEngine fault contracts: poisoned nested falsy throws, projection prepare/apply/recovery failures and synchronous-only writes. V1 lacks the module; its scenario bodies are unexecuted.`,
-    sources, dependencyVersions, dependencyFiles, results, serverErrors, candidatePass,
+    sources, dependencyVersions, dependencyFiles, results, serverErrors, candidatePass, candidateEvidenceErrors: evidence.errors,
     note: 'Historical defects remain raw FAIL observations. Unsupported legacy observation APIs are explicitly recorded and never inferred as passes.',
   }))
   if (!candidatePass) process.exitCode = 1
