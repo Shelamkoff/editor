@@ -1051,12 +1051,12 @@ test('HTML-only canonical carrier restores structural block data and Undo/Redo',
   equal(editor.canRedo, false)
 })
 
-for (const invalid of [
-  '<span data-rector-clipboard="%%%"></span>',
-  carrierHtml({ version: 1, parts: [{ kind: 'rich-text', html: 'Wrong' }] }, ''),
-  carrierHtml({ version: 2, parts: [{ kind: 'rich-text', html: 'First' }, { kind: 'block', block: { type: 'paragraph', data: { text: 'Missing version' } } }] }, ''),
-  carrierHtml({ version: 2, parts: [{ kind: 'rich-text', html: 'Wrong' }] }, '').repeat(2),
-]) test('invalid HTML canonical carrier rejects the entire owned paste', async () => {
+for (const [description, invalid] of [
+  ['invalid base64', '<span data-rector-clipboard="%%%"></span>'],
+  ['unsupported version', carrierHtml({ version: 1, parts: [{ kind: 'rich-text', html: 'Wrong' }] }, '')],
+  ['invalid later block', carrierHtml({ version: 2, parts: [{ kind: 'rich-text', html: 'First' }, { kind: 'block', block: { type: 'paragraph', data: { text: 'Missing version' } } }] }, '')],
+  ['duplicate carriers', carrierHtml({ version: 2, parts: [{ kind: 'rich-text', html: 'Wrong' }] }, '').repeat(2)],
+]) test('invalid HTML canonical carrier rejects the entire owned paste (' + description + ')', async () => {
   const editor = make([para('a', 'Keep this')])
   const before = editor.save().blocks
   select(editableField(editor, 'a'), 0, 4)
