@@ -369,13 +369,28 @@ test('undo publication that destroys its keyboard owner does not reconcile retir
 for (const method of ['split', 'exit']) {
   test(`${method} keeps a committed block operation but skips UI after synchronous owner teardown`, () => {
     const h = harness()
-    if (method === 'split') h.runtime.splitBlock = () => { h.router.destroy(); return 'new' }
-    else h.runtime.exitBlock = () => { h.router.destroy(); return 'new' }
-    const apply = () => method === 'split'
-      ? h.router.split('b', 'text', { start: 1, end: 1 })
-      : h.router.exit('b')
-    assert.equal(apply(), true)
-    assert.deepEqual(h.viewCalls, [], 'retired block command reconciled or focused a detached view')
+    h.field.value = 'B'
+    const applied = []
+    const inserted = { id: 'new', type: 'paragraph', data: { text: '' } }
+    const commit = (...args) => {
+      applied.push(args)
+      h.records.push(inserted)
+      h.router.destroy()
+      return inserted.id
+    }
+    if (method === 'split') h.runtime.splitBlock = commit
+    else h.runtime.exitBlock = commit
+    try {
+      const result = method === 'split'
+        ? h.router.split('b', 'text', { start: 1, end: 1 })
+        : h.router.exit('b')
+      assert.equal(result, true)
+      assert.deepEqual(applied, method === 'split'
+        ? [['b', 'text', { start: 1, end: 1 }]]
+        : [['b', undefined]])
+      assert.deepEqual(h.runtime.get('new'), inserted)
+      assert.deepEqual(h.viewCalls, [], 'retired block command reconciled or focused a detached view')
+    } finally { h.router.destroy() }
   })
 }
 
@@ -746,46 +761,69 @@ test('appendDefault does not touch a retired view after cross-selection cleanup 
   assert.deepEqual(h.viewCalls, [], 'a destroyed keyboard owner focused an old block')
 })
 
-test('undo reconciliation teardown does not focus an already retired keyboard root', () => {
-  const h = harness()
-  const document = h.root.ownerDocument
-  document.body = {}
-  document.activeElement = document.body
-  h.root.contains = node => node === document.body || node === h.field
-  let staleFocuses = 0
-  h.root.focus = () => { staleFocuses++ }
-  h.view.reconcileInteraction = () => h.router.destroy()
-  const event = h.event('z', { ctrlKey: true })
-  h.router.handleKeydown(event)
-  assert.deepEqual(h.calls, [['undo']], 'test never reached the canonical undo')
-  assert.equal(staleFocuses, 0,
-    'a detached keyboard owner moved focus after a post-replay observer destroyed it')
-})
-
-test('arrow navigation never focuses a block after setCurrent publishes a newer author choice', () => {
-  for (const key of ['ArrowUp', 'ArrowDown']) {
-    const h = harness()
-    const atEnd = key === 'ArrowDown'
-    if (atEnd) h.field.value = 'B'
-    const offset = atEnd ? 1 : 0
-    h.setBookmark({
-      anchor: { blockId: 'b', fieldKey: 'text', offset },
-      focus: { blockId: 'b', fieldKey: 'text', offset },
+for (const action of ['undo', 'redo']) {
+  for (const retire of [false, true]) {
+    test(`${action} ${retire ? 'cannot restore focus after reconciliation retires the router' : 'restores editor focus after native focus falls to body'}`, () => {
+      const h = harness()
+      const document = h.root.ownerDocument
+      document.body = {}
+      document.activeElement = h.field
+      h.root.contains = node => node === h.field
+      const effects = []
+      h.runtime[action] = () => {
+        effects.push(action)
+        assert.equal(document.activeElement, h.field)
+        document.activeElement = document.body
+        return true
+      }
+      h.view.reconcileInteraction = () => {
+        effects.push('reconcile')
+        if (retire) h.router.destroy()
+      }
+      h.root.focus = options => { effects.push(['focus-root', options]) }
+      const event = h.event(action === 'undo' ? 'z' : 'y', { ctrlKey: true })
+      try {
+        h.router.handleKeydown(event)
+        assert.equal(event.prevented, true)
+        assert.deepEqual(effects, retire
+          ? [action, 'reconcile']
+          : [action, 'reconcile', ['focus-root', { preventScroll: true }]])
+      } finally { h.router.destroy() }
     })
-    let attemptedFocus = 0
-    h.view.setCurrent = id => {
-      // A synchronous selection subscriber chooses a different block before
-      // the older keydown continuation can call focus().
-      h.view.currentId = id === 'a' ? 'c' : 'a'
-    }
-    h.view.focus = () => { attemptedFocus++; return true }
-    h.router.handleKeydown(h.event(key))
-    assert.equal(attemptedFocus, 0,
-      key + ' stole focus after a newer explicit author selection')
-    h.router.destroy()
   }
-})
+}
 
+for (const key of ['ArrowUp', 'ArrowDown']) {
+  for (const supersede of [false, true]) {
+    test(`${key} ${supersede ? 'yields focus to a newer author choice' : 'moves focus to the adjacent block'}`, () => {
+      const h = harness()
+      h.field.value = 'B'
+      const atEnd = key === 'ArrowDown'
+      const offset = atEnd ? 1 : 0
+      const target = atEnd ? 'c' : 'a'
+      const newer = atEnd ? 'a' : 'c'
+      h.setBookmark({
+        anchor: { blockId: 'b', fieldKey: 'text', offset },
+        focus: { blockId: 'b', fieldKey: 'text', offset },
+      })
+      const setCurrent = h.view.setCurrent.bind(h.view)
+      h.view.setCurrent = id => {
+        setCurrent(id)
+        if (supersede) setCurrent(newer)
+      }
+      const event = h.event(key)
+      try {
+        h.router.handleKeydown(event)
+        assert.equal(event.prevented, true, 'the structural navigation must actually claim the key')
+        assert.deepEqual(h.viewCalls, supersede
+          ? [['current', target], ['current', newer]]
+          : [['current', target], ['focus', target, atEnd ? { offset: 'start' } : { fieldKey: 'last', offset: 'end' }]])
+        assert.equal(h.view.currentId, supersede ? newer : target)
+        assert.deepEqual(h.calls, [], 'moving the caret must not mutate document history')
+      } finally { h.router.destroy() }
+    })
+  }
+}
 
 for (const key of ['ArrowUp', 'ArrowDown']) {
   test(`Shift+${key} dismisses the floating toolbar before native vertical selection`, () => {
