@@ -23,30 +23,74 @@ const continuation = (revision, blockId = 'a', fieldKey = 'url') => ({
   baseRevision: revision, blockId, fieldKey,
 })
 
-test('async metadata can extend the immediately preceding URL edit as one Undo/Redo action', () => {
-  const history = new HistoryStore()
-  const before = block('a', 'https://before.example')
-  const url = block('a', 'https://after.example')
-  const enriched = block('a', 'https://after.example', 'Fetched title')
-  const first = record(2, before, url)
-  const second = record(3, url, enriched, 'external', 'block.update')
-  history.push(first)
-  const prepared = history.prepareRecord(second, { continuation: continuation(2) })
-  assert.equal(prepared.coalesced, true)
-  assert.equal(history.undoDepth, 1, 'preparing must not mutate the live history')
-  prepared.commit()
-  assert.equal(history.undoDepth, 1)
-  const undo = history.prepareReplay('undo')
-  assert.deepEqual(undo.record.changes[0].before, before)
-  assert.deepEqual(undo.record.changes[0].after, enriched)
-  assert.deepEqual(undo.record.selectionBefore, first.selectionBefore)
-  assert.deepEqual(undo.record.selectionAfter, second.selectionAfter)
-  undo.commit()
-  assert.equal(history.undoDepth, 0)
-  assert.equal(history.redoDepth, 1)
-  history.commitRedo()
-  assert.equal(history.undoDepth, 1)
-})
+for (const selectionMode of ['distinct', 'omitted']) {
+  test('async metadata preserves the complete authoring record through Undo/Redo (' + selectionMode + ')', () => {
+    const history = new HistoryStore()
+    const first = record(2, block('a', 'https://before.example'), block('a', 'https://after.example'))
+    first.selectionBefore = { blockId: 'a', fieldKey: 'url', offset: 2 }
+    first.selectionAfter = { blockId: 'a', fieldKey: 'url', offset: 7 }
+    first.historyGroup = 'authoring-gesture'
+    first.metadata = { source: 'original author', tags: ['keep'] }
+    const second = record(3, block('a', 'https://after.example'),
+      block('a', 'https://after.example', 'Fetched title'), 'external', 'block.update')
+    second.selectionBefore = { blockId: 'a', fieldKey: 'title', offset: 1 }
+    if (selectionMode === 'distinct') second.selectionAfter = { blockId: 'a', fieldKey: 'title', offset: 5 }
+    else delete second.selectionAfter
+    second.historyGroup = 'metadata-gesture'
+    second.metadata = { source: 'completion' }
+
+    // The full expected retained record comes from the authoring contract,
+    // not from a production snapshot or a spread of the completion record.
+    const expected = {
+      id: 3, origin: 'native-input', name: 'native-input',
+      changes: [{ kind: 'block.update', id: 'a',
+        before: block('a', 'https://before.example'),
+        after: block('a', 'https://after.example', 'Fetched title') }],
+      selectionBefore: { blockId: 'a', fieldKey: 'url', offset: 2 },
+      selectionAfter: selectionMode === 'distinct' ? { blockId: 'a', fieldKey: 'title', offset: 5 } : null,
+      historyGroup: 'authoring-gesture',
+      metadata: { source: 'original author', tags: ['keep'] },
+    }
+    const initial = structuredClone(first)
+    history.push(first)
+    const prepared = history.prepareRecord(second, { continuation: continuation(2) })
+    assert.equal(prepared.coalesced, true)
+    assert.deepEqual(prepared.history, { canUndo: true, canRedo: false })
+    assert.equal(history.undoDepth, 1, 'preparing must not mutate the live history')
+    assert.deepEqual(history.peekUndo(), initial)
+    assert.equal(history.redoDepth, 0)
+
+    // The preparation owns both the prior record and the completion input.
+    first.changes[0].before.data.url = 'caller mutation'
+    first.metadata.tags.push('caller mutation')
+    second.changes[0].after.data.title = 'caller mutation'
+    if (second.selectionAfter) second.selectionAfter.offset = 99
+    prepared.commit()
+    assert.equal(history.undoDepth, 1)
+    assert.deepEqual(history.peekUndo(), expected)
+
+    const undo = history.prepareReplay('undo')
+    assert.deepEqual(undo.record, expected)
+    assert.deepEqual(undo.history, { canUndo: false, canRedo: true })
+    // Returned replay records are detached from the retained history.
+    undo.record.changes[0].before.data.url = 'replay mutation'
+    undo.record.metadata.tags.push('replay mutation')
+    undo.commit()
+    assert.equal(history.undoDepth, 0)
+    assert.equal(history.redoDepth, 1)
+    assert.deepEqual(history.peekRedo(), expected)
+    assert.equal(history.prepareReplay('undo'), null)
+
+    const redo = history.prepareReplay('redo')
+    assert.deepEqual(redo.record, expected)
+    assert.deepEqual(redo.history, { canUndo: true, canRedo: false })
+    redo.commit()
+    assert.equal(history.undoDepth, 1)
+    assert.equal(history.redoDepth, 0)
+    assert.deepEqual(history.peekUndo(), expected)
+    assert.equal(history.prepareReplay('redo'), null)
+  })
+}
 
 test('interleaved actions on another block prevent URL metadata history continuation', () => {
   const history = new HistoryStore()
