@@ -16,7 +16,45 @@ class FakeElement {
     this.selected = false
     this.textContent = ''
     this.listeners = new Map()
+    this.attributes = new Map()
+    this.classList = {
+      add: (...names) => { this.className = [...new Set([...this.className.split(' ').filter(Boolean), ...names])].join(' ') },
+    }
   }
+  get isConnected() {
+    return this === this.ownerDocument.body || Boolean(this.parentNode?.isConnected)
+  }
+  get lastElementChild() { return this.children.at(-1) ?? null }
+  setAttribute(name, value) { this.attributes.set(name, String(value)) }
+  getAttribute(name) { return this.attributes.get(name) ?? null }
+  getClientRects() { return this.isConnected && !this.hidden ? [{}] : [] }
+  focus() { this.ownerDocument.activeElement = this }
+  checkValidity() {
+    if (this.disabled || this.type !== 'number' || this.value === '') return true
+    const value = Number(this.value)
+    return Number.isFinite(value)
+      && (this.min === undefined || value >= Number(this.min))
+      && (this.max === undefined || value <= Number(this.max))
+  }
+  querySelectorAll(selector) {
+    // Model the simple selectors used by the settings form.
+    const attribute = selector.startsWith('[') ? selector.slice(1, -1).split('=') : null
+    const matches = attribute
+      ? node => (node.getAttribute(attribute[0]) ?? node[attribute[0]]) === attribute[1].slice(1, -1)
+      : selector.startsWith('.')
+        ? node => node.className.split(' ').includes(selector.slice(1))
+        : node => node.tagName.toLowerCase() === selector
+    const result = []
+    const walk = node => {
+      for (const child of node.children) {
+        if (matches(child)) result.push(child)
+        walk(child)
+      }
+    }
+    walk(this)
+    return result
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null }
   get value() {
     return this.tagName === 'SELECT'
       ? this.children.find(item => item.selected)?.value ?? ''
@@ -35,6 +73,14 @@ class FakeElement {
     }
   }
   appendChild(child) { this.append(child); return child }
+  insertBefore(child, reference) {
+    child.remove()
+    const index = this.children.indexOf(reference)
+    assert.notEqual(index, -1, 'reference must be a child')
+    child.parentNode = this
+    this.children.splice(index, 0, child)
+    return child
+  }
   replaceChildren(...children) {
     for (const child of this.children) child.parentNode = null
     this.children = []
@@ -59,15 +105,22 @@ class FakeElement {
     }, { once: true })
   }
   dispatch(type) {
-    for (const callback of [...(this.listeners.get(type) ?? [])]) {
-      callback({ type, target: this, preventDefault() {}, stopPropagation() {} })
+    const event = {
+      type, target: this, defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true },
+      stopPropagation() {},
     }
+    for (const callback of [...(this.listeners.get(type) ?? [])]) callback(event)
+    return event
   }
 }
-function fixture(t, { initialSlideId, thirdSlide = false } = {}) {
+function fixture(t, { initialSlideId, thirdSlide = false, initialOptions = {} } = {}) {
   const document = {
     createElement(tag) { return new FakeElement(tag, document) },
+    createElementNS(_namespace, tag) { return new FakeElement(tag, document) },
   }
+  document.body = document.createElement('body')
+  document.activeElement = document.body
   const lifetime = new AbortController()
   t.after(() => lifetime.abort())
   const writes = [], selections = []
@@ -77,7 +130,7 @@ function fixture(t, { initialSlideId, thirdSlide = false } = {}) {
       { id: 'second', type: 'image', src: '/second.png', caption: 'Bravo', alt: 'Second image' },
       ...(thirdSlide ? [{ id: 'third', type: 'image', src: '/third.png', caption: 'Charlie', alt: 'Third image' }] : []),
     ],
-    options: { autoplay: false, autoplayDelay: 3000, navigation: true, pagination: true, loop: false, thumbnails: false },
+    options: { autoplay: false, autoplayDelay: 3000, navigation: true, pagination: true, loop: false, thumbnails: false, ...initialOptions },
   }
   const settings = renderCarouselSettings({
     ownerDocument: document,
@@ -88,6 +141,7 @@ function fixture(t, { initialSlideId, thirdSlide = false } = {}) {
       data = producer(structuredClone(data))
     },
   }, { initialSlideId, signal: lifetime.signal, onSlideSelected: id => selections.push(id) })
+  document.body.append(settings)
   const descend = root => {
     const nodes = []
     const walk = parent => {
@@ -107,7 +161,16 @@ function fixture(t, { initialSlideId, thirdSlide = false } = {}) {
   }
   return { data: () => data, settings, selector, position, inputByLabel,
     altInput: () => inputByLabel('Alternative text'), lifetime, writes, selections,
-    replaceData(next) { data = structuredClone(next) } }
+    replaceData(next) { data = structuredClone(next) },
+    openAdvanced() {
+      const section = settings.querySelector('.oe-carousel-block__advanced')
+      assert.ok(section)
+      section.open = true
+      section.dispatch('toggle')
+      const form = section.querySelector('form')
+      assert.ok(form, 'an open advanced section must mount its form')
+      return { section, form }
+    } }
 }
 
 function change(control, value) {
@@ -248,4 +311,115 @@ test('Carousel aspect ratio editing preserves the current document on invalid va
   assert.deepEqual(panel.data(), original)
   assert.deepEqual(panel.writes, [original, expected])
   assert.equal(panel.inputByLabel('Aspect ratio').value, '')
+})
+
+function named(root, name) {
+  const control = root.querySelector('[name="' + name + '"]')
+  assert.ok(control, 'missing control: ' + name)
+  return control
+}
+
+function breakpointRows(form) {
+  return form.querySelectorAll('.oe-carousel-block__breakpoint')
+}
+
+function submit(form) {
+  assert.equal(form.dispatch('submit').defaultPrevented, true, 'Apply must consume native form submission')
+}
+
+test('removing the same retired breakpoint twice cannot remove a different draft row', t => {
+  const panel = fixture(t, { initialOptions: { breakpoints: { 480: { gap: 8 }, 960: { gap: 16 } } } })
+  const before = structuredClone(panel.data())
+  const { form } = panel.openAdvanced()
+  const [first, second] = breakpointRows(form)
+  assert.equal(named(first, 'breakpointWidth').value, '480')
+  assert.equal(named(second, 'breakpointWidth').value, '960')
+  const retired = named(first, 'removeBreakpoint')
+  retired.dispatch('click')
+  assert.deepEqual(breakpointRows(form).map(row => named(row, 'breakpointWidth').value), ['960'])
+  retired.dispatch('click')
+  assert.deepEqual(breakpointRows(form).map(row => named(row, 'breakpointWidth').value), ['960'])
+  named(second, 'gap').value = '21'
+  assert.deepEqual(panel.data(), before, 'draft changes must not persist before Apply')
+  assert.deepEqual(panel.writes, [])
+  submit(form)
+  const expected = structuredClone(before)
+  expected.options.breakpoints = { 960: { gap: 21 } }
+  assert.deepEqual(panel.data(), expected, 'a stale row removal discarded an unrelated breakpoint')
+  assert.deepEqual(panel.writes, [before])
+  assert.equal(form.isConnected, false)
+})
+
+test('advanced edits merge into the live model and retain concurrently added breakpoints and unchanged fields', t => {
+  const panel = fixture(t, { initialSlideId: 'second', initialOptions: {
+    gap: 3, breakpoints: { 480: { gap: 8, slidesPerView: 2 } },
+  } })
+  const { form } = panel.openAdvanced()
+  const [row] = breakpointRows(form)
+  named(row, 'gap').value = '12'
+  named(form, 'meta').value = '{"chapter":2}'
+  const current = structuredClone(panel.data())
+  current.options.gap = 19
+  current.options.breakpoints[480].slidesPerView = 3
+  current.options.breakpoints[1200] = { gap: 24 }
+  current.slides[0].alt = 'New external metadata'
+  panel.replaceData(current)
+  assert.deepEqual(panel.writes, [])
+  submit(form)
+  const expected = structuredClone(current)
+  expected.options.breakpoints[480].gap = 12
+  expected.slides[1].meta = { chapter: 2 }
+  assert.deepEqual(panel.data(), expected)
+  assert.deepEqual(panel.writes, [current])
+  assert.equal(panel.selector().value, 'second')
+})
+
+test('renaming a breakpoint cannot overwrite one created concurrently; a corrected draft can still commit', t => {
+  const panel = fixture(t, { initialOptions: { breakpoints: { 480: { gap: 8 } } } })
+  const { form } = panel.openAdvanced()
+  const [row] = breakpointRows(form)
+  named(row, 'breakpointWidth').value = '960'
+  named(form, 'gap').value = '17'
+  const current = structuredClone(panel.data())
+  current.options.breakpoints[960] = { slidesPerView: 3 }
+  panel.replaceData(current)
+  submit(form)
+  assert.deepEqual(panel.data(), current, 'invalid draft must not partially apply other settings')
+  assert.deepEqual(panel.writes, [current])
+  const feedback = form.querySelector('[role="alert"]')
+  assert.ok(feedback && !feedback.hidden && feedback.textContent.trim())
+  assert.equal(form.isConnected, true, 'a rejected draft must stay editable')
+  named(row, 'breakpointWidth').value = '720'
+  submit(form)
+  const expected = structuredClone(current)
+  delete expected.options.breakpoints[480]
+  expected.options.breakpoints[720] = { gap: 8 }
+  expected.options.gap = 17
+  assert.deepEqual(panel.data(), expected)
+  assert.deepEqual(panel.writes, [current, current])
+  assert.equal(form.isConnected, false)
+})
+
+test('closing an advanced draft retires its submission and reopening reads current model data', t => {
+  const panel = fixture(t, { initialOptions: { gap: 4 } })
+  const { section, form } = panel.openAdvanced()
+  named(form, 'gap').value = '30'
+  section.open = false
+  section.dispatch('toggle')
+  assert.equal(form.isConnected, false)
+  const current = structuredClone(panel.data())
+  current.options.gap = 9
+  panel.replaceData(current)
+  form.dispatch('submit')
+  assert.deepEqual(panel.writes, [])
+  assert.deepEqual(panel.data(), current)
+  const reopened = panel.openAdvanced().form
+  assert.notEqual(reopened, form)
+  assert.equal(named(reopened, 'gap').value, '9')
+  named(reopened, 'gap').value = '18'
+  submit(reopened)
+  const expected = structuredClone(current)
+  expected.options.gap = 18
+  assert.deepEqual(panel.data(), expected)
+  assert.deepEqual(panel.writes, [current])
 })

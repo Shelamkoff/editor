@@ -284,7 +284,9 @@ function addBreakpoints(context, form, initial) {
     remove.name = 'removeBreakpoint'
     remove.textContent = context.t(carouselLabel('removeBreakpoint', 'Remove breakpoint'))
     remove.addEventListener('click', () => {
-      entries.splice(entries.indexOf(entry), 1)
+      const index = entries.indexOf(entry)
+      if (index < 0) return
+      entries.splice(index, 1)
       row.remove()
     })
     row.appendChild(remove)
