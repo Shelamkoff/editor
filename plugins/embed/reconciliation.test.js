@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createEmbedPlugin } from './index.js'
+import { InstanceScope } from '../../core/InstanceScope.js'
 
 // Deliberately small, owning-document DOM: this suite checks whether a
 // focused native caption is detached, not HTML parsing or sanitization.
@@ -131,7 +132,7 @@ class FakeElement {
   getClientRects() { return [] }
 }
 
-function mount({ config = {}, initial = {}, fetch, schedule } = {}) {
+function mount({ config = {}, initial = {}, fetch, schedule, urlOwner, adoptObjectURL } = {}) {
   const timers = new Map()
   let nextTimer = 1
   let clock = 0
@@ -140,6 +141,7 @@ function mount({ config = {}, initial = {}, fetch, schedule } = {}) {
     activeElement: null,
     defaultView: {
       AbortController,
+      URL: urlOwner,
       fetch,
       addEventListener() {}, removeEventListener() {},
       setTimeout(callback, delay = 0) {
@@ -160,6 +162,10 @@ function mount({ config = {}, initial = {}, fetch, schedule } = {}) {
   }
   ownerDocument.body = ownerDocument.createElement('body')
   const owner = new AbortController()
+  const scope = new InstanceScope({ generation: 1 })
+  scope.configure({ signal: owner.signal })
+  const tasks = []
+  let rejectNextCommit = false
   const definition = createEmbedPlugin({ injectStyles: false, resolvePreview: false, ...config })
   let canonical = {
     ...definition.schema.createDefault(),
@@ -168,36 +174,38 @@ function mount({ config = {}, initial = {}, fetch, schedule } = {}) {
     ...initial,
   }
   let instance
-  const updateData = producer => {
-    writes++
-    canonical = producer(structuredClone(canonical))
-    instance.update(canonical)
-  }
-  const runtime = definition.setup({ t: (_key, fallback) => fallback })
+  const authority = scope.createAuthority({
+    prepareValue: operation => operation(),
+    readData: () => canonical,
+    updateData(producer, _options, assertCurrent) {
+      const previous = canonical
+      const next = definition.schema.encode(producer(canonical)).data
+      if (rejectNextCommit) {
+        rejectNextCommit = false
+        throw new Error('Rejected canonical update')
+      }
+      assertCurrent?.()
+      canonical = next
+      writes++
+      instance.update(canonical, previous)
+    },
+  })
+  const runtime = definition.setup({ t: (_key, fallback) => fallback, adoptObjectURL })
   instance = runtime.create(canonical, {
+    ...authority,
     ownerDocument,
     signal: owner.signal,
-    getData: () => canonical,
-    isReadOnly: () => false,
-    updateData,
     beginTask() {
-      const controller = new AbortController()
-      const cancel = () => controller.abort()
-      owner.signal.addEventListener('abort', cancel, { once: true, signal: controller.signal })
-      return {
-        signal: controller.signal,
-        cancel,
-        commit(producer) {
-          if (controller.signal.aborted) return false
-          updateData(producer)
-          return true
-        },
-      }
+      const task = authority.beginTask()
+      tasks.push(task)
+      return task
     },
   })
   return {
     instance,
     ownerDocument,
+    tasks,
+    rejectNextCommit() { rejectNextCommit = true },
     model: () => canonical,
     writes: () => writes,
     pendingTimers: () => timers.size,
@@ -260,7 +268,10 @@ for (const outcome of ['throw', 'reject']) {
       assert.deepEqual(h.model(), { ...before, cover: '/selected-cover.png' })
       assert.equal(h.writes(), 1)
       assert.equal(calls.length, 2)
-      assert.equal(calls[1].aborted, true, 'Completed source retained its task')
+      assert.equal(calls[1].aborted, false, 'a successful task closes without abort')
+      assert.equal(h.tasks[1].signal, calls[1])
+      assert.equal(h.tasks[1].commit(() => { throw new Error('completed task ran a producer') }), false)
+      assert.equal(h.writes(), 1)
     } finally { h.destroy() }
   })
 }
@@ -952,6 +963,152 @@ test('Embed cover source cannot publish or start further work after its runtime 
     selectLibraryCover(h)
     await settlePreview()
     assert.equal(requests.length, 1, 'a retired runtime must not invoke a new source')
+    assert.equal(h.writes(), 0)
+  } finally { h.destroy(); pending.resolve(null) }
+})
+
+
+function localCoverOwner(onCreate = () => {}) {
+  const allocations = [], released = []
+  const owner = {
+    createObjectURL(file) {
+      const url = 'blob:embed-local-' + (allocations.length + 1)
+      allocations.push({ url, file })
+      onCreate(file, url)
+      return url
+    },
+    revokeObjectURL(url) { released.push(url) },
+  }
+  return { owner, allocations, released }
+}
+
+for (const handoff of [false, true]) {
+  test('Embed local cover ' + (handoff ? 'transfers its accepted resource to the host' : 'retains its accepted resource until runtime destruction'), async () => {
+    const urls = localCoverOwner(), adopted = []
+    const h = mount({
+      urlOwner: urls.owner,
+      adoptObjectURL: handoff ? (url, owner) => adopted.push({ url, owner }) : undefined,
+    })
+    try {
+      const before = structuredClone(h.model())
+      const file = coverFile('local')
+      const picker = openCoverPicker(h)
+      completeCoverPicker(picker, file)
+      await settlePreview()
+      assert.equal(picker.parentNode, null)
+      assert.equal(urls.allocations.length, 1)
+      const [{ url }] = urls.allocations
+      assert.equal(urls.allocations[0].file, file)
+      assert.deepEqual(h.model(), { ...before, cover: url })
+      assert.equal(h.instance.element.querySelector('.oe-embed__preview')?.getAttribute('src'), url)
+      assert.equal(h.writes(), 1)
+      assert.equal(h.tasks.length, 1)
+      assert.equal(h.tasks[0].signal.aborted, false)
+      assert.equal(h.tasks[0].commit(() => { throw new Error('completed upload was reused') }), false)
+      assert.deepEqual(urls.released, [])
+      assert.deepEqual(adopted.map(item => item.url), handoff ? [url] : [])
+      h.destroy()
+      h.destroy()
+      assert.deepEqual(urls.released, handoff ? [] : [url])
+      if (handoff) {
+        assert.equal(adopted[0].owner, urls.owner)
+        adopted[0].owner.revokeObjectURL(url)
+      }
+      assert.deepEqual(urls.released, [url])
+    } finally { h.destroy() }
+  })
+}
+
+test('Embed releases a rejected local cover and hands off only a subsequent accepted file', async () => {
+  const urls = localCoverOwner(), adopted = []
+  const h = mount({ urlOwner: urls.owner, adoptObjectURL: (url, owner) => adopted.push({ url, owner }) })
+  try {
+    const before = structuredClone(h.model())
+    const first = coverFile('rejected'), next = coverFile('accepted')
+    h.rejectNextCommit()
+    completeCoverPicker(openCoverPicker(h), first)
+    await settlePreview()
+    assert.equal(urls.allocations.length, 1)
+    assert.equal(urls.allocations[0].file, first)
+    assert.deepEqual(urls.released, ['blob:embed-local-1'])
+    assert.deepEqual(adopted, [])
+    assert.deepEqual(h.model(), before)
+    assert.equal(h.writes(), 0)
+    assert.equal(h.tasks[0].signal.aborted, true)
+    assert.equal(h.tasks[0].commit(() => { throw new Error('rejected task was reused') }), false)
+    completeCoverPicker(openCoverPicker(h), next)
+    await settlePreview()
+    assert.equal(urls.allocations.length, 2)
+    assert.equal(urls.allocations[1].file, next)
+    assert.deepEqual(h.model(), { ...before, cover: 'blob:embed-local-2' })
+    assert.equal(h.writes(), 1)
+    assert.equal(adopted.length, 1)
+    assert.equal(adopted[0].url, 'blob:embed-local-2')
+    assert.equal(adopted[0].owner, urls.owner)
+    h.destroy()
+    assert.deepEqual(urls.released, ['blob:embed-local-1'])
+    adopted[0].owner.revokeObjectURL(adopted[0].url)
+    assert.deepEqual(urls.released, ['blob:embed-local-1', 'blob:embed-local-2'])
+  } finally { h.destroy() }
+})
+
+test('Embed revokes a local URL allocated while its video is replaced and accepts a fresh selection', async () => {
+  const retired = coverFile('retired'), current = coverFile('current')
+  let h, replacement
+  const urls = localCoverOwner(file => {
+    if (file === retired) h.external(replacement)
+  })
+  const adopted = []
+  h = mount({ urlOwner: urls.owner, adoptObjectURL: (url, owner) => adopted.push({ url, owner }) })
+  try {
+    replacement = { ...h.model(), videoId: 'abcdefghijk', title: 'Replacement' }
+    completeCoverPicker(openCoverPicker(h), retired)
+    await settlePreview()
+    assert.equal(urls.allocations.length, 1)
+    assert.equal(urls.allocations[0].file, retired)
+    assert.equal(h.tasks[0].signal.aborted, true)
+    assert.deepEqual(urls.released, ['blob:embed-local-1'])
+    assert.deepEqual(adopted, [])
+    assert.deepEqual(h.model(), replacement)
+    assert.equal(h.writes(), 0)
+    completeCoverPicker(openCoverPicker(h), current)
+    await settlePreview()
+    assert.equal(urls.allocations[1].file, current)
+    assert.equal(h.writes(), 1)
+    assert.deepEqual(h.model(), { ...replacement, cover: 'blob:embed-local-2' })
+    assert.equal(adopted.length, 1)
+    assert.equal(adopted[0].url, 'blob:embed-local-2')
+    assert.equal(adopted[0].owner, urls.owner)
+    h.destroy()
+    assert.deepEqual(urls.released, ['blob:embed-local-1'])
+    adopted[0].owner.revokeObjectURL(adopted[0].url)
+    assert.deepEqual(urls.released, ['blob:embed-local-1', 'blob:embed-local-2'])
+  } finally { h.destroy() }
+})
+
+test('Embed cancels a new cover reservation if aborting its predecessor retires the runtime', async () => {
+  const pending = deferred(), requests = [], urls = localCoverOwner()
+  let h
+  h = mount({ urlOwner: urls.owner, config: { actions: [{ label: 'Library', handler({ signal }) {
+    requests.push(signal)
+    signal.addEventListener('abort', () => h.retireRuntime(), { once: true })
+    return pending.promise
+  } }] } })
+  try {
+    const before = structuredClone(h.model())
+    selectLibraryCover(h)
+    assert.equal(requests.length, 1)
+    assert.equal(h.tasks[0].signal, requests[0])
+    assert.equal(requests[0].aborted, false)
+    completeCoverPicker(openCoverPicker(h), coverFile('not-started'))
+    assert.equal(h.tasks.length, 2, 'the replacement must reserve its task before canceling the predecessor')
+    assert.equal(requests[0].aborted, true)
+    assert.equal(h.tasks[1].signal.aborted, true, 'an abandoned reservation retained task authority')
+    assert.equal(h.tasks[1].commit(() => { throw new Error('retired reservation committed') }), false)
+    assert.deepEqual(urls.allocations, [])
+    pending.resolve({ url: '/retired.png' })
+    await settlePreview()
+    assert.deepEqual(h.model(), before)
     assert.equal(h.writes(), 0)
   } finally { h.destroy(); pending.resolve(null) }
 })

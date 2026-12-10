@@ -365,7 +365,12 @@ export function createEmbedPlugin(config = {}) {
             }, { once: true })
             // Canceling the old task can remove this block or start its successor.
             previous?.cancel()
-            return ownsCoverTask(task) ? task : null
+            if (ownsCoverTask(task)) return task
+            // Retirement during the previous task's abort can also revoke
+            // this new reservation before it has started its provider work.
+            task.cancel()
+            if (coverTask === task) coverTask = null
+            return null
           }
 
           const startCoverUpload = file => {
