@@ -32,6 +32,7 @@ export function mountEmbeddedHtml(container, html, options = {}) {
 
   const sameContainer = () => frame.parentNode === container
     && frame.ownerDocument === ownerDocument && container.ownerDocument === ownerDocument
+  const removeOwnedFrame = () => { if (sameContainer()) frame.remove() }
   const owns = () => live && sameContainer() && frame.isConnected
     && accepted !== null && frame.contentDocument === accepted
 
@@ -49,7 +50,7 @@ export function mountEmbeddedHtml(container, html, options = {}) {
     attempt(() => frame.removeEventListener('load', initialize))
     attempt(() => signal?.removeEventListener('abort', automaticDestroy))
     accepted = null
-    if (sameContainer()) attempt(() => frame.remove())
+    attempt(removeOwnedFrame)
     settleReady(false)
     if (failed) throw failure
   }
@@ -108,9 +109,19 @@ export function mountEmbeddedHtml(container, html, options = {}) {
   if (!signal?.aborted) {
     signal?.addEventListener('abort', automaticDestroy, { once: true })
     try {
-      frame.srcdoc = /** @type {any} */ (toTrustedHtml(EMPTY_DOCUMENT, ownerDocument))
-      container.append(frame)
-    } catch (error) { try { destroy() } catch { /* Preserve the initiating failure. */ } throw error }
+      const source = toTrustedHtml(EMPTY_DOCUMENT, ownerDocument)
+      if (live) frame.srcdoc = /** @type {any} */ (source)
+      if (live) container.append(frame)
+      // A host can abort before append attaches the provisional frame.
+      // Its returned attachment still needs disposal, not a second admission.
+      if (!live) removeOwnedFrame()
+    } catch (error) {
+      try {
+        if (live) destroy()
+        else removeOwnedFrame()
+      } catch { /* Preserve the initiating failure. */ }
+      throw error
+    }
   } else destroy()
   return { element: frame, ready, destroy }
 }
