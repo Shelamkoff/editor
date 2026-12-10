@@ -116,32 +116,67 @@ test('accessor-backed inline matcher result is captured under preparation guard'
   assert.equal(calls.length, 0)
 })
 
-test('inline insertion default is prepared before entering a model command', () => {
-  const { controller, definition, isPreparing, calls } = harness()
-  definition.schema = { createDefault: () => ({ value: '#fff' }) }
-  definition.insertion = {
-    createInitial() {
-      assert.equal(isPreparing(), true)
-      throw new Error('initial insertion failed')
-    },
-  }
-  assert.throws(() => controller.insert('color'), /initial insertion failed/)
-  assert.equal(calls.length, 0)
-})
+// Preparation is an extension boundary. Verify its actual transaction and
+// widget-write ports, not the unrelated inline-segment replacement log.
+for (const source of ['default', 'factory', 'trigger']) {
+  for (const fails of [false, true]) {
+    test(`${source} preparation ${fails ? 'propagates its failure without starting a transaction' : 'finishes before the widget transaction starts'}`, () => {
+      const h = harness()
+      const effects = [], writes = [], history = []
+      const failure = new Error('Extension preparation failed')
+      const data = { value: '#abc' }
+      const input = { value: '  #abc  ' }
+      const target = { blockId: 'a', fieldKey: 'text', range: { start: 0, end: 2 } }
+      const prepare = (kind, result, argument) => {
+        effects.push(['prepare', kind, h.isPreparing(), argument])
+        if (fails) throw failure
+        return result
+      }
 
-test('trigger encoding is guarded before invoking the insertion command', () => {
-  const { controller, definition, isPreparing, calls } = harness()
-  definition.schema = {
-    encode() {
-      assert.equal(isPreparing(), true)
-      throw new Error('trigger encoding failed')
-    },
+      h.definition.schema = {
+        createDefault() { return prepare('default', data) },
+        encode(value) { return prepare('trigger', { dataVersion: 1, data }, value) },
+      }
+      h.definition.insertion = { trailingText: ' ' }
+      if (source === 'factory') {
+        h.definition.insertion.createInitial = () => prepare('factory', { kind: 'widget', data })
+      }
+      h.runtime.insertInlineWidget = (...args) => {
+        effects.push(['write', h.isPreparing()])
+        writes.push(args)
+        return 'widget-1'
+      }
+      h.runtime.interact = (name, operation, after) => {
+        effects.push(['transaction', name, h.isPreparing()])
+        const result = operation()
+        history.push(after(result))
+        return result
+      }
+      const perform = () => source === 'trigger'
+        ? h.controller.commitTrigger('color', target, input)
+        : h.controller.insert('color')
+      const preparation = ['prepare', source, true, source === 'trigger' ? input : undefined]
+
+      if (fails) {
+        assert.throws(perform, error => error === failure)
+        assert.deepEqual(effects, [preparation], 'failed preparation must not enter the model command')
+        assert.deepEqual(writes, [])
+        assert.deepEqual(history, [])
+        assert.deepEqual(h.carets, [])
+      } else {
+        assert.equal(perform(), true)
+        const range = source === 'trigger' ? target.range : { start: 2, end: 2 }
+        const point = { blockId: 'a', fieldKey: 'text', offset: source === 'trigger' ? 2 : 4 }
+        assert.deepEqual(effects, [preparation, ['transaction', 'inline.insert', false], ['write', false]])
+        assert.deepEqual(writes, [['a', 'text', range, 'color', data, { trailingText: ' ' }]])
+        assert.deepEqual(history, [{ anchor: point, focus: point }])
+        assert.deepEqual(h.carets, [{ blockId: 'a', target: { fieldKey: 'text', offset: point.offset } }])
+      }
+      assert.equal(h.isPreparing(), false, 'preparation must be released on both paths')
+      assert.deepEqual(h.calls, [], 'widget insertion must not use the segment replacement port')
+    })
   }
-  assert.throws(() => controller.commitTrigger('color', {
-    blockId: 'a', fieldKey: 'text', range: { start: 0, end: 0 },
-  }, { value: '#fff' }), /trigger encoding failed/)
-  assert.equal(calls.length, 0)
-})
+}
 
 // A declined model command must actually be reached. A controller that
 // rejects every request at admission would otherwise pass negative tests.
