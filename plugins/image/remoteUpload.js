@@ -13,8 +13,12 @@ export async function uploadImageFile(uploadFile, file, onResolve, signal, owner
   try {
     const AbortControllerCtor = ownerDocument?.defaultView?.AbortController ?? AbortController
     const result = await uploadFile(file, { signal: signal ?? new AbortControllerCtor().signal })
+    if (signal?.aborted) return
     const url = sanitizeMediaUrl(result?.url || '')
-    if (!signal?.aborted && url) onResolve({ url, alt: typeof result?.alt === 'string' ? result.alt : undefined })
+    if (signal?.aborted || !url) return
+    const alt = result?.alt
+    // Provider-owned metadata may run callbacks while it is being captured.
+    if (!signal?.aborted) onResolve({ url, alt: typeof alt === 'string' ? alt : undefined })
   } catch {
     // Upload and consumer failures retain the image's contained-failure contract.
   }

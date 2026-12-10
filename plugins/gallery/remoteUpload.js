@@ -17,10 +17,13 @@ export async function uploadGalleryFiles(uploadFile, files, onAdded, signal, own
     try {
       const AbortControllerCtor = ownerDocument?.defaultView?.AbortController ?? AbortController
       const result = await uploadFile(file, { signal: signal ?? new AbortControllerCtor().signal })
+      if (signal?.aborted) break
       const url = sanitizeMediaUrl(result?.url || '')
-      if (!signal?.aborted && url) {
-        added.push({ url, caption: typeof result?.alt === 'string' ? result.alt : '' })
-      }
+      if (signal?.aborted) break
+      if (!url) continue
+      const alt = result?.alt
+      if (signal?.aborted) break
+      added.push({ url, caption: typeof alt === 'string' ? alt : '' })
     } catch {
       // Skip a failed file and continue the same batch.
     }
