@@ -384,6 +384,78 @@ test('composition completion cannot commit after the document revision changes',
   assert.deepEqual(calls, [])
 })
 
+// A real selection replacement handle belongs to the range staged by
+// SelectionController.beginComposition. The controller must settle that
+// exact handle rather than serializing the provisional native field.
+function compositionReplacementHarness() {
+  const effects = []
+  const crossSelection = {
+    active: true,
+    beginComposition() {
+      effects.push(['prepare'])
+      if (!this.active) return null
+      this.active = false
+      return {
+        blockId: 'b1', fieldKey: 'text',
+        commit(text) { effects.push(['commit', text]); return true },
+        cancel() { effects.push(['cancel']); return true },
+      }
+    },
+  }
+  const h = harness({ crossSelection })
+  Object.assign(h.runtime, { health: 'ready', generation: 1, revision: 2, modeEpoch: 3 })
+  h.root.ownerDocument.activeElement = h.field
+  return { ...h, effects }
+}
+
+for (const prepareWithKey of [false, true]) {
+  for (const data of ['', '日本']) {
+    test(`cross-range IME ${data ? 'commits' : 'cancels'} its original replacement once (${prepareWithKey ? 'prepared key' : 'direct start'})`, async t => {
+      const h = compositionReplacementHarness()
+      t.after(() => h.controller.destroy())
+      if (prepareWithKey) {
+        h.controller.handleCompositionKey({ target: h.field, keyCode: 229 })
+        assert.deepEqual(h.effects, [['prepare']])
+        assert.equal(h.controller.isComposing, false)
+      }
+      h.controller.handleCompositionStart({ target: h.field, isTrusted: true })
+      assert.equal(h.controller.isComposing, true)
+      assert.deepEqual(h.effects, [['prepare']], 'composition start must not stage the range twice')
+      h.controller.handleInput({ target: h.field, inputType: 'insertCompositionText', isComposing: true })
+      assert.deepEqual(h.calls, [])
+      h.controller.handleCompositionEnd({ target: h.field, data })
+      h.controller.handleInput({ target: h.field, inputType: 'insertText' })
+      assert.equal(h.controller.isComposing, false)
+      assert.deepEqual(h.effects, [['prepare']], 'replacement must wait for the completion turn')
+      await Promise.resolve()
+      const expected = [['prepare'], data ? ['commit', data] : ['cancel']]
+      assert.deepEqual(h.effects, expected)
+      assert.deepEqual(h.calls, [], 'a cross-range replacement cannot also serialize its preedit field')
+      h.controller.handleCompositionEnd({ target: h.field, data: 'duplicate' })
+      await Promise.resolve()
+      assert.deepEqual(h.effects, expected)
+      assert.deepEqual(h.calls, [])
+    })
+  }
+}
+
+for (const property of ['generation', 'revision', 'modeEpoch']) {
+  test(`queued cross-range IME cannot settle its retired replacement after ${property} changes`, async t => {
+    const h = compositionReplacementHarness()
+    t.after(() => h.controller.destroy())
+    h.controller.handleCompositionKey({ target: h.field, keyCode: 229 })
+    h.controller.handleCompositionStart({ target: h.field, isTrusted: true })
+    assert.equal(h.controller.isComposing, true)
+    assert.deepEqual(h.effects, [['prepare']])
+    h.controller.handleCompositionEnd({ target: h.field, data: 'old range' })
+    h.runtime[property]++
+    await Promise.resolve()
+    assert.deepEqual(h.effects, [['prepare']])
+    assert.deepEqual(h.calls, [])
+    assert.equal(h.controller.isComposing, false)
+  })
+}
+
 test('auxiliary IME keys do not prepare a retained document selection', () => {
   const { controller } = harness({ crossSelection: {
     active: true,
@@ -444,21 +516,62 @@ test('read-only retirement keeps a matching inline input inert instead of using 
   assert.deepEqual(calls,[])
 })
 
-test('native input from a different field retires an inline envelope and uses its ordinary route',()=>{
-  const events=[]
-  const inlineWidgetInput={
-    captureNativeDeletion(owner,event){return {
-      blockId:owner.blockId,fieldKey:owner.fieldKey,eventHost:owner.element,
-      inputType:event.inputType,trusted:false,originalEvent:event}},
-    completeNativeDeletion(){events.push('settled')},
-  }
-  const {controller,runtime,child,calls}=harness({inlineWidgetInput})
-  controller.handleBeforeInput({target:child,inputType:'deleteWordBackward',defaultPrevented:false})
-  // Different type cannot complete the earlier inline branch.
-  controller.handleInput({target:child,inputType:'insertText',isTrusted:false})
-  assert.deepEqual(events,[])
-  assert.equal(calls.length,1)
-})
+for (const mismatch of ['field', 'input type']) {
+  test(`native input with a different ${mismatch} retires the inline envelope and uses ordinary persistence`, t => {
+    const events = []
+    const inlineWidgetInput = {
+      captureNativeDeletion(owner, event) {
+        events.push(['capture', owner.blockId, owner.fieldKey, event.inputType])
+        return {
+          blockId: owner.blockId, fieldKey: owner.fieldKey, eventHost: owner.element,
+          inputType: event.inputType, trusted: false, originalEvent: event,
+          generation: 1, revision: 2,
+        }
+      },
+      completeNativeDeletion() { events.push(['settled']); return { status: 'committed' } },
+      discardStaleNativeDeletion() { events.push(['stale']) },
+      markNativeInputEvent(_event, result) { events.push(['route', result.status]) },
+    }
+    const h = harness({ inlineWidgetInput })
+    t.after(() => h.controller.destroy())
+    Object.assign(h.runtime, { generation: 1, revision: 2, modeEpoch: 3 })
+    const otherField = { parentNode: null, contains: node => node === otherField }
+    const resolve = h.reconciler.resolveEditableTarget.bind(h.reconciler)
+    h.reconciler.resolveEditableTarget = target => target === otherField
+      ? { blockId: 'b2', fieldKey: 'text', element: otherField, mode: 'rich-text' }
+      : resolve(target)
+    h.root.contains = target => h.field.contains(target) || otherField.contains(target)
+
+    h.controller.handleBeforeInput({
+      target: h.child, inputType: 'deleteWordBackward', defaultPrevented: false,
+    })
+    const captured = [['capture', 'b1', 'text', 'deleteWordBackward']]
+    assert.deepEqual(events, captured)
+    assert.deepEqual(h.calls, [])
+
+    h.controller.handleInput({
+      target: mismatch === 'field' ? otherField : h.child,
+      inputType: mismatch === 'field' ? 'deleteWordBackward' : 'insertText',
+      isTrusted: false,
+    })
+    assert.deepEqual(events, captured, 'nonmatching input borrowed the old inline authority')
+    assert.deepEqual(h.calls.map(call => call.id), [mismatch === 'field' ? 'b2' : 'b1'])
+    assert.equal(h.calls[0].metadata.origin, 'native-input')
+
+    // Even an event matching the original envelope cannot reuse it now.
+    h.controller.handleInput({ target: h.field, inputType: 'deleteWordBackward', isTrusted: false })
+    assert.deepEqual(events, captured)
+    assert.deepEqual(h.calls.map(call => call.id), [mismatch === 'field' ? 'b2' : 'b1', 'b1'])
+
+    // A genuinely new, matching beforeinput/input pair remains admissible.
+    h.controller.handleBeforeInput({
+      target: h.child, inputType: 'deleteWordBackward', defaultPrevented: false,
+    })
+    h.controller.handleInput({ target: h.field, inputType: 'deleteWordBackward', isTrusted: false })
+    assert.deepEqual(events, [...captured, ...captured, ['settled'], ['route', 'committed']])
+    assert.equal(h.calls.length, 2, 'a matched inline edit must not also serialize the owning field')
+  })
+}
 
 test('late preventDefault cancels inline settlement without reserializing its projection',()=>{
   const handled=[]
