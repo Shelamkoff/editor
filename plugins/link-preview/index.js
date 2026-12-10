@@ -199,7 +199,7 @@ export function createLinkPreviewPlugin(config={}){
           let submittedValue=null
           let composing=false
           // The instance scope retires before its DOM listeners are removed.
-          const canSubmitUrl=()=>!readOnly&&!dead&&!context.signal.aborted&&!context.isReadOnly()
+          const canSubmitUrl=()=>!destroyed&&!readOnly&&!dead&&!context.signal.aborted&&!context.isReadOnly()
           const withInputFocus=operation=>retainControlFocus(wrapper,operation,undefined,()=>{
             if(canSubmitUrl())input.focus()
           })
@@ -281,26 +281,43 @@ export function createLinkPreviewPlugin(config={}){
             if(generation!==current||!canSubmitUrl())return
             const task=context.beginTask()
             currentTask=task
+            const active=()=>!destroyed&&!dead&&!readOnly&&!context.signal.aborted
+              &&!task.signal.aborted&&current===generation&&currentTask===task
             try{
               // The data authority can be revoked synchronously even after
               // beginTask(). Both snapshot acquisition and external metadata
               // providers belong to the same finally/cancellation boundary.
               // Preserve newer host edits when the URL stays unchanged.
               const atRequest=context.getData()
-              if(atRequest.url!==url)return
+              if(!active()||atRequest.url!==url)return
               const requestRevisions={...metaRevisions}
               const result=await snapshot.fetchMeta(url,{signal:task.signal})
-              if(dead||task.signal.aborted||current!==generation)return
+              if(!active())return
               const meta=result&&typeof result==='object'?result:{}
-              task.commit(previous=>previous.url===url?({
-                ...previous,
-                title:typeof meta.title==='string'&&metaRevisions.title===requestRevisions.title&&previous.title===atRequest.title?meta.title:previous.title,
-                description:typeof meta.description==='string'&&metaRevisions.description===requestRevisions.description&&previous.description===atRequest.description?meta.description:previous.description,
-                image:typeof meta.image==='string'&&metaRevisions.image===requestRevisions.image&&previous.image===atRequest.image?meta.image:previous.image,
-                favicon:typeof meta.favicon==='string'&&metaRevisions.favicon===requestRevisions.favicon&&previous.favicon===atRequest.favicon?meta.favicon:previous.favicon,
-                domain:metaRevisions.domain!==requestRevisions.domain||previous.domain!==atRequest.domain
-                  ?previous.domain:typeof meta.domain==='string'?meta.domain:previous.domain||host(url),
-              }):previous,authorSubmission?{mergeWithPreviousField:'url'}:undefined)
+              const latest=context.getData()
+              if(!active()||latest.url!==url)return
+              // Provider getters are application code. Capture eligible fields
+              // once, before entering the document transaction, and stop if
+              // that code retires the request or changes its ownership.
+              /** @type {Record<string,string>} */
+              const captured=Object.create(null)
+              for(const key of META_FIELDS){
+                if(!active())return
+                if(metaRevisions[key]!==requestRevisions[key]||latest[key]!==atRequest[key])continue
+                const value=meta[key]
+                if(!active())return
+                if(typeof value==='string')captured[key]=value
+              }
+              task.commit(previous=>{
+                if(!active()||previous.url!==url)return previous
+                const next={...previous}
+                for(const key of META_FIELDS){
+                  if(metaRevisions[key]!==requestRevisions[key]||previous[key]!==atRequest[key])continue
+                  if(Object.hasOwn(captured,key))next[key]=captured[key]
+                  else if(key==='domain')next.domain=previous.domain||host(url)
+                }
+                return next
+              },authorSubmission?{mergeWithPreviousField:'url'}:undefined)
             }catch(error){
               if(!task.signal.aborted)console.warn('[LinkPreview] Metadata resolution failed',error)
             }finally{

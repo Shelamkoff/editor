@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setImmediate as settle } from 'node:timers/promises'
 import { createLinkPreviewPlugin } from './index.js'
+import { InstanceScope } from '../../core/InstanceScope.js'
 
 // A small signal-aware owning-DOM fixture. These tests exercise the actual
 // plugin instance / public update path, not browser layout or URL sanitation.
@@ -128,6 +129,9 @@ function mount(config = {}, initialOverrides = {}, options = {}) {
   const owner = new AbortController()
   const definition = createLinkPreviewPlugin({ ...config, injectStyles: false })
   let failNextRead = false
+  const scope = new InstanceScope({ generation: 1 })
+  scope.configure({ signal: owner.signal })
+  const tasks = []
   const taskSignals = []
   const taskCommitOptions = []
   let canonical = {
@@ -139,46 +143,46 @@ function mount(config = {}, initialOverrides = {}, options = {}) {
     ...initialOverrides,
   }
   let instance
-  const context = {
-    ownerDocument, signal: owner.signal,
-    restoring: options.restoring === true,
-    getData: () => {
+  const authority = scope.createAuthority({
+    prepareValue: operation => operation(),
+    readData: () => {
       if (failNextRead) {
         failNextRead = false
         throw new Error('revoked during task acquisition')
       }
       return canonical
     },
-    isReadOnly: () => false,
+    updateData(producer, _options, assertCurrent) {
+      const next = definition.schema.encode(producer(canonical)).data
+      assertCurrent?.()
+      canonical = next
+      instance.update(canonical)
+    },
+  })
+  const runtime = definition.setup({ t: (_key, fallback) => fallback })
+  const context = {
+    ...authority,
+    ownerDocument, signal: owner.signal,
+    restoring: options.restoring === true,
     beginTask() {
-      const controller = new AbortController()
-      taskSignals.push(controller.signal)
-      owner.signal.addEventListener('abort', () => controller.abort(), { once: true, signal: controller.signal })
+      const task = authority.beginTask()
+      tasks.push(task)
+      taskSignals.push(task.signal)
       return {
-        signal: controller.signal,
-        cancel() { controller.abort() },
+        ...task,
         commit(producer, options) {
-          if (controller.signal.aborted) return false
           taskCommitOptions.push(options)
-          const updated = producer(structuredClone(canonical))
-          if (updated !== canonical) {
-            canonical = updated
-            instance.update(canonical)
-          }
-          return true
+          return task.commit(producer, options)
         },
       }
     },
-    updateData(producer) {
-      canonical = producer(structuredClone(canonical))
-      instance.update(canonical)
-    },
   }
-  instance = definition.setup({ t: (_key, fallback) => fallback }).create(canonical, context)
+  instance = runtime.create(canonical, context)
   const input = instance.editableFields().find(field => field.key === 'url').element
   return {
     instance, input, ownerDocument,
     failNextRead() { failNextRead = true },
+    tasks: () => tasks,
     taskSignals: () => taskSignals,
     taskCommitOptions: () => taskCommitOptions,
     model: () => canonical,
@@ -190,7 +194,8 @@ function mount(config = {}, initialOverrides = {}, options = {}) {
     },
     nativeCommit(next) { canonical = structuredClone(next) },
     external(next) { canonical = structuredClone(next); instance.update(canonical) },
-    destroy() { instance.destroy(); owner.abort() },
+    retireRuntime() { runtime.destroy() },
+    destroy() { instance.destroy(); owner.abort(); runtime.destroy() },
   }
 }
 
@@ -510,14 +515,14 @@ test('LinkPreview late metadata cannot overwrite a title restored to its request
 })
 
 test('LinkPreview explicit URL submission requests one guarded history continuation', async () => {
-  let settle
+  let finish
   const h = mount({
-    fetchMeta: () => new Promise(resolve => { settle = resolve }),
+    fetchMeta: () => new Promise(resolve => { finish = resolve }),
   })
   try {
     h.input.value = 'https://vimeo.com/123456'
     h.input.dispatch('keydown')
-    settle({ title: 'Resolved title' })
+    finish({ title: 'Resolved title' })
     await settle()
     assert.deepEqual(h.taskCommitOptions(), [{ mergeWithPreviousField: 'url' }])
     assert.equal(h.model().title, 'Resolved title')
@@ -705,7 +710,8 @@ test('LinkPreview commits all metadata for the submitted URL and retires the com
       description: 'Article description', image: '/cover.jpg', favicon: '/icon.png',
       domain: 'Source publication', template: 'horizontal' })
     assert.deepEqual(h.taskCommitOptions(), [{ mergeWithPreviousField: 'url' }])
-    assert.equal(requests[0].signal.aborted, true, 'completed metadata task must release its authority')
+    assert.equal(requests[0].signal.aborted, false, 'successful metadata completion must not abort')
+    assert.equal(h.tasks()[0].commit(() => { throw new Error('completed task was reused') }), false)
   } finally { h.destroy() }
 })
 
@@ -754,7 +760,8 @@ test('LinkPreview preserves a submitted URL after a failed provider and accepts 
     assert.equal(requests[1].signal.aborted, false)
     await settle()
     assert.deepEqual(h.model(), { ...submitted, title: 'Recovered', image: '/recovered.png' })
-    assert.equal(requests[1].signal.aborted, true)
+    assert.equal(requests[1].signal.aborted, false)
+    assert.equal(h.tasks()[1].commit(() => { throw new Error('completed task was reused') }), false)
     assert.equal(warnings.length, 1)
     assert.deepEqual(h.taskCommitOptions(), [{ mergeWithPreviousField: 'url' }])
   } finally { h.destroy() }
@@ -786,3 +793,117 @@ for (const retirement of ['read-only', 'destroy']) for (const outcome of ['fulfi
     } finally { h.destroy() }
   })
 }
+
+
+const metadataKeys = ['title', 'description', 'image', 'favicon', 'domain']
+const providerValues = { title: 'First title', description: 'First description',
+  image: '/first.png', favicon: '/first.ico', domain: 'First publication' }
+
+test('LinkPreview captures provider metadata once and commits the exact first values', async () => {
+  let finish
+  const reads = {}
+  const h = mount({ fetchMeta: () => new Promise(resolve => { finish = resolve }) })
+  try {
+    h.input.value = 'https://publication.example/article'
+    h.input.dispatch('keydown')
+    const before = structuredClone(h.model())
+    const response = {}
+    for (const key of metadataKeys) Object.defineProperty(response, key, {
+      get() {
+        reads[key] = (reads[key] ?? 0) + 1
+        return reads[key] === 1 ? providerValues[key] : key === 'image' || key === 'favicon' ? '/changed.png' : 'Changed value'
+      },
+    })
+    finish(response)
+    await settle()
+    assert.deepEqual(reads, { title: 1, description: 1, image: 1, favicon: 1, domain: 1 })
+    assert.deepEqual(h.model(), { ...before, ...providerValues })
+    assert.deepEqual(h.taskCommitOptions(), [{ mergeWithPreviousField: 'url' }])
+    assert.equal(h.tasks()[0].signal.aborted, false)
+    assert.equal(h.tasks()[0].commit(() => { throw new Error('completed task was reused') }), false)
+  } finally { h.destroy() }
+})
+
+test('LinkPreview does not read metadata already superseded by a host edit', async () => {
+  let finish
+  const reads = []
+  const h = mount({ fetchMeta: () => new Promise(resolve => { finish = resolve }) })
+  try {
+    h.input.value = 'https://publication.example/article'
+    h.input.dispatch('keydown')
+    h.external({ ...h.model(), title: 'Host title', image: '/host.png' })
+    const before = structuredClone(h.model())
+    const response = {}
+    for (const key of metadataKeys) Object.defineProperty(response, key, {
+      get() { reads.push(key); return providerValues[key] },
+    })
+    finish(response)
+    await settle()
+    assert.deepEqual(reads.sort(), ['description', 'domain', 'favicon'])
+    assert.deepEqual(h.model(), { ...before, description: providerValues.description,
+      favicon: providerValues.favicon, domain: providerValues.domain })
+    assert.deepEqual(h.taskCommitOptions(), [{ mergeWithPreviousField: 'url' }])
+  } finally { h.destroy() }
+})
+
+for (const stage of ['title', 'description', 'image', 'favicon', 'domain']) {
+  test('LinkPreview stops metadata capture after ' + stage + ' retires the request', async () => {
+    let finish
+    const reads = [], requests = []
+    const h = mount({ fetchMeta(url, { signal }) {
+      requests.push({ url, signal })
+      return new Promise(resolve => { finish = resolve })
+    } })
+    try {
+      h.input.value = 'https://publication.example/article'
+      h.input.dispatch('keydown')
+      const first = finish
+      const replacement = { ...h.model(), url: 'https://replacement.example/article',
+        domain: 'replacement.example', title: 'Replacement title' }
+      const response = {}
+      for (const key of metadataKeys) Object.defineProperty(response, key, {
+        get() {
+          reads.push(key)
+          if (key === stage) h.external(replacement)
+          return providerValues[key]
+        },
+      })
+      first(response)
+      await settle()
+      assert.deepEqual(reads, metadataKeys.slice(0, metadataKeys.indexOf(stage) + 1))
+      assert.equal(requests[0].signal.aborted, true)
+      assert.deepEqual(h.model(), replacement)
+      assert.deepEqual(h.taskCommitOptions(), [])
+      h.input.dispatch('keydown')
+      assert.equal(requests.length, 2)
+      assert.equal(requests[1].url, replacement.url)
+      assert.equal(requests[1].signal.aborted, false)
+      finish({ title: 'Successor title' })
+      await settle()
+      assert.deepEqual(h.model(), { ...replacement, title: 'Successor title' })
+      assert.deepEqual(h.taskCommitOptions(), [{ mergeWithPreviousField: 'url' }])
+    } finally { h.destroy() }
+  })
+}
+
+test('LinkPreview preserves host metadata edited during provider capture before the transaction', async () => {
+  let finish
+  const h = mount({ fetchMeta: () => new Promise(resolve => { finish = resolve }) })
+  try {
+    h.input.value = 'https://publication.example/article'
+    h.input.dispatch('keydown')
+    const before = structuredClone(h.model())
+    finish({
+      get title() { return 'Fetched title' },
+      get description() {
+        h.external({ ...h.model(), title: 'New host title', description: 'New host description' })
+        return 'Stale description'
+      },
+      image: '/fetched.png',
+    })
+    await settle()
+    assert.deepEqual(h.model(), { ...before, title: 'New host title',
+      description: 'New host description', image: '/fetched.png' })
+    assert.deepEqual(h.taskCommitOptions(), [{ mergeWithPreviousField: 'url' }])
+  } finally { h.destroy() }
+})
