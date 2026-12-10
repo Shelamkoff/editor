@@ -288,3 +288,101 @@ test('embedded HTML retires an admitted document when a subsequent load replaces
     assertReleased(h)
   } finally { projection.destroy() }
 })
+
+// Registration itself is an acquisition boundary. Use real EventTargets and
+// check their retained listeners, including failures after native registration.
+for (const registration of ['load', 'abort']) {
+  test('embedded HTML releases listeners when ' + registration + ' registration fails after acquisition', () => {
+    const h = fixture()
+    const target = registration === 'load' ? h.frame : h.controller.signal
+    const add = target.addEventListener
+    const failure = new Error('Listener registration failed')
+    target.addEventListener = function (type, listener, options) {
+      add.call(this, type, listener, options)
+      if (type === registration) throw failure
+    }
+    assert.throws(h.mount, error => error === failure)
+    assert.deepEqual(h.events, [], 'failed registration must not mount the frame')
+    assertReleased(h)
+  })
+}
+
+test('embedded HTML cancels admission if abort happens before its listener is registered', async () => {
+  const h = fixture()
+  const add = h.controller.signal.addEventListener
+  h.controller.signal.addEventListener = function (type, listener, options) {
+    if (type === 'abort') h.controller.abort()
+    // Native AbortSignal does not deliver a previous abort to a new listener.
+    return add.call(this, type, listener, options)
+  }
+  const projection = h.mount()
+  try {
+    assert.equal(h.controller.signal.aborted, true)
+    assert.equal(await readiness(projection), false)
+    assert.deepEqual(h.events, [])
+    assertReleased(h)
+  } finally { projection.destroy() }
+})
+
+test('embedded HTML releases listeners when registration both aborts and throws', () => {
+  const h = fixture()
+  const add = h.controller.signal.addEventListener
+  const failure = new Error('Cancelled registration failed')
+  h.controller.signal.addEventListener = function (type, listener, options) {
+    if (type === 'abort') h.controller.abort()
+    add.call(this, type, listener, options)
+    if (type === 'abort') throw failure
+  }
+  assert.throws(h.mount, error => error === failure)
+  assert.deepEqual(h.events, [])
+  assertReleased(h)
+})
+
+test('embedded HTML skips source preparation when abort is delivered during registration', async () => {
+  let prepares = 0
+  const h = fixture({ prepareSource() { prepares++ } })
+  const add = h.controller.signal.addEventListener
+  h.controller.signal.addEventListener = function (type, listener, options) {
+    add.call(this, type, listener, options)
+    if (type === 'abort') h.controller.abort()
+  }
+  const projection = h.mount()
+  try {
+    assert.equal(await readiness(projection), false)
+    assert.equal(prepares, 0, 'retired admission started preparing its source')
+    assert.deepEqual(h.events, [])
+    assertReleased(h)
+  } finally { projection.destroy() }
+})
+
+for (const disposal of ['explicit destroy', 'owner abort']) {
+  test('embedded HTML releases independent resources after observer cleanup fails during ' + disposal, async () => {
+    const h = admissionFixture()
+    const projection = h.mount()
+    const failure = new Error('Observer cleanup failed')
+    let notifications = 0
+    h.frame.addEventListener('error', () => notifications++)
+    try {
+      h.load()
+      assert.equal(h.observers.length, 1)
+      const [observer] = h.observers
+      assert.equal(observer.target, h.container)
+      const disconnect = observer.disconnect.bind(observer)
+      observer.disconnect = () => { disconnect(); throw failure }
+      if (disposal === 'explicit destroy') {
+        assert.throws(projection.destroy, error => error === failure)
+        assert.equal(notifications, 0)
+      } else {
+        h.controller.abort()
+        assert.equal(notifications, 1)
+      }
+      assert.equal(await readiness(projection), false)
+      assertReleased(h)
+      assert.equal(observer.target, null)
+      projection.destroy()
+      observer.callback([{ removedNodes: [h.frame] }])
+      assert.equal(observer.disconnects, 1)
+      assert.equal(notifications, disposal === 'owner abort' ? 1 : 0)
+    } finally { projection.destroy() }
+  })
+}

@@ -113,23 +113,26 @@ export function mountEmbeddedHtml(container, html, options = {}) {
       notifyFailure()
     })
   }
-  frame.addEventListener('load', initialize)
-  if (!signal?.aborted) {
-    signal?.addEventListener('abort', automaticDestroy, { once: true })
-    try {
+  try {
+    frame.addEventListener('load', initialize)
+    if (!signal?.aborted) signal?.addEventListener('abort', automaticDestroy, { once: true })
+    // Registration may fail after acquiring a listener or miss an abort
+    // delivered before acquisition completes. Retire before preparing HTML.
+    if (signal?.aborted) destroy()
+    if (live) {
       const source = toTrustedHtml(EMPTY_DOCUMENT, ownerDocument)
       if (live) frame.srcdoc = /** @type {any} */ (source)
       if (live) container.append(frame)
-      // A host can abort before append attaches the provisional frame.
-      // Its returned attachment still needs disposal, not a second admission.
-      if (!live) removeOwnedFrame()
-    } catch (error) {
-      try {
-        if (live) destroy()
-        else removeOwnedFrame()
-      } catch { /* Preserve the initiating failure. */ }
-      throw error
     }
-  } else destroy()
+    // A host can abort before append attaches the provisional frame.
+    // Its returned attachment still needs disposal, not a second admission.
+    if (!live) removeOwnedFrame()
+  } catch (error) {
+    try {
+      if (live) destroy()
+      else removeOwnedFrame()
+    } catch { /* Preserve the initiating failure. */ }
+    throw error
+  }
   return { element: frame, ready, destroy }
 }
