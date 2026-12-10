@@ -8,7 +8,7 @@ import { waitForEmbeddedDocument } from './embedded-html-helpers.js'
 const acquisitions = ['mutation-constructor', 'mutation-observe', 'resize-constructor', 'resize-observe',
   'controller-constructor', 'sheet-constructor', 'sheet-replace', 'media-query',
   'mutation-observe-throw', 'resize-observe-throw', 'mutation-observe-before', 'resize-observe-before',
-  'mutation-observe-before-throw', 'resize-observe-before-throw', 'live']
+  'mutation-observe-before-throw', 'resize-observe-before-throw', 'measure-schedule', 'live']
 
 for (const type of ['raw', 'carousel']) for (const editing of [true, false]) for (const fault of acquisitions) {
   test(`${type} ${editing ? 'editor' : 'renderer'}: staged HTML acquisition ${fault}`, async () => {
@@ -21,6 +21,8 @@ for (const type of ['raw', 'carousel']) for (const editing of [true, false]) for
     const Resize = window.ResizeObserver, Mutation = window.MutationObserver
     const add = window.addEventListener, remove = window.removeEventListener, media = window.matchMedia
     const mediaAdd = MediaQueryList.prototype.addEventListener
+    const schedule = window.setTimeout, cancel = window.clearTimeout
+    let measurementTimer = null, measurementClears = 0, measurementDeliveries = 0
     const resizeObservers = new Set(), mutationObservers = new Set(), resizes = new Set(), controllers = [], subscriptions = []
     let frame, container, editor, renderer, retired = false, triggered = false, snapshot
     let lateObserve = 0, lateSheetWrites = 0, localErrors = 0
@@ -100,6 +102,26 @@ for (const type of ['raw', 'carousel']) for (const editing of [true, false]) for
       if (frame && name === 'change' && options?.signal) subscriptions.push(options.signal)
       return mediaAdd.call(this, name, listener, options)
     }
+    if (fault === 'measure-schedule') {
+      window.setTimeout = function (callback, delay, ...args) {
+        // Child body observation is acquired just before the first deferred
+        // geometry measurement. Retire on this scheduling boundary, before
+        // the browser returns the timer handle to the projection.
+        if (!triggered && delay === 0 && resizeObservers.size === 1 && frame?.isConnected) {
+          trigger('measure-schedule')
+          measurementTimer = schedule.call(this, (...values) => {
+            measurementDeliveries++
+            callback(...values)
+          }, delay, ...args)
+          return measurementTimer
+        }
+        return schedule.call(this, callback, delay, ...args)
+      }
+      window.clearTimeout = function (id) {
+        if (measurementTimer !== null && id === measurementTimer) measurementClears++
+        return cancel.call(this, id)
+      }
+    }
     document.addEventListener('load', patchChild, true)
     try {
       mount()
@@ -116,6 +138,11 @@ for (const type of ['raw', 'carousel']) for (const editing of [true, false]) for
       }
       retire()
       window.dispatchEvent(new Event('resize')); await pause(20)
+      if (fault === 'measure-schedule') {
+        assert(measurementTimer !== null, 'The child measurement did not acquire its real timer')
+        equal(measurementClears, 1, 'The provisional measurement timer was not cancelled exactly once')
+        equal(measurementDeliveries, 0, 'A retired measurement remained scheduled')
+      }
       equal(lateObserve, 0, 'Closed owners must not begin observation')
       equal(lateSheetWrites, 0, 'Closed owners must not prepare styles')
       equal(resizeObservers.size, 0, 'A provisional ResizeObserver survived retirement')
@@ -131,6 +158,8 @@ for (const type of ['raw', 'carousel']) for (const editing of [true, false]) for
       window.ResizeObserver = Resize; window.MutationObserver = Mutation
       window.addEventListener = add; window.removeEventListener = remove; window.matchMedia = media
       MediaQueryList.prototype.addEventListener = mediaAdd
+      window.setTimeout = schedule; window.clearTimeout = cancel
+      if (measurementTimer !== null) cancel.call(window, measurementTimer)
       try { editor?.destroy(); renderer?.destroy() } finally {
         for (const observer of resizeObservers) Resize.prototype.disconnect.call(observer)
         for (const observer of mutationObservers) Mutation.prototype.disconnect.call(observer)

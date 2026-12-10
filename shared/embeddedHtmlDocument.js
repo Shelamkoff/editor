@@ -2,6 +2,7 @@
 import { setSanitizedRawHtml } from './sanitize/sanitizeRawHtml.js'
 import { sanitizeUrl } from './sanitize/sanitizeUrl.js'
 import { rebaseViewportUnits } from './rebaseContentViewport.js'
+import { createEmbeddedMeasureScheduler } from './embeddedMeasureScheduler.js'
 
 /** Document behavior for the existing iframe owner, loaded only at its already
  * asynchronous first-document admission. No second lifecycle or authority store.
@@ -16,8 +17,6 @@ export function initializeEmbeddedDocument(context) {
   let resizeObserver = null
   /** @type {AbortController | null} */
   let controller = null
-  /** @type {number | null} */
-  let measureTimer = null
   /** @type {{element:HTMLAnchorElement,parent:HTMLElement} | null} */
   let activationLink = null
   /** @type {Map<HTMLElement,string>} */
@@ -40,7 +39,7 @@ export function initializeEmbeddedDocument(context) {
     }
     attempt(() => resizeObserver?.disconnect())
     attempt(() => controller?.abort())
-    if (measureTimer !== null) attempt(() => parent?.clearTimeout(measureTimer))
+    attempt(() => measurement.destroy())
     attempt(() => parent?.removeEventListener('resize', refresh))
     inlineStyles.clear()
     styles = []
@@ -80,10 +79,8 @@ export function initializeEmbeddedDocument(context) {
       refresh()
     }
   }
-  const requestMeasure = () => {
-    if (!owns() || measureTimer !== null) return
-    measureTimer = parent.setTimeout(() => { measureTimer = null; measure() }, 0)
-  }
+  const measurement = createEmbeddedMeasureScheduler(parent, owns, measure)
+  const requestMeasure = measurement.request
   // Preserve unchanged native rules (especially FontFace ownership) while
   // viewport-dependent declarations change. Both trees are native CSSOM from
   // the same immutable application source, never application-owned DOM.
