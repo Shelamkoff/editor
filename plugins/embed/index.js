@@ -290,6 +290,9 @@ export function createEmbedPlugin(config = {}) {
           const resolvePreview = async player => {
             if (data.service !== 'vimeo' || data.cover || !data.videoId || snapshot.resolvePreview === false) return
             const controller = beginPreview()
+            const active = () => !destroyed && !dead && !context.signal.aborted
+              && !controller.signal.aborted && previewController === controller
+              && player.player.parentNode === view && view.parentNode === wrapper
             const timerHost = document.defaultView ?? globalThis
             let timer
             const clearTimer = () => {
@@ -307,6 +310,7 @@ export function createEmbedPlugin(config = {}) {
               const DOMExceptionCtor = document.defaultView?.DOMException ?? DOMException
               timer = timerHost.setTimeout(() => controller.abort(new DOMExceptionCtor('Embed preview timed out', 'TimeoutError')), timeout)
               controller.signal.addEventListener('abort', clearTimer, { once: true })
+              if (!active()) return
               const request = {
                 service: /** @type {'vimeo'} */ ('vimeo'),
                 videoId: data.videoId,
@@ -314,26 +318,32 @@ export function createEmbedPlugin(config = {}) {
                 signal: controller.signal,
               }
               let result = null
-              if (typeof snapshot.resolvePreview === 'function') {
-                result = await snapshot.resolvePreview(request)
+              const resolver = snapshot.resolvePreview
+              const custom = typeof resolver === 'function'
+              if (custom) {
+                result = await Reflect.apply(resolver, snapshot, [request])
               } else {
                 const fetchFn = document.defaultView?.fetch ?? globalThis.fetch
                 const response = await fetchFn('https://vimeo.com/api/oembed.json?url=' + encodeURIComponent(request.url), { signal: controller.signal })
-                if (response.ok) {
-                  const json = await response.json()
-                  result = {
-                    thumbnailUrl: typeof json.thumbnail_url === 'string' ? json.thumbnail_url : '',
-                    title: typeof json.title === 'string' ? json.title : '',
-                  }
-                }
+                if (!active()) return
+                const ok = response.ok
+                if (!active() || !ok) return
+                const readJson = response.json
+                if (!active()) return
+                result = await Reflect.apply(readJson, response, [])
               }
-              if (controller.signal.aborted || dead || !result?.thumbnailUrl) return
-              const safe = sanitizeMediaUrl(result.thumbnailUrl)
-              if (!safe) return
+              // A retired response cannot inspect further provider-owned
+              // metadata. Capture each value once before authorizing projection.
+              if (!active() || !result) return
+              const thumbnail = custom ? result.thumbnailUrl : result.thumbnail_url
+              if (!active()) return
+              const safe = sanitizeMediaUrl(thumbnail)
+              if (!active() || !safe) return
               const title = result.title
+              if (!active()) return
               context.getData()
-              if (controller.signal.aborted || dead || player.player.parentNode !== view || view.parentNode !== wrapper) return
-              player.setPreview(safe, title)
+              if (!active()) return
+              player.setPreview(safe, custom || typeof title === 'string' ? title : '')
             } catch {
               // Preview is presentation-only; failures leave canonical data unchanged.
             } finally {

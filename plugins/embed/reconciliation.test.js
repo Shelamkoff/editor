@@ -641,3 +641,137 @@ test('Embed skips composing input without a preceding compositionstart', () => {
     assert.equal(h.model().videoId, '123456')
   } finally { h.destroy() }
 })
+
+
+// Preview fetching is a presentation-only operation. Observe its real
+// provider/response boundary, the mounted player and the canonical model.
+const settlePreview = () => new Promise(resolve => setImmediate(resolve))
+
+for (const stage of ['response', 'status', 'body method', 'body result']) {
+  test('Embed default preview stops reading when canceled at ' + stage, async () => {
+    const response = deferred(), body = deferred(), entered = deferred()
+    const reads = []
+    let request
+    const h = mount({
+      config: { resolvePreview: undefined, previewTimeoutMs: 25 },
+      initial: { service: 'vimeo', videoId: '12345' },
+      fetch(url, options) { request = { url, signal: options.signal }; return response.promise },
+    })
+    try {
+      const before = structuredClone(h.model())
+      assert.equal(request.url, 'https://vimeo.com/api/oembed.json?url=https%3A%2F%2Fvimeo.com%2F12345')
+      assert.equal(request.signal.aborted, false)
+      assert.equal(h.pendingTimers(), 1)
+      if (stage === 'response') h.advance(25)
+      const reply = {
+        get ok() {
+          reads.push('status')
+          if (stage === 'status') h.advance(25)
+          return true
+        },
+        get json() {
+          reads.push('body method')
+          if (stage === 'body method') h.advance(25)
+          return function () {
+            assert.equal(this, reply, 'the response method must retain its receiver')
+            reads.push('body call')
+            entered.resolve()
+            return body.promise
+          }
+        },
+      }
+      response.resolve(reply)
+      if (stage === 'body result') {
+        await entered.promise
+        h.advance(25)
+      }
+      body.resolve({
+        get thumbnail_url() { reads.push('thumbnail'); return '/retired.jpg' },
+        get title() { reads.push('title'); return 'Retired preview' },
+      })
+      await settlePreview()
+      const expected = {
+        response: [], status: ['status'],
+        'body method': ['status', 'body method'],
+        'body result': ['status', 'body method', 'body call'],
+      }[stage]
+      assert.deepEqual(reads, expected, 'a retired preview must not read the next response boundary')
+      assert.equal(request.signal.reason?.name, 'TimeoutError')
+      assert.equal(h.pendingTimers(), 0)
+      assert.equal(h.instance.element.querySelector('.oe-embed__preview'), null)
+      assert.deepEqual(h.model(), before)
+      assert.equal(h.writes(), 0)
+    } finally { h.destroy(); body.resolve(null) }
+  })
+}
+
+for (const kind of ['custom', 'default']) {
+  const thumbnailKey = kind === 'custom' ? 'thumbnailUrl' : 'thumbnail_url'
+  test('Embed ' + kind + ' preview captures each provider field once and displays its first value', async () => {
+    const pending = deferred()
+    let thumbnailReads = 0, titleReads = 0, calls = 0
+    const h = mount({
+      config: { resolvePreview: kind === 'custom' ? () => { calls++; return pending.promise } : undefined },
+      initial: { service: 'vimeo', videoId: '12345' },
+      async fetch() { calls++; return { ok: true, json: () => pending.promise } },
+    })
+    try {
+      const before = structuredClone(h.model())
+      assert.equal(calls, 1)
+      pending.resolve({
+        get [thumbnailKey]() { return ++thumbnailReads === 1 ? '/first.jpg' : '/changed.jpg' },
+        get title() { return ++titleReads === 1 ? 'First title' : 'Changed title' },
+      })
+      await settlePreview()
+      const preview = h.instance.element.querySelector('.oe-embed__preview')
+      assert.equal(thumbnailReads, 1)
+      assert.equal(titleReads, 1)
+      assert.equal(preview?.getAttribute('src'), '/first.jpg')
+      assert.equal(preview?.alt, 'First title')
+      assert.equal(h.pendingTimers(), 0)
+      assert.deepEqual(h.model(), before)
+      assert.equal(h.writes(), 0)
+    } finally { h.destroy() }
+  })
+
+  test('Embed ' + kind + ' preview stops at thumbnail capture and preserves the successor request', async () => {
+    const old = deferred(), current = deferred(), requests = [], reads = []
+    const provider = (url, signal) => {
+      requests.push({ url, signal })
+      return requests.length === 1 ? old.promise : current.promise
+    }
+    const h = mount({
+      config: { resolvePreview: kind === 'custom' ? request => provider(request.url, request.signal) : undefined },
+      initial: { service: 'vimeo', videoId: '12345' },
+      async fetch(url, { signal }) { const pending = provider(url, signal); return { ok: true, json: () => pending } },
+    })
+    try {
+      assert.equal(requests.length, 1)
+      const replacement = { ...h.model(), videoId: '67890', title: 'New source' }
+      old.resolve({
+        get [thumbnailKey]() {
+          reads.push('thumbnail')
+          h.external(replacement)
+          return '/retired.jpg'
+        },
+        get title() { reads.push('title'); return 'Retired title' },
+      })
+      await settlePreview()
+      assert.deepEqual(reads, ['thumbnail'], 'retired metadata capture must stop before reading the title')
+      assert.equal(requests.length, 2)
+      assert.equal(requests[0].signal.aborted, true)
+      assert.equal(requests[1].signal.aborted, false)
+      assert.equal(h.pendingTimers(), 1, 'retired completion must not clear the successor deadline')
+      assert.equal(h.instance.element.querySelector('.oe-embed__preview'), null)
+      current.resolve({ [thumbnailKey]: '/current.jpg', title: 'Current title' })
+      await settlePreview()
+      const preview = h.instance.element.querySelector('.oe-embed__preview')
+      assert.equal(preview?.getAttribute('src'), '/current.jpg')
+      assert.equal(preview?.alt, 'Current title')
+      assert.equal(requests[1].signal.aborted, false)
+      assert.equal(h.pendingTimers(), 0)
+      assert.deepEqual(h.model(), replacement)
+      assert.equal(h.writes(), 0)
+    } finally { h.destroy(); current.resolve(null) }
+  })
+}
