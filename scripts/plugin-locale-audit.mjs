@@ -13,8 +13,10 @@ async function collectJavaScript(directory) {
   for (const entry of entries) {
     if (entry.name === 'locale') continue
     const path = join(directory, entry.name)
-    if (entry.isDirectory()) sources.push(...await collectJavaScript(path))
-    else if (entry.isFile() && entry.name.endsWith('.js')) sources.push(await readFile(path, 'utf8'))
+    if (entry.isDirectory()) sources.push(await collectJavaScript(path))
+    else if (entry.isFile() && entry.name.endsWith('.js') && !entry.name.endsWith('.test.js')) {
+      sources.push(await readFile(path, 'utf8'))
+    }
   }
   return sources.join('\n')
 }
