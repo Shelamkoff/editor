@@ -38,25 +38,67 @@ function fixture(maxBytes = 1) {
 
 test('an oversized semantic action keeps all blocks and selection through real history replay', () => {
   const h = fixture()
+  const initial = { version: '2.0.0', blocks: [block('a'), block('b')] }
+  const before = { version: '2.0.0', blocks: [block('a', 'earlier'), block('b')] }
+  const after = { version: '2.0.0', blocks: [
+    block('a', 'Большой текст 🦎'.repeat(100)),
+    { ...block('b', 'Sibling'), inline: JSON.parse('{"__proto__":{"type":"opaque","dataVersion":9,"data":{"kept":true}}}') },
+    block('c', 'Inserted'),
+  ] }
+  // Expected documents and journals are independent of the command inputs
+  // and of the snapshots exported by the system under test.
+  const forward = [
+    { kind: 'block.update', id: 'a', before: before.blocks[0], after: after.blocks[0] },
+    { kind: 'block.update', id: 'b', before: before.blocks[1], after: after.blocks[1] },
+    { kind: 'block.insert', index: 2, block: after.blocks[2] },
+  ]
+  const backward = [
+    { kind: 'block.remove', index: 2, block: after.blocks[2] },
+    { kind: 'block.update', id: 'b', before: after.blocks[1], after: before.blocks[1] },
+    { kind: 'block.update', id: 'a', before: after.blocks[0], after: before.blocks[0] },
+  ]
+  const retained = { id: 2, origin: 'user', name: 'compound', changes: forward,
+    selectionBefore: bookmark(1), selectionAfter: bookmark(7) }
+
+  assert.deepEqual(h.store.export(), initial)
   h.edit('earlier')
-  const before = h.store.export()
+  assert.deepEqual(h.store.export(), before)
   h.engine.execute({ origin: 'user', name: 'compound', selectionAfter: () => bookmark(7) }, tx => {
     tx.update('a', block('a', 'Большой текст 🦎'.repeat(100)))
     tx.update('b', { ...block('b', 'Sibling'), inline: JSON.parse('{"__proto__":{"type":"opaque","dataVersion":9,"data":{"kept":true}}}') })
     tx.insert(2, block('c', 'Inserted'))
   })
-  const after = h.store.export()
+  assert.deepEqual(h.store.export(), after)
   assert.equal(h.history.undoDepth, 1)
-  assert.equal(h.history.peekUndo().changes.length, 3)
+  assert.equal(h.history.redoDepth, 0)
+  assert.deepEqual(h.history.peekUndo(), retained)
+
   assert.equal(h.engine.undo(), true)
-  assert.deepEqual(h.store.export().blocks, before.blocks)
+  assert.deepEqual(h.store.export(), before)
   assert.deepEqual(h.restored.at(-1), bookmark(1))
   assert.equal(h.history.canUndo, false)
+  assert.equal(h.history.redoDepth, 1)
+  assert.deepEqual(h.history.peekRedo(), retained)
+  assert.equal(h.engine.undo(), false)
+
   assert.equal(h.engine.redo(), true)
-  assert.deepEqual(h.store.export().blocks, after.blocks)
+  assert.deepEqual(h.store.export(), after)
   assert.deepEqual(h.restored.at(-1), bookmark(7))
   assert.equal(h.history.undoDepth, 1)
-  assert.equal(h.events.length, 4)
+  assert.equal(h.history.redoDepth, 0)
+  assert.deepEqual(h.history.peekUndo(), retained)
+  assert.equal(h.engine.redo(), false)
+  assert.deepEqual(h.events, [
+    { sequence: 1, origin: 'external', action: 'commit', name: 'block.update',
+      changes: [{ kind: 'block.update', id: 'a', before: initial.blocks[0], after: before.blocks[0] }],
+      history: { canUndo: true, canRedo: false } },
+    { sequence: 2, origin: 'user', action: 'commit', name: 'compound',
+      changes: forward, history: { canUndo: true, canRedo: false } },
+    { sequence: 3, origin: 'history', action: 'undo', name: 'compound',
+      changes: backward, history: { canUndo: false, canRedo: true } },
+    { sequence: 4, origin: 'history', action: 'redo', name: 'compound',
+      changes: forward, history: { canUndo: true, canRedo: false } },
+  ])
 })
 
 test('failed projection cannot replace or evict the last accepted undo action', () => {
