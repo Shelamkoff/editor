@@ -15,6 +15,7 @@ function fixture(maxBytes = 1) {
   const history = new HistoryStore({ maxBytes })
   const flags = { failApply: false }
   const recovered = []
+  const projection = []
   const restored = []
   const events = []
   const engine = new TransactionEngine({
@@ -22,10 +23,12 @@ function fixture(maxBytes = 1) {
     selection: { capture: () => bookmark(1), restore: value => restored.push(value) },
     projector: {
       prepare() {
+        projection.push('prepare')
         return {
-          apply() { if (flags.failApply) throw new Error('projection failed') },
-          recover() { recovered.push(true) },
-          finalize() {}, discard() {},
+          apply() { projection.push('apply'); if (flags.failApply) throw new Error('projection failed') },
+          recover() { projection.push('recover'); recovered.push(true) },
+          finalize() { projection.push('finalize') },
+          discard() { projection.push('discard') },
         }
       },
     },
@@ -33,7 +36,7 @@ function fixture(maxBytes = 1) {
   })
   const edit = text => engine.execute({ origin: 'external', name: 'block.update' },
     tx => tx.update('a', block('a', text)))
-  return { store, history, engine, flags, recovered, restored, events, edit }
+  return { store, history, engine, flags, recovered, projection, restored, events, edit }
 }
 
 test('an oversized semantic action keeps all blocks and selection through real history replay', () => {
@@ -200,3 +203,93 @@ test('maximum-depth records remain serializable through transaction, replacement
   assert.equal(h.engine.redo(), true)
   assert.deepEqual(h.store.ids(), ['c'])
 })
+
+for (const stage of ['producer', 'projection', 'byte-budget']) {
+  test('rejected compound action at ' + stage + ' preserves every accepted action and replay event', t => {
+    const h = fixture(4096)
+    // Two entries on each cursor. A check of only peekUndo/peekRedo would
+    // miss corruption further down either stack.
+    const documents = [
+      { version: '2.0.0', blocks: [block('a'), block('b')] },
+      { version: '2.0.0', blocks: [block('a', 'one'), block('b')] },
+      { version: '2.0.0', blocks: [block('a', 'one'), block('b', 'two')] },
+      { version: '2.0.0', blocks: [block('a', 'three'), block('b', 'two')] },
+      { version: '2.0.0', blocks: [block('a', 'three'), block('b', 'four')] },
+    ]
+    const changes = [
+      { kind: 'block.update', id: 'a', before: documents[0].blocks[0], after: documents[1].blocks[0] },
+      { kind: 'block.update', id: 'b', before: documents[1].blocks[1], after: documents[2].blocks[1] },
+      { kind: 'block.update', id: 'a', before: documents[2].blocks[0], after: documents[3].blocks[0] },
+      { kind: 'block.update', id: 'b', before: documents[3].blocks[1], after: documents[4].blocks[1] },
+    ]
+    const expectState = (index, revision) => {
+      assert.deepEqual(h.store.export(), documents[index])
+      assert.equal(h.store.revision, revision)
+      assert.equal(h.store.generation, 1)
+      assert.equal(h.history.undoDepth, index)
+      assert.equal(h.history.redoDepth, 4 - index)
+      assert.equal(h.engine.canUndo, index > 0)
+      assert.equal(h.engine.canRedo, index < 4)
+      assert.equal(h.engine.health, 'ready')
+      assert.equal(h.engine.phase, 'idle')
+    }
+    let revision = 0
+    const replay = (action, index, change) => {
+      const count = h.events.length
+      assert.equal(h.engine[action](), true)
+      expectState(index, ++revision)
+      const applied = action === 'undo'
+        ? { kind: 'block.update', id: change.id, before: change.after, after: change.before } : change
+      assert.deepEqual(h.events.slice(count), [{
+        sequence: revision, origin: 'history', action, name: 'seed',
+        changes: [applied], history: { canUndo: index > 0, canRedo: index < 4 },
+      }])
+      assert.deepEqual(h.restored.at(-1), bookmark(1))
+    }
+
+    assert.deepEqual(h.store.export(), documents[0])
+    for (const [id, text] of [['a', 'one'], ['b', 'two'], ['a', 'three'], ['b', 'four']]) {
+      h.engine.execute({ origin: 'external', name: 'seed' }, tx => tx.update(id, block(id, text)))
+      assert.deepEqual(h.store.export(), documents[++revision])
+    }
+    replay('undo', 3, changes[3])
+    replay('undo', 2, changes[2])
+
+    h.events.length = 0
+    h.projection.length = 0
+    h.recovered.length = 0
+    h.restored.length = 0
+    const failure = new Error('controlled ' + stage + ' failure')
+    h.flags.failApply = stage === 'projection'
+    const encode = stage === 'byte-budget'
+      ? t.mock.method(TextEncoder.prototype, 'encode', () => { throw failure }) : null
+    try {
+      assert.throws(() => h.engine.execute({ origin: 'user', name: 'rejected compound' }, tx => {
+        tx.update('a', block('a', 'rejected'.repeat(10000)))
+        tx.remove('b')
+        tx.insert(0, block('c', 'must not survive'))
+        if (stage === 'producer') throw failure
+      }), error => stage === 'projection' ? error.message === 'projection failed' : error === failure)
+    } finally {
+      h.flags.failApply = false
+      encode?.mock.restore()
+    }
+    expectState(2, revision)
+    assert.deepEqual(h.events, [], 'rejected action must not notify observers')
+    assert.deepEqual(h.projection, stage === 'producer' ? [] : ['prepare', 'apply', 'recover', 'discard'])
+    assert.deepEqual(h.recovered, stage === 'producer' ? [] : [true])
+    assert.deepEqual(h.restored, stage === 'producer' ? [] : [bookmark(1)])
+
+    // Traverse both branches completely. Check values and event journals
+    // against the authored literals, never against a production snapshot.
+    replay('undo', 1, changes[1])
+    replay('undo', 0, changes[0])
+    assert.equal(h.engine.undo(), false)
+    replay('redo', 1, changes[0])
+    replay('redo', 2, changes[1])
+    replay('redo', 3, changes[2])
+    replay('redo', 4, changes[3])
+    assert.equal(h.engine.redo(), false)
+    assert.equal(h.events.length, 6, 'unavailable replay must not publish')
+  })
+}
