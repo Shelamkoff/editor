@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createCarouselPlugin } from './carousel/index.js'
 import { createAttachesPlugin } from './attaches/index.js'
+import { InstanceScope } from '../core/InstanceScope.js'
 
 // Exercise actual BlockInstance root drop handlers. No browser, network,
 // image decoder or object-URL implementation is needed to test URL ownership.
@@ -249,5 +250,164 @@ for (const [name, factory, file] of [
         'a failed canonical commit leaked the unowned blob resource')
       assert.equal(h.cancelled, 1, 'failed task was not settled exactly once')
     } finally { h.dispose() }
+  })
+}
+
+function remoteAttachesFixture(t, uploadFile) {
+  const document = {
+    defaultView: Object.assign(new EventTarget(), { AbortController }),
+    createElement(tag) {
+      const element = new Element(tag, document)
+      element.contains = function (node) {
+        return node === this || this.children.some(child => child.contains(node))
+      }
+      return element
+    },
+    createTextNode(value) {
+      const node = document.createElement('#text')
+      node.textContent = String(value)
+      return node
+    },
+    addEventListener() {},
+  }
+  const owner = new AbortController()
+  const scope = new InstanceScope({ generation: 1 })
+  scope.configure({ signal: owner.signal })
+  const definition = createAttachesPlugin({ injectStyles: false, uploadFile })
+  let model = definition.schema.createDefault()
+  const updates = [], ids = [], requests = []
+  let instance
+  const authority = scope.createAuthority({
+    prepareValue: operation => operation(),
+    readData: () => model,
+    updateData(producer, _options, assertCurrent) {
+      const previous = model
+      const next = definition.schema.encode(producer(model)).data
+      assertCurrent?.()
+      model = next
+      updates.push(next)
+      instance.update(next, previous)
+    },
+    createId(prefix) {
+      const id = prefix + '-' + (ids.length + 1)
+      ids.push(id)
+      return id
+    },
+  })
+  const runtime = definition.setup({ t: (_key, fallback) => fallback })
+  instance = runtime.create(model, {
+    ...authority,
+    ownerDocument: document,
+    signal: owner.signal,
+    beginTask() {
+      const task = authority.beginTask()
+      requests.push(task)
+      return task
+    },
+  })
+  t.after(() => { scope.revoke(); instance.destroy(); owner.abort(); runtime.destroy() })
+  const drop = files => {
+    const event = instance.element.dispatch('drop', { dataTransfer: { types: ['Files'], files } })
+    assert.equal(event.defaultPrevented, true, 'the attachment drop must reach its owning plugin')
+  }
+  return {
+    drop, updates, requests, ids, model: () => model,
+    mode(value) { scope.setReadOnly(value); instance.setReadOnly(value) },
+    destroy() { scope.revoke(); instance.destroy(); owner.abort(); runtime.destroy() },
+  }
+}
+
+function deferredAttachment() {
+  let resolve
+  const promise = new Promise(yes => { resolve = yes })
+  return { promise, resolve }
+}
+
+test('Attaches remote batch captures the provider size once and appends the successful files in input order', async t => {
+  const selected = [new File(['first'], 'first.pdf'), new File(['missing'], 'missing.pdf'), new File(['last'], 'last.txt')]
+  const calls = [], pending = deferredAttachment()
+  let reads = 0
+  const h = remoteAttachesFixture(t, (file, { signal }) => {
+    calls.push([file, signal])
+    if (file === selected[0]) return pending.promise
+    if (file === selected[1]) return Promise.resolve({ url: '' })
+    return Promise.resolve({ url: '/last.txt' })
+  })
+  h.drop(selected)
+  assert.deepEqual(calls.map(call => call[0]), [selected[0]])
+  assert.deepEqual(h.updates, [])
+  pending.resolve({
+    url: '/first.pdf',
+    get size() { return ++reads === 1 ? 512 : 999 },
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(reads, 1)
+  assert.deepEqual(calls.map(call => call[0]), selected)
+  assert.ok(calls.every(call => call[1] === h.requests[0].signal))
+  const expected = { variant: 'f', files: [
+    { id: 'file-1', url: '/first.pdf', name: 'first.pdf', size: 512, extension: 'pdf' },
+    { id: 'file-2', url: '/last.txt', name: 'last.txt', size: 4, extension: 'txt' },
+  ] }
+  assert.deepEqual(h.updates, [expected])
+  assert.deepEqual(h.model(), expected)
+  assert.deepEqual(h.ids, ['file-1', 'file-2'])
+})
+
+test('Attaches does not inspect a late remote result after a read-only round trip and admits a new batch', async t => {
+  const first = new File(['old'], 'old.pdf'), next = new File(['new'], 'new.pdf')
+  const calls = [], pending = deferredAttachment()
+  let reads = 0
+  const h = remoteAttachesFixture(t, (file, { signal }) => {
+    calls.push([file, signal])
+    return file === first ? pending.promise : Promise.resolve({ url: '/new.pdf', size: 8 })
+  })
+  h.drop([first, next])
+  assert.equal(calls.length, 1)
+  h.mode(true)
+  h.mode(false)
+  assert.equal(calls[0][1].aborted, true)
+  pending.resolve({
+    get url() { reads++; return '/old.pdf' },
+    get size() { reads++; return 7 },
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(reads, 0)
+  assert.deepEqual(calls.map(call => call[0]), [first])
+  assert.deepEqual(h.updates, [])
+  assert.deepEqual(h.ids, [])
+  h.drop([next])
+  await new Promise(resolve => setImmediate(resolve))
+  const expected = { variant: 'f', files: [
+    { id: 'file-1', url: '/new.pdf', name: 'new.pdf', size: 8, extension: 'pdf' },
+  ] }
+  assert.deepEqual(calls.map(call => call[0]), [first, next])
+  assert.equal(calls[1][1].aborted, false)
+  assert.deepEqual(h.updates, [expected])
+  assert.deepEqual(h.model(), expected)
+})
+
+for (const during of ['url', 'size']) {
+  test('Attaches discards a partially resolved batch when provider ' + during + ' capture retires its instance', async t => {
+    const selected = ['first', 'retired', 'never'].map(name => new File([name], name + '.pdf'))
+    const calls = []
+    let urls = 0, sizes = 0
+    const h = remoteAttachesFixture(t, async (file, { signal }) => {
+      calls.push([file, signal])
+      if (file === selected[0]) return { url: '/first.pdf', size: 12 }
+      return {
+        get url() { urls++; if (during === 'url') h.destroy(); return '/retired.pdf' },
+        get size() { sizes++; if (during === 'size') h.destroy(); return 17 },
+      }
+    })
+    h.drop(selected)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(calls.map(call => call[0]), selected.slice(0, 2))
+    assert.ok(calls.every(call => call[1] === h.requests[0].signal))
+    assert.equal(h.requests[0].signal.aborted, true)
+    assert.equal(urls, 1)
+    assert.equal(sizes, during === 'url' ? 0 : 1)
+    assert.deepEqual(h.model(), { variant: 'f', files: [] })
+    assert.deepEqual(h.updates, [])
+    assert.deepEqual(h.ids, [])
   })
 }

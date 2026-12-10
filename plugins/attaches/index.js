@@ -148,12 +148,17 @@ export function createAttachesPlugin(config={}){
                 if(snapshot.uploadFile){
                   try{
                     const result=await snapshot.uploadFile(file,{signal:task.signal})
+                    if(destroyed||dead||task.signal.aborted)break
                     const url=sanitizeDownloadUrl(result?.url||'')
-                    if(url)resolved.push({
+                    if(destroyed||dead||task.signal.aborted)break
+                    if(!url)continue
+                    const size=result?.size
+                    if(destroyed||dead||task.signal.aborted)break
+                    resolved.push({
                       id:'',
                       url,
                       name:file.name||urlName(url,document.baseURI)||'file',
-                      size:Number.isFinite(result?.size)?Math.max(0,Number(result.size)):file.size||0,
+                      size:Number.isFinite(size)?Math.max(0,size):file.size||0,
                       extension:getExtension(file.name||urlName(url,document.baseURI)),
                     })
                   }catch(error){
