@@ -113,3 +113,52 @@ for (const native of [false, true]) {
     assert.ok(!moves.includes('d') && !moves.includes('c'), 'denied ownership must not perform subsequent DOM writes')
   })
 }
+
+for (const native of [false, true]) {
+  const mode = native ? 'native' : 'fallback'
+  test(`${mode} reconciliation retains identity and shadow focus when inserting two new siblings at arbitrary positions`, () => {
+    const retained = ['a', 'b', 'c']
+    const orders = permutations([...retained, 'new-left', 'new-right'])
+    for (const initial of permutations(retained)) for (const order of orders) for (const focus of retained) {
+      const { parent, nodes, active, doc, root } = fixture(initial, focus, native, true)
+      const shadowHost = doc.activeElement
+      for (const id of ['new-left', 'new-right']) nodes.set(id, {
+        id, parentNode: null, contains: () => false,
+        get isConnected() { return this.parentNode?.isConnected ?? false },
+        get nextSibling() { const children = this.parentNode?.children ?? []; return children[children.indexOf(this) + 1] ?? null },
+      })
+      const expected = order.map(id => nodes.get(id))
+      const visited = []
+      reconcileMountedChildren(parent, expected, child => visited.push(child))
+      assert.deepEqual(parent.children, expected)
+      assert.deepEqual(visited, expected)
+      for (const [index, node] of expected.entries()) {
+        assert.equal(parent.children[index], node)
+        assert.equal(node.parentNode, parent)
+        assert.equal(node.isConnected, true)
+      }
+      assert.equal(root.activeElement, active)
+      assert.equal(doc.activeElement, shadowHost)
+    }
+  })
+
+  test(`${mode} reconciliation of an unchanged order still checks ownership without moving DOM`, () => {
+    const { parent, nodes, active, doc, moves } = fixture(['a', 'b', 'c'], 'b', native)
+    const expected = ['a', 'b', 'c'].map(id => nodes.get(id))
+    const visited = []
+    reconcileMountedChildren(parent, expected, child => visited.push(child))
+    assert.deepEqual(visited, expected)
+    assert.deepEqual(moves, [])
+    assert.equal(doc.activeElement, active)
+    const failure = new Error('Already positioned output no longer belongs to the renderer')
+    visited.length = 0
+    assert.throws(() => reconcileMountedChildren(parent, expected, child => {
+      visited.push(child)
+      if (child === nodes.get('b')) throw failure
+    }), error => error === failure)
+    assert.deepEqual(visited, expected.slice(0, 2))
+    assert.deepEqual(moves, [])
+    assert.deepEqual(parent.children, expected)
+    assert.equal(doc.activeElement, active)
+  })
+}
