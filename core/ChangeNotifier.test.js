@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 
 import { ChangeNotifier } from './ChangeNotifier.js'
 
@@ -63,6 +64,37 @@ test('a newer scheduled save suppresses an older result that settles later', asy
   assert.equal(timers.pending.size, 0)
 })
 
+
+for (const outcome of ['fulfilled', 'rejected']) {
+  test(`a ${outcome} retired save cannot notify during the successor debounce interval`, async t => {
+    const timers = controlledTimers(), outstanding = [], seen = [], errors = []
+    const notifier = new ChangeNotifier(
+      () => new Promise((resolve, reject) => outstanding.push({ resolve, reject })),
+      data => seen.push(data), 73, timers.host, error => errors.push(error),
+    )
+    t.after(() => notifier.destroy())
+    notifier.schedule()
+    const retired = timers.fire(1)
+    assert.equal(outstanding.length, 1)
+    notifier.schedule()
+    assert.deepEqual([...timers.pending.keys()], [2])
+    if (outcome === 'fulfilled') outstanding[0].resolve({ version: 'retired', blocks: [] })
+    else outstanding[0].reject(new Error('Retired save failed'))
+    await retired
+    assert.deepEqual(seen, [])
+    assert.deepEqual(errors, [])
+    assert.equal(outstanding.length, 1, 'successor must still be waiting for its debounce interval')
+    assert.deepEqual([...timers.pending.keys()], [2])
+    const successor = timers.fire(2)
+    assert.equal(outstanding.length, 2)
+    const latest = { version: 'current', blocks: [{ id: 'a', type: 'paragraph', data: { text: 'Latest' } }] }
+    outstanding[1].resolve(latest)
+    await successor
+    assert.deepEqual(seen, [latest])
+    assert.deepEqual(errors, [])
+    assert.equal(timers.pending.size, 0)
+  })
+}
 
 test('change debounce uses the supplied timer host instead of ambient timers', async () => {
   const callbacks = []
@@ -201,47 +233,46 @@ test('rejected superseded save does not report stale errors after a newer change
   notifier.destroy()
 })
 
-test('destroy suppresses late save and observer rejections but still reports active failures', async () => {
-  const callbacks = []
-  const errors = []
-  const timerHost = {
-    setTimeout(callback) { callbacks.push(callback); return callbacks.length },
-    clearTimeout() {},
-  }
+test('destroy suppresses late save and observer rejections after their work has started', async t => {
+  const timers = controlledTimers(), errors = [], saveNotifications = []
   let rejectSave
-  const savePromise = new Promise((_resolve, reject) => { rejectSave = reject })
   const notifier = new ChangeNotifier(
-    () => savePromise,
-    () => {},
-    0,
-    timerHost,
-    error => errors.push(error),
+    () => new Promise((_, reject) => { rejectSave = reject }),
+    data => saveNotifications.push(data),
+    0, timers.host, error => errors.push(error),
   )
-
+  t.after(() => notifier.destroy())
   notifier.schedule()
-  const pending = callbacks[0]()
+  const pending = timers.fire(1)
+  assert.equal(typeof rejectSave, 'function', 'save must have started before destruction')
   notifier.destroy()
   rejectSave(new Error('retired save'))
   await pending
   assert.deepEqual(errors, [])
+  assert.deepEqual(saveNotifications, [])
 
   let rejectObserver
-  const observerPromise = new Promise((_resolve, reject) => { rejectObserver = reject })
+  const seen = []
+  const snapshot = { version: 'test', blocks: [] }
   const observerNotifier = new ChangeNotifier(
-    () => ({ version: 'test', blocks: [] }),
-    () => observerPromise,
-    0,
-    timerHost,
-    error => errors.push(error),
+    () => snapshot,
+    data => {
+      seen.push(data)
+      return new Promise((_, reject) => { rejectObserver = reject })
+    },
+    0, timers.host, error => errors.push(error),
   )
+  t.after(() => observerNotifier.destroy())
   observerNotifier.schedule()
-  const observing = callbacks[1]()
-  // Let save settle and let onChange start before destruction.
-  await Promise.resolve()
+  const observing = timers.fire(2)
+  await setImmediate()
+  assert.deepEqual(seen, [snapshot], 'observer must have started before destruction')
+  assert.equal(typeof rejectObserver, 'function')
   observerNotifier.destroy()
   rejectObserver(new Error('retired observer'))
   await observing
   assert.deepEqual(errors, [])
+  assert.deepEqual(seen, [snapshot])
 })
 
 test('throwing error sink cannot reject a scheduled notification task', async () => {
@@ -379,29 +410,26 @@ test('reentrant timer cancellation does not clear the same lease twice', () => {
   assert.deepEqual(cancelled, [1, 2])
   assert.deepEqual([...pending], [])
 })
-test('an already-fired synchronous timer does not remain pending', async () => {
-  const cleared = []
+test('an already-fired synchronous timer does not remain pending', async t => {
+  const cleared = [], seen = []
+  let running
   const timerHost = {
     setTimeout(callback) {
-      callback()
+      running = callback()
       return 1
     },
     clearTimeout(id) { cleared.push(id) },
   }
-  let notifications = 0
-  const notifier = new ChangeNotifier(
-    () => ({ version: 'test', blocks: [] }),
-    () => { notifications++ },
-    0,
-    timerHost,
-  )
+  const snapshot = { version: 'test', blocks: [] }
+  const notifier = new ChangeNotifier(() => snapshot, data => seen.push(data), 0, timerHost)
+  t.after(() => notifier.destroy())
   notifier.schedule()
-  for (let index = 0; index < 3; index++) await Promise.resolve()
-  assert.equal(notifications, 1)
+  await running
+  assert.deepEqual(seen, [snapshot])
   notifier.destroy()
-  assert.deepEqual(cleared, [],
-    'an already-completed callback must not leave a cancellable timer lease')
+  assert.deepEqual(cleared, [], 'an already-completed callback must not leave a cancellable timer lease')
 })
+
 test('reentrant destruction through timer cancellation is idempotent', () => {
   const cleared = []
   let notifier
