@@ -855,3 +855,175 @@ for (const [label, create] of [
     assert.equal(unsubscribes, 1)
   })
 }
+
+
+// Exercise the shared provider contract on both mounted surfaces. Newer
+// snapshots can arrive synchronously from a provider getter or comparator.
+for (const [surface, open, prefix] of [['renderer', mounted, 'test'], ['editor', editorPoll, 'oe']]) {
+  const close = poll => {
+    if (poll.renderer) poll.renderer.destroy(poll.element)
+    else { poll.instance.destroy(); poll.runtime.destroy() }
+  }
+  const percentages = poll => poll.element.querySelectorAll('.' + prefix + '-poll__pct').map(node => node.textContent)
+  const status = poll => poll.element.querySelector('.' + prefix + '-poll__status')
+  const baseline = () => ({ ...block.data, initialResults: revisionResult('1', 2, 2) })
+
+  test(surface + ' Poll does not compare a snapshot superseded during provider capture', async t => {
+    let publish
+    const comparisons = [], errors = []
+    const poll = open({
+      dataSource: {
+        async load() { return revisionResult('1', 2, 2) },
+        async vote() { return emptyResults() },
+        subscribe({ onUpdate }) { publish = onUpdate },
+      },
+      compareRevisions(next, current) {
+        comparisons.push([next, current])
+        return Number(next) - Number(current)
+      },
+      onError: error => errors.push(error),
+    }, baseline())
+    t.after(() => close(poll))
+    await settle()
+    assert.deepEqual(percentages(poll), ['50%', '50%'])
+    assert.deepEqual(comparisons, [])
+    let reads = 0
+    publish({ ...revisionResult('2', 4, 0), get total() {
+      reads++
+      publish(revisionResult('3', 1, 3))
+      return 4
+    } })
+    assert.equal(reads, 1)
+    assert.deepEqual(percentages(poll), ['25%', '75%'])
+    assert.deepEqual(comparisons, [['3', '1']], 'a superseded result must not invoke the revision comparator')
+    assert.deepEqual(errors, [])
+    publish(revisionResult('4', 3, 1))
+    assert.deepEqual(percentages(poll), ['75%', '25%'])
+    assert.deepEqual(comparisons, [['3', '1'], ['4', '3']])
+  })
+
+  for (const boundary of ['normalization', 'comparison']) {
+    test(surface + ' Poll ignores a superseded ' + boundary + ' failure and keeps the accepted result', async t => {
+      let publish
+      const errors = []
+      const failure = new Error('Retired provider result')
+      const poll = open({
+        dataSource: {
+          async load() { return revisionResult('1', 2, 2) },
+          async vote() { return emptyResults() },
+          subscribe({ onUpdate }) { publish = onUpdate },
+        },
+        compareRevisions(next, current) {
+          if (boundary === 'comparison' && next === '2') {
+            publish(revisionResult('3', 1, 3))
+            throw failure
+          }
+          return Number(next) - Number(current)
+        },
+        onError: error => errors.push(error),
+      }, baseline())
+      t.after(() => close(poll))
+      await settle()
+      const old = revisionResult('2', 4, 0)
+      if (boundary === 'normalization') Object.defineProperty(old, 'total', {
+        get() { publish(revisionResult('3', 1, 3)); throw failure },
+      })
+      assert.doesNotThrow(() => publish(old))
+      assert.deepEqual(percentages(poll), ['25%', '75%'])
+      assert.deepEqual(errors, [], 'an obsolete failure must not mark the newer result failed')
+      assert.equal(status(poll), null)
+      publish(revisionResult('4', 3, 1))
+      assert.deepEqual(percentages(poll), ['75%', '25%'])
+      assert.deepEqual(errors, [])
+    })
+  }
+
+  test(surface + ' Poll reports a current provider capture failure once and recovers', async t => {
+    let publish
+    const errors = [], failure = new Error('Current response could not be captured')
+    const poll = open({
+      dataSource: {
+        async load() { return revisionResult('1', 2, 2) },
+        async vote() { return emptyResults() },
+        subscribe({ onUpdate }) { publish = onUpdate },
+      },
+      compareRevisions: (next, current) => Number(next) - Number(current),
+      onError: error => errors.push(error),
+    }, baseline())
+    t.after(() => close(poll))
+    await settle()
+    assert.doesNotThrow(() => publish({ get total() { throw failure } }))
+    assert.deepEqual(errors, [failure], 'preserve the actual failure rather than throwing into the provider')
+    assert.deepEqual(percentages(poll), ['50%', '50%'])
+    assert.equal(status(poll)?.getAttribute('role'), 'alert')
+    publish(revisionResult('2', 1, 3))
+    assert.deepEqual(percentages(poll), ['25%', '75%'])
+    assert.equal(status(poll), null)
+    assert.deepEqual(errors, [failure])
+  })
+
+  test(surface + ' Poll does not compare a result retired during capture', async t => {
+    let subscription
+    const comparisons = [], errors = []
+    let releases = 0
+    const poll = open({
+      dataSource: {
+        async load() { return revisionResult('1', 2, 2) },
+        async vote() { return emptyResults() },
+        subscribe(request) { subscription = request; return () => { releases++ } },
+      },
+      compareRevisions(next, current) {
+        comparisons.push([next, current])
+        return Number(next) - Number(current)
+      },
+      onError: error => errors.push(error),
+    }, baseline())
+    t.after(() => close(poll))
+    await settle()
+    const before = [...poll.element.children]
+    let reads = 0
+    subscription.onUpdate({ ...revisionResult('2', 4, 0), get total() {
+      reads++
+      close(poll)
+      return 4
+    } })
+    assert.equal(reads, 1)
+    assert.equal(subscription.signal.aborted, true)
+    assert.equal(releases, 1)
+    assert.deepEqual(comparisons, [])
+    assert.deepEqual(errors, [])
+    assert.equal(poll.element.children.length, before.length)
+    assert.ok(before.every((node, index) => poll.element.children[index] === node))
+    close(poll)
+    assert.equal(releases, 1)
+  })
+
+  test(surface + ' Poll preserves a subscription accepted during the initial load capture', async t => {
+    let finishLoad, publish
+    const comparisons = [], errors = []
+    const poll = open({
+      dataSource: {
+        load() { return new Promise(resolve => { finishLoad = resolve }) },
+        async vote() { return emptyResults() },
+        subscribe({ onUpdate }) { publish = onUpdate },
+      },
+      compareRevisions(next, current) {
+        comparisons.push([next, current])
+        return Number(next) - Number(current)
+      },
+      onError: error => errors.push(error),
+    }, baseline())
+    t.after(() => close(poll))
+    await settle()
+    assert.equal(typeof finishLoad, 'function')
+    finishLoad({ ...revisionResult('2', 4, 0), get total() {
+      publish(revisionResult('3', 1, 3))
+      return 4
+    } })
+    await settle()
+    assert.deepEqual(percentages(poll), ['25%', '75%'])
+    assert.deepEqual(comparisons, [['3', '1']])
+    assert.equal(status(poll), null)
+    assert.deepEqual(errors, [])
+  })
+}

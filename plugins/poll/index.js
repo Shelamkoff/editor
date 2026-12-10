@@ -211,9 +211,23 @@ export function createPollPlugin(config={}){
 
           const acceptResults=(next,fromVote=false)=>{
             const previous=runtime
-            const normalized=normalizePollResults(next,data.options.map(option=>option.id),maxVoters,data.type)
-            const accepted=shouldAcceptPollRevision(normalized.revision,previous.revision,snapshot.compareRevisions)
-            if(runtime!==previous||dead||context.signal.aborted)return false
+            const version=connectionVersion
+            const connection=controller
+            const active=()=>runtime===previous&&!destroyed&&!dead&&!context.signal.aborted
+              &&version===connectionVersion&&controller===connection&&!connection?.signal.aborted
+            let normalized,accepted
+            try{
+              normalized=normalizePollResults(next,data.options.map(option=>option.id),maxVoters,data.type)
+              if(!active())return false
+              accepted=shouldAcceptPollRevision(normalized.revision,previous.revision,snapshot.compareRevisions)
+            }catch(error){
+              // Capturing provider values and comparing revisions can deliver a
+              // newer snapshot or retire the connection. Its predecessor no
+              // longer owns either the result or a failure notification.
+              if(!active())return false
+              throw error
+            }
+            if(!active())return false
             if(fromVote)hasPendingSelection=false
             if(!accepted)return false
             failed=false

@@ -58,15 +58,22 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
   /** @param {HTMLElement} wrapper @param {any} state @param {unknown} input @param {'load' | 'vote' | 'subscription'} origin */
   function accept(wrapper, state, input, origin) {
     const previous = state.results
-    const next = normalizePollResults(input, state.data.options.map(option => option.id), config.maxVoters, state.data.type)
-    let accepted
+    const connection = state.controller
+    const version = state.connectionVersion
+    const active = () => states.get(wrapper) === state && state.results === previous
+      && state.controller === connection && state.connectionVersion === version
+      && !connection?.signal.aborted
+    let next, accepted
     try {
+      next = normalizePollResults(input, state.data.options.map(option => option.id), config.maxVoters, state.data.type)
+      if (!active()) return
       accepted = shouldAcceptPollRevision(next.revision, previous.revision, config.compareRevisions)
     } catch (error) {
-      fail(wrapper, state, error)
+      // Only a current result can report a provider or comparator failure.
+      if (active()) fail(wrapper, state, error)
       return
     }
-    if (states.get(wrapper) !== state || state.results !== previous) return
+    if (!active()) return
     if (origin === 'vote') {
       state.hasVoted = true
       state.selectionPending = false
