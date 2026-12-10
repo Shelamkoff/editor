@@ -72,7 +72,7 @@ const cases = [
     await selectSource(page)
     const copied = await clipboardAction(page, operation === 'copy' ? 'Control+c' : 'Control+x',
       { type: operation, target: 'source', prevented: true, text: visibleSource })
-    assertRectorRichTextExport(copied, sourceText)
+    assertRectorRichTextExport(copied, sourceText, { standardHtml: sourceText })
     await awaitText(page, 'source', [operation === 'copy' ? sourceText : ''])
     assert.deepEqual(history((await read(page)).source), operation === 'copy' ? [false, false] : [true, false])
     await page.locator('#outside-destination').click()
@@ -86,7 +86,7 @@ const cases = [
   ['native clipboard preserves the private fragment between Rector instances', async page => {
     await selectSource(page)
     const copied = await clipboardAction(page, 'Control+c', { type: 'copy', target: 'source', prevented: true, text: visibleSource })
-    assertRectorRichTextExport(copied, sourceText)
+    assertRectorRichTextExport(copied, sourceText, { standardHtml: sourceText })
     await page.locator(destination).click()
     const pasted = await clipboardAction(page, 'Control+v', { type: 'paste', target: 'destination', prevented: true, text: visibleSource })
     await awaitText(page, 'destination', [sourceText])

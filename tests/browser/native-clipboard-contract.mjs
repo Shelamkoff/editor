@@ -21,13 +21,18 @@ export function inspectClipboardTransport(events, payload) {
 }
 
 /** Check the canonical wire payload against an independent authored literal,
- * not by encoding it with the same production codec under test. */
-export function assertRectorRichTextExport(event, html) {
+ * not by encoding it with the same production codec under test. The simple
+ * authored copy/cut fixture also supplies its independent standard HTML
+ * expectation; native paste can add transport-specific wrappers. */
+export function assertRectorRichTextExport(event, html, { standardHtml } = {}) {
   assert.ok(Array.isArray(event.formats), 'Clipboard format inventory is unavailable')
   for (const format of ['text/plain', 'text/html', 'application/x-rector-fragment']) {
     assert.ok(event.formats.includes(format), 'Missing clipboard format: ' + format)
   }
   assert.ok(typeof event.html === 'string' && event.html.trim(), 'Standard HTML clipboard representation was missing')
+  if (standardHtml !== undefined) {
+    assert.equal(event.html, standardHtml, 'Standard HTML clipboard representation differed from the authored selection')
+  }
   assert.deepEqual(JSON.parse(event.fragment), { version: 2, parts: [{ kind: 'rich-text', html }] },
     'Private fragment did not describe the actual authored rich text')
 }

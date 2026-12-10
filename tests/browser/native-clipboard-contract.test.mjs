@@ -53,3 +53,18 @@ test('standard HTML-only transfer evidence cannot be satisfied by a private clip
     { ...event, fragment: '{"version":2,"parts":[]}' }, { ...event, fragment: null },
   ]) assert.throws(() => assertStandardHtmlOnly(invalid))
 })
+
+test('source-side HTML export preserves authored formatting independently of the private format', () => {
+  const html = '<b>Alpha</b> Bravo'
+  const options = { standardHtml: html }
+  const event = { formats: ['text/plain', 'text/html', 'application/x-rector-fragment'],
+    html, fragment: '{"version":2,"parts":[{"kind":"rich-text","html":"<b>Alpha</b> Bravo"}]}' }
+  assert.doesNotThrow(() => assertRectorRichTextExport(event, html, options))
+  for (const incorrectHtml of ['Alpha Bravo', '<i>Alpha</i> Bravo', '<b>Other</b> Bravo', '<b>Alpha Bravo</b>']) {
+    assert.throws(() => assertRectorRichTextExport({ ...event, html: incorrectHtml }, html, options),
+      /Standard HTML clipboard representation differed from the authored selection/)
+  }
+  // Native paste can wrap HTML in transport-specific markup. The exact
+  // source-side serialization check is not a requirement on the OS transport.
+  assert.doesNotThrow(() => assertRectorRichTextExport({ ...event, html: '<div><b>Alpha</b> Bravo</div>' }, html))
+})
