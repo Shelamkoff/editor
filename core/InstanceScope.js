@@ -18,6 +18,16 @@ function snapshot(value){
   return deepFreeze(cloneEditorData(value))
 }
 
+/** Dispatch cancellation only after logical retirement is complete.
+ * @param {AbortController[]} controllers
+ */
+function abortRetiredTasks(controllers){
+  for(const controller of controllers){
+    // Continue independent cleanup even if a substituted platform adapter fails.
+    try{if(!controller.signal.aborted)controller.abort()}catch{}
+  }
+}
+
 export class InstanceScope{
   #state
   #token=Symbol('instance-scope')
@@ -106,7 +116,9 @@ export class InstanceScope{
     }
     this.#parent=parent
     parent.#children.add(this)
-    this.#setInheritedReadOnly(parent.readOnly)
+    const retired=[]
+    this.#setInheritedReadOnly(parent.readOnly,retired)
+    abortRetiredTasks(retired)
   }
 
   activate(generation=this.#generation){
@@ -136,25 +148,31 @@ export class InstanceScope{
     if(this.#state==='revoked')return
     const previous=this.readOnly
     this.#readOnly=value===true
-    this.#settleReadOnly(previous)
+    const retired=[]
+    this.#settleReadOnly(previous,retired)
+    abortRetiredTasks(retired)
   }
 
   // Parent mode is an inherited restriction, never the child's local choice.
-  #setInheritedReadOnly(value){
+  /** @param {boolean} value @param {AbortController[]} retired */
+  #setInheritedReadOnly(value,retired){
     if(this.#state==='revoked')return
     const previous=this.readOnly
     this.#inheritedReadOnly=value===true
-    this.#settleReadOnly(previous)
+    this.#settleReadOnly(previous,retired)
   }
 
-  #settleReadOnly(previous){
+  /** @param {boolean} previous @param {AbortController[]} retired */
+  #settleReadOnly(previous,retired){
     const next=this.readOnly
     if(previous!==next){
       this.#interactionEpoch++
-      this.#cancelTasks()
+      this.#retireTasks(retired)
     }
-    // Propagate the effective restriction without overwriting local flags.
-    for(const child of this.#children)child.#setInheritedReadOnly(this.readOnly)
+    // Settle the entire inherited mode transition before dispatching abort.
+    // A listener can synchronously reopen an ancestor and create new tasks.
+    // No earlier transition may skip descendants or cancel that newer epoch.
+    for(const child of this.#children)child.#setInheritedReadOnly(next,retired)
   }
 
   assertReadable(){
@@ -443,15 +461,18 @@ export class InstanceScope{
     })
   }
 
-  #cancelTasks(){
-    for(const task of [...this.#tasks]){
+  /** @param {AbortController[]} retired */
+  #retireTasks(retired){
+    for(const task of this.#tasks){
       task.closed=true
-      this.#tasks.delete(task)
-      // Continue revoking every independent task and child scope even if a
-      // substituted AbortController throws before notifying its listeners.
-      if(!task.controller.signal.aborted){
-        try{task.controller.abort()}catch{}
-      }
+      retired.push(task.controller)
     }
+    this.#tasks.clear()
+  }
+
+  #cancelTasks(){
+    const retired=[]
+    this.#retireTasks(retired)
+    abortRetiredTasks(retired)
   }
 }
