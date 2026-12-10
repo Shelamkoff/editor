@@ -352,8 +352,11 @@ export function createEmbedPlugin(config = {}) {
             }
           }
 
+          const ownsCoverTask = task => !destroyed && !dead && !readOnly
+            && !context.signal.aborted && coverTask === task && !task.signal.aborted
+
           const beginCoverTask = () => {
-            if (context.isReadOnly()) return null
+            if (destroyed || dead || readOnly || context.isReadOnly()) return null
             const previous = coverTask
             const task = context.beginTask()
             coverTask = task
@@ -362,7 +365,7 @@ export function createEmbedPlugin(config = {}) {
             }, { once: true })
             // Canceling the old task can remove this block or start its successor.
             previous?.cancel()
-            return coverTask === task && !task.signal.aborted ? task : null
+            return ownsCoverTask(task) ? task : null
           }
 
           const startCoverUpload = file => {
@@ -377,13 +380,14 @@ export function createEmbedPlugin(config = {}) {
                 let url = ''
                 if (snapshot.uploadFile) {
                   const result = await snapshot.uploadFile(file, { signal: task.signal })
+                  if (!ownsCoverTask(task)) return
                   url = sanitizeMediaUrl(result?.url ?? '')
                 } else {
                   const URLCtor = document.defaultView?.URL ?? URL
                   url = objectUrls.create(URLCtor, file)
                   objectUrl = url
                 }
-                committed = !destroyed && !dead && !task.signal.aborted && !!url && retainControlFocus(wrapper, () => task.commit(current => ({
+                committed = ownsCoverTask(task) && !!url && retainControlFocus(wrapper, () => task.commit(current => ({
                   ...current,
                   cover: url,
                 })))
@@ -469,9 +473,9 @@ export function createEmbedPlugin(config = {}) {
               void (async () => {
                 try {
                   const result = await action.handler({ signal: task.signal })
-                  if (task.signal.aborted || !result) return
+                  if (!ownsCoverTask(task) || !result) return
                   const safe = sanitizeMediaUrl(result.url)
-                  if (safe) retainControlFocus(wrapper, () => task.commit(current => ({ ...current, cover: safe })))
+                  if (ownsCoverTask(task) && safe) retainControlFocus(wrapper, () => task.commit(current => ({ ...current, cover: safe })))
                 } catch {
                   // Both synchronous source failures and rejected selections are contained.
                 } finally {
@@ -509,6 +513,9 @@ export function createEmbedPlugin(config = {}) {
             )
             data = { ...next }
             if (sourceChanged) {
+              // A selection opened for the previous video cannot start work
+              // for its replacement after the native picker returns.
+              closeFileInputs(context.signal)
               coverTask?.cancel()
               coverTask = null
             }

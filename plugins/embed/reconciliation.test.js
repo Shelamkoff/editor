@@ -122,6 +122,7 @@ class FakeElement {
       })
     }
   }
+  click() { this.dispatch('click') }
   focus() { this.ownerDocument.activeElement = this }
   setAttribute(name, value) { this.attributes.set(name, String(value)) }
   getAttribute(name) { return this.attributes.get(name) ?? null }
@@ -157,6 +158,7 @@ function mount({ config = {}, initial = {}, fetch, schedule } = {}) {
     },
     addEventListener() {},
   }
+  ownerDocument.body = ownerDocument.createElement('body')
   const owner = new AbortController()
   const definition = createEmbedPlugin({ injectStyles: false, resolvePreview: false, ...config })
   let canonical = {
@@ -171,7 +173,8 @@ function mount({ config = {}, initial = {}, fetch, schedule } = {}) {
     canonical = producer(structuredClone(canonical))
     instance.update(canonical)
   }
-  instance = definition.setup({ t: (_key, fallback) => fallback }).create(canonical, {
+  const runtime = definition.setup({ t: (_key, fallback) => fallback })
+  instance = runtime.create(canonical, {
     ownerDocument,
     signal: owner.signal,
     getData: () => canonical,
@@ -217,7 +220,8 @@ function mount({ config = {}, initial = {}, fetch, schedule } = {}) {
       canonical = structuredClone(next)
       instance.update(canonical)
     },
-    destroy() { instance.destroy(); owner.abort() },
+    retireRuntime() { runtime.destroy() },
+    destroy() { instance.destroy(); owner.abort(); runtime.destroy() },
   }
 }
 
@@ -775,3 +779,179 @@ for (const kind of ['custom', 'default']) {
     } finally { h.destroy(); current.resolve(null) }
   })
 }
+
+
+function openCoverPicker(h) {
+  const button = text => {
+    const found = h.instance.element.querySelectorAll('button').find(node => node.textContent === text)
+    assert.ok(found, 'missing cover control: ' + text)
+    return found
+  }
+  button('Cover').dispatch('click')
+  button('Upload').dispatch('click')
+  const picker = h.ownerDocument.body.querySelectorAll('input').find(node => node.type === 'file')
+  assert.ok(picker, 'the upload action must mount an owned file input')
+  assert.equal(picker.accept, 'image/*')
+  return picker
+}
+
+function completeCoverPicker(picker, file) {
+  picker.files = [file]
+  picker.dispatch('change')
+}
+
+function selectLibraryCover(h) {
+  const buttons = h.instance.element.querySelectorAll('button')
+  const open = buttons.find(button => button.textContent === 'Cover')
+  const library = buttons.find(button => button.textContent === 'Library')
+  assert.ok(open && library)
+  open.dispatch('click')
+  library.dispatch('click')
+}
+
+function coverFile(name) {
+  return new File(['cover ' + name], name + '.png', { type: 'image/png' })
+}
+
+for (const retirement of ['replacement video', 'new source', 'destroy']) {
+  test('Embed remote cover ignores provider metadata after ' + retirement, async () => {
+    const first = deferred(), successor = deferred(), uploads = [], sources = []
+    const h = mount({ config: {
+      uploadFile(file, { signal }) {
+        uploads.push({ file, signal })
+        return uploads.length === 1 ? first.promise : successor.promise
+      },
+      actions: [{ label: 'Library', handler({ signal }) {
+        sources.push(signal)
+        return successor.promise
+      } }],
+    } })
+    try {
+      const file = coverFile('first')
+      const picker = openCoverPicker(h)
+      completeCoverPicker(picker, file)
+      assert.equal(picker.parentNode, null)
+      assert.equal(uploads.length, 1)
+      assert.equal(uploads[0].file, file)
+      assert.equal(uploads[0].signal.aborted, false)
+      assert.equal(h.writes(), 0)
+      let expected = structuredClone(h.model())
+      if (retirement === 'replacement video') {
+        expected = { ...expected, videoId: 'abcdefghijk', title: 'Replacement' }
+        h.external(expected)
+      } else if (retirement === 'new source') {
+        selectLibraryCover(h)
+        assert.equal(sources.length, 1)
+        assert.equal(sources[0].aborted, false)
+      } else h.destroy()
+      assert.equal(uploads[0].signal.aborted, true)
+      let reads = 0
+      first.resolve({ get url() { reads++; return '/retired.png' } })
+      await settlePreview()
+      assert.equal(reads, 0, 'a retired cover upload must not inspect a late provider result')
+      assert.equal(h.writes(), 0)
+      assert.deepEqual(h.model(), expected)
+      if (retirement === 'destroy') return
+      if (retirement === 'replacement video') {
+        const nextFile = coverFile('next')
+        completeCoverPicker(openCoverPicker(h), nextFile)
+        assert.equal(uploads.length, 2)
+        assert.equal(uploads[1].file, nextFile)
+        assert.equal(uploads[1].signal.aborted, false)
+      } else assert.equal(sources[0].aborted, false)
+      successor.resolve({ url: '/successor.png' })
+      await settlePreview()
+      expected = { ...expected, cover: '/successor.png' }
+      assert.equal(h.writes(), 1)
+      assert.deepEqual(h.model(), expected)
+      assert.equal(h.instance.element.querySelector('.oe-embed__preview')?.getAttribute('src'), '/successor.png')
+    } finally { h.destroy(); first.resolve(null); successor.resolve(null) }
+  })
+}
+
+test('Embed retires a cover picker opened for a video that has since been replaced', async () => {
+  const uploads = []
+  const h = mount({ config: { async uploadFile(file, { signal }) {
+    uploads.push({ file, signal })
+    return { url: '/current.png' }
+  } } })
+  try {
+    const oldPicker = openCoverPicker(h)
+    const replacement = { ...h.model(), videoId: 'abcdefghijk', title: 'Replacement' }
+    h.external(replacement)
+    const detached = oldPicker.parentNode === null
+    completeCoverPicker(oldPicker, coverFile('obsolete'))
+    await settlePreview()
+    assert.equal(detached, true, 'the old video must release its pending file picker')
+    assert.deepEqual(uploads, [], 'a retired picker must not start a cover upload for the replacement')
+    assert.equal(h.writes(), 0)
+    assert.deepEqual(h.model(), replacement)
+    const nextFile = coverFile('current')
+    const newPicker = openCoverPicker(h)
+    assert.notEqual(newPicker, oldPicker)
+    completeCoverPicker(newPicker, nextFile)
+    await settlePreview()
+    assert.equal(newPicker.parentNode, null)
+    assert.equal(uploads.length, 1)
+    assert.equal(uploads[0].file, nextFile)
+    assert.equal(h.writes(), 1)
+    assert.deepEqual(h.model(), { ...replacement, cover: '/current.png' })
+  } finally { h.destroy() }
+})
+
+test('Embed a pending custom cover is discarded when a new upload takes its place', async () => {
+  const selection = deferred(), upload = deferred(), selections = [], uploads = []
+  const h = mount({ config: {
+    uploadFile(file, { signal }) { uploads.push({ file, signal }); return upload.promise },
+    actions: [{ label: 'Library', handler({ signal }) {
+      selections.push(signal)
+      return selection.promise
+    } }],
+  } })
+  try {
+    const before = structuredClone(h.model())
+    selectLibraryCover(h)
+    assert.equal(selections.length, 1)
+    assert.equal(selections[0].aborted, false)
+    const file = coverFile('current')
+    completeCoverPicker(openCoverPicker(h), file)
+    assert.equal(uploads.length, 1)
+    assert.equal(uploads[0].file, file)
+    assert.equal(selections[0].aborted, true)
+    let reads = 0
+    selection.resolve({ get url() { reads++; return '/retired.png' } })
+    await settlePreview()
+    assert.equal(reads, 0)
+    assert.equal(uploads[0].signal.aborted, false)
+    assert.equal(h.writes(), 0)
+    assert.deepEqual(h.model(), before)
+    upload.resolve({ url: '/current.png' })
+    await settlePreview()
+    assert.equal(h.writes(), 1)
+    assert.deepEqual(h.model(), { ...before, cover: '/current.png' })
+  } finally { h.destroy(); selection.resolve(null); upload.resolve(null) }
+})
+
+test('Embed cover source cannot publish or start further work after its runtime retires', async () => {
+  const pending = deferred(), requests = []
+  const h = mount({ config: { actions: [{ label: 'Library', handler({ signal }) {
+    requests.push(signal)
+    return pending.promise
+  } }] } })
+  try {
+    const before = structuredClone(h.model())
+    selectLibraryCover(h)
+    assert.equal(requests.length, 1)
+    h.retireRuntime()
+    let reads = 0
+    pending.resolve({ get url() { reads++; return '/retired.png' } })
+    await settlePreview()
+    assert.equal(reads, 0)
+    assert.equal(h.writes(), 0)
+    assert.deepEqual(h.model(), before)
+    selectLibraryCover(h)
+    await settlePreview()
+    assert.equal(requests.length, 1, 'a retired runtime must not invoke a new source')
+    assert.equal(h.writes(), 0)
+  } finally { h.destroy(); pending.resolve(null) }
+})
