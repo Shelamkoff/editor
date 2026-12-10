@@ -147,7 +147,7 @@ export function createPollPlugin(config={}){
           let data=cloneData(initial)
           let readOnly=context.isReadOnly()
           let dead=false
-          const canAuthor=()=>!readOnly&&!dead&&!context.isReadOnly()
+          const canAuthor=()=>!destroyed&&!readOnly&&!dead&&!context.signal.aborted&&!context.isReadOnly()
           let runtime=normalizePollResults(data.initialResults,data.options.map(option=>option.id),maxVoters,data.type)
           let selected=new Set(runtime.currentUserVote??[])
           let hasPendingSelection=false
@@ -228,7 +228,7 @@ export function createPollPlugin(config={}){
               throw error
             }
             if(!active())return false
-            if(fromVote)hasPendingSelection=false
+            if(fromVote){hasVoted=true;hasPendingSelection=false}
             if(!accepted)return false
             failed=false
             runtime=normalized
@@ -566,39 +566,50 @@ export function createPollPlugin(config={}){
               })
               return
             }
-            if(!controller||controller.signal.aborted)connect()
+            const pollId=data.pollId
+            const needsConnection=!controller||controller.signal.aborted
+            const expectedVersion=connectionVersion+(needsConnection?1:0)
+            if(needsConnection)connect()
+            if(!canAuthor()||submitting||!controller||controller.signal.aborted
+              ||connectionVersion!==expectedVersion||data.pollId!==pollId)return
+            const connection=controller
             const Ctor=document.defaultView?.AbortController??AbortController
             const pendingVote=new Ctor()
             voteController=pendingVote
+            const ownsVote=()=>!destroyed&&!dead&&!context.signal.aborted&&!pendingVote.signal.aborted
+              &&voteController===pendingVote&&controller===connection&&!connection.signal.aborted
+              &&connectionVersion===expectedVersion&&data.pollId===pollId
             const abort=()=>pendingVote.abort(context.signal.reason)
             context.signal.addEventListener('abort',abort,{once:true,signal:pendingVote.signal})
             submitting=true
             failed=false
-            if(!refreshRuntime()){
-              submitting=false
-              voteController=null
+            // The canonical read and repaint can retire this ballot before
+            // the provider is invoked. Never send its selection to a new poll.
+            if(!refreshRuntime()||!canAuthor()||!ownsVote()){
+              if(voteController===pendingVote){
+                submitting=false
+                voteController=null
+              }
               pendingVote.abort()
               return
             }
             let voteFailure
             try{
               const results=await snapshot.dataSource.vote({
-                pollId:data.pollId,
+                pollId,
                 optionIds,
                 revision:runtime.revision,
                 signal:pendingVote.signal,
               })
-              if(!dead&&!pendingVote.signal.aborted&&voteController===pendingVote){
-                hasVoted=true
-                acceptResults(results,true)
-              }
+              if(ownsVote())acceptResults(results,true)
             }catch(error){
-              if(!dead&&!pendingVote.signal.aborted&&voteController===pendingVote)voteFailure={error}
+              if(ownsVote())voteFailure={error}
             }finally{
               if(voteController===pendingVote){
+                const current=ownsVote()
                 voteController=null
                 submitting=false
-                if(!dead){
+                if(current){
                   if(voteFailure)report(voteFailure.error)
                   else refreshRuntime()
                 }

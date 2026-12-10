@@ -128,7 +128,7 @@ test('a live Poll still loads once and disposes its subscription exactly once', 
 })
 
 
-function editorPoll(config, data = { ...block.data, resultsMode: 'hidden', options: [{ id: 'yes', text: '' }, { id: 'no', text: '' }] }) {
+function editorPoll(config, data = { ...block.data, resultsMode: 'hidden', options: [{ id: 'yes', text: '' }, { id: 'no', text: '' }] }, options = {}) {
   const doc = ownerDocument()
   const definition = createPollPlugin(config)
   const runtimeController = new AbortController()
@@ -143,12 +143,12 @@ function editorPoll(config, data = { ...block.data, resultsMode: 'hidden', optio
     ownerDocument: doc,
     signal: instanceController.signal,
     createId: prefix => prefix + '-1',
-    getData: () => data,
-    updateData() {},
+    getData: () => { options.beforeRead?.(); return data },
+    updateData() { options.onWrite?.() },
     commitDomMutation(operation) { operation() },
     requestSplit() {},
     requestExit() {},
-    isReadOnly: () => true,
+    isReadOnly: () => options.readOnly !== false,
   })
   return {
     runtime,
@@ -1025,5 +1025,236 @@ for (const [surface, open, prefix] of [['renderer', mounted, 'test'], ['editor',
     assert.deepEqual(comparisons, [['3', '1']])
     assert.equal(status(poll), null)
     assert.deepEqual(errors, [])
+  })
+}
+
+
+// Remote ballots are provider-owned runtime state, not document edits.
+const voteSeed = () => ({ ...revisionResult('1', 3, 1), currentUserVote: ['yes'] })
+const replacementResults = (revision, left, right, currentUserVote) => ({
+  revision, total: left + right, options: [{ id: 'left', votes: left }, { id: 'right', votes: right }], currentUserVote,
+})
+const replacementPoll = () => ({
+  ...block.data, pollId: 'replacement', options: [{ id: 'left', text: 'Left' }, { id: 'right', text: 'Right' }],
+  initialResults: replacementResults('10', 2, 2, ['left']),
+})
+
+test('editor Poll never dispatches a ballot retired during its pre-submit canonical read', async t => {
+  let beforeRead, poll
+  const loads = [], subscriptions = [], votes = [], errors = [], writes = []
+  poll = editorPoll({
+    dataSource: {
+      async load(request) {
+        loads.push(request)
+        return request.pollId === 'replacement' ? replacementPoll().initialResults : voteSeed()
+      },
+      vote(request) { return new Promise(resolve => votes.push({ ...request, resolve })) },
+      subscribe(request) {
+        const entry = { ...request, releases: 0 }; subscriptions.push(entry)
+        return () => { entry.releases++ }
+      },
+    },
+    compareRevisions: (next, current) => Number(next) - Number(current),
+    onError: error => errors.push(error),
+  }, { ...block.data, initialResults: voteSeed() }, {
+    readOnly: false, onWrite: () => writes.push('unexpected document write'),
+    beforeRead() { const callback = beforeRead; beforeRead = undefined; callback?.() },
+  })
+  t.after(() => { poll.instance.destroy(); poll.runtime.destroy() })
+  const markers = () => poll.element.querySelectorAll('.oe-poll__option-marker')
+  const submit = () => poll.element.querySelector('.oe-poll__submit')
+  const selection = () => markers().filter(node => node.getAttribute('aria-pressed') === 'true').map(node => node.dataset.optionId)
+  const percentages = () => poll.element.querySelectorAll('.oe-poll__pct').map(node => node.textContent)
+  await settle()
+  assert.equal(loads.length, 1)
+  assert.deepEqual(percentages(), ['75%', '25%'])
+  markers()[1].listeners.get('click')()
+  assert.deepEqual(selection(), ['no'])
+  beforeRead = () => poll.update(replacementPoll())
+  submit().listeners.get('click')()
+  await settle()
+  assert.equal(loads[0].signal.aborted, true)
+  assert.equal(subscriptions[0].releases, 1)
+  assert.deepEqual(loads.map(request => request.pollId), ['p', 'replacement'])
+  assert.deepEqual(votes, [], 'an obsolete ballot reached the replacement poll provider')
+  assert.deepEqual(selection(), ['left'])
+  assert.deepEqual(percentages(), ['50%', '50%'])
+  markers()[1].listeners.get('click')()
+  submit().listeners.get('click')()
+  assert.equal(votes.length, 1)
+  assert.deepEqual({ pollId: votes[0].pollId, optionIds: votes[0].optionIds, revision: votes[0].revision },
+    { pollId: 'replacement', optionIds: ['right'], revision: '10' })
+  assert.equal(votes[0].signal.aborted, false)
+  votes[0].resolve(replacementResults('11', 1, 3, ['right']))
+  await settle()
+  assert.deepEqual(percentages(), ['25%', '75%'])
+  assert.deepEqual(selection(), ['right'])
+  assert.deepEqual(errors, [])
+  assert.deepEqual(writes, [])
+})
+
+for (const outcome of ['fulfilled', 'rejected']) {
+  test('editor Poll keeps its successor ballot when a replaced poll vote is ' + outcome, async t => {
+    const loads = [], subscriptions = [], votes = [], errors = [], writes = []
+    const poll = editorPoll({
+      dataSource: {
+        async load(request) {
+          loads.push(request)
+          return request.pollId === 'replacement' ? replacementPoll().initialResults : voteSeed()
+        },
+        vote(request) { return new Promise((resolve, reject) => votes.push({ ...request, resolve, reject })) },
+        subscribe(request) {
+          const entry = { ...request, releases: 0 }; subscriptions.push(entry)
+          return () => { entry.releases++ }
+        },
+      },
+      compareRevisions: (next, current) => Number(next) - Number(current),
+      onError: error => errors.push(error),
+    }, { ...block.data, initialResults: voteSeed() }, {
+      readOnly: false, onWrite: () => writes.push('unexpected document write'),
+    })
+    t.after(() => { poll.instance.destroy(); poll.runtime.destroy() })
+    const markers = () => poll.element.querySelectorAll('.oe-poll__option-marker')
+    const submit = () => poll.element.querySelector('.oe-poll__submit')
+    const selection = () => markers().filter(node => node.getAttribute('aria-pressed') === 'true').map(node => node.dataset.optionId)
+    const percentages = () => poll.element.querySelectorAll('.oe-poll__pct').map(node => node.textContent)
+    await settle()
+    markers()[1].listeners.get('click')()
+    submit().listeners.get('click')()
+    assert.equal(votes.length, 1)
+    assert.deepEqual(votes[0].optionIds, ['no'])
+    assert.equal(votes[0].signal.aborted, false)
+    poll.update(replacementPoll())
+    await settle()
+    assert.equal(votes[0].signal.aborted, true)
+    assert.equal(loads[0].signal.aborted, true)
+    assert.equal(subscriptions[0].releases, 1)
+    markers()[1].listeners.get('click')()
+    submit().listeners.get('click')()
+    assert.equal(votes.length, 2)
+    assert.deepEqual(votes[1].optionIds, ['right'])
+    assert.equal(votes[1].pollId, 'replacement')
+    assert.equal(votes[1].signal.aborted, false)
+    let reads = 0
+    if (outcome === 'fulfilled') votes[0].resolve({ get revision() { reads++; return '100' } })
+    else votes[0].reject(new Error('Retired vote failure'))
+    await settle()
+    assert.equal(reads, 0)
+    assert.equal(votes[1].signal.aborted, false)
+    assert.equal(submit().disabled, true, 'retired vote released the successor submission')
+    assert.deepEqual(selection(), ['right'])
+    assert.deepEqual(percentages(), ['50%', '50%'])
+    assert.deepEqual(errors, [])
+    votes[1].resolve(replacementResults('11', 3, 1, ['right']))
+    await settle()
+    assert.equal(submit().disabled, false)
+    assert.deepEqual(percentages(), ['75%', '25%'])
+    assert.deepEqual(selection(), ['right'])
+    assert.deepEqual(errors, [])
+    assert.deepEqual(writes, [])
+  })
+}
+
+for (const surface of ['editor', 'renderer']) {
+  const prefix = surface === 'editor' ? 'oe' : 'test'
+  const open = (config, data, writes) => surface === 'editor'
+    ? editorPoll(config, data, { readOnly: false, onWrite: () => writes.push('unexpected document write') })
+    : mounted(config, data)
+  const close = poll => {
+    if (poll.renderer) poll.renderer.destroy(poll.element)
+    else { poll.instance.destroy(); poll.runtime.destroy() }
+  }
+  const controls = poll => {
+    const find = suffix => poll.element.querySelector('.' + prefix + '-poll__' + suffix)
+    const markers = () => poll.element.querySelectorAll('.' + prefix + '-poll__' + (surface === 'editor' ? 'option-marker' : 'marker'))
+    return {
+      submit: () => find('submit'), status: () => find('status'),
+      choose: index => markers()[index].listeners.get('click')(),
+      selection: () => markers().map(node => node.getAttribute('aria-pressed')),
+      percentages: () => poll.element.querySelectorAll('.' + prefix + '-poll__pct').map(node => node.textContent),
+    }
+  }
+
+  test(surface + ' Poll keeps afterVote results hidden until a vote response is successfully captured', async t => {
+    const votes = [], errors = [], writes = []
+    const failure = new Error('Current vote response is unreadable')
+    const seed = revisionResult('1', 3, 1)
+    const poll = open({
+      dataSource: {
+        async load() { return seed },
+        vote(request) { return new Promise(resolve => votes.push({ ...request, resolve })) },
+      },
+      compareRevisions: (next, current) => Number(next) - Number(current),
+      onError: error => errors.push(error),
+    }, { ...block.data, resultsMode: 'afterVote', initialResults: seed }, writes)
+    t.after(() => close(poll))
+    const view = controls(poll)
+    await settle()
+    assert.deepEqual(view.percentages(), [])
+    view.choose(1)
+    assert.deepEqual(view.selection(), ['false', 'true'])
+    view.submit().listeners.get('click')()
+    assert.equal(votes.length, 1)
+    assert.equal(votes[0].signal.aborted, false)
+    votes[0].resolve({ get total() { throw failure } })
+    await settle()
+    assert.deepEqual(errors, [failure])
+    assert.equal(view.status()?.getAttribute('role'), 'alert')
+    assert.deepEqual(view.percentages(), [], 'failed result capture revealed unconfirmed results')
+    assert.deepEqual(view.selection(), ['false', 'true'])
+    view.submit().listeners.get('click')()
+    assert.equal(votes.length, 2)
+    assert.deepEqual(votes.map(vote => ({ pollId: vote.pollId, optionIds: vote.optionIds, revision: vote.revision })), [
+      { pollId: 'p', optionIds: ['no'], revision: '1' },
+      { pollId: 'p', optionIds: ['no'], revision: '1' },
+    ])
+    votes[1].resolve({ ...revisionResult('2', 1, 3), currentUserVote: ['no'] })
+    await settle()
+    assert.deepEqual(view.percentages(), ['25%', '75%'])
+    assert.deepEqual(view.selection(), ['false', 'true'])
+    assert.equal(view.status(), null)
+    assert.deepEqual(errors, [failure])
+    assert.deepEqual(writes, [])
+  })
+
+  test(surface + ' Poll keeps a newer subscription result when an older ballot response arrives', async t => {
+    let publish
+    const votes = [], errors = [], writes = []
+    const poll = open({
+      dataSource: {
+        async load() { return voteSeed() },
+        vote(request) { return new Promise(resolve => votes.push({ ...request, resolve })) },
+        subscribe({ onUpdate }) { publish = onUpdate },
+      },
+      compareRevisions: (next, current) => Number(next) - Number(current),
+      onError: error => errors.push(error),
+    }, { ...block.data, initialResults: voteSeed() }, writes)
+    t.after(() => close(poll))
+    const view = controls(poll)
+    await settle()
+    view.choose(1)
+    view.submit().listeners.get('click')()
+    assert.equal(votes.length, 1)
+    assert.equal(votes[0].revision, '1')
+    assert.deepEqual(votes[0].optionIds, ['no'])
+    publish({ ...revisionResult('3', 1, 3), currentUserVote: ['yes'] })
+    assert.deepEqual(view.percentages(), ['25%', '75%'])
+    assert.deepEqual(view.selection(), ['true', 'false'])
+    votes[0].resolve({ ...revisionResult('2', 4, 0), currentUserVote: ['no'] })
+    await settle()
+    assert.deepEqual(view.percentages(), ['25%', '75%'])
+    assert.deepEqual(view.selection(), ['true', 'false'])
+    assert.equal(view.status(), null)
+    view.choose(1)
+    view.submit().listeners.get('click')()
+    assert.equal(votes.length, 2)
+    assert.equal(votes[1].revision, '3')
+    assert.deepEqual(votes[1].optionIds, ['no'])
+    votes[1].resolve({ ...revisionResult('4', 2, 2), currentUserVote: ['no'] })
+    await settle()
+    assert.deepEqual(view.percentages(), ['50%', '50%'])
+    assert.deepEqual(view.selection(), ['false', 'true'])
+    assert.deepEqual(errors, [])
+    assert.deepEqual(writes, [])
   })
 }
