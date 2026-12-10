@@ -1041,7 +1041,7 @@ test('HTML-only canonical carrier restores structural block data and Undo/Redo',
   const after = editor.save().blocks
   equal(after.length, 1)
   const { id, ...transferred } = after[0]
-  assert(id !== 'a', 'Structural transfer must receive its own block identity')
+  equal(id, 'a', 'Structural transfer into an empty anchor must preserve the destination block identity')
   equal(transferred, block, 'HTML-only transfer lost canonical code language or block settings')
   assert(editor.undo())
   equal(editor.save().blocks, before)
