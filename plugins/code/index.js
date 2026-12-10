@@ -6,6 +6,7 @@ import { getHighlightRuntime, loadHighlightRuntime } from '../../shared/highligh
 import { dedentTextarea } from '../shared/dedentTextarea.js'
 import { indentTextarea } from '../shared/indentTextarea.js'
 import { createLanguageMenu } from './languageMenu.js'
+import { createCopyFeedback } from '../../shared/copyFeedback.js'
 
 const editorStyles = new URL('./code.css', import.meta.url).href
 const ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 8l-4 4l4 4"/><path d="M17 8l4 4l-4 4"/><path d="M14 4l-4 16"/></svg>'
@@ -277,9 +278,8 @@ export function createCodePlugin(config = {}) {
           let readOnly = context.isReadOnly()
           let editMode = !readOnly && !initial.code.trim()
           let dead = false
-          let copyResetTimer = null
           const timerHost = document.defaultView ?? globalThis
-          const ownsCopyButton = () => !dead && !context.signal.aborted
+          const ownsCopyButton = () => !destroyed && !dead && !context.signal.aborted
             && copy.parentNode === bar && bar.parentNode === wrapper
           const canUpdateCopyFeedback = () => {
             if (!ownsCopyButton()) return false
@@ -288,6 +288,11 @@ export function createCodePlugin(config = {}) {
             try { context.getData() } catch { return false }
             return ownsCopyButton()
           }
+          const copyFeedback = createCopyFeedback(timerHost, canUpdateCopyFeedback, active => {
+            setTrustedHtml(copy, active ? CHECK_ICON : COPY_ICON)
+            if (ownsCopyButton()) copy.classList.toggle('oe-code-btn--copied', active)
+          }, 1800)
+          context.signal.addEventListener('abort', copyFeedback.destroy, { once: true })
           let highlightRevision = 0
           const refresh = () => {
             if (dead || context.signal.aborted) return false
@@ -350,24 +355,19 @@ export function createCodePlugin(config = {}) {
             mode()
             textarea.focus()
           }, { signal: context.signal })
-          copy.addEventListener('click', () => {
-            if (dead) return
-            const source = context.getData().code
-            if (!source) return
-            const clipboard = document.defaultView?.navigator?.clipboard
-            if (typeof clipboard?.writeText !== 'function') return
-            void clipboard.writeText(source).then(() => {
-              if (!canUpdateCopyFeedback()) return
-              setTrustedHtml(copy, CHECK_ICON)
-              copy.classList.add('oe-code-btn--copied')
-              if (copyResetTimer !== null) timerHost.clearTimeout(copyResetTimer)
-              copyResetTimer = timerHost.setTimeout(() => {
-                copyResetTimer = null
-                if (!canUpdateCopyFeedback()) return
-                setTrustedHtml(copy, COPY_ICON)
-                copy.classList.remove('oe-code-btn--copied')
-              }, 1800)
-            }).catch(() => {})
+          copy.addEventListener('click', async () => {
+            if (!ownsCopyButton()) return
+            try {
+              const source = context.getData().code
+              if (!source || !ownsCopyButton()) return
+              const clipboard = document.defaultView?.navigator?.clipboard
+              const write = clipboard?.writeText
+              if (typeof write !== 'function' || !canUpdateCopyFeedback()) return
+              await Reflect.apply(write, clipboard, [source])
+              copyFeedback.show()
+            } catch {
+              // Unavailable or failed clipboard operations leave feedback unchanged.
+            }
           }, { signal: context.signal })
           textarea.addEventListener('input', refresh, { signal: context.signal })
           textarea.addEventListener('scroll', () => {
@@ -405,11 +405,10 @@ export function createCodePlugin(config = {}) {
             destroy() {
               if (dead) return
               dead = true
-              language.destroy()
-              refreshers.delete(refreshAfterLoad)
-              if (copyResetTimer !== null) {
-                timerHost.clearTimeout(copyResetTimer)
-                copyResetTimer = null
+              try { language.destroy() } finally {
+                refreshers.delete(refreshAfterLoad)
+                context.signal.removeEventListener('abort', copyFeedback.destroy)
+                copyFeedback.destroy()
               }
             },
           }

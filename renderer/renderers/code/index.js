@@ -9,6 +9,7 @@ import {
 import { escapeHtml } from '../../../shared/sanitize/escapeHtml.js'
 import { localeText } from '../locale.js'
 import { registerBundledRendererStyle } from '../../bundledStyles.js'
+import { createCopyFeedback } from '../../../shared/copyFeedback.js'
 
 const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.url).href)
 
@@ -40,8 +41,8 @@ const ICON_CHECK = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="1
  * @returns {import('../../types').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').CodeBlock>}
  */
 export function createCodeRenderer(classPrefix, /** @type {Record<string, import('../../../shared/localeTypes').LocaleValue>} */ locale) {
-    /** @type {WeakMap<HTMLElement, { id: number, host: Window | typeof globalThis }>} */
-    const resetTimers = new WeakMap()
+    /** @type {WeakMap<HTMLElement, ReturnType<typeof createCopyFeedback>>} */
+    const copyFeedbacks = new WeakMap()
     /** @type {WeakSet<HTMLElement>} */
     const liveElements = new WeakSet()
     const t = (/** @type {string} */ key, /** @type {string} */ fallback) => localeText(locale, key, fallback)
@@ -89,24 +90,22 @@ export function createCodeRenderer(classPrefix, /** @type {Record<string, import
                 }
             }
 
-            copyBtn.addEventListener('click', async () => {
-                if (!liveElements.has(wrapper)) return
-                try {
-                    await (view?.navigator ?? navigator).clipboard.writeText(code)
-                    if (!liveElements.has(wrapper)) return
-                    setTrustedHtml(copyBtn, ICON_CHECK)
-                    setCopyFeedback(true)
+            const ownsCopyButton = () => liveElements.has(wrapper)
+                && copyBtn.parentNode === bar && bar.parentNode === wrapper
+            const feedback = createCopyFeedback(timerHost, ownsCopyButton, active => {
+                setTrustedHtml(copyBtn, active ? ICON_CHECK : ICON_CLIPBOARD)
+                if (ownsCopyButton()) setCopyFeedback(active)
+            }, 2000)
+            if (liveElements.has(wrapper)) copyFeedbacks.set(wrapper, feedback)
 
-                    const previousTimer = resetTimers.get(wrapper)
-                    if (previousTimer) previousTimer.host.clearTimeout(previousTimer.id)
-                    const id = timerHost.setTimeout(() => {
-                        resetTimers.delete(wrapper)
-                        if (!liveElements.has(wrapper)) return
-                        setTrustedHtml(copyBtn, ICON_CLIPBOARD)
-                        setCopyFeedback(false)
-                    }, 2000)
-                    // The DOM may move to another document before this timer is cleared.
-                    resetTimers.set(wrapper, { id, host: timerHost })
+            copyBtn.addEventListener('click', async () => {
+                if (!ownsCopyButton()) return
+                try {
+                    const clipboard = (view?.navigator ?? navigator).clipboard
+                    const write = clipboard?.writeText
+                    if (typeof write !== 'function' || !ownsCopyButton()) return
+                    await Reflect.apply(write, clipboard, [code])
+                    feedback.show()
                 } catch {
                     // Clipboard API unavailable (HTTP without localhost)
                 }
@@ -145,9 +144,9 @@ export function createCodeRenderer(classPrefix, /** @type {Record<string, import
         },
         destroy(element) {
             liveElements.delete(element)
-            const timer = resetTimers.get(element)
-            resetTimers.delete(element)
-            if (timer) timer.host.clearTimeout(timer.id)
+            const feedback = copyFeedbacks.get(element)
+            copyFeedbacks.delete(element)
+            feedback?.destroy()
         },
     }
 }
