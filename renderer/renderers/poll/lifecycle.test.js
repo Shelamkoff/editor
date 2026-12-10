@@ -1258,3 +1258,131 @@ for (const surface of ['editor', 'renderer']) {
     assert.deepEqual(writes, [])
   })
 }
+
+
+// Initial loading and a subscription share the same result authority on both
+// surfaces. An accepted snapshot retires a load that has not started yet;
+// an equal or older revision must leave the legitimate initial load eligible.
+for (const [surface, open, prefix] of [['renderer', mounted, 'test'], ['editor', editorPoll, 'oe']]) {
+  for (const delivery of ['inside subscribe', 'before load microtask', 'equal revision', 'older revision']) {
+    test(surface + ' Poll initial load admission after ' + delivery, async t => {
+      const loads = [], subscriptions = [], errors = [], comparisons = []
+      const seed = revisionResult('2', 2, 2)
+      const poll = open({
+        dataSource: {
+          async load(request) { loads.push(request); return revisionResult('4', 3, 1) },
+          async vote() { return emptyResults() },
+          subscribe(request) {
+            const subscription = { ...request, releases: 0 }
+            subscriptions.push(subscription)
+            if (delivery !== 'before load microtask') {
+              request.onUpdate(revisionResult(delivery === 'equal revision' ? '2'
+                : delivery === 'older revision' ? '1' : '3', 1, 3))
+            }
+            return () => { subscription.releases++ }
+          },
+        },
+        compareRevisions(next, current) {
+          comparisons.push([next, current])
+          return Number(next) - Number(current)
+        },
+        onError: error => errors.push(error),
+      }, { ...block.data, initialResults: seed })
+      const destroy = () => {
+        if (poll.renderer) poll.renderer.destroy(poll.element)
+        else { poll.instance.destroy(); poll.runtime.destroy() }
+      }
+      t.after(destroy)
+      assert.equal(subscriptions.length, 1)
+      if (delivery === 'before load microtask') subscriptions[0].onUpdate(revisionResult('3', 1, 3))
+      await settle()
+      const superseded = delivery === 'inside subscribe' || delivery === 'before load microtask'
+      assert.equal(loads.length, superseded ? 0 : 1,
+        'only an accepted subscription can retire the deferred initial load')
+      if (!superseded) {
+        assert.equal(loads[0].pollId, 'p')
+        assert.equal(loads[0].signal, subscriptions[0].signal)
+      }
+      const percentages = () => poll.element.querySelectorAll('.' + prefix + '-poll__pct').map(node => node.textContent)
+      assert.deepEqual(percentages(), superseded ? ['25%', '75%'] : ['75%', '25%'])
+      assert.equal(poll.element.querySelector('.' + prefix + '-poll__status'), null)
+      assert.deepEqual(comparisons, superseded ? [['3', '2']]
+        : delivery === 'equal revision' ? [['4', '2']] : [['1', '2'], ['4', '2']])
+      assert.equal(subscriptions[0].signal.aborted, false)
+      subscriptions[0].onUpdate(revisionResult('5', 2, 6))
+      assert.deepEqual(percentages(), ['25%', '75%'])
+      assert.deepEqual(errors, [])
+      destroy()
+      destroy()
+      assert.equal(subscriptions[0].signal.aborted, true)
+      assert.equal(subscriptions[0].releases, 1)
+    })
+  }
+}
+
+test('renderer Poll ignores a subscribe failure after its error observer retires the output', async () => {
+  const doc = ownerDocument(), errors = []
+  const initialFailure = new Error('Current connection error')
+  const retiredFailure = new Error('Retired subscription failed')
+  const successor = { textContent: 'Replacement output' }
+  const create = doc.createElement
+  let wrapper, request, loads = 0
+  doc.createElement = tag => {
+    const node = create(tag)
+    wrapper ??= node
+    return node
+  }
+  const renderer = createPollRenderer('test', {}, {
+    dataSource: {
+      async load() { loads++; return emptyResults() },
+      async vote() { return emptyResults() },
+      subscribe(value) {
+        request = value
+        value.onError(initialFailure)
+        throw retiredFailure
+      },
+    },
+    onError(error) {
+      errors.push(error)
+      if (errors.length === 1) {
+        renderer.destroy(wrapper)
+        wrapper.replaceChildren(successor)
+      }
+    },
+  })
+  const element = renderer.render(block, text => ({ textContent: text }), { ownerDocument: doc })
+  try {
+    await settle()
+    assert.equal(element, wrapper)
+    assert.ok(request)
+    assert.equal(request.signal.aborted, true)
+    assert.deepEqual(errors, [initialFailure], 'a retired subscription cannot report a second failure')
+    assert.equal(loads, 0)
+    assert.equal(wrapper.children.length, 1)
+    assert.equal(wrapper.children[0], successor)
+    request.onError(new Error('Late notification'))
+    assert.deepEqual(errors, [initialFailure])
+    assert.equal(wrapper.children[0], successor)
+  } finally { renderer.destroy(element) }
+})
+
+test('renderer Poll reports an active synchronous subscription failure and continues loading', async t => {
+  const errors = [], loads = []
+  const failure = new Error('Current subscription acquisition failed')
+  const poll = mounted({
+    dataSource: {
+      async load(request) { loads.push(request); return revisionResult('3', 1, 3) },
+      async vote() { return emptyResults() },
+      subscribe() { throw failure },
+    },
+    onError: error => errors.push(error),
+  }, { ...block.data, initialResults: revisionResult('2', 2, 2) })
+  t.after(() => poll.renderer.destroy(poll.element))
+  assert.deepEqual(errors, [failure])
+  await settle()
+  assert.equal(loads.length, 1)
+  assert.equal(loads[0].signal.aborted, false)
+  assert.deepEqual(poll.element.querySelectorAll('.test-poll__pct').map(node => node.textContent), ['25%', '75%'])
+  assert.equal(poll.find('test-poll__status'), null)
+  assert.deepEqual(errors, [failure])
+})

@@ -378,11 +378,15 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
           } else state.unsubscribe = unsubscribe
         }
       } catch (error) {
-        fail(wrapper, state, error)
+        if (states.get(wrapper) === state && !controller.signal.aborted
+          && connectionVersion === state.connectionVersion) fail(wrapper, state, error)
       }
     }
     void Promise.resolve().then(() => {
-      if (states.get(wrapper) !== state || controller.signal.aborted) return
+      // A subscription can already have supplied authoritative results
+      // before this deferred initial load gets its first turn.
+      if (states.get(wrapper) !== state || controller.signal.aborted
+        || connectionVersion !== state.connectionVersion || loadVersion !== state.loadVersion) return
       return config.dataSource.load({
         pollId: state.data.pollId,
         signal: controller.signal,
