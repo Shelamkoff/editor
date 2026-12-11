@@ -1696,14 +1696,19 @@ for (const reentrant of [false, true]) {
       const live = new Set(current())
       const provisional = [...f.targets.keys()].filter(node => !previous.has(node) && !live.has(node))
       assert.equal(provisional.length, 2, 'both failed option controls must be examined')
-      for (const node of [...old, ...provisional]) assert.deepEqual(f.listeners(node), [])
+      for (const node of provisional) assert.deepEqual(f.listeners(node), [])
       if (reentrant) {
+        for (const node of old) assert.deepEqual(f.listeners(node), [])
         assert.deepEqual(percentages(), ['75%', '25%'])
         assert.equal(live.size, 3)
         assert.ok([...live].every(node => f.listeners(node).length > 0))
       } else {
+        assert.deepEqual(current(), old)
+        assert.ok(old.every(node => f.listeners(node).length > 0))
+        assert.deepEqual(percentages(), ['50%', '50%'])
         publish(revisionResult('3', 3, 1))
         assert.deepEqual(percentages(), ['75%', '25%'])
+        for (const node of old) assert.deepEqual(f.listeners(node), [])
       }
       f.click(current()[1])
       assert.deepEqual(output.querySelectorAll('.test-poll__marker').map(node => node.getAttribute('aria-pressed')), ['false', 'true'])
@@ -1711,3 +1716,85 @@ for (const reentrant of [false, true]) {
     assert.ok([...f.targets.keys()].every(node => f.listeners(node).length === 0))
   })
 }
+
+test('failed subscription projection keeps the last published Poll view and does not submit an unseen revision', async () => {
+  const doc = ownerDocument(), votes = []
+  let publish, failOnce = false
+  const failure = new Error('Failed to parse new view')
+  const renderer = createPollRenderer('test', {}, {
+    dataSource: {
+      async load() { return { ...revisionResult('1', 3, 1), currentUserVote: ['yes'] } },
+      async vote(request) {
+        votes.push(request)
+        return { ...revisionResult('3', 1, 3), currentUserVote: request.optionIds }
+      },
+      subscribe({ onUpdate }) { publish = onUpdate },
+    },
+  })
+  const output = renderer.render(block, value => {
+    if (failOnce && value === 'No') { failOnce = false; throw failure }
+    return { textContent: value }
+  }, { ownerDocument: doc })
+  const submit = () => output.querySelector('.test-poll__submit')
+  const percentages = () => output.querySelectorAll('.test-poll__pct').map(node => node.textContent)
+  const selection = () => output.querySelectorAll('.test-poll__marker').map(node => node.getAttribute('aria-pressed'))
+  try {
+    await settle()
+    const old = [...output.children], oldSubmit = submit()
+    assert.deepEqual(percentages(), ['75%', '25%'])
+    assert.deepEqual(selection(), ['true', 'false'])
+    failOnce = true
+    assert.throws(() => publish({ ...revisionResult('2', 2, 2), currentUserVote: ['no'] }), error => error === failure)
+    assert.equal(output.children.length, old.length)
+    for (const [index, node] of old.entries()) assert.equal(output.children[index], node)
+    assert.deepEqual(percentages(), ['75%', '25%'])
+    assert.deepEqual(selection(), ['true', 'false'])
+    oldSubmit.listeners.get('click')()
+    assert.deepEqual(votes, [])
+    assert.deepEqual(percentages(), ['50%', '50%'])
+    assert.deepEqual(selection(), ['false', 'true'])
+    assert.equal(oldSubmit.listeners.has('click'), false)
+    submit().listeners.get('click')()
+    await settle()
+    assert.equal(votes.length, 1)
+    assert.equal(votes[0].revision, '2')
+    assert.deepEqual(votes[0].optionIds, ['no'])
+    assert.deepEqual(percentages(), ['25%', '75%'])
+  } finally { renderer.destroy(output) }
+})
+
+test('failed pre-submit projection preserves the published ballot and permits direct retry', async () => {
+  const doc = ownerDocument(), votes = []
+  let failOnce = false
+  const failure = new Error('Failed to prepare submitting view')
+  const renderer = createPollRenderer('test', {}, {
+    dataSource: {
+      async load() { return { ...revisionResult('1', 3, 1), currentUserVote: ['yes'] } },
+      async vote(request) {
+        votes.push(request)
+        return { ...revisionResult('2', 1, 3), currentUserVote: request.optionIds }
+      },
+    },
+  })
+  const output = renderer.render(block, value => {
+    if (failOnce && value === 'No') { failOnce = false; throw failure }
+    return { textContent: value }
+  }, { ownerDocument: doc })
+  try {
+    await settle()
+    output.querySelectorAll('.test-poll__marker')[1].listeners.get('click')()
+    const old = [...output.children], submit = output.querySelector('.test-poll__submit')
+    failOnce = true
+    assert.throws(() => submit.listeners.get('click')(), error => error === failure)
+    assert.equal(votes.length, 0)
+    assert.equal(output.children.length, old.length)
+    for (const [index, node] of old.entries()) assert.equal(output.children[index], node)
+    assert.equal(submit.disabled, false)
+    submit.listeners.get('click')()
+    await settle()
+    assert.equal(votes.length, 1)
+    assert.deepEqual(votes[0].optionIds, ['no'])
+    assert.equal(votes[0].revision, '1')
+    assert.deepEqual(output.querySelectorAll('.test-poll__pct').map(node => node.textContent), ['25%', '75%'])
+  } finally { renderer.destroy(output) }
+})

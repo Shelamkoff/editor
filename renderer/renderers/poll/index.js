@@ -44,6 +44,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
    *   voteVersion: number,
    *   buildVersion: number,
    *   controlDisposers: Array<() => void>,
+   *   pendingControlDisposers: Array<() => void> | null,
    *   controller: AbortController | null,
    *   unsubscribe: (() => void) | null,
    *   parseInline: import('../../types').InlineParser,
@@ -146,31 +147,65 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
     if (states.get(wrapper) !== state) return
     const buildVersion = ++state.buildVersion
     const isCurrent = () => states.get(wrapper) === state && state.buildVersion === buildVersion
-    const previous = state.controlDisposers
+    const pending = state.pendingControlDisposers
     /** @type {Array<() => void>} */
     const disposers = []
-    state.controlDisposers = disposers
-    releaseControls(previous)
+    state.pendingControlDisposers = disposers
+    if (pending) releaseControls(pending)
     if (!isCurrent()) return
+
+    // The last published controls stay owned until a complete replacement
+    // is ready. A retained view may be behind the authoritative result.
+    const { results, loading, submitting, error, hasVoted, selectionPending } = state
+    const selected = [...state.selected]
+    const matchesView = () => state.results === results && state.loading === loading
+      && state.submitting === submitting && state.error === error && state.hasVoted === hasVoted
+      && state.selectionPending === selectionPending && state.selected.size === selected.length
+      && selected.every(id => state.selected.has(id))
+    const ownsView = () => states.get(wrapper) === state && state.controlDisposers === disposers
+      && state.pendingControlDisposers === null
 
     /** @param {HTMLButtonElement} element @param {string | null} key @param {() => void} listener */
     const bindControl = (element, key, listener) => {
+      const onClick = () => {
+        if (!ownsView()) return
+        // Refresh a stale view rather than submitting an unseen revision or
+        // changing an option based on a selection the user has not seen.
+        if (!matchesView()) { build(wrapper, state); return }
+        listener()
+      }
       controlOwners.set(element, { wrapper, key })
       const dispose = () => {
         controlOwners.delete(element)
-        element.removeEventListener('click', listener)
+        element.removeEventListener('click', onClick)
       }
       disposers.push(dispose)
-      try { element.addEventListener('click', listener) }
+      try { element.addEventListener('click', onClick) }
       finally { if (!isCurrent()) dispose() }
       return isCurrent()
     }
 
-    try { return projectView(wrapper, state, focusedKey, isCurrent, bindControl) }
-    catch (error) {
-      // Only this failed projection is retired, never a reentrant successor.
-      releaseControls(disposers)
-      throw error
+    /** @type {HTMLElement[]} */
+    const children = []
+    try {
+      const next = projectView(wrapper, state, focusedKey, isCurrent, bindControl, children)
+      if (!isCurrent()) return
+      const previous = state.controlDisposers
+      // Publish ownership before the DOM operation can run connected callbacks.
+      // A newer projection can then replace these controls independently.
+      state.controlDisposers = disposers
+      state.pendingControlDisposers = null
+      try { wrapper.replaceChildren(...children) }
+      catch (error) {
+        if (isCurrent()) state.controlDisposers = previous
+        throw error
+      } finally {
+        if (state.controlDisposers !== previous) releaseControls(previous)
+      }
+      if (isCurrent()) return next
+    } finally {
+      if (state.pendingControlDisposers === disposers) state.pendingControlDisposers = null
+      if (state.controlDisposers !== disposers) releaseControls(disposers)
     }
   }
 
@@ -180,9 +215,9 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
    * @param {string | null | undefined} focusedKey
    * @param {() => boolean} isCurrent
    * @param {(element: HTMLButtonElement, key: string | null, listener: () => void) => boolean} bindControl
+   * @param {HTMLElement[]} children
    */
-  function projectView(wrapper, state, focusedKey, isCurrent, bindControl) {
-    wrapper.replaceChildren()
+  function projectView(wrapper, state, focusedKey, isCurrent, bindControl, children) {
     if (!isCurrent()) return
     const contentStyleScope = wrapper.getAttribute(CONTENT_STYLE_OWNER)
     /** @type {HTMLButtonElement | undefined} */
@@ -197,7 +232,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
       if (!isCurrent()) return
       question.appendChild(content)
       if (contentStyleScope && question.hasChildNodes()) question.setAttribute(CONTENT_STYLE_FIELD, contentStyleScope)
-      wrapper.appendChild(question)
+      children.push(question)
       if (!isCurrent()) return
     }
 
@@ -216,7 +251,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
       if (selected) marker.className += ` ${classes('__marker--selected')}`
       marker.disabled = state.submitting
       if (!bindControl(marker, option.id, () => {
-        if (!isCurrent() || state.submitting) return
+        if (state.submitting) return
         if (state.data.type === 'single') state.selected = new Set([option.id])
         else if (state.selected.has(option.id)) state.selected.delete(option.id)
         else state.selected.add(option.id)
@@ -257,7 +292,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
       options.appendChild(row)
     }
     if (!isCurrent()) return
-    wrapper.appendChild(options)
+    children.push(options)
     if (!isCurrent()) return
 
     if (state.loading || state.error || (showResults(state) && state.results.total === 0)) {
@@ -272,7 +307,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
           : t('emptyResults', 'No votes yet')
       if (!isCurrent()) return
       status.textContent = statusText
-      wrapper.appendChild(status)
+      children.push(status)
       if (!isCurrent()) return
     }
 
@@ -304,7 +339,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
       }
       voters.appendChild(list)
       if (!isCurrent()) return
-      wrapper.appendChild(voters)
+      children.push(voters)
       if (!isCurrent()) return
     }
 
@@ -318,8 +353,8 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
     const submitText = state.submitting ? t('submitting', 'Submitting…') : t('vote', 'Vote')
     if (!isCurrent()) return
     submit.textContent = submitText
-    if (!bindControl(submit, null, () => { if (!unavailable && isCurrent()) vote(wrapper, state) })) return
-    wrapper.appendChild(submit)
+    if (!bindControl(submit, null, () => { if (!unavailable) vote(wrapper, state) })) return
+    children.push(submit)
     return focusedKey === null ? submit : nextControl
   }
 
@@ -463,6 +498,9 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
     state.connectionVersion++
     state.loadVersion++
     state.voteVersion++
+    const pending = state.pendingControlDisposers
+    state.pendingControlDisposers = null
+    if (pending) releaseControls(pending)
     releaseControls(state.controlDisposers)
     const controller = state.controller
     const unsubscribe = state.unsubscribe
@@ -497,6 +535,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
         voteVersion: 0,
         buildVersion: 0,
         controlDisposers: [],
+        pendingControlDisposers: null,
         controller: null,
         unsubscribe: null,
         parseInline,
