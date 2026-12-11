@@ -275,7 +275,7 @@ test('auxiliary beforeinput retains native ownership while a cross-block range i
 })
 
 test('plain text input keeps the browser-owned source projection in place', () => {
-  const { calls, child, controller } = harness()
+  const { calls, child, controller } = harness({ mode: 'plain-text' })
   controller.handleBeforeInput({
     target: child,
     inputType: 'insertText',
