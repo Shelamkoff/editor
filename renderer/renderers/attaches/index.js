@@ -320,6 +320,8 @@ export function createAttachesRenderer(classPrefix, locale) {
   const archiveRequests = new WeakMap()
   /** @type {WeakSet<HTMLElement>} */
   const liveElements = new WeakSet()
+  /** @type {WeakMap<HTMLElement, () => void>} */
+  const groupDisposers = new WeakMap()
   /** @param {string} key @param {string} fallback */
   const t = (key, fallback) => localeText(locale, key, fallback)
   /** @param {string} key @param {number} count @param {string} fallback */
@@ -346,25 +348,35 @@ export function createAttachesRenderer(classPrefix, locale) {
         case 'g': renderMaterial(wrapper, files, cls, t); break
         default:
           if (files.length === 1) wrapper.appendChild(buildCardA(files[0], cls, t, ownerDocument))
-          else wrapper.appendChild(buildGroupA(files, cls, t, p, ownerDocument, () => {
-            if (!liveElements.has(wrapper)) return
-            const retired = archiveRequests.get(wrapper)
-            const AbortControllerCtor = ownerDocument.defaultView?.AbortController ?? AbortController
-            const controller = new AbortControllerCtor()
-            archiveRequests.set(wrapper, controller)
-            // Abort observers can destroy this output or request a newer ZIP.
-            // Publish this reservation first so either action can revoke it.
-            retired?.abort()
-            if (!liveElements.has(wrapper) || controller.signal.aborted
-              || archiveRequests.get(wrapper) !== controller) return
-            downloadArchive(files, { signal: controller.signal, ownerDocument }).catch(error => {
-              if (controller.signal.aborted) return
-              const CustomEventCtor = ownerDocument.defaultView?.CustomEvent ?? CustomEvent
-              wrapper.dispatchEvent(new CustomEventCtor('rector:archive-error', { detail: { error } }))
-            }).finally(() => {
-              if (archiveRequests.get(wrapper) === controller) archiveRequests.delete(wrapper)
+          else {
+            const group = buildGroupA(files, cls, t, p, ownerDocument, () => {
+              if (!liveElements.has(wrapper)) return
+              const retired = archiveRequests.get(wrapper)
+              const AbortControllerCtor = ownerDocument.defaultView?.AbortController ?? AbortController
+              const controller = new AbortControllerCtor()
+              archiveRequests.set(wrapper, controller)
+              // Abort observers can destroy this output or request a newer ZIP.
+              // Publish this reservation first so either action can revoke it.
+              retired?.abort()
+              if (!liveElements.has(wrapper) || controller.signal.aborted
+                || archiveRequests.get(wrapper) !== controller) return
+              downloadArchive(files, { signal: controller.signal, ownerDocument }).catch(error => {
+                if (controller.signal.aborted) return
+                const CustomEventCtor = ownerDocument.defaultView?.CustomEvent ?? CustomEvent
+                wrapper.dispatchEvent(new CustomEventCtor('rector:archive-error', { detail: { error } }))
+              }).finally(() => {
+                if (archiveRequests.get(wrapper) === controller) archiveRequests.delete(wrapper)
+              })
             })
-          }))
+            groupDisposers.set(wrapper, group.dispose)
+            try { wrapper.appendChild(group.element) }
+            catch (error) {
+              liveElements.delete(wrapper)
+              groupDisposers.delete(wrapper)
+              group.dispose()
+              throw error
+            }
+          }
           break
       }
 
@@ -375,7 +387,9 @@ export function createAttachesRenderer(classPrefix, locale) {
       liveElements.delete(wrapper)
       const retired = archiveRequests.get(wrapper)
       archiveRequests.delete(wrapper)
-      retired?.abort()
+      const dispose = groupDisposers.get(wrapper)
+      groupDisposers.delete(wrapper)
+      try { dispose?.() } finally { retired?.abort() }
     },
   }
 }
@@ -457,7 +471,6 @@ function buildGroupA(files, cls, t, p, ownerDocument, onDownloadArchive) {
   const archiveLink = ownerDocument.createElement('a')
   archiveLink.className = `${cls}-attaches__download`
   archiveLink.href = '#'; archiveLink.textContent = t('renderer.attaches.downloadZip', 'Download ZIP')
-  archiveLink.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); onDownloadArchive() })
   meta.appendChild(archiveLink)
   info.appendChild(meta)
   const chevron = ownerDocument.createElement('button')
@@ -498,18 +511,41 @@ function buildGroupA(files, cls, t, p, ownerDocument, onDownloadArchive) {
     }
     chevron.setAttribute('aria-expanded', String(open))
   }
-  header.addEventListener('click', (event) => {
+  /** @param {MouseEvent} event */
+  const onHeader = event => {
     const AnchorCtor = group.ownerDocument.defaultView?.HTMLAnchorElement
     if (AnchorCtor && event.target instanceof AnchorCtor) return
     toggle()
-  })
-  chevron.addEventListener('click', (event) => {
+  }
+  /** @param {MouseEvent} event */
+  const onChevron = event => {
     event.stopPropagation()
     toggle()
-  })
+  }
+  /** @param {MouseEvent} event */
+  const onArchive = event => {
+    event.preventDefault()
+    event.stopPropagation()
+    onDownloadArchive()
+  }
+  const dispose = () => {
+    header.removeEventListener('click', onHeader)
+    chevron.removeEventListener('click', onChevron)
+    archiveLink.removeEventListener('click', onArchive)
+    // The retired ZIP action has no destination; leave authored file links alone.
+    if (archiveLink.getAttribute('href') === '#') archiveLink.removeAttribute('href')
+  }
 
   group.append(header, body)
-  return group
+  try {
+    header.addEventListener('click', onHeader)
+    chevron.addEventListener('click', onChevron)
+    archiveLink.addEventListener('click', onArchive)
+  } catch (error) {
+    dispose()
+    throw error
+  }
+  return { element: group, dispose }
 }
 
 // ── Variant B: Pill ─────────────────────────────────────────────────────────

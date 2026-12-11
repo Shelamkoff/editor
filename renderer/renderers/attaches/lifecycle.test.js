@@ -36,11 +36,14 @@ function mount() {
   } }
   doc.createElement = tag => ({
     ownerDocument: doc, tagName: tag, children: [], style: {}, listeners: new Map(), attributes: new Map(),
-    setAttribute(name, value) { this.attributes.set(name, String(value)) }, classList: { toggle() {} },
+    setAttribute(name, value) { this.attributes.set(name, String(value)) },
+    getAttribute(name) { return this.attributes.get(name) ?? null },
+    removeAttribute(name) { this.attributes.delete(name) }, classList: { toggle() {} },
     dispatchEvent(event) { errors.push(event.detail?.error ?? event); return true },
     append(...children) { this.children.push(...children) },
     appendChild(child) { this.children.push(child); return child },
     addEventListener(name, callback) { this.listeners.set(name, callback) },
+    removeEventListener(name, callback) { if (this.listeners.get(name) === callback) this.listeners.delete(name) },
     click() {
       if (this.download) {
         downloads.push(this.download)
