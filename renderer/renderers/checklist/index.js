@@ -22,7 +22,7 @@ function itemLabel(content) {
  * Checklist block renderer
  * @param {string} classPrefix
  * @param {Record<string, import('../../../shared/localeTypes').LocaleValue>} locale
- * @returns {import('../../types').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').ChecklistBlock>}
+ * @returns {import('../../runtimeTypes.js').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').ChecklistBlock>}
  */
 export function createChecklistRenderer(classPrefix, locale) {
   const fallback = 'Checklist item'
@@ -34,7 +34,7 @@ export function createChecklistRenderer(classPrefix, locale) {
 
     /**
      * @param {import('../../../shared/blockDataTypes.js').ChecklistBlock} block
-     * @param {import('../../types').InlineParser} parseInline
+     * @param {import('../../runtimeTypes.js').InlineParser} parseInline
      * @returns {HTMLElement}
      */
     render(block, parseInline, context = { ownerDocument: globalThis.document }) {

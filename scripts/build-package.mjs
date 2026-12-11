@@ -3,6 +3,7 @@ import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { generateDeclarations } from './generate-declarations.mjs'
+import { buildSplitPackages } from './build-split-packages.mjs'
 
 const editorRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const sourceRoots = ['core', 'inline-plugins', 'inline-tools', 'locale', 'plugin-kit', 'plugins', 'preset', 'renderer', 'shared']
@@ -150,4 +151,5 @@ export async function buildPackage(distRoot = join(editorRoot, 'dist')) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   await buildPackage()
+  await buildSplitPackages(editorRoot, join(editorRoot, 'dist'))
 }

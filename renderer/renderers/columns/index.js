@@ -16,7 +16,7 @@ const LAYOUT_GRIDS = {
  * Columns layout block renderer
  * @param {string} classPrefix
  * @param {Record<string, import('../../../shared/localeTypes').LocaleValue>} _locale
- * @returns {import('../../types').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').ColumnsBlock>}
+ * @returns {import('../../runtimeTypes.js').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').ColumnsBlock>}
  */
 export function createColumnsRenderer(classPrefix, _locale) {
     return {
@@ -26,7 +26,7 @@ export function createColumnsRenderer(classPrefix, _locale) {
 
         /**
          * @param {import('../../../shared/blockDataTypes.js').ColumnsBlock} block
-         * @param {import('../../types').InlineParser} parseInline
+         * @param {import('../../runtimeTypes.js').InlineParser} parseInline
          * @returns {HTMLElement}
          */
         render(block, parseInline, context = { ownerDocument: globalThis.document }) {

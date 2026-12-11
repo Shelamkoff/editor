@@ -8,7 +8,7 @@ const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.
  * Delimiter block renderer
  * @param {string} classPrefix
  * @param {Record<string, import('../../../shared/localeTypes').LocaleValue>} _locale
- * @returns {import('../../types').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').DelimiterBlock>}
+ * @returns {import('../../runtimeTypes.js').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').DelimiterBlock>}
  */
 export function createDelimiterRenderer(classPrefix, _locale) {
   return {
@@ -18,7 +18,7 @@ export function createDelimiterRenderer(classPrefix, _locale) {
 
     /**
      * @param {import('../../../shared/blockDataTypes.js').DelimiterBlock} _block
-     * @param {import('../../types').InlineParser} _parseInline
+     * @param {import('../../runtimeTypes.js').InlineParser} _parseInline
      * @returns {HTMLElement}
      */
     render(_block, _parseInline, context = { ownerDocument: globalThis.document }) {

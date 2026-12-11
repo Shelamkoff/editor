@@ -5,7 +5,7 @@ import { parseInline } from '../../shared/sanitize/parseInline.js'
 import { acquireContentStyles, acquireStyleUrls } from '../../shared/styleRegistry.js'
 
 /** @typedef {import('../../shared/blockDataTypes.js').CarouselData} CarouselData */
-/** @typedef {import('../../renderer/types.js').CarouselRendererConfig['runtimePresets']} RuntimePresets */
+/** @typedef {import('../../renderer/carouselTypes.js').CarouselRendererConfig['runtimePresets']} RuntimePresets */
 
 /**
  * Render a disposable, read-only playback of a settings draft in its container.

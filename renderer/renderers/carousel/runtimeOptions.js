@@ -80,8 +80,8 @@ export function createRuntimeOptions(settings, label, lazy, t) {
 
 /** Apply a host preset while retaining built-in plugins unless it replaces them by name.
  * @param {RuntimeOptions} options
- * @param {import('../../types.js').CarouselRuntimePreset | undefined} preset
- * @param {Omit<import('../../types.js').CarouselRuntimePresetContext,'plugins'>} context
+ * @param {import('../../carouselTypes.js').CarouselRuntimePreset | undefined} preset
+ * @param {Omit<import('../../carouselTypes.js').CarouselRuntimePresetContext,'plugins'>} context
  * @returns {RuntimeOptions}
  */
 export function applyRuntimePreset(options, preset, context) {

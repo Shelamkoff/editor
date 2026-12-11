@@ -11,7 +11,7 @@ const PLACEHOLDER_RE = /\{\{([A-Za-z0-9_-]+)\}\}/g
  *
  * @param {DocumentFragment} fragment
  * @param {Record<string, import('../shared/documentTypes.js').EditorInlineWidget> | null | undefined} inline
- * @param {Map<string, import('./types').InlineWidgetRenderer>} registry
+ * @param {Map<string, import('./runtimeTypes.js').InlineWidgetRenderer>} registry
  * @param {Document} ownerDocument
  * @returns {DocumentFragment}
  */

@@ -32,7 +32,7 @@ const viewerThemeProperties = [
  * Create the gallery renderer and own image notifications and opened viewers.
  * @param {string} classPrefix
  * @param {Record<string, import('../../../shared/localeTypes').LocaleValue>} locale
- * @returns {import('../../types').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').GalleryBlock>}
+ * @returns {import('../../runtimeTypes.js').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').GalleryBlock>}
  */
 export function createGalleryRenderer(classPrefix, locale) {
   /** @type {WeakMap<HTMLElement, Set<{ destroy(): void }>>} */
@@ -46,8 +46,8 @@ export function createGalleryRenderer(classPrefix, locale) {
 
     /**
      * @param {import('../../../shared/blockDataTypes.js').GalleryBlock} block
-     * @param {import('../../types').InlineParser} parseInline
-     * @param {import('../../types').RendererContext} context
+     * @param {import('../../runtimeTypes.js').InlineParser} parseInline
+     * @param {import('../../runtimeTypes.js').RendererContext} context
      * @returns {HTMLElement}
      */
     render(block, parseInline, context = { ownerDocument: globalThis.document }) {

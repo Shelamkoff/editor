@@ -1,0 +1,35 @@
+{
+  "name": "@shelamkoff/rector-plugin-paragraph",
+  "version": "2.0.1",
+  "type": "module",
+  "license": "MIT",
+  "files": [
+    "dist"
+  ],
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Shelamkoff/editor.git",
+    "directory": "packages/plugin-paragraph"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "description": "Rector paragraph editing plugin",
+  "exports": {
+    ".": {
+      "types": "./dist/plugins/paragraph/index.d.ts",
+      "import": "./dist/plugins/paragraph/index.js"
+    },
+    "./styles.css": "./dist/styles/plugins/paragraph.css"
+  },
+  "dependencies": {
+    "@shelamkoff/rector-model": "2.0.1"
+  }
+}

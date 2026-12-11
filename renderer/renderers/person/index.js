@@ -30,7 +30,7 @@ const SOCIAL_ICONS = Object.assign(Object.create(null), {
  * Person/author card block renderer — supports multi-person with carousel
  * @param {string} classPrefix
  * @param {Record<string, import('../../../shared/localeTypes').LocaleValue>} locale
- * @returns {import('../../types').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').PersonBlock>}
+ * @returns {import('../../runtimeTypes.js').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').PersonBlock>}
  */
 export function createPersonRenderer(classPrefix, /** @type {Record<string, import('../../../shared/localeTypes').LocaleValue>} */ locale) {
     const t = (/** @type {string} */ key, /** @type {string} */ fallback) => localeText(locale, key, fallback)
@@ -45,8 +45,8 @@ export function createPersonRenderer(classPrefix, /** @type {Record<string, impo
 
         /**
          * @param {import('../../../shared/blockDataTypes.js').PersonBlock} block
-         * @param {import('../../types').InlineParser} parseInline
-         * @param {import('../../types').RendererContext} context
+         * @param {import('../../runtimeTypes.js').InlineParser} parseInline
+         * @param {import('../../runtimeTypes.js').RendererContext} context
          * @returns {HTMLElement}
          */
         render(block, parseInline, context = { ownerDocument: globalThis.document }) {
@@ -219,7 +219,7 @@ export function createPersonRenderer(classPrefix, /** @type {Record<string, impo
 
 /**
  * @param {any} person
- * @param {import('../../types').InlineParser} parseInline
+ * @param {import('../../runtimeTypes.js').InlineParser} parseInline
  * @param {string} p
  * @param {(key: string, fallback: string) => string} t
  * @returns {HTMLElement}

@@ -7,7 +7,7 @@
  *
  * @param {unknown} input
  * @param {string} [label]
- * @returns {import('./types').PollRendererConfig | undefined}
+ * @returns {import('./pollTypes.js').PollRendererConfig | undefined}
  */
 export function snapshotPollRendererConfig(input, label = 'EditorRenderer blockConfigs.poll') {
   if (input === undefined) return undefined

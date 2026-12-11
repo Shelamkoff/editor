@@ -1,0 +1,41 @@
+{
+  "name": "@shelamkoff/rector-model",
+  "version": "2.0.1",
+  "type": "module",
+  "license": "MIT",
+  "files": [
+    "dist"
+  ],
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Shelamkoff/editor.git",
+    "directory": "packages/model"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "description": "Shared document, schema and extension contracts for Rector",
+  "exports": {
+    "./types": {
+      "types": "./dist/shared/documentTypes.d.ts"
+    },
+    "./plugin-kit": {
+      "types": "./dist/plugin-kit/index.d.ts",
+      "import": "./dist/plugin-kit/index.js"
+    },
+    "./plugin-kit/types": {
+      "types": "./dist/plugin-kit/types.d.ts"
+    },
+    "./*.js": {
+      "types": "./dist/*.d.ts",
+      "import": "./dist/*.js"
+    }
+  }
+}

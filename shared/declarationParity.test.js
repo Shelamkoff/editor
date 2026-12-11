@@ -179,9 +179,10 @@ test('public declarations compile for NodeNext and Bundler consumers', () => {
 })
 
 test('public editor and renderer derive document shapes from the neutral shared contract', async () => {
-  const [publicTypes, rendererTypes, sharedTypes, blockDataTypes, pluginLoader] = await Promise.all([
+  const [publicTypes, rendererTypes, runtimeRendererTypes, sharedTypes, blockDataTypes, pluginLoader] = await Promise.all([
     readFile(new URL('core/publicTypes.d.ts', declarationRoot), 'utf8'),
     readFile(new URL('renderer/types.d.ts', declarationRoot), 'utf8'),
+    readFile(new URL('renderer/runtimeTypes.d.ts', declarationRoot), 'utf8'),
     readFile(new URL('shared/documentTypes.d.ts', declarationRoot), 'utf8'),
     readFile(new URL('shared/blockDataTypes.d.ts', declarationRoot), 'utf8'),
     readFile(new URL('plugins/async.d.ts', declarationRoot), 'utf8'),
@@ -189,7 +190,8 @@ test('public editor and renderer derive document shapes from the neutral shared 
 
   assert.doesNotMatch(publicTypes, /from ['"]\.\.\/renderer\//)
   assert.match(publicTypes, /from ['"]\.\.\/shared\/documentTypes\.js['"]/)
-  assert.match(rendererTypes, /from ['"]\.\.\/shared\/documentTypes\.js['"]/)
+  assert.match(rendererTypes, /from ['"]\.\/runtimeTypes\.js['"]/)
+  assert.match(runtimeRendererTypes, /from ['"]\.\.\/shared\/documentTypes\.js['"]/)
   assert.match(sharedTypes, /export interface EditorOutputData/)
   assert.match(sharedTypes, /export interface EditorBlockData/)
   assert.match(sharedTypes, /export interface EditorInlineWidget/)

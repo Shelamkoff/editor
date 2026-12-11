@@ -20,8 +20,8 @@ const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.
  * remote counts and voters are owned by the mounted renderer instance.
  * @param {string} classPrefix
  * @param {Record<string, any>} locale
- * @param {import('../../types').PollRendererConfig} [config]
- * @returns {import('../../types').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').PollBlock>}
+ * @param {import('../../pollTypes.js').PollRendererConfig} [config]
+ * @returns {import('../../runtimeTypes.js').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').PollBlock>}
  */
 export function createPollRenderer(classPrefix, locale, config = {}) {
   config = snapshotPollRendererConfig(config) ?? {}
@@ -47,7 +47,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
    *   pendingControlDisposers: Array<() => void> | null,
    *   controller: AbortController | null,
    *   unsubscribe: (() => void) | null,
-   *   parseInline: import('../../types').InlineParser,
+   *   parseInline: import('../../runtimeTypes.js').InlineParser,
    *   ownerDocument: Document,
    * }>} */
   const states = new WeakMap()

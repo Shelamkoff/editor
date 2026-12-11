@@ -9,7 +9,7 @@ const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.
  * Data: { style: 'ordered' | 'unordered', items: Array<{ id: string, text: string }> }
  * @param {string} classPrefix
  * @param {Record<string, import('../../../shared/localeTypes').LocaleValue>} _locale
- * @returns {import('../../types').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').ListBlock>}
+ * @returns {import('../../runtimeTypes.js').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').ListBlock>}
  */
 export function createListRenderer(classPrefix, _locale) {
   return {
@@ -19,7 +19,7 @@ export function createListRenderer(classPrefix, _locale) {
 
     /**
      * @param {import('../../../shared/blockDataTypes.js').ListBlock} block
-     * @param {import('../../types').InlineParser} parseInline
+     * @param {import('../../runtimeTypes.js').InlineParser} parseInline
      * @returns {HTMLElement}
      */
     render(block, parseInline, context = { ownerDocument: globalThis.document }) {

@@ -17,8 +17,8 @@ const markupControlNames = new Set(['arrows', 'dots', 'thumbnails'])
  * Create the mixed-media carousel renderer and own its Carousel instances.
  * @param {string} classPrefix
  * @param {Record<string, import('../../../shared/localeTypes').LocaleValue>} locale
- * @param {import('../../types.js').CarouselRendererConfig} [config]
- * @returns {import('../../types').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').CarouselBlock>}
+ * @param {import('../../carouselTypes.js').CarouselRendererConfig} [config]
+ * @returns {import('../../runtimeTypes.js').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').CarouselBlock>}
  */
 export function createCarouselRenderer(classPrefix, locale, config) {
   const runtimePresets = snapshotCarouselRendererConfig(config)?.runtimePresets

@@ -38,7 +38,7 @@ const ICON_CHECK = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="1
  * @see https://highlightjs.org/
  * @param {string} classPrefix
  * @param {Record<string, import('../../../shared/localeTypes').LocaleValue>} locale
- * @returns {import('../../types').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').CodeBlock>}
+ * @returns {import('../../runtimeTypes.js').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').CodeBlock>}
  */
 export function createCodeRenderer(classPrefix, /** @type {Record<string, import('../../../shared/localeTypes').LocaleValue>} */ locale) {
     /** @type {WeakMap<HTMLElement, ReturnType<typeof createCopyFeedback>>} */
@@ -53,8 +53,8 @@ export function createCodeRenderer(classPrefix, /** @type {Record<string, import
 
         /**
          * @param {import('../../../shared/blockDataTypes.js').CodeBlock} block
-         * @param {import('../../types').InlineParser} _parseInline
-         * @param {import('../../types').RendererContext} context
+         * @param {import('../../runtimeTypes.js').InlineParser} _parseInline
+         * @param {import('../../runtimeTypes.js').RendererContext} context
          * @returns {HTMLElement}
          */
         render(block, _parseInline, context = { ownerDocument: globalThis.document }) {

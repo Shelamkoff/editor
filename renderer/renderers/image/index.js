@@ -42,7 +42,7 @@ function applyInlineStyles(img, figure, styles, expanded, withBackground) {
  * Image block renderer
  * @param {string} classPrefix
  * @param {Record<string, import('../../../shared/localeTypes').LocaleValue>} _locale
- * @returns {import('../../types').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').ImageBlock>}
+ * @returns {import('../../runtimeTypes.js').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').ImageBlock>}
  */
 export function createImageRenderer(classPrefix, _locale) {
   return {
@@ -52,7 +52,7 @@ export function createImageRenderer(classPrefix, _locale) {
 
     /**
      * @param {import('../../../shared/blockDataTypes.js').ImageBlock} block
-     * @param {import('../../types').InlineParser} parseInline
+     * @param {import('../../runtimeTypes.js').InlineParser} parseInline
      * @returns {HTMLElement}
      */
     render(block, parseInline, context = { ownerDocument: globalThis.document }) {

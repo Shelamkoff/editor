@@ -79,7 +79,7 @@ function loadCarouselSettings(context,options){
 /**
  * Create an immutable mixed-media Carousel block definition with optional upload and custom source actions.
  * @param {{uploadFile?:UploadFn,actions?:SourceAction[],injectStyles?:boolean,css?:string,
- *   runtimePresets?:import('../../renderer/types.js').CarouselRendererConfig['runtimePresets']}} [config]
+ *   runtimePresets?:import('../../renderer/carouselTypes.js').CarouselRendererConfig['runtimePresets']}} [config]
  * @returns {import('../../plugin-kit/types').BlockPluginDefinition<any>}
  */
 export function createCarouselPlugin(config={}){

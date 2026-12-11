@@ -12,7 +12,7 @@ const ICON_CHEVRON = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height=
  * Toggle (accordion) block renderer
  * @param {string} classPrefix
  * @param {Record<string, import('../../../shared/localeTypes').LocaleValue>} _locale
- * @returns {import('../../types').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').ToggleBlock>}
+ * @returns {import('../../runtimeTypes.js').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').ToggleBlock>}
  */
 export function createToggleRenderer(classPrefix, _locale) {
     return {
@@ -22,7 +22,7 @@ export function createToggleRenderer(classPrefix, _locale) {
 
         /**
          * @param {import('../../../shared/blockDataTypes.js').ToggleBlock} block
-         * @param {import('../../types').InlineParser} parseInline
+         * @param {import('../../runtimeTypes.js').InlineParser} parseInline
          * @returns {HTMLElement}
          */
         render(block, parseInline, context = { ownerDocument: globalThis.document }) {

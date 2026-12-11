@@ -17,7 +17,7 @@ const TEMPLATES = ['horizontal', 'compact', 'large-top', 'minimal', 'twitter', '
  *
  * @param {string} classPrefix
  * @param {Record<string, import('../../../shared/localeTypes').LocaleValue>} _locale
- * @returns {import('../../types').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').LinkPreviewBlock>}
+ * @returns {import('../../runtimeTypes.js').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').LinkPreviewBlock>}
  */
 export function createLinkPreviewRenderer(classPrefix, _locale) {
     const p = `${classPrefix}-link-preview`
@@ -29,7 +29,7 @@ export function createLinkPreviewRenderer(classPrefix, _locale) {
 
         /**
          * @param {import('../../../shared/blockDataTypes.js').LinkPreviewBlock} block
-         * @param {import('../../types').InlineParser} _parseInline
+         * @param {import('../../runtimeTypes.js').InlineParser} _parseInline
          * @returns {HTMLElement}
          */
         render(block, _parseInline, context = { ownerDocument: globalThis.document }) {

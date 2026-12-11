@@ -6,7 +6,7 @@ const STYLES_URL = new URL('./styles.css', import.meta.url).href
 /**
  * Create a read-only mention renderer that shares the editor widget schema.
  * @param {string} [trigger='@'] Presentation trigger used before the mention label.
- * @returns {import('../../renderer/types').InlineWidgetRenderer<{id:string,name:string}>}
+ * @returns {import('../../renderer/runtimeTypes.js').InlineWidgetRenderer<{id:string,name:string}>}
  */
 export function createMentionRenderer(trigger = '@') {
   if (typeof trigger !== 'string' || Array.from(trigger).length !== 1) {

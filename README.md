@@ -52,6 +52,38 @@ const documentData = editor.save()
 
 Persist `documentData` using your application’s storage and pass it to the editor or `EditorRenderer` later. [Getting started](https://shelamkoff.github.io/editor/guide/getting-started) · [Rendering documents](https://shelamkoff.github.io/editor/guide/rendering)
 
+## Split packages
+
+The existing `@shelamkoff/rector` and `@shelamkoff/rector/renderer` imports provide the full v2 distribution. The split packages use the same document format.
+
+| Package | Contents |
+| --- | --- |
+| `@shelamkoff/rector-core` | The editor runtime. Its dependencies include the paragraph plugin. |
+| `@shelamkoff/rector-renderer` | The read-only runtime. It registers the paragraph renderer from its own package. |
+| `@shelamkoff/rector-plugin-*` | An editing plugin for one block or inline widget. |
+| `@shelamkoff/rector-renderer-*` | A read-only renderer for one block or inline widget. |
+| `@shelamkoff/rector-model` | The shared document format, schemas and extension contracts. |
+| `@shelamkoff/rector-inline-tools` | Text formatting tools and their preset. |
+
+Block plugins and renderers expose their own `styles.css` entry. Register optional editing plugins and read-only renderers where you use them.
+
+```js
+import { createEditor, createParagraphPlugin } from '@shelamkoff/rector-core'
+import { EditorRenderer } from '@shelamkoff/rector-renderer'
+import { createHeadingPlugin } from '@shelamkoff/rector-plugin-heading'
+import { createHeaderRenderer } from '@shelamkoff/rector-renderer-heading'
+
+const editor = createEditor({
+  holder: document.querySelector('#editor'),
+  plugins: [createParagraphPlugin(), createHeadingPlugin()],
+})
+const renderer = new EditorRenderer()
+renderer.registerRenderer(createHeaderRenderer('editor', {}))
+renderer.renderTo(editor.save(), document.querySelector('#article'))
+```
+
+`npm run build` generates the root distribution and the individual workspace packages. `npm run test:package` checks separately installed tarballs as well as the existing package.
+
 ## Table of contents
 
 The TOC plugin creates a nested outline and updates it as headings change. Install it alongside Rector 2.

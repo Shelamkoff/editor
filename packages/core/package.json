@@ -1,0 +1,46 @@
+{
+  "name": "@shelamkoff/rector-core",
+  "version": "2.0.1",
+  "type": "module",
+  "license": "MIT",
+  "files": [
+    "dist"
+  ],
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Shelamkoff/editor.git",
+    "directory": "packages/core"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "description": "Rector editor runtime",
+  "dependencies": {
+    "@shelamkoff/event-bus": "^1.0.0",
+    "@shelamkoff/rector-model": "2.0.1",
+    "@shelamkoff/rector-plugin-paragraph": "2.0.1",
+    "dompurify": "3.4.17"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/core/standalone.d.ts",
+      "import": "./dist/core/standalone.js"
+    },
+    "./types": {
+      "types": "./dist/types.d.ts"
+    },
+    "./styles.css": "./dist/styles/editor.css",
+    "./styles/themes/*.css": "./dist/core/themes/*.css",
+    "./locale/*": {
+      "types": "./dist/core/locale/*.d.ts",
+      "import": "./dist/core/locale/*.js"
+    }
+  }
+}

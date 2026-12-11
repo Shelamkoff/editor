@@ -1,0 +1,37 @@
+{
+  "name": "@shelamkoff/rector-plugin-color",
+  "version": "2.0.1",
+  "type": "module",
+  "license": "MIT",
+  "files": [
+    "dist"
+  ],
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Shelamkoff/editor.git",
+    "directory": "packages/plugin-color"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "description": "Rector inline color swatch plugin",
+  "exports": {
+    ".": {
+      "types": "./dist/inline-plugins/color-plugin.d.ts",
+      "import": "./dist/inline-plugins/color-plugin.js"
+    },
+    "./styles.css": "./dist/styles/inline-plugins/color.css"
+  },
+  "dependencies": {
+    "@shelamkoff/color-picker": "^1.1.0",
+    "@shelamkoff/rector-model": "2.0.1",
+    "@shelamkoff/rector-renderer-color": "2.0.1"
+  }
+}

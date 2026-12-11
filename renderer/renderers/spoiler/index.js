@@ -16,7 +16,7 @@ let spoilerSequence = 0
  *
  * @param {string} classPrefix
  * @param {Record<string, import('../../../shared/localeTypes').LocaleValue>} locale
- * @returns {import('../../types').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').SpoilerBlock>}
+ * @returns {import('../../runtimeTypes.js').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').SpoilerBlock>}
  */
 export function createSpoilerRenderer(classPrefix, /** @type {Record<string, import('../../../shared/localeTypes').LocaleValue>} */ locale) {
     const t = (/** @type {string} */ key, /** @type {string} */ fallback) => localeText(locale, key, fallback)
@@ -31,7 +31,7 @@ export function createSpoilerRenderer(classPrefix, /** @type {Record<string, imp
 
         /**
          * @param {import('../../../shared/blockDataTypes.js').SpoilerBlock} block
-         * @param {import('../../types').InlineParser} parseInline
+         * @param {import('../../runtimeTypes.js').InlineParser} parseInline
          * @returns {HTMLElement}
          */
         render(block, parseInline, context = { ownerDocument: globalThis.document }) {

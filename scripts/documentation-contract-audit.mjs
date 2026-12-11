@@ -113,6 +113,7 @@ const publicTypes = parseDeclarations('core/publicTypes.d.ts')
 const pluginKitTypes = parseDeclarations('plugin-kit/types.d.ts')
 const inlineToolTypes = parseDeclarations('inline-tools/types.d.ts')
 const rendererTypes = parseDeclarations('renderer/types.d.ts')
+const rendererRuntimeTypes = parseDeclarations('renderer/runtimeTypes.d.ts')
 
 assertLocalizedGuideParity()
 
@@ -162,12 +163,17 @@ for (const interfaceName of [
   })
 }
 
-for (const interfaceName of ['RendererConfig', 'BlockRenderer', 'BlockRendererDefinition', 'InlineWidgetRenderer']) {
-  assertDocumented({
-    sourceFile: rendererTypes,
-    interfaceName,
-    documents: ['docs/guide/rendering.md', 'docs/ru/guide/rendering.md'],
-  })
+for (const [sourceFile, interfaceNames] of [
+  [rendererTypes, ['RendererConfig']],
+  [rendererRuntimeTypes, ['RendererConfig', 'BlockRenderer', 'BlockRendererDefinition', 'InlineWidgetRenderer']],
+]) {
+  for (const interfaceName of interfaceNames) {
+    assertDocumented({
+      sourceFile,
+      interfaceName,
+      documents: ['docs/guide/rendering.md', 'docs/ru/guide/rendering.md'],
+    })
+  }
 }
 
 assertNamesDocumented({

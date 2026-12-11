@@ -14,7 +14,7 @@ import { carouselLabel } from './settingsFields.js'
  * focusOwner?:HTMLElement,
  * basicFocusOwner?:HTMLElement,
  * updateBasicData?:import('../../plugin-kit/types').SettingsPanelContext<any>['updateData'],
- * runtimePresets?:import('../../renderer/types.js').CarouselRendererConfig['runtimePresets'],
+ * runtimePresets?:import('../../renderer/carouselTypes.js').CarouselRendererConfig['runtimePresets'],
  * preview?:{contentStyles?:readonly string[],t?:(key:string,fallback?:string)=>string,injectStyles?:boolean},
  * }} CarouselSettingsOptions */
 
