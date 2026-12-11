@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import {execFileSync,spawnSync} from 'node:child_process'
 import {resolve} from 'node:path'
 
@@ -7,7 +8,7 @@ const root=process.cwd()
 const paths=execFileSync('git',['ls-files','--cached','--others','--exclude-standard','-z'],{
  cwd:root,encoding:'utf8',maxBuffer:16*1024*1024,windowsHide:true,
 }).split('\0')
-const files=[...new Set(paths.filter(path=>/\.test\.[cm]?js$/.test(path)))].sort()
+const files=[...new Set(paths.filter(path=>/\.test\.[cm]?js$/.test(path)&&existsSync(resolve(root,path))))].sort()
 if(!files.length)throw new Error('No source Node tests found in this Git checkout')
 console.log(`Node test files: ${files.length}`)
 const env={...process.env}

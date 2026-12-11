@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 
 const editorRoot = fileURLToPath(new URL('..', import.meta.url))
 const runtimeExtensions = new Set(['.js', '.mjs'])
-const runtimeRoots = ['core', 'inline-plugins', 'inline-tools', 'locale', 'plugins', 'renderer', 'shared']
+const runtimeRoots = ['core', 'inline-tools', 'plugin-kit', 'plugins', 'renderer', 'shared']
 const packageJson = JSON.parse(await readFile(join(editorRoot, 'package.json'), 'utf8'))
 const declaredRuntimePackages = new Set([
   ...Object.keys(packageJson.dependencies ?? {}),

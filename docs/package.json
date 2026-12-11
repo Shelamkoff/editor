@@ -1,8 +1,0 @@
-{
-  "name": "rector-documentation",
-  "private": true,
-  "dependencies": {
-    "@shelamkoff/rector": "file:..",
-    "@shelamkoff/rector-toc-plugin": "0.1.1"
-  }
-}

@@ -20,30 +20,21 @@
     "types.d.ts",
     "core/**/*.js",
     "core/**/*.d.ts",
-    "inline-plugins/**/*.js",
-    "inline-plugins/**/*.d.ts",
-    "inline-tools/**/*.js",
-    "inline-tools/**/*.d.ts",
-    "locale/**/*.js",
-    "locale/**/*.d.ts",
-    "plugins/**/*.js",
-    "plugins/**/*.d.ts",
-    "preset/**/*.js",
+    "shared/**/*.js",
+    "shared/**/*.d.ts",
+    "plugin-kit/**/*.js",
+    "plugin-kit/**/*.d.ts",
     "renderer/**/*.js",
     "renderer/**/*.d.ts",
-    "shared/**/*.js",
-    "shared/**/*.d.ts"
+    "plugins/shared/**/*.js",
+    "inline-tools/**/*.d.ts"
   ],
   "exclude": [
-    ".declaration-probe",
-    ".npm-pack-cache",
-    ".package",
     ".package-tmp",
     "dist",
+    "packages",
     "node_modules",
     "tests",
-    "benchmarks",
-    "**/*.test.js",
-    "shared/runtime"
+    "**/*.test.js"
   ]
 }

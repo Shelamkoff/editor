@@ -5,12 +5,11 @@ import ts from 'typescript'
 
 const editorRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const workRoot = resolve(editorRoot, '..')
-const sourceRoots = ['core', 'inline-plugins', 'inline-tools', 'locale', 'plugin-kit', 'plugins', 'preset', 'renderer', 'shared']
+const sourceRoots = ['core', 'inline-tools', 'plugin-kit', 'plugins', 'renderer', 'shared']
 const excludedSegments = new Set(['tests', 'benchmarks', 'runtime', 'node_modules'])
 const handwrittenRuntimeDeclarations = new Set([
   'index.d.ts',
   'core/index.d.ts',
-  'inline-plugins/mention/index.d.ts',
 ])
 const declarationDependencySpecifiers = new Map([
   ['../../../cropper/src/index.js', '@shelamkoff/cropper'],

@@ -157,70 +157,43 @@ async function clearOutput(packageRoot) {
   return dist
 }
 
-export async function planSplitPackages(editorRoot, sourceRoot) {
-  const packagesRoot = await realpath(join(editorRoot, 'packages'))
-  if (relative(await realpath(editorRoot), packagesRoot) !== 'packages') throw new Error('Invalid packages directory')
-  const files = new Set((await readdir(sourceRoot, { recursive: true }))
-    .map(slash).filter(file => ['.js', '.d.ts', '.css'].some(extension => file.endsWith(extension))))
-  const graph = sourceGraph(sourceRoot, files)
-  const packages = new Map()
-  const directories = await readdir(packagesRoot, { withFileTypes: true })
-  for (const { name } of directories.filter(entry => entry.isDirectory())) {
-    const root = await realpath(join(packagesRoot, name))
-    if (relative(packagesRoot, root) !== name) throw new Error('Package resolves outside its workspace: ' + root)
-    const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
-    const entries = name === 'model'
-      ? new Set(['plugin-kit/index.js', 'plugin-kit/index.d.ts', 'plugin-kit/types.d.ts', 'core/types.d.ts'])
-      : entryPoints(manifest, files)
-    packages.set(name, { root, manifest, entries })
-  }
+async function planCorePackages(editorRoot, sourceRoot) {
+  const root = await realpath(editorRoot)
+  const modelRoot = await realpath(join(editorRoot, 'packages', 'model'))
+  if (relative(root, modelRoot) !== join('packages', 'model')) throw new Error('Invalid model directory')
 
-  const model = packages.get('model')
-  const editor = packages.get('core')
-  const renderer = packages.get('renderer')
-  const baseFiles = await graph.trace([...editor.entries, ...renderer.entries])
-  const baseHelpers = [...baseFiles].filter(isModelModule)
-  const schemaFiles = [...files].filter(file => file.startsWith('shared/blockSchemas/')
-    || ['shared/inlineSchemas/mention.js', 'shared/inlineSchemas/mention.d.ts'].includes(file))
-  const modelFiles = await graph.trace(new Set([...model.entries, ...baseHelpers, ...schemaFiles, 'renderer/runtimeTypes.d.ts']))
+  const files = new Set((await readdir(sourceRoot, { recursive: true })).map(slash)
+    .filter(file => ['.js', '.d.ts', '.css'].some(extension => file.endsWith(extension))))
+  const graph = sourceGraph(sourceRoot, files)
+  const coreManifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
+  const modelManifest = JSON.parse(await readFile(join(modelRoot, 'package.json'), 'utf8'))
+  const modelEntries = [...files].filter(isModelModule)
+  const modelFiles = await graph.trace(new Set([...modelEntries, 'core/types.d.ts', 'renderer/runtimeTypes.d.ts']))
   const owners = new Map()
   for (const file of modelFiles) {
     if (!file.endsWith('.css')) {
-      registerOwner(owners, file, model.manifest.name, model.manifest.name + '/' + (file.endsWith('.d.ts') ? file.slice(0, -5) + '.js' : file))
+      const modulePath = file.endsWith('.d.ts') ? file.slice(0, -5) + '.js' : file
+      registerOwner(owners, file, modelManifest.name, modelManifest.name + '/' + modulePath)
     }
   }
 
-  for (const [name, { manifest }] of packages) {
-    if (name === 'model') continue
-    for (const [key, spec] of Object.entries(manifest.exports)) {
-      if (key.includes('*') || typeof spec !== 'object') continue
-      const target = manifest.name + (key === '.' ? '' : key.slice(1))
-      for (const entry of exportTargets(spec)) {
-        const file = entry.slice('./dist/'.length)
-        // The model's type modules remain shareable even when an engine exposes the same declarations.
-        if (!modelFiles.has(file)) registerOwner(owners, file, manifest.name, target)
-      }
-    }
-  }
-
-  const plans = new Map()
-  for (const [name, target] of packages) {
-    const files = name === 'model' ? modelFiles : await graph.trace(target.entries, target.manifest.name, owners)
-    plans.set(name, { ...target, ...await prepareFiles(graph, files, target.manifest, owners) })
-  }
-  return plans
+  const core = await graph.trace(entryPoints(coreManifest, files), coreManifest.name, owners)
+  return [
+    { root, manifest: coreManifest, ...await prepareFiles(graph, core, coreManifest, owners) },
+    { root: modelRoot, manifest: modelManifest, ...await prepareFiles(graph, modelFiles, modelManifest, new Map()) },
+  ]
 }
 
 export async function buildSplitPackages(editorRoot, sourceRoot) {
-  const packages = await planSplitPackages(editorRoot, sourceRoot)
-  for (const { manifest, dependencies } of packages.values()) {
+  const packages = await planCorePackages(editorRoot, sourceRoot)
+  for (const { manifest, dependencies } of packages) {
     const declared = Object.keys(manifest.dependencies ?? {}).sort()
     if (declared.join(',') !== dependencies.join(',')) {
       throw new Error(manifest.name + ' dependency list should be: ' + dependencies.join(', '))
     }
   }
 
-  for (const { root, output } of packages.values()) {
+  for (const { root, output } of packages) {
     const dist = await clearOutput(root)
     for (const [file, content] of output) {
       const destination = join(dist, file)
