@@ -303,11 +303,22 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
       fail(wrapper, state, new Error('Poll dataSource requires pollId'))
       return
     }
+    const controller = state.controller
     const connectionVersion = state.connectionVersion
     const voteVersion = ++state.voteVersion
+    const ownsVote = () => states.get(wrapper) === state && state.controller === controller
+      && !controller.signal.aborted && connectionVersion === state.connectionVersion && voteVersion === state.voteVersion
     state.submitting = true
     state.error = false
-    build(wrapper, state)
+    try { build(wrapper, state) }
+    catch (error) {
+      // No ballot has reached the provider yet. A failed view must not
+      // retain the submission lock or discard the pending selection.
+      if (ownsVote()) state.submitting = false
+      throw error
+    }
+    // Rendering may synchronously destroy the result.
+    if (!ownsVote()) return
 
     let voteRequest
     try {
@@ -315,11 +326,10 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
         pollId: state.data.pollId,
         optionIds: selected,
         revision: state.results.revision,
-        signal: state.controller.signal,
+        signal: controller.signal,
       })
     } catch (error) {
-      if (states.get(wrapper) === state && !state.controller.signal.aborted
-        && connectionVersion === state.connectionVersion && voteVersion === state.voteVersion) {
+      if (ownsVote()) {
         state.submitting = false
         fail(wrapper, state, error)
       }
@@ -327,16 +337,13 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
     }
 
     void Promise.resolve(voteRequest).then(result => {
-      if (states.get(wrapper) === state && !state.controller.signal.aborted
-        && connectionVersion === state.connectionVersion && voteVersion === state.voteVersion) {
+      if (ownsVote()) {
         accept(wrapper, state, result, 'vote')
       }
     }).catch(error => {
-      if (states.get(wrapper) === state && !state.controller.signal.aborted
-        && connectionVersion === state.connectionVersion && voteVersion === state.voteVersion) fail(wrapper, state, error)
+      if (ownsVote()) fail(wrapper, state, error)
     }).finally(() => {
-      if (states.get(wrapper) === state && !state.controller.signal.aborted
-        && connectionVersion === state.connectionVersion && voteVersion === state.voteVersion) {
+      if (ownsVote()) {
         state.submitting = false
         build(wrapper, state)
       }

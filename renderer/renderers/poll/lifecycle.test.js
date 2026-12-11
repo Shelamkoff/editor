@@ -1482,3 +1482,94 @@ test('failed Poll connection rendering aborts the provisional provider and ignor
   assert.equal(connections[0].releases, 1)
   assert.equal(connections[2].releases, 1)
 })
+
+test('renderer Poll can retry after inline rendering fails before a vote reaches its provider', async () => {
+  const doc = ownerDocument(), votes = [], errors = []
+  const failure = new Error('Temporary inline rendering failure')
+  let publish, signal, releases = 0, failOnce = false
+  const renderer = createPollRenderer('test', {}, {
+    dataSource: {
+      async load() { return { ...revisionResult('1', 3, 1), currentUserVote: ['yes'] } },
+      async vote(request) {
+        votes.push(request)
+        return { ...revisionResult('3', 1, 3), currentUserVote: request.optionIds }
+      },
+      subscribe(request) {
+        publish = request.onUpdate
+        signal = request.signal
+        return () => { releases++ }
+      },
+    },
+    onError: error => errors.push(error),
+  })
+  const output = renderer.render(block, value => {
+    if (failOnce) { failOnce = false; throw failure }
+    return { textContent: value }
+  }, { ownerDocument: doc })
+  const markers = () => output.querySelectorAll('.test-poll__marker')
+  const selection = () => markers().map(marker => marker.getAttribute('aria-pressed'))
+  const submit = () => output.querySelector('.test-poll__submit')
+  try {
+    await settle()
+    markers()[1].listeners.get('click')()
+    assert.deepEqual(selection(), ['false', 'true'])
+    failOnce = true
+    assert.throws(() => submit().listeners.get('click')(), error => error === failure)
+    assert.equal(votes.length, 0)
+    assert.equal(signal.aborted, false)
+
+    publish({ ...revisionResult('2', 2, 2), currentUserVote: ['yes'] })
+    assert.deepEqual(selection(), ['false', 'true'], 'the unsubmitted selection must survive')
+    assert.equal(submit().disabled, false, 'a failed pre-submit projection must not lock voting')
+    submit().listeners.get('click')()
+    await settle()
+    assert.equal(votes.length, 1)
+    assert.equal(votes[0].pollId, 'p')
+    assert.deepEqual(votes[0].optionIds, ['no'])
+    assert.equal(votes[0].revision, '2')
+    assert.equal(votes[0].signal, signal)
+    assert.deepEqual(output.querySelectorAll('.test-poll__pct').map(node => node.textContent), ['25%', '75%'])
+    assert.deepEqual(selection(), ['false', 'true'])
+    assert.deepEqual(errors, [], 'an inline renderer exception is not a provider failure')
+  } finally { renderer.destroy(output) }
+  assert.equal(signal.aborted, true)
+  assert.equal(releases, 1)
+})
+
+test('renderer Poll does not send a vote if pre-submit inline rendering destroys its output', async () => {
+  const doc = ownerDocument(), votes = [], errors = []
+  let output, retireOnParse = false, signal, releases = 0
+  const replacement = { textContent: 'Replacement' }
+  const renderer = createPollRenderer('test', {}, {
+    dataSource: {
+      async load() { return { ...revisionResult('1', 3, 1), currentUserVote: ['yes'] } },
+      async vote(request) { votes.push(request); return emptyResults() },
+      subscribe(request) {
+        signal = request.signal
+        return () => { releases++ }
+      },
+    },
+    onError: error => errors.push(error),
+  })
+  output = renderer.render(block, value => {
+    if (retireOnParse) {
+      retireOnParse = false
+      renderer.destroy(output)
+      output.replaceChildren(replacement)
+    }
+    return { textContent: value }
+  }, { ownerDocument: doc })
+  try {
+    await settle()
+    output.querySelectorAll('.test-poll__marker')[1].listeners.get('click')()
+    retireOnParse = true
+    output.querySelector('.test-poll__submit').listeners.get('click')()
+    await settle()
+    assert.deepEqual(votes, [])
+    assert.deepEqual(errors, [])
+    assert.equal(signal.aborted, true)
+    assert.equal(releases, 1)
+    assert.deepEqual(output.children, [replacement])
+  } finally { renderer.destroy(output) }
+  assert.equal(releases, 1)
+})
