@@ -1666,3 +1666,48 @@ for (const failureStage of ['inline', 'registration']) {
     } finally { renderer.destroy(live) }
   })
 }
+
+for (const reentrant of [false, true]) {
+  test(`failed live Poll projection releases only its own controls (reentrant successor: ${reentrant})`, async () => {
+    const f = subscriptionDocument(), failure = new Error('live projection failed')
+    let publish, failOnce = false
+    const renderer = createPollRenderer('test', {}, {
+      dataSource: {
+        async load() { return revisionResult('1', 2, 2) },
+        async vote() { return emptyResults() },
+        subscribe(request) { publish = request.onUpdate },
+      },
+    })
+    const output = renderer.render(block, value => {
+      if (failOnce && value === 'No') {
+        failOnce = false
+        if (reentrant) publish(revisionResult('3', 3, 1))
+        throw failure
+      }
+      return { textContent: value }
+    }, { ownerDocument: f.document })
+    const current = () => [...output.querySelectorAll('.test-poll__marker'), output.querySelector('.test-poll__submit')].filter(Boolean)
+    const percentages = () => output.querySelectorAll('.test-poll__pct').map(node => node.textContent)
+    try {
+      await settle()
+      const old = current(), previous = new Set(f.targets.keys())
+      failOnce = true
+      assert.throws(() => publish(revisionResult('2', 1, 3)), error => error === failure)
+      const live = new Set(current())
+      const provisional = [...f.targets.keys()].filter(node => !previous.has(node) && !live.has(node))
+      assert.equal(provisional.length, 2, 'both failed option controls must be examined')
+      for (const node of [...old, ...provisional]) assert.deepEqual(f.listeners(node), [])
+      if (reentrant) {
+        assert.deepEqual(percentages(), ['75%', '25%'])
+        assert.equal(live.size, 3)
+        assert.ok([...live].every(node => f.listeners(node).length > 0))
+      } else {
+        publish(revisionResult('3', 3, 1))
+        assert.deepEqual(percentages(), ['75%', '25%'])
+      }
+      f.click(current()[1])
+      assert.deepEqual(output.querySelectorAll('.test-poll__marker').map(node => node.getAttribute('aria-pressed')), ['false', 'true'])
+    } finally { renderer.destroy(output) }
+    assert.ok([...f.targets.keys()].every(node => f.listeners(node).length === 0))
+  })
+}
