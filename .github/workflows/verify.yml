@@ -35,4 +35,12 @@ jobs:
           EDITOR_TEST_NATIVE_INSERTION: ${{ matrix.node == '24' }}
       - name: Verify public editor behavior in Chromium
         if: matrix.node == '24'
-        run: node --test tests/browser/history-budget.mjs tests/browser/editor-lifecycle.mjs tests/browser/validation-reentry.mjs tests/browser/extension-setup-rollback.mjs tests/browser/inline-paste-pattern.mjs tests/browser/removal-order.mjs
+        run: >-
+          node --test
+          tests/browser/history-budget.mjs
+          tests/browser/editor-lifecycle.mjs
+          tests/browser/validation-reentry.mjs
+          tests/browser/extension-setup-rollback.mjs
+          tests/browser/inline-paste-pattern.mjs
+          tests/browser/removal-order.mjs
+          tests/browser/keyboard-focus.mjs

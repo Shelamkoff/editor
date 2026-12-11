@@ -83,7 +83,7 @@ export class KeyboardRouter {
     if (this.#controller.signal.aborted || this.#runtime.readOnly || event?.defaultPrevented || event?.isComposing || event?.keyCode === 229 || this.#isComposing()) return
 
     const ownerModeEpoch = this.#runtime.modeEpoch
-    const stillOwnKey = () => this.#canPresent()
+    const stillOwnKey = (focusVersion = this.#readNativeFocusVersion()) => this.#canPresent(focusVersion)
       && this.#runtime.modeEpoch === ownerModeEpoch
     const ownership = this.#ownership(event)
     // A target resolver may synchronously retire the keyboard owner or
@@ -267,10 +267,10 @@ export class KeyboardRouter {
         event.preventDefault?.()
         const fields=this.#reconciler.getEditableFields(previousId)
         const fieldKey=fields.at(-1)?.key
+        const focusVersion = this.#readNativeFocusVersion()
         this.#view.setCurrent(previousId)
-        // setCurrent can synchronously publish a newer explicit author focus.
-        // Never move the caret after another block reclaimed that decision.
-        if (!stillOwnKey() || this.#view.currentId !== previousId) return
+        // A current-block listener can take focus, even in the same block.
+        if (!stillOwnKey(focusVersion) || this.#view.currentId !== previousId) return
         this.#view.focus(previousId,{
           ...(fieldKey ? { fieldKey } : {}),
           offset: 'end',
@@ -290,8 +290,9 @@ export class KeyboardRouter {
       const nextId=this.#runtime.idAt(index+1)
       if(index>=0&&nextId){
         event.preventDefault?.()
+        const focusVersion = this.#readNativeFocusVersion()
         this.#view.setCurrent(nextId)
-        if (!stillOwnKey() || this.#view.currentId !== nextId) return
+        if (!stillOwnKey(focusVersion) || this.#view.currentId !== nextId) return
         this.#view.focus(nextId,{offset:'start'})
       }
       return

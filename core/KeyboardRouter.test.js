@@ -90,12 +90,12 @@ function harness({ reportError, inlineCommands = null, crossSelection = null, in
   return { router, runtime, calls, view, viewCalls, event, selection, reconciler, setBookmark: value => { bookmark = value }, field, owner, root, records }
 }
 
-test('Enter delegates an editable split to one runtime transaction', () => {
+test('Enter consumes the key and dispatches exactly one split of its editable range', () => {
   const { router, calls, event } = harness()
   const e = event('Enter')
   router.handleKeydown(e)
   assert.equal(e.prevented, true)
-  assert.deepEqual(calls[0], ['split', 'b', 'text', { start: 1, end: 1 }])
+  assert.deepEqual(calls, [['split', 'b', 'text', { start: 1, end: 1 }]])
   router.destroy()
 })
 
@@ -125,7 +125,7 @@ test('Backspace at field start merges with the preceding block', () => {
   const e = event('Backspace')
   router.handleKeydown(e)
   assert.equal(e.prevented, true)
-  assert.deepEqual(calls[0], ['merge', 'a', 'b'])
+  assert.deepEqual(calls, [['merge', 'a', 'b']])
   router.destroy()
 })
 
@@ -139,7 +139,7 @@ test('Delete at field end merges the following block', () => {
   const e = event('Delete')
   router.handleKeydown(e)
   assert.equal(e.prevented, true)
-  assert.deepEqual(calls[0], ['merge', 'b', 'c'])
+  assert.deepEqual(calls, [['merge', 'b', 'c']])
   router.destroy()
 })
 
@@ -157,7 +157,7 @@ test('Ctrl/Meta Z, Shift+Z and Y route exclusively through canonical history', (
   for (const handled of [ctrlUndo, ctrlRedo, metaUndo, yRedo]) {
     assert.equal(handled.prevented, true)
   }
-  assert.deepEqual(calls.slice(0, 4), [['undo'], ['redo'], ['undo'], ['redo']])
+  assert.deepEqual(calls, [['undo'], ['redo'], ['undo'], ['redo']])
   router.destroy()
 })
 
@@ -424,10 +424,16 @@ for (const key of ['Backspace', 'Delete']) {
 test('block shortcut commit observer teardown cannot reconcile a detached view', () => {
   const h = harness()
   h.runtime.prepareShortcutAction = () => ({ kind: 'update', data: { text: 'updated' } })
-  h.runtime.update = () => { h.router.destroy(); return true }
+  h.runtime.update = (id, producer) => {
+    const record = h.runtime.get(id)
+    Object.assign(record, producer(record))
+    h.router.destroy()
+    return true
+  }
   const key = h.event('x')
   assert.doesNotThrow(() => h.router.handleKeydown(key))
   assert.equal(key.prevented, true)
+  assert.deepEqual(h.records.map(record => record.data.text), ['A', 'updated', 'C'])
   assert.deepEqual(h.viewCalls, [], 'a successful shortcut updated presentation after destroy')
 })
 

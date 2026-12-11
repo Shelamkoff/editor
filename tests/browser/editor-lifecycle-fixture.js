@@ -24,6 +24,8 @@ async function observeLifecycle() {
       first.destroy()
     })
 
+    first.on('editor:ready', () => events.push('first:late-ready'))
+
     await Promise.resolve()
     const readyAfterDestroy = first.isReady
     const holderCleared = holder.childElementCount === 0

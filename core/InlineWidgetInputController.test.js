@@ -196,6 +196,13 @@ test('read-only or invalid runtime phases refuse the event before calling handle
 
 test('missing-range word deletion snapshots every editable widget when one occurrence opts in',()=>{
   const state=fixture()
+  const otherLabel={nodeType:3,textContent:'@Grace'}
+  const otherWidget={
+    isConnected:true,isContentEditable:true,textContent:'@Grace',firstChild:otherLabel,
+    contains(node){return node===this||node===otherLabel},
+  }
+  const contains=state.field.contains.bind(state.field)
+  state.field.contains=node=>contains(node)||otherWidget.contains(node)
   state.runtime.get=()=>({type:'paragraph'})
   state.projection.captureNativeField=()=>({
     blockId:'a',fieldKey:'text',fieldElement:state.field,
@@ -203,6 +210,10 @@ test('missing-range word deletion snapshots every editable widget when one occur
       id:'mention-1',type:'mention',fieldKey:'text',element:state.widget,
       beforeText:'@Ada',data:{id:'ada',name:'Ada'},
       optedIn:true,instance:{},
+    },{
+      id:'mention-2',type:'mention',fieldKey:'text',element:otherWidget,
+      beforeText:'@Grace',data:{id:'grace',name:'Grace'},
+      optedIn:false,instance:{},
     }],
   })
   const original={target:state.field,inputType:'deleteWordBackward',defaultPrevented:false,isTrusted:false}
@@ -210,7 +221,10 @@ test('missing-range word deletion snapshots every editable widget when one occur
     {blockId:'a',fieldKey:'text',mode:'rich-text',element:state.field},
     original,state.root.ownerDocument.defaultView.getSelection())
   assert.equal(snapshot?.blockType,'paragraph')
-  assert.equal(snapshot?.occurrences.length,1)
+  assert.deepEqual(snapshot?.occurrences.map(({id,optedIn})=>[id,optedIn]), [
+    ['mention-1',true],['mention-2',false],
+  ])
+  assert.equal(snapshot?.occurrences[1].element,otherWidget)
   assert.equal(snapshot?.originalEvent,original)
   assert.equal(snapshot?.trusted,false)
   assert.equal(snapshot?.fieldElement,state.field)

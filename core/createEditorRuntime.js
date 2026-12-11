@@ -625,6 +625,7 @@ export function createEditorRuntime(input){
     setReadOnly,
     inlineCommands,
     subscribe:(type,listener)=>events.on(type,payload=>{
+      if(destroyed&&type!=='editor:destroyed')return
       invokeObserver(listener,[payload],error=>reportDiagnostic('command.failed',`event:${type}`,error))
     }),
     isReady:()=>ready,

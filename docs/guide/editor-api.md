@@ -62,6 +62,7 @@ Snapshots never expose the mounted `element`. DOM is a projection of canonical s
 ## Events
 
 Subscribe through `editor.on(type, listener)`. It returns an unsubscribe function.
+Unsubscribing takes effect on subsequent emissions. Destroying the editor ends delivery of its current event and emits `editor:destroyed`.
 
 The `EditorEventName` union contains these public event names:
 

@@ -72,6 +72,8 @@ try {
     '--module', 'NodeNext', 'types.ts'], consumer)
   if (process.env.EDITOR_TEST_NATIVE_INSERTION === 'true') {
     run(join(root, 'tests/browser/native-insertion.mjs'), [], consumer)
+    run(join(root, 'tests/browser/pre-line-selection.mjs'), [], consumer)
+    run(join(root, 'tests/browser/clipboard-paste-ownership.mjs'), [], consumer)
   }
   console.log('The Rector Core and Rector Model archives install and resolve independently.')
 } finally {

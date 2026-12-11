@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
-import { access, copyFile, mkdir, mkdtemp } from 'node:fs/promises'
+import { access, copyFile, mkdtemp } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import { build } from 'vite'
-import { connectToChromiumPage } from './chromium-debugging.mjs'
-import { findChrome } from './environment.mjs'
+import { withChromiumFixture } from './chromium-debugging.mjs'
 
 async function withInstalledEditor(observe) {
   const consumer = process.cwd()
@@ -28,34 +25,10 @@ async function withInstalledEditor(observe) {
   const script = [bundle].flat().flatMap(result => result.output)
     .find(asset => asset.type === 'chunk' && asset.isEntry)
   assert.ok(script, 'The fixture bundle must contain an entry script')
-  const profile = join(directory, 'native-insertion-profile')
-  await mkdir(profile)
-  const pageUrl = 'about:blank'
-  const browser = spawn(findChrome(), [
-    '--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-    '--disable-background-networking', '--remote-debugging-address=127.0.0.1',
-    '--remote-debugging-port=0', '--user-data-dir=' + profile, pageUrl,
-  ], { stdio: 'ignore', windowsHide: true })
-  let debuggerPage
-  try {
-    await once(browser, 'spawn')
-    debuggerPage = await connectToChromiumPage(profile, browser, pageUrl)
-    const { frameTree } = await debuggerPage.send('Page.getFrameTree')
-    await debuggerPage.send('Page.setDocumentContent', {
-      frameId: frameTree.frame.id,
-      html: '<!doctype html><meta charset="utf-8"><base href="file:///"><div id="editor"></div>',
-    })
-    await debuggerPage.evaluate(script.code + '\n//# sourceURL=rector-installed-fixture.js')
-    const before = await debuggerPage.evaluate('nativeInsertionFixture.prepare()')
-    await observe(debuggerPage, before)
-  } finally {
-    debuggerPage?.close()
-    if (browser.pid && browser.exitCode === null && browser.signalCode === null) {
-      const exited = once(browser, 'exit', { signal: AbortSignal.timeout(5000) })
-      browser.kill()
-      await exited
-    }
-  }
+  await withChromiumFixture(join(directory, 'profile'), script.code, async page => {
+    const before = await page.evaluate('nativeInsertionFixture.prepare()')
+    await observe(page, before)
+  })
 }
 
 test('installed Core saves one trusted browser insertion and replays it', async () => {
@@ -100,5 +73,18 @@ test('installed Core commits one browser IME composition and restores it through
     assert.deepEqual(result.afterInput, { text: 'A日本B', history: [true, false] })
     assert.deepEqual(result.afterUndo, { undone: true, text: 'AB', history: [false, true] })
     assert.deepEqual(result.afterRedo, { redone: true, text: 'A日本B', history: [true, false] })
+  })
+})
+
+test('installed Core leaves history intact when the host cancels historyUndo beforeinput', async () => {
+  await withInstalledEditor(async (page, before) => {
+    assert.deepEqual(before, { text: 'AB', history: [false, false] })
+    await page.send('Input.insertText', { text: 'X' })
+    const cancelled = await page.evaluate('nativeInsertionFixture.cancelNativeUndo()')
+    assert.deepEqual(cancelled, { dispatched: false, defaultPrevented: true })
+    const result = await page.evaluate('nativeInsertionFixture.finish()')
+    assert.deepEqual(result.afterInput, { text: 'AXB', history: [true, false] })
+    assert.deepEqual(result.afterUndo, { undone: true, text: 'AB', history: [false, true] })
+    assert.deepEqual(result.afterRedo, { redone: true, text: 'AXB', history: [true, false] })
   })
 })

@@ -1,6 +1,9 @@
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { findChrome } from './environment.mjs'
 
 async function findDebugger(profile, browser, pageUrl) {
   const started = Date.now()
@@ -74,5 +77,34 @@ export async function connectToChromiumPage(profile, browser, pageUrl) {
       return result.result.value
     },
     close() { socket.close() },
+  }
+}
+
+export async function withChromiumFixture(profile, script, observe) {
+  const pageUrl = 'about:blank'
+  const browser = spawn(findChrome(), [
+    '--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+    '--disable-background-networking', '--remote-debugging-address=127.0.0.1',
+    '--remote-debugging-port=0', '--user-data-dir=' + profile, pageUrl,
+  ], { stdio: 'ignore', windowsHide: true })
+  let page
+  try {
+    await once(browser, 'spawn')
+    page = await connectToChromiumPage(profile, browser, pageUrl)
+    const { frameTree } = await page.send('Page.getFrameTree')
+    // Vite resolves bundled import.meta.url against this absolute base.
+    await page.send('Page.setDocumentContent', {
+      frameId: frameTree.frame.id,
+      html: '<!doctype html><meta charset="utf-8"><base href="file:///"><div id="editor"></div>',
+    })
+    await page.evaluate(script + '\n//# sourceURL=rector-chromium-fixture.js')
+    return await observe(page)
+  } finally {
+    page?.close()
+    if (browser.pid && browser.exitCode === null && browser.signalCode === null) {
+      const exited = once(browser, 'exit', { signal: AbortSignal.timeout(5000) })
+      browser.kill()
+      await exited
+    }
   }
 }

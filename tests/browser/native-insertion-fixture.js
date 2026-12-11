@@ -84,6 +84,18 @@ globalThis.nativeInsertionFixture = {
     return { text: savedText(), history: history(), visible: document.getElementById('text-field').textContent }
   },
 
+  cancelNativeUndo() {
+    holder.addEventListener('beforeinput', event => event.preventDefault(), { capture: true, once: true })
+    const event = new InputEvent('beforeinput', {
+      bubbles: true,
+      cancelable: true,
+      inputType: 'historyUndo',
+    })
+    const dispatched = document.getElementById('text-field').dispatchEvent(event)
+    return { dispatched, defaultPrevented: event.defaultPrevented }
+  },
+
+
   finish() {
     try {
       const afterInput = { text: savedText(), history: history() }
