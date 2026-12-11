@@ -466,6 +466,43 @@ async function renderApplicationPreset() {
   }
 }
 
+
+function rejectRetiredCarouselConstruction() {
+  let definition, root, retire = false, installs = 0, releases = 0
+  definition = createCarouselRenderer('editor', {}, { runtimePresets: {
+    lifecycle({ root: staged }) {
+      root = staged
+      return { plugins: [{
+        name: 'fixture-retire-renderer',
+        install() { installs++; if (retire) definition.destroy(staged) },
+        destroy() { releases++ },
+      }] }
+    },
+  } })
+  const block = { id: 'retired', type: 'carousel', dataVersion: 1, data: {
+    slides: [{ id: 'cover', type: 'image', src: pixel, alt: 'Cover' }],
+    options: { ...options, navigation: false, pagination: false, thumbnails: false,
+      autoplay: false, runtimePreset: 'lifecycle' },
+  } }
+  let sibling
+  try {
+    sibling = definition.render(block, () => document.createDocumentFragment(), { ownerDocument: document })
+    assert(sibling.querySelector('.carousel'), 'control output must own its interactive instance')
+    retire = true
+    let failure
+    try { definition.render(block, () => document.createDocumentFragment(), { ownerDocument: document }) }
+    catch (error) { failure = error }
+    assert(failure instanceof TypeError, 'retired construction must not be published')
+    assert(installs === 2, 'both plugin installations must actually run')
+    assert(releases === 1, 'a Carousel returned after its renderer retired must be disposed')
+    assert(!root.querySelector('.carousel'), 'late instance must release its DOM')
+    assert(sibling.querySelector('.carousel'), 'retirement must not affect a separate output')
+    definition.destroy(root)
+    assert(releases === 1, 'the late instance must not be disposed twice')
+  } finally { if (sibling) definition.destroy(sibling); if (root) definition.destroy(root) }
+  assert(releases === 2, 'the surviving instance must also be disposed')
+}
+
 function rejectClaimedCarouselRoot() {
   const holder = document.createElement('main')
   const outside = document.createElement('aside')
@@ -840,6 +877,8 @@ let summary, failure
 try {
   phase('renderer: reject claimed root')
   rejectClaimedCarouselRoot()
+  phase('renderer: reject retired constructor result')
+  rejectRetiredCarouselConstruction()
   summary = await run()
 } catch (error) {
   failure = describeBrowserError(error)

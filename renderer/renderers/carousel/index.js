@@ -127,6 +127,12 @@ export function createCarouselRenderer(classPrefix, locale, config) {
             })
             cleanup = embedded.destroy
           }
+          // A frame or media resource can be acquired after a reentrant
+          // destroy retired its renderer. Never hand that resource to a slide.
+          if (!ownerIsCurrent()) {
+            try { cleanup?.() } catch { /* Preserve the ownership failure. */ }
+            throw new Error('Carousel slide no longer belongs to its render document')
+          }
           return { element: figure, destroy: cleanup }
         }
         const thumb = slide.thumb ?? (slide.type === 'image' ? slide.src : slide.poster)
@@ -171,6 +177,12 @@ export function createCarouselRenderer(classPrefix, locale, config) {
         }
 
         const instance = new Carousel(root, slides, runtimeOptions)
+        if (instances.get(root) !== resources) {
+          // A host plugin may retire the renderer before the constructor
+          // returns its instance. The normal destroy path no longer owns it.
+          try { instance.destroy() } catch { /* Preserve the ownership failure. */ }
+          assertDetached()
+        }
         resources.carousel = instance
         assertDetached()
         root.querySelector('.carousel__arrow--prev')?.setAttribute('aria-label', t('previous', 'Previous slide'))
