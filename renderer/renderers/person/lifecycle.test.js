@@ -161,3 +161,83 @@ test('person renderer delivers the authored profile fields to the inline parser 
     assert.equal(avatar.alt, 'Ada Lovelace')
   } finally { renderer.destroy(rendered) }
 })
+
+for (const stage of ['before', 'after']) test(`failed Person observation (${stage} registration) retires only its provisional layout`, () => {
+  const f = layoutDocument()
+  const renderer = createPersonRenderer('test', {})
+  const render = () => renderer.render({ data: { persons: [{ name: 'A' }, { name: 'B' }] } },
+    value => Object.assign(f.document.createElement('span'), { textContent: value }), { ownerDocument: f.document })
+  const live = render(), liveObserver = f.observers[0]
+  liveObserver.fire()
+  const [liveFrame] = f.frames.keys()
+  const observerPrototype = f.document.defaultView.ResizeObserver.prototype
+  const observe = observerPrototype.observe
+  const failure = new Error('observe failed')
+  let failedTarget, lateFrame
+  observerPrototype.observe = function (target) {
+    failedTarget = target
+    if (stage === 'after') {
+      observe.call(this, target)
+      this.fire()
+      lateFrame = [...f.frames.entries()].find(([id]) => id !== liveFrame)?.[1]
+    }
+    throw failure
+  }
+  let recovered
+  try {
+    assert.throws(render, error => error === failure)
+    const retired = f.observers[1]
+    assert.equal(retired.targets.size, 0)
+    assert.deepEqual([...f.frames.keys()], [liveFrame])
+    assert.deepEqual([...liveObserver.targets], [live.children[0]])
+    Object.defineProperty(failedTarget, 'offsetWidth', {
+      get() { throw new Error('Failed renderer must not measure layout') },
+    })
+    retired.fire()
+    lateFrame?.()
+    assert.deepEqual([...f.frames.keys()], [liveFrame])
+    f.flushFrame(liveFrame)
+    observerPrototype.observe = observe
+    recovered = render()
+    const active = f.observers[2]
+    assert.deepEqual([...active.targets], [recovered.children[0]])
+    active.fire()
+    assert.equal(f.frames.size, 1)
+  } finally {
+    observerPrototype.observe = observe
+    if (recovered) renderer.destroy(recovered)
+    renderer.destroy(live)
+    f.observers.forEach(observer => observer.disconnect())
+    f.frames.clear()
+  }
+})
+
+test('Person destroy cancels queued layout even when observer disconnection fails', () => {
+  const f = layoutDocument()
+  const renderer = createPersonRenderer('test', {})
+  const output = renderer.render({ data: { persons: [{ name: 'A' }, { name: 'B' }] } },
+    value => Object.assign(f.document.createElement('span'), { textContent: value }), { ownerDocument: f.document })
+  const observer = f.observers[0]
+  observer.fire()
+  const [frame] = f.frames.keys(), lateFrame = f.frames.get(frame)
+  const disconnect = observer.disconnect.bind(observer)
+  const failure = new Error('disconnect failed')
+  observer.disconnect = () => { disconnect(); throw failure }
+  try {
+    assert.throws(() => renderer.destroy(output), error => error === failure)
+    assert.equal(observer.targets.size, 0)
+    assert.equal(f.frames.size, 0)
+    Object.defineProperty(output.children[0], 'offsetWidth', {
+      get() { throw new Error('Destroyed renderer must not measure layout') },
+    })
+    observer.fire()
+    lateFrame()
+    assert.equal(f.frames.size, 0)
+    renderer.destroy(output)
+  } finally {
+    observer.disconnect = disconnect
+    renderer.destroy(output)
+    disconnect()
+    f.frames.clear()
+  }
+})

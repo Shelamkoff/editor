@@ -188,10 +188,21 @@ export function createPersonRenderer(classPrefix, /** @type {Record<string, impo
                     })
                 })
                 resources.stopObserving = () => {
-                    observer.disconnect()
-                    if (frame !== null) view.cancelAnimationFrame(frame)
+                    const pendingFrame = frame
+                    frame = null
+                    try { observer.disconnect() }
+                    finally {
+                        if (pendingFrame !== null) view.cancelAnimationFrame(pendingFrame)
+                    }
                 }
-                observer.observe(carouselContainer)
+                try { observer.observe(carouselContainer) }
+                catch (error) {
+                    // A host observer may acquire its target before failing.
+                    // Retire layout authority before cleanup and preserve the original error.
+                    mounted.delete(wrapper)
+                    try { resources.stopObserving() } catch {}
+                    throw error
+                }
             }
 
             return wrapper
@@ -200,8 +211,8 @@ export function createPersonRenderer(classPrefix, /** @type {Record<string, impo
             const resources = mounted.get(element)
             if (!resources) return
             mounted.delete(element)
-            resources.stopObserving?.()
-            resources.carousel?.destroy()
+            try { resources.stopObserving?.() }
+            finally { resources.carousel?.destroy() }
         },
     }
 }
