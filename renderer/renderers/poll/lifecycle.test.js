@@ -1921,3 +1921,70 @@ test('Poll does not dispatch a vote from a control inserted before its publicati
     assert.deepEqual(votes[0].optionIds, ['no'])
   } finally { output.replaceChildren = replace; renderer.destroy(output) }
 })
+
+for (const operation of ['load', 'vote']) {
+  for (const outcome of ['fulfilled', 'rejected']) {
+    test(`renderer Poll contains a failed async ${operation} projection after a ${outcome} provider request`, async () => {
+      const doc = ownerDocument(), errors = [], votes = []
+      const providerFailure = new Error('Remote request failed')
+      const projectionFailure = new Error('Inline projection failed')
+      let finish, reject, publish, failProjection = false, failedParses = 0
+      const pending = () => new Promise((resolve, refuse) => { finish = resolve; reject = refuse })
+      const initial = { ...revisionResult('1', 3, 1), currentUserVote: ['yes'] }
+      const renderer = createPollRenderer('test', {}, {
+        dataSource: {
+          load() { return operation === 'load' ? pending() : Promise.resolve(initial) },
+          vote(request) {
+            votes.push(request)
+            return votes.length === 1 && operation === 'vote' ? pending()
+              : Promise.resolve({ ...revisionResult('4', 1, 3), currentUserVote: request.optionIds })
+          },
+          subscribe(request) { publish = request.onUpdate },
+        },
+        onError(error) { errors.push(error) },
+      })
+      const output = renderer.render({ ...block, data: { ...block.data, initialResults: initial } }, value => {
+        if (failProjection && value === 'No') { failedParses++; throw projectionFailure }
+        return { textContent: value }
+      }, { ownerDocument: doc })
+      const submit = () => output.querySelector('.test-poll__submit')
+      const selection = () => output.querySelectorAll('.test-poll__marker').map(node => node.getAttribute('aria-pressed'))
+      const percentages = () => output.querySelectorAll('.test-poll__pct').map(node => node.textContent)
+      try {
+        await settle()
+        if (operation === 'vote') {
+          output.querySelectorAll('.test-poll__marker')[1].listeners.get('click')()
+          submit().listeners.get('click')()
+          assert.equal(votes.length, 1)
+        }
+        assert.equal(typeof finish, 'function')
+        const old = [...output.children]
+        failProjection = true
+        if (outcome === 'fulfilled') finish({ ...revisionResult('2', 2, 2), currentUserVote: ['no'] })
+        else reject(providerFailure)
+        // The Node test runner must not observe an unhandled rejection.
+        await settle()
+        assert.deepEqual(errors, outcome === 'fulfilled' ? [projectionFailure] : [providerFailure, projectionFailure])
+        assert.equal(failedParses, 1, 'a failed completion must not repeatedly rebuild the same view')
+        assert.equal(output.children.length, old.length)
+        for (const [index, node] of old.entries()) assert.equal(output.children[index], node)
+
+        failProjection = false
+        publish({ ...revisionResult('3', 1, 3), currentUserVote: ['no'] })
+        assert.deepEqual(percentages(), ['25%', '75%'])
+        assert.deepEqual(selection(), ['false', 'true'])
+        assert.equal(submit().disabled, false)
+        assert.equal(output.querySelector('.test-poll__status'), null)
+        submit().listeners.get('click')()
+        await settle()
+        assert.equal(votes.length, operation === 'vote' ? 2 : 1)
+        assert.equal(votes.at(-1).revision, '3')
+        assert.deepEqual(votes.at(-1).optionIds, ['no'])
+        assert.deepEqual(errors, outcome === 'fulfilled' ? [projectionFailure] : [providerFailure, projectionFailure])
+      } finally {
+        failProjection = false
+        renderer.destroy(output)
+      }
+    })
+  }
+}

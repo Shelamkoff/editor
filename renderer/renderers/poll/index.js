@@ -57,8 +57,8 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
   /** @param {string} key @param {string} fallback */
   const t = (key, fallback) => localeText(locale, `renderer.poll.${key}`, fallback)
 
-  /** @param {HTMLElement} wrapper @param {any} state @param {unknown} input @param {'load' | 'vote' | 'subscription'} origin */
-  function accept(wrapper, state, input, origin) {
+  /** @param {HTMLElement} wrapper @param {any} state @param {unknown} input @param {'load' | 'vote' | 'subscription'} origin @param {boolean} [project] */
+  function accept(wrapper, state, input, origin, project = true) {
     const previous = state.results
     const connection = state.controller
     const version = state.connectionVersion
@@ -72,7 +72,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
       accepted = shouldAcceptPollRevision(next.revision, previous.revision, config.compareRevisions)
     } catch (error) {
       // Only a current result can report a provider or comparator failure.
-      if (active()) fail(wrapper, state, error)
+      if (active()) fail(wrapper, state, error, project)
       return
     }
     if (!active()) return
@@ -94,14 +94,36 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
       state.hasVoted ||= (next.currentUserVote?.length || 0) > 0
     }
     state.error = false
-    build(wrapper, state)
+    if (project) build(wrapper, state)
   }
 
-  /** @param {HTMLElement} wrapper @param {any} state @param {unknown} error */
-  function fail(wrapper, state, error) {
+  /** @param {HTMLElement} wrapper @param {any} state @param {unknown} error @param {boolean} [project] */
+  function fail(wrapper, state, error, project = true) {
     state.error = true
     invokeObserver(config.onError, [error])
-    build(wrapper, state)
+    if (project) build(wrapper, state)
+  }
+
+  /** Settle remote state before projecting it once. Projection errors are
+   * not provider failures, and neither may escape the background task.
+   * @param {HTMLElement} wrapper @param {any} state
+   * @param {() => boolean} owns @param {'load' | 'vote'} operation
+   * @param {() => void} complete
+   */
+  function finishRequest(wrapper, state, owns, operation, complete) {
+    if (!owns()) return
+    try { complete() }
+    catch (error) {
+      if (owns()) invokeObserver(config.onError, [error])
+    }
+    // Normalization or the error observer can retire this request.
+    if (!owns()) return
+    if (operation === 'load') state.loading = false
+    else state.submitting = false
+    try { build(wrapper, state) }
+    catch (error) {
+      if (owns()) invokeObserver(config.onError, [error])
+    }
   }
 
   /** @param {any} state */
@@ -434,18 +456,10 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
       return
     }
 
-    void Promise.resolve(voteRequest).then(result => {
-      if (ownsVote()) {
-        accept(wrapper, state, result, 'vote')
-      }
-    }).catch(error => {
-      if (ownsVote()) fail(wrapper, state, error)
-    }).finally(() => {
-      if (ownsVote()) {
-        state.submitting = false
-        build(wrapper, state)
-      }
-    })
+    void Promise.resolve(voteRequest).then(
+      result => finishRequest(wrapper, state, ownsVote, 'vote', () => accept(wrapper, state, result, 'vote', false)),
+      error => finishRequest(wrapper, state, ownsVote, 'vote', () => fail(wrapper, state, error, false)),
+    )
   }
 
   /** @param {HTMLElement} wrapper @param {any} state */
@@ -487,28 +501,20 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
           && connectionVersion === state.connectionVersion) fail(wrapper, state, error)
       }
     }
+    const ownsLoad = () => states.get(wrapper) === state && !controller.signal.aborted
+      && connectionVersion === state.connectionVersion && loadVersion === state.loadVersion
     void Promise.resolve().then(() => {
       // A subscription can already have supplied authoritative results
       // before this deferred initial load gets its first turn.
-      if (states.get(wrapper) !== state || controller.signal.aborted
-        || connectionVersion !== state.connectionVersion || loadVersion !== state.loadVersion) return
+      if (!ownsLoad()) return
       return config.dataSource.load({
         pollId: state.data.pollId,
         signal: controller.signal,
       })
-    }).then(result => {
-      if (states.get(wrapper) === state && !controller.signal.aborted
-        && connectionVersion === state.connectionVersion && loadVersion === state.loadVersion) accept(wrapper, state, result, 'load')
-    }).catch(error => {
-      if (states.get(wrapper) === state && !controller.signal.aborted
-        && connectionVersion === state.connectionVersion && loadVersion === state.loadVersion) fail(wrapper, state, error)
-    }).finally(() => {
-      if (states.get(wrapper) === state && !controller.signal.aborted
-        && connectionVersion === state.connectionVersion && loadVersion === state.loadVersion) {
-        state.loading = false
-        build(wrapper, state)
-      }
-    })
+    }).then(
+      result => finishRequest(wrapper, state, ownsLoad, 'load', () => accept(wrapper, state, result, 'load', false)),
+      error => finishRequest(wrapper, state, ownsLoad, 'load', () => fail(wrapper, state, error, false)),
+    )
   }
 
   /** @param {HTMLElement} element */
