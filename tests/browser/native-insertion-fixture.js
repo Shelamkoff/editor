@@ -55,6 +55,7 @@ const editor = createEditor({
 const savedText = () => editor.save().blocks[0].data.text
 const history = () => [editor.canUndo, editor.canRedo]
 const events = []
+const compositions = []
 
 globalThis.nativeInsertionFixture = {
   prepare() {
@@ -71,7 +72,16 @@ globalThis.nativeInsertionFixture = {
         })
       })
     }
+    for (const type of ['compositionstart', 'compositionupdate', 'compositionend']) {
+      holder.addEventListener(type, event => {
+        compositions.push({ type, trusted: event.isTrusted, data: event.data })
+      })
+    }
     return { text: savedText(), history: history() }
+  },
+
+  snapshot() {
+    return { text: savedText(), history: history(), visible: document.getElementById('text-field').textContent }
   },
 
   finish() {
@@ -81,7 +91,7 @@ globalThis.nativeInsertionFixture = {
       const afterUndo = { undone, text: savedText(), history: history() }
       const redone = editor.redo()
       const afterRedo = { redone, text: savedText(), history: history() }
-      return { afterInput, afterUndo, afterRedo, events }
+      return { afterInput, afterUndo, afterRedo, events, compositions }
     } finally {
       editor.destroy()
     }
