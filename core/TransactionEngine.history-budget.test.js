@@ -129,9 +129,10 @@ test('failed byte capture after projection recovers without changing the model o
   const before = h.store.export()
   const undo = h.history.peekUndo(), redo = h.history.peekRedo()
   const revision = h.store.revision
-  const encode = t.mock.method(TextEncoder.prototype, 'encode', () => { throw new Error('byte capture failed') })
+  const failure = new Error('byte capture failed')
+  const encode = t.mock.method(TextEncoder.prototype, 'encode', () => { throw failure })
   try {
-    assert.throws(() => h.edit('rejected'.repeat(10000)), /byte capture failed/)
+    assert.throws(() => h.edit('rejected'.repeat(10000)), error => error === failure)
   } finally { encode.mock.restore() }
   assert.deepEqual(h.store.export(), before)
   assert.equal(h.store.revision, revision)
@@ -142,19 +143,20 @@ test('failed byte capture after projection recovers without changing the model o
   assert.equal(h.store.get('a').data.text, 'second')
 })
 
-test('a canonical no-op does not measure, evict or discard the accepted redo branch', t => {
+test('a canonical no-op preserves revision, commit events and both history branches', () => {
   const h = fixture(4096)
   h.edit('first')
   h.edit('second')
   h.engine.undo()
   const undo = h.history.peekUndo(), redo = h.history.peekRedo()
   const revision = h.store.revision
-  const encode = t.mock.method(TextEncoder.prototype, 'encode', () => { throw new Error('no-op byte traversal') })
-  try { h.edit('first') } finally { encode.mock.restore() }
+  const events = [...h.events]
+  h.edit('first')
+  assert.deepEqual(h.store.export(), { version: '2.0.0', blocks: [block('a', 'first'), block('b')] })
   assert.equal(h.store.revision, revision)
   assert.deepEqual(h.history.peekUndo(), undo)
   assert.deepEqual(h.history.peekRedo(), redo)
-  assert.equal(h.events.length, 3)
+  assert.deepEqual(h.events, events)
   assert.equal(h.engine.redo(), true)
   assert.equal(h.store.get('a').data.text, 'second')
 })

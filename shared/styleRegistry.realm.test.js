@@ -6,15 +6,25 @@ import { acquireStyleUrls } from './styleRegistry.js'
 
 function fakeDocument(name) {
   const links = []
+  const head = {
+    appendChild(link) {
+      link.parentNode = head
+      links.push(link)
+    },
+  }
   const doc = {
-    head: { appendChild(link) { links.push(link) } },
+    head,
     createElement(tag) {
       assert.equal(tag, 'link')
       return {
         owner: name,
         dataset: {},
+        parentNode: null,
         removed: false,
-        remove() { this.removed = true },
+        remove() {
+          this.parentNode = null
+          this.removed = true
+        },
       }
     },
   }
@@ -32,13 +42,18 @@ test('stylesheet ownership is reference-counted independently per document', () 
   assert.equal(first.links.length, 1)
   assert.equal(second.links.length, 1)
   assert.notEqual(first.links[0], second.links[0])
+  assert.equal(first.links[0].rel, 'stylesheet')
+  assert.equal(first.links[0].parentNode, first.doc.head)
+  assert.equal(second.links[0].parentNode, second.doc.head)
 
+  firstA.destroy()
   firstA.destroy()
   assert.equal(first.links[0].removed, false)
   assert.equal(second.links[0].removed, false)
 
   firstB.destroy()
   assert.equal(first.links[0].removed, true)
+  assert.equal(first.links[0].parentNode, null)
   assert.equal(second.links[0].removed, false)
 
   secondA.destroy()
@@ -62,9 +77,10 @@ test('failed multi-style acquisition rolls back newly added styles and borrowed 
   const { doc, links } = fakeDocument('rollback')
   const live = acquireStyleUrls(['/shared.css'], doc)
   const first = links[0]
+  const append = doc.head.appendChild
   doc.head.appendChild = link => {
     if (link.href === '/failed.css') throw new Error('stylesheet insertion failed')
-    links.push(link)
+    append(link)
   }
 
   assert.throws(() => acquireStyleUrls(['/shared.css', '/temporary.css', '/failed.css'], doc),
@@ -83,8 +99,9 @@ test('failed multi-style acquisition rolls back newly added styles and borrowed 
 
 test('partial DOM append followed by an exception releases the newly appended link', () => {
   const { doc, links } = fakeDocument('partial-append')
+  const append = doc.head.appendChild
   doc.head.appendChild = link => {
-    links.push(link)
+    append(link)
     if (link.href === '/fault.css') throw new Error('append failed after insertion')
   }
 
@@ -102,8 +119,9 @@ test('partial DOM append followed by an exception releases the newly appended li
 test('reentrant acquisition during link insertion cannot create orphaned duplicate styles', () => {
   const { doc, links } = fakeDocument('reentry')
   let attempted = false
+  const append = doc.head.appendChild
   doc.head.appendChild = link => {
-    links.push(link)
+    append(link)
     if (!attempted) {
       attempted = true
       assert.throws(() => acquireStyleUrls(['/same.css'], doc), /Cannot reenter stylesheet acquisition/)
@@ -123,8 +141,9 @@ test('reentrant acquisition during link insertion cannot create orphaned duplica
 test('uncaught reentrant acquisition error rolls back partially appended stylesheet', () => {
   const { doc, links } = fakeDocument('failed-reentry')
   let first = true
+  const append = doc.head.appendChild
   doc.head.appendChild = link => {
-    links.push(link)
+    append(link)
     if (first) {
       first = false
       acquireStyleUrls(['/same.css'], doc)
@@ -170,7 +189,7 @@ test('failed stylesheet append does not remove a link adopted during the callbac
   const original = doc.head.appendChild
   const outside = { name: 'external owner' }
   doc.head.appendChild = link => {
-    links.push(link)
+    original(link)
     link.parentNode = outside
     throw new Error('DOM append failed after external adoption')
   }

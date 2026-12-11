@@ -424,6 +424,7 @@ test('typed word conversion never writes to extension-owned RegExp lastIndex', (
   const { controller, definition, calls } = harness()
   const pattern = /^#[0-9a-f]{3}$/gi
   pattern.lastIndex = 2
+  Object.freeze(pattern)
   definition.paste.patterns = [pattern]
   assert.equal(controller.commitTypedPattern('#f00', {
     blockId: 'a', fieldKey: 'text', range: { start: 0, end: 4 },

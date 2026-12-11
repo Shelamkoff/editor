@@ -80,7 +80,7 @@ test('a newer same-current-block focus still supersedes the older requested targ
   assert.deepEqual(calls.map(call => call.id), ['a', 'b'])
 })
 
-test('focus cannot claim a remounted same-ID occurrence after generation replacement', () => {
+test('focus cannot claim an occurrence from a replaced document generation', () => {
   const { interaction, runtime } = fixture({
     focus(_id, _target, _controller, source) {
       source.generation++

@@ -326,7 +326,7 @@ test('reduced motion applies to both captured movement and pending removal even 
   assert.equal(survivor.animations.length, 1)
 })
 
-test('zero-duration projection skips all animation geometry and presentation writes', t => {
+test('zero durations skip block rectangle reads and animation spacer allocation', t => {
   const document = realm(), container = new FakeElement(document), element = new FakeElement(document)
   container.appendChild(element)
   const animator = new ProjectionAnimator({ insertMs: 0, moveMs: 0, removeMs: 0 })

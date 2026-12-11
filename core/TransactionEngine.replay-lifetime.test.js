@@ -5,9 +5,9 @@ import { HistoryStore } from './HistoryStore.js'
 import { TransactionEngine } from './TransactionEngine.js'
 
 const block = text => ({ id: 'a', type: 'paragraph', data: { text } })
-const bookmark = () => ({
-  anchor: { blockId: 'a', fieldKey: 'text', offset: 2 },
-  focus: { blockId: 'a', fieldKey: 'text', offset: 2 },
+const bookmark = (offset = 2) => ({
+  anchor: { blockId: 'a', fieldKey: 'text', offset },
+  focus: { blockId: 'a', fieldKey: 'text', offset },
 })
 
 test('TransactionEngine teardown retires queued Undo caret restore without reverting committed model', async () => {
@@ -82,22 +82,30 @@ for (const action of ['undo', 'redo']) {
   test(`deferred ${action} restore completes for the unchanged live selection owner`, async () => {
     const store = new DocumentStore({ version: '2.0.0', blocks: [block('Alpha')] })
     const restorations = []
+    const before = bookmark(1), after = bookmark(3)
+    let selection = before
     const engine = new TransactionEngine({
       store,
       history: new HistoryStore(),
-      selection: { capture: bookmark, restore: value => restorations.push(value) },
+      selection: {
+        capture: () => selection,
+        restore(value) { selection = value; restorations.push(value) },
+      },
     })
-    engine.execute({ origin: 'user', name: 'edit' }, tx => tx.update('a', block('AlXpha')))
+    engine.execute({ origin: 'user', name: 'edit', selectionAfter: () => after },
+      tx => tx.update('a', block('AlXpha')))
+    selection = after
     if (action === 'redo') {
       assert.equal(engine.undo(), true)
       await Promise.resolve()
       restorations.length = 0
     }
     assert.equal(engine[action](), true)
-    assert.deepEqual(restorations, [bookmark()])
+    const expected = action === 'undo' ? before : after
+    assert.deepEqual(restorations, [expected])
     const revision = store.revision
     await Promise.resolve()
-    assert.deepEqual(restorations, [bookmark(), bookmark()])
+    assert.deepEqual(restorations, [expected, expected])
     assert.equal(store.revision, revision, 'deferred selection added a history revision')
     assert.equal(store.get('a').data.text, action === 'undo' ? 'Alpha' : 'AlXpha')
     engine.destroy()

@@ -223,9 +223,9 @@ test('selection and observer failures are contained after canonical commit', () 
         if (captures === 2) throw new Error('selection capture failed')
         return { anchor: { blockId: 'a', offset: 0 }, focus: { blockId: 'a', offset: 0 } }
       },
-      restore() { throw new Error('selection restore failed') },
+      restore() { throw new RangeError('selection restore failed') },
     },
-    onCommit() { throw new Error('observer failed') },
+    onCommit() { throw new TypeError('observer failed') },
   })
 
   engine.execute({ origin: 'user', name: 'update' }, tx => {
@@ -233,11 +233,14 @@ test('selection and observer failures are contained after canonical commit', () 
   })
   assert.equal(store.get('a').data.text, 'next')
   assert.equal(history.canUndo, true)
-  assert.equal(events.filter(event => event.operation === 'transaction.observer').length, 2)
+  const reported = errorName => events.some(event =>
+    event.operation === 'transaction.observer' && event.errorName === errorName)
+  assert.equal(reported('Error'), true)
+  assert.equal(reported('TypeError'), true)
 
-  engine.undo()
+  assert.equal(engine.undo(), true)
   assert.equal(store.get('a').data.text, 'a')
-  assert.ok(events.filter(event => event.operation === 'transaction.observer').length >= 3)
+  assert.equal(reported('RangeError'), true)
 })
 
 
@@ -341,14 +344,21 @@ test('contained observer failures use structured diagnostics without affecting t
   )), true)
 })
 
-test('single-block transaction never materializes the whole document', () => {
+test('single-block updates skip store and draft list and export', () => {
   const blocks = Array.from({ length: 1000 }, (_, index) => block(String(index)))
   const store = new DocumentStore({ version: '2.0.0', blocks })
   const history = new HistoryStore()
   const engine = new TransactionEngine({ store, history })
 
-  store.export = () => {
-    throw new Error('full export is forbidden in ordinary transactions')
+  const forbidRead = operation => () => { throw new Error('unexpected full read: ' + operation) }
+  store.list = forbidRead('store.list')
+  store.export = forbidRead('store.export')
+  const createDraft = store.createDraft.bind(store)
+  store.createDraft = () => {
+    const draft = createDraft()
+    draft.list = forbidRead('draft.list')
+    draft.export = forbidRead('draft.export')
+    return draft
   }
 
   engine.execute({ origin: 'user', name: 'single update' }, tx => {

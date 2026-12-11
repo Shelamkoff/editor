@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 import { dirname, extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 
 const editorRoot = fileURLToPath(new URL('..', import.meta.url))
 const runtimeExtensions = new Set(['.js', '.mjs'])
@@ -41,23 +42,21 @@ async function collectEditorRuntimeFiles() {
 }
 
 function collectImportSpecifiers(source) {
-  const executableSource = source
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/\/\/.*$/gm, '')
-  const patterns = [
-    /(?:^|\n)\s*(?:import|export)\s+[^;\n]*?\sfrom\s*['"]([^'"]+)['"]/g,
-    /(?:^|\n)\s*import\s*['"]([^'"]+)['"]/g,
-    /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
-  ]
+  const file = ts.createSourceFile('runtime.js', source, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS)
   const specifiers = []
 
-  for (const pattern of patterns) {
-    let match
-    while ((match = pattern.exec(executableSource)) !== null) {
-      specifiers.push(match[1])
+  function visit(node) {
+    let target
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      target = node.moduleSpecifier
+    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      target = node.arguments[0]
     }
+    if (target && ts.isStringLiteralLike(target)) specifiers.push(target.text)
+    ts.forEachChild(node, visit)
   }
 
+  visit(file)
   return specifiers
 }
 

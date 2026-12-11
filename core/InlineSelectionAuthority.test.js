@@ -351,12 +351,34 @@ test('split surrogate pair across authored text nodes is not an admissible logic
 })
 
 test('a removed or renamed field rejects token restoration without fallback', () => {
-  const state = fixture()
-  state.port.activate()
-  const token = state.port.capture()
-  state.field.isConnected = false
-  assert.equal(state.port.restore(token), false)
-  assert.deepEqual(state.applied, [])
+  const detached = fixture()
+  detached.port.activate()
+  const detachedToken = detached.port.capture()
+  assert.ok(detachedToken)
+  detached.field.isConnected = false
+  assert.equal(detached.port.restore(detachedToken), false)
+  assert.deepEqual(detached.applied, [])
+
+  const renamed = fixture()
+  renamed.port.activate()
+  const oldToken = renamed.port.capture()
+  assert.ok(oldToken)
+  const field = { key: 'renamed', mode: 'rich-text', element: renamed.field }
+  renamed.reconciler.getEditableField = (id, key) => id === 'block' && key === field.key ? field : null
+  renamed.reconciler.getEditableFields = id => id === 'block' ? [field] : []
+  renamed.setMutation(true)
+  assert.equal(renamed.port.restore(oldToken), false)
+  assert.deepEqual(renamed.applied, [])
+  renamed.setMutation(false)
+  const bookmark = {
+    anchor: { blockId: 'block', fieldKey: 'renamed', offset: 1 },
+    focus: { blockId: 'block', fieldKey: 'renamed', offset: 4 },
+  }
+  renamed.setBookmark(bookmark)
+  const token = renamed.port.capture()
+  assert.ok(token)
+  assert.equal(renamed.port.restore(token), true)
+  assert.deepEqual(renamed.applied, [bookmark])
 })
 
 test('a model-first operation can validate but does not restore native selection', () => {
@@ -380,9 +402,20 @@ test('successful own panel result retargets current keyed fields without restori
     anchor: { blockId: 'block', fieldKey: 'text', offset: 1 },
     focus: { blockId: 'block', fieldKey: 'text', offset: 4 },
   }
+  const field = { ...state.field, childNodes: [] }
+  const text = { ...state.text, textContent: 'Bravo', parentNode: field, parentElement: field }
+  field.childNodes.push(text)
+  const registration = { key: 'text', mode: 'rich-text', element: field }
+  state.reconciler.getElement('block').contains = node => field.contains(node)
+  state.reconciler.getEditableField = (id, key) => id === 'block' && key === registration.key ? registration : null
+  state.reconciler.getEditableFields = id => id === 'block' ? [registration] : []
+  state.root.contains = node => field.contains(node)
+
   const fresh = state.port.resolveOwnResult(result)
   assert.ok(fresh)
-  assert.equal(fresh.startContainer, state.text)
+  assert.equal(fresh.startContainer, text)
+  assert.equal(fresh.startOffset, 1)
+  assert.equal(fresh.endContainer, text)
   assert.equal(fresh.endOffset, 4)
   assert.deepEqual(state.applied, [])
   state.setRange(fresh)

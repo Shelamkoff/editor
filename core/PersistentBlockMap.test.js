@@ -40,7 +40,7 @@ test('public snapshotState continues returning detached mutable containers', () 
   assert.equal(store.get('a').data.text, 'a')
 })
 
-test('immutable block index remains balanced through ordered updates and deletions', () => {
+test('immutable block index keeps its records through ordered updates and deletions', () => {
   let index = new PersistentBlockMap()
   const previous = index
   for (let i = 0; i < 20000; i++) index = index.withSet('key-' + String(i).padStart(6, '0'), i)

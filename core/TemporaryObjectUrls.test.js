@@ -45,10 +45,14 @@ test('accepted resources survive Undo and Redo, then release when both live and 
     f.pool.adopt(url, f.owner)
     await Promise.resolve()
     assert.deepEqual(f.revoked, [])
-    f.runtime.undo()
+    assert.equal(f.runtime.undo(), true)
+    assert.equal(f.runtime.get('a').data.text, 'initial')
     await Promise.resolve()
     assert.deepEqual(f.revoked, [])
-    f.runtime.redo()
+    assert.equal(f.runtime.redo(), true)
+    assert.equal(f.runtime.get('a').data.text, url)
+    await Promise.resolve()
+    assert.deepEqual(f.revoked, [])
     f.edit('b', url)
     f.edit('a', 'removed')
     await Promise.resolve()
@@ -69,7 +73,7 @@ test('branching after Undo releases the discarded redo reference without touchin
   try {
     f.edit('a', url)
     f.pool.adopt(url, f.owner)
-    f.runtime.undo()
+    assert.equal(f.runtime.undo(), true)
     f.edit('b', other)
     f.pool.adopt(other, f.owner)
     await Promise.resolve()
@@ -89,15 +93,22 @@ test('an accepted no-op resource is reclaimed, and failure or reentry during rel
   pool.adopt(url, owner)
   pool.adopt(other, owner)
   await Promise.resolve()
+  assert.deepEqual(revoked, [url, other])
   pool.destroy()
   assert.deepEqual(revoked, [url, other])
 })
 
 test('failed reachability checks retain resources conservatively until disposal', async () => {
   const revoked = []
-  const pool = new TemporaryObjectUrls({ retains() { throw new Error('unavailable') } })
+  const failure = new Error('unavailable')
+  const reported = []
+  const pool = new TemporaryObjectUrls({
+    retains() { throw failure },
+    onError: error => reported.push(error),
+  })
   pool.adopt(url, { revokeObjectURL: value => revoked.push(value) })
   await Promise.resolve()
+  assert.deepEqual(reported, [failure])
   assert.deepEqual(revoked, [])
   pool.destroy()
   assert.deepEqual(revoked, [url])
@@ -129,15 +140,22 @@ test('an HTML-encoded reference retains the native Blob after eviction of its li
     f.edit('a', native)
     f.pool.adopt(native, URL)
     const alias = native.replace('blob:', 'b&#108;ob&colon;')
-    f.edit('a', '<a href="' + alias + '">Open</a>')
+    const html = '<a href="' + alias + '">Open</a>'
+    f.edit('a', html)
     f.edit('b', 'evict original spelling')
     await Promise.resolve()
     assert.equal(await (await fetch(native)).text(), 'retained in HTML')
-    f.runtime.undo()
-    f.runtime.redo()
+
+    f.edit('a', 'removed')
+    assert.equal(f.runtime.undo(), true)
+    assert.equal(f.runtime.get('a').data.text, html)
     await Promise.resolve()
     assert.equal(await (await fetch(native)).text(), 'retained in HTML')
-    f.edit('a', 'removed')
+
+    assert.equal(f.runtime.redo(), true)
+    assert.equal(f.runtime.get('a').data.text, 'removed')
+    await Promise.resolve()
+    assert.equal(await (await fetch(native)).text(), 'retained in HTML')
     f.edit('b', 'evict HTML reference')
     await Promise.resolve()
     await assert.rejects(fetch(native))

@@ -41,10 +41,17 @@ try {
     "import { access, readFile } from 'node:fs/promises'",
     "import { createEditor } from '@shelamkoff/rector-core'",
     "import { normalizeRichText } from '@shelamkoff/rector-model/plugin-kit'",
+    "import ru from '@shelamkoff/rector-core/locale/ru'",
     "assert.equal(typeof createEditor, 'function')",
+    "assert.equal(ru['toolbar.add'], 'Добавить блок')",
     "assert.equal(typeof normalizeRichText, 'function')",
     "const stylesheet = new URL(import.meta.resolve('@shelamkoff/rector-core/styles.css'))",
     "const css = await readFile(stylesheet, 'utf8')",
+    "for (const theme of ['light', 'dark', 'graphite']) {",
+    "  const path = new URL(import.meta.resolve('@shelamkoff/rector-core/styles/themes/' + theme + '.css'))",
+    "  const themeCss = await readFile(path, 'utf8')",
+    "  assert.ok(themeCss.includes('.oe-theme-' + theme), theme)",
+    "}",
     "for (const [, , target] of css.matchAll(/@import\\s+(['\"])(\\.\\.?\\/[^'\"]+)\\1/g)) {",
     "  await access(new URL(target, stylesheet))",
     "}",
@@ -76,6 +83,11 @@ try {
     run(join(root, 'tests/browser/clipboard-paste-ownership.mjs'), [], consumer)
     run(join(root, 'tests/browser/clipboard-carrier-fallback.mjs'), [], consumer)
     run(join(root, 'tests/browser/clipboard-selection.mjs'), [], consumer)
+    run(join(root, 'tests/browser/model-inline.mjs'), [], consumer)
+    run(join(root, 'tests/browser/html-import.mjs'), [], consumer)
+    run(join(root, 'tests/browser/content-styles.mjs'), [], consumer)
+    run(join(root, 'tests/browser/clipboard-media-history.mjs'), [], consumer)
+    run(join(root, 'tests/browser/inline-action-panel.mjs'), [], consumer)
   }
   console.log('The Rector Core and Rector Model archives install and resolve independently.')
 } finally {

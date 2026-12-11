@@ -10,6 +10,10 @@ import { prepareClipboardBlockSlice, selectedSourceData } from './ClipboardPlans
 const noChange = () => ({ edits: /** @type {CanonicalEdit[]} */ ([]), result: /** @type {false} */ (false) })
 const cloneInline = value => value === undefined ? undefined : cloneEditorData(value)
 
+function dropsInline(record, retained = undefined) {
+  return Object.keys(record?.inline ?? {}).some(id => !Object.hasOwn(retained?.inline ?? {}, id))
+}
+
 /** @param {any} s @param {any} payload */
 function payloadHasContent(s, payload) {
   if (!payload || typeof payload !== 'object' || payload.kind !== 'rich-text'
@@ -149,7 +153,8 @@ function crossSelection(s, view, start, end, target, targetDefinition, reserved)
   if (targetConversion?.selectionMode !== 'per-block') {
     let payload = null
     const selected = []
-    if (typeof targetConversion?.joinSelection === 'function') {
+    const joinsSelection = typeof targetConversion?.joinSelection === 'function'
+    if (joinsSelection) {
       if (payloadHasContent(s, firstSlice.selected)) selected.push({ payload: firstSlice.selected, inline: firstSlice.inline })
       for (let index = firstIndex + 1; index < lastIndex; index++) {
         const record = view.peek(originalIds[index])
@@ -173,6 +178,17 @@ function crossSelection(s, view, start, end, target, targetDefinition, reserved)
     const targetRecord = s.recordFromData(targetId, target.type, targetDefinition, targetData, first.tunes, {})
     for (const part of selected) s.assertConversionInlinePreserved(part.payload, part.inline, targetDefinition, targetRecord)
 
+    const before = firstSlice.before
+      ? s.recordFromData(first.id, first.type, firstSlice.definition, firstSlice.before, first.tunes, firstSlice.inline)
+      : null
+    const after = lastSlice.after
+      ? s.recordFromData(last.id, last.type, lastSlice.definition, lastSlice.after, last.tunes, lastSlice.inline)
+      : null
+    // A default target receives no selected payload. Check the surviving
+    // canonical fragments before discarding any linked widget in the interval.
+    if (!joinsSelection && (dropsInline(first, before) || dropsInline(last, after)
+      || originalIds.slice(firstIndex + 1, lastIndex).some(id => dropsInline(view.peek(id))))) return noChange()
+
     /** @type {CanonicalEdit[]} */
     const edits = []
     const nextIds = [...originalIds]
@@ -180,19 +196,15 @@ function crossSelection(s, view, start, end, target, targetDefinition, reserved)
       edits.push({ kind: 'remove', id })
       nextIds.splice(nextIds.indexOf(id), 1)
     }
-    if (firstSlice.before) {
-      const before = s.recordFromData(first.id, first.type, firstSlice.definition, firstSlice.before, first.tunes, firstSlice.inline)
-      edits.push(...updatedRecord(first.id, first, before))
-    } else remove(first.id)
+    if (before) edits.push(...updatedRecord(first.id, first, before))
+    else remove(first.id)
 
     for (let index = firstIndex + 1; index < lastIndex; index++) remove(originalIds[index])
-    if (lastSlice.after) {
-      const after = s.recordFromData(last.id, last.type, lastSlice.definition, lastSlice.after, last.tunes, lastSlice.inline)
-      edits.push(...updatedRecord(last.id, last, after))
-    } else remove(last.id)
+    if (after) edits.push(...updatedRecord(last.id, last, after))
+    else remove(last.id)
 
-    const index = firstSlice.before ? nextIds.indexOf(first.id) + 1
-      : lastSlice.after ? nextIds.indexOf(last.id)
+    const index = before ? nextIds.indexOf(first.id) + 1
+      : after ? nextIds.indexOf(last.id)
         : Math.min(firstIndex, nextIds.length)
     edits.push({ kind: 'insert', index, record: targetRecord })
     return { edits, result: { focusId: targetId, convertedIds: [targetId] } }

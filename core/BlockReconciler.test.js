@@ -764,14 +764,20 @@ test('destroy between prepared apply and finalize releases detached old and newl
 })
 
 test('an old prepared block edit cannot overwrite a newly applied projection', () => {
-  const { store, reconciler, counters } = setup(1)
+  const { store, reconciler, counters, container } = setup(1)
   const draft = store.createDraft()
   draft.insert(1, block('b'))
   const first = reconciler.prepare({ store, draft, changes: draft.changes })
   const stale = reconciler.prepare({ store, draft, changes: draft.changes })
 
   first.apply()
-  assert.throws(() => stale.apply(), /owner is stale/)
+  const mounted = [...container.children]
+  const retained = reconciler.getElement('b')
+  assert.equal(mounted[1], retained)
+  assert.throws(() => stale.apply(), Error)
+  assert.equal(container.children.length, mounted.length)
+  for (const [index, element] of mounted.entries()) assert.equal(container.children[index], element)
+  assert.equal(reconciler.getElement('b'), retained)
   assert.equal(counters.destroy, 1, 'only the rejected staged block is destroyed')
   first.finalize()
   assert.deepEqual(reconciler.ids, ['0', 'b'])

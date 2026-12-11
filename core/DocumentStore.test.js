@@ -105,6 +105,7 @@ test('unchanged canonical records retain identity across draft commit', () => {
     blocks: [block('a'), block('b'), block('c')],
   })
   const aBefore = store.peek('a')
+  const bBefore = store.peek('b')
   const cBefore = store.peek('c')
   const draft = store.createDraft()
 
@@ -113,7 +114,8 @@ test('unchanged canonical records retain identity across draft commit', () => {
 
   assert.equal(store.peek('a'), aBefore)
   assert.equal(store.peek('c'), cBefore)
-  assert.notEqual(store.peek('b'), undefined)
+  assert.notEqual(store.peek('b'), bBefore)
+  assert.deepEqual(store.get('b'), block('b', 'changed'))
   assert.ok(Object.isFrozen(store.peek('a')))
   assert.ok(Object.isFrozen(store.peek('a').data))
 })

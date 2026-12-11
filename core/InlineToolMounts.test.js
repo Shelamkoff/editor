@@ -137,7 +137,7 @@ test('only a current unstarted tool can be mounted; unstarted claims remain reus
   } finally { a.destroy(); b.destroy() }
 })
 
-test('invalid tool metadata fails before a claim, allowing corrected reuse', () => {
+test('invalid tool metadata releases its reservation for corrected reuse', () => {
   const invalid = tool('format')
   invalid.icon = 7
   assert.throws(() => new InlineToolMounts([invalid], runtime), /icon must be a string/)

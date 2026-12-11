@@ -58,7 +58,7 @@ test('structured schemas reject duplicate stable identities', () => {
   }), /Duplicate table row id/)
 })
 
-test('structured defaults are editor-valid and carry stable subfield ids', () => {
+test('structured defaults round-trip through their current schemas', () => {
   for (const schema of [listDataSchema, checklistDataSchema, columnsDataSchema, tableDataSchema]) {
     const value = schema.createDefault()
     assert.deepEqual(schema.encode(value).data, value)

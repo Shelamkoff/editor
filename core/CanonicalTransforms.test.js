@@ -57,7 +57,7 @@ test('canonical record assembly owns current data/tunes and never carries produc
     inlineSource:undefined,
     ownerDocument:undefined,
     normalizeData(_definition,data){
-      return {dataVersion:3,data:{text:String(data.text).trim()}}
+      return {dataVersion:3,data:{text:String(data.text).trim()},revision:97}
     },
     normalizeTunes(tunes){
       return tunes?{...tunes}:undefined

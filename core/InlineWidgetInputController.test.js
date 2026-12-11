@@ -275,7 +275,7 @@ test('changed native label prepares one sidecar update and then delivers a retai
   assert.deepEqual(state.diagnostics,[])
 })
 
-test('native sidecar cache is finalized only after the normalized canonical record is assembled',()=>{
+test('native sidecar finalization uses the normalized document supplied by the runtime',()=>{
   const state=fixture()
   state.runtime.get=()=>({type:'paragraph'})
   const calls=[]
@@ -287,6 +287,7 @@ test('native sidecar cache is finalized only after the normalized canonical reco
   state.projection.isCurrentNativeOccurrence=()=>true
   state.projection.applyNativeInlineChanges=()=>calls.push('DOM')
   state.projection.finalizeNativeInlineUpdates=(blockId,fieldKey,changes,inline)=>{
+    assert.deepEqual([blockId,fieldKey],['a','text'])
     calls.push(['finalize',inline['mention-1'].data.name,changes.length])
   }
   state.projection.retireNativeInlineChanges=()=>calls.push('retire')
@@ -365,7 +366,7 @@ test('failed native reconciliation restores the same Mention occurrence and labe
   assert.equal(state.diagnostics.length,1)
 })
 
-test('failure recovery never redirects a revoked or mixed-field snapshot into a label',()=>{
+test('native deletion failure after a revision change leaves label recovery untouched',()=>{
   const state=fixture()
   let focused=0
   state.runtime.get=()=>({type:'paragraph',inline:{'mention-1':{type:'mention'}}})
@@ -740,7 +741,7 @@ test('retired InlineWidgetInputController cannot capture or settle a stale nativ
   assert.equal(commits,0)
 })
 
-test('retiring inline owner inside an accepted beforeinput prevents a subsequent edit',()=>{
+test('a retired inline input owner leaves subsequent beforeinput untouched',()=>{
   const state=fixture(()=>({kind:'remove',caret:0}))
   state.runtime.get=()=>({type:'paragraph'})
   state.controller.destroy()

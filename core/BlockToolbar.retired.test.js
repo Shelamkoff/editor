@@ -91,7 +91,7 @@ function fixture(windowOptions = {}) {
     blockTypes: [], inlineTypes: [],
     getBlockDefinition() { return null },
   }
-  const view = { element(id) { return id === 'a' ? block : null } }
+  const view = { element(id) { return id === 'a' ? block : null }, fields: () => [] }
   const toolbar = new BlockToolbar({
     root, runtime, registry, view, selection,
     translate: (_key, fallback) => fallback,
@@ -100,7 +100,7 @@ function fixture(windowOptions = {}) {
   const toolbarNode = root.children.find(node => node.className === 'oe-toolbar')
   const toolbox = root.children.find(node => node.className === 'oe-toolbox')
   const settings = root.children.find(node => node.className === 'oe-settings-menu')
-  return { root, document, block, toolbar, toolbarNode, toolbox, settings, reads }
+  return { root, document, block, toolbar, toolbarNode, toolbox, settings, reads, runtime }
 }
 
 test('BlockToolbar cannot reopen toolbox or settings after destroy', () => {
@@ -116,15 +116,19 @@ test('BlockToolbar cannot reopen toolbox or settings after destroy', () => {
 
 test('retained toolbar button callbacks cannot capture a detached author selection', () => {
   const h = fixture()
+  h.runtime.canAccessFormattingSelection = () => true
   const plus = h.toolbarNode.children[0]
   const settings = h.toolbarNode.children[1]
   const mouseDown = [plus.captured('mousedown'), settings.captured('mousedown')]
-  h.toolbar.destroy()
+  const event = () => ({ button: 0, preventDefault() {} })
   for (const handler of mouseDown) {
     assert.equal(typeof handler, 'function')
-    handler({ button: 0 })
+    handler(event())
   }
-  assert.deepEqual(h.reads, [], 'destroyed toolbar captured an old caret')
+  assert.deepEqual(h.reads, ['capture', 'capture'])
+  h.toolbar.destroy()
+  for (const handler of mouseDown) handler(event())
+  assert.deepEqual(h.reads, ['capture', 'capture'], 'destroyed toolbar captured an old caret')
 })
 
 test('retained toolbar click and menu key callbacks do not consume new host events', () => {
