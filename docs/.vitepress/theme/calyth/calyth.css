@@ -1,0 +1,19 @@
+@import './tokens.css';
+@import './components.css';
+@import './navigation.css';
+@import './select.css';
+
+.calyth-site {
+  background: var(--cy-color-bg-canvas);
+  color: var(--cy-color-text-primary);
+  font-family: var(--cy-font-family-sans);
+}
+
+:where(.calyth-site, .calyth-demo-surface) .calyth-editor-select {
+  min-inline-size: 0;
+  inline-size: 100%;
+}
+
+:is(.calyth-site, .calyth-demo-surface) .calyth-editor-native-select {
+  display: none;
+}

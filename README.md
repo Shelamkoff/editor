@@ -23,4 +23,6 @@ const documentData = editor.save()
 
 Стили движка доступны через `@shelamkoff/rector-core/styles.css`. У каждого плагина свой вход для стилей.
 
+[Демо редактора](https://shelamkoff.github.io/editor/ru/#demo) · [Команда установки](https://shelamkoff.github.io/editor/ru/#install)
+
 Сборка, тесты и проверка npm-архивов описаны в [LOCAL-VERIFICATION.md](LOCAL-VERIFICATION.md).

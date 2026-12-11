@@ -1,0 +1,609 @@
+/* Calyth UI Kit recipes from styles/components.css and styles/disclosure.css (96dada3). Scoped for Rector's demo. */
+:where(.calyth-site, .calyth-demo-surface) .locus-link {
+  color: var(--cy-color-accent-text);
+  text-decoration-line: underline;
+  text-decoration-thickness: .07em;
+  text-underline-offset: .2em;
+  overflow-wrap: anywhere;
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-link:where([data-variant="neutral"]) { color: var(--cy-color-text-primary); }
+:where(.calyth-site, .calyth-demo-surface) .locus-link[data-underline-style="dashed"] { text-decoration-style: dashed; }
+:where(.calyth-site, .calyth-demo-surface) .locus-link:is(:active, :focus-visible) { text-decoration-thickness: .13em; }
+:where(.calyth-site, .calyth-demo-surface) .locus-link:focus-visible {
+  outline: 2px solid var(--cy-color-focus);
+  outline-offset: 3px;
+  border-radius: var(--cy-radius-xs);
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-link__icon { display: inline-flex; align-items: center; vertical-align: middle; line-height: 0; }
+:where(.calyth-site, .calyth-demo-surface) .locus-link__icon > svg { display: block; inline-size: 1em; block-size: 1em; }
+:where(.calyth-site, .calyth-demo-surface) .locus-link__icon--leading { margin-inline-end: .25em; }
+:where(.calyth-site, .calyth-demo-surface) .locus-link__icon--trailing { margin-inline-start: .25em; }
+@media (hover: hover) {
+  :where(.calyth-site, .calyth-demo-surface) .locus-link:hover { text-decoration-thickness: .13em; }
+  :where(.calyth-site, .calyth-demo-surface) .locus-link[data-underline="hover"]:not(:hover, :focus-visible, :active) { text-decoration-line: none; }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  :where(.calyth-site, .calyth-demo-surface) .locus-link[data-underline="hover"] { text-decoration-line: none; }
+  :where(.calyth-site, .calyth-demo-surface) .locus-link[data-underline="hover"] .locus-link__label {
+    padding-block-end: .2em;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+    background-image: linear-gradient(currentColor, currentColor);
+    background-repeat: no-repeat;
+    background-position: left bottom;
+    background-size: 0% max(1px, .08em);
+    transition: background-size var(--cy-motion-duration-normal) var(--cy-motion-easing-standard);
+  }
+  :where(.calyth-site, .calyth-demo-surface) .locus-link[data-underline="hover"][data-underline-style="dashed"] .locus-link__label {
+    background-image: repeating-linear-gradient(to right, currentColor 0 .24em, transparent .24em .43em);
+  }
+  :where(.calyth-site, .calyth-demo-surface) .locus-link[data-underline="hover"]:is(:hover, :focus-visible, :active) .locus-link__label {
+    background-size: 100% max(1px, .08em);
+  }
+}
+@media (forced-colors: active) {
+  :where(.calyth-site, .calyth-demo-surface) .locus-link { color: LinkText; }
+  :where(.calyth-site, .calyth-demo-surface) .locus-link:focus-visible { outline-color: Highlight; }
+}
+
+:where(.calyth-site, .calyth-demo-surface) .locus-button, :where(.calyth-site, .calyth-demo-surface) .locus-input, :where(.calyth-site, .calyth-demo-surface) .locus-select, :where(.calyth-site, .calyth-demo-surface) .locus-textarea { font: inherit; }
+:where(.calyth-site, .calyth-demo-surface) .locus-button {
+  position: relative; box-sizing: border-box;
+  display: inline-flex; align-items: center; justify-content: center; vertical-align: middle;
+  gap: var(--cy-space-2); min-height: var(--cy-control-height); padding: 0 var(--cy-space-4);
+  border: var(--cy-control-border-width) solid transparent; border-radius: var(--cy-radius-control);
+  font-family: var(--cy-font-family-sans); font-size: var(--cy-font-size-md);
+  font-weight: var(--cy-font-weight-semibold); line-height: 1.2; white-space: nowrap;
+  cursor: pointer; text-decoration: none; user-select: none;
+  transition: background-color var(--cy-motion-duration-fast) var(--cy-motion-easing-standard),
+    border-color var(--cy-motion-duration-fast) var(--cy-motion-easing-standard),
+    color var(--cy-motion-duration-fast) var(--cy-motion-easing-standard);
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-button:focus-visible,
+:where(.calyth-site, .calyth-demo-surface) .locus-switch__input:focus-visible,
+:where(.calyth-site, .calyth-demo-surface) .locus-tab:focus-visible,
+:where(.calyth-site, .calyth-demo-surface) .locus-icon-button:focus-visible,
+:where(.calyth-site, .calyth-demo-surface) .locus-dialog__close:focus-visible {
+  outline: 2px solid var(--cy-color-focus); outline-offset: 3px;
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-button:disabled, :where(.calyth-site, .calyth-demo-surface) .locus-button[aria-disabled="true"] { cursor: not-allowed; opacity: .55; }
+:where(.calyth-site, .calyth-demo-surface) .locus-button[aria-disabled="true"] { pointer-events: none; }
+:where(.calyth-site, .calyth-demo-surface) .locus-button--primary { color: var(--cy-button-primary-foreground); background: var(--cy-button-primary-background); }
+:where(.calyth-site, .calyth-demo-surface) .locus-button--secondary { color: var(--cy-button-secondary-foreground); background: var(--cy-button-secondary-background); border-color: var(--cy-button-secondary-border); }
+:where(.calyth-site, .calyth-demo-surface) .locus-button--outline { background: transparent; border-color: var(--cy-button-outline-border); color: var(--cy-color-text-primary); }
+:where(.calyth-site, .calyth-demo-surface) .locus-button--ghost { background: transparent; color: var(--cy-button-ghost-foreground); }
+:where(.calyth-site, .calyth-demo-surface) .locus-button--text { color: var(--cy-color-accent-text); background: transparent; }
+:where(.calyth-site, .calyth-demo-surface) .locus-button--danger { background: var(--cy-button-danger-background); color: var(--cy-button-danger-foreground); }
+:where(.calyth-site, .calyth-demo-surface) .locus-button--tone { color: var(--cy-tone-on); background: var(--cy-tone-fill); }
+@media (hover: hover) {
+  :where(.calyth-site, .calyth-demo-surface) .locus-button--primary:not(:disabled, [aria-disabled="true"]):hover { background: var(--cy-button-primary-hover); }
+  :where(.calyth-site, .calyth-demo-surface) .locus-button--secondary:not(:disabled, [aria-disabled="true"]):hover { background: var(--cy-button-secondary-hover); }
+  :where(.calyth-site, .calyth-demo-surface) .locus-button--outline:not(:disabled, [aria-disabled="true"]):hover { background: var(--cy-color-bg-hover); }
+  :where(.calyth-site, .calyth-demo-surface) .locus-button--ghost:not(:disabled, [aria-disabled="true"]):hover { color: var(--cy-color-text-primary); background: var(--cy-button-ghost-hover); }
+  :where(.calyth-site, .calyth-demo-surface) .locus-button--danger:not(:disabled, [aria-disabled="true"]):hover { background: color-mix(in srgb, var(--cy-button-danger-foreground) 8%, var(--cy-button-danger-background)); }
+  :where(.calyth-site, .calyth-demo-surface) .locus-button--tone:not(:disabled):not([aria-disabled="true"]):hover { background: var(--cy-tone-hover); }
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-button--sm { min-height: var(--cy-control-height-sm); padding-inline: var(--cy-space-3); font-size: var(--cy-font-size-sm); }
+:where(.calyth-site, .calyth-demo-surface) .locus-button--lg { min-height: var(--cy-control-height-lg); padding-inline: var(--cy-space-5); font-size: var(--cy-font-size-base); }
+:where(.calyth-site, .calyth-demo-surface) .locus-button--block { width: 100%; }
+:where(.calyth-site, .calyth-demo-surface) .locus-button[aria-busy="true"] { cursor: progress; }
+:where(.calyth-site, .calyth-demo-surface) .locus-button__content { display: inline-flex; align-items: center; justify-content: center; gap: var(--cy-space-2); min-inline-size: 0; }
+:where(.calyth-site, .calyth-demo-surface) .locus-button__icon { display: inline-flex; align-items: center; justify-content: center; flex: none; }
+:where(.calyth-site, .calyth-demo-surface) .locus-button[aria-busy="true"] > .locus-button__content { opacity: 0; }
+:where(.calyth-site, .calyth-demo-surface) .locus-button--icon { --cy-icon-button-size: var(--cy-control-height); inline-size: var(--cy-icon-button-size); block-size: var(--cy-icon-button-size); min-inline-size: var(--cy-icon-button-size); min-block-size: var(--cy-icon-button-size); box-sizing: border-box; padding: 0; }
+:where(.calyth-site, .calyth-demo-surface) .locus-button--icon.locus-button--sm { --cy-icon-button-size: var(--cy-control-height-sm); }
+:where(.calyth-site, .calyth-demo-surface) .locus-button--icon.locus-button--lg { --cy-icon-button-size: var(--cy-control-height-lg); }
+:where(.calyth-site, .calyth-demo-surface) .locus-button__spinner {
+  width: 1em; height: 1em; border: 2px solid currentColor; border-right-color: transparent;
+  border-radius: var(--cy-radius-full); display: inline-block; animation: locus-spin .8s linear infinite;
+}
+@keyframes locus-spin { to { transform: rotate(1turn); } }
+
+:where(.calyth-site, .calyth-demo-surface) .locus-icon-button { display: inline-grid; place-items: center; min-width: var(--cy-control-height); height: var(--cy-control-height);
+  border: 1px solid var(--cy-color-border-default); border-radius: var(--cy-radius-control);
+  background: var(--cy-color-bg-control); color: var(--cy-color-text-secondary); cursor: pointer; font: inherit; }
+:where(.calyth-site, .calyth-demo-surface) .locus-icon-button:hover { background: var(--cy-color-bg-hover); color: var(--cy-color-text-primary); }
+:where(.calyth-site, .calyth-demo-surface) .locus-icon-button:disabled { opacity: .5; cursor: not-allowed; }
+
+
+/* Independent field appearances: subtle, filled, transparent, transparent-strong,
+ * borderless and borderless-raised.
+ * Use on the Form Field wrapper or directly on a control/group.
+ * An unmodified field retains the legacy card-control fill.
+ */
+:where(.calyth-site, .calyth-demo-surface) .locus-field-appearance--page,
+:where(.calyth-site, .calyth-demo-surface) .locus-field-appearance--subtle {
+  --cy-field-appearance-background: var(--cy-field-background-page);
+  --cy-field-appearance-background-hover: var(--cy-field-background-page);
+  --cy-field-appearance-background-focus: var(--cy-field-background-page);
+  --cy-field-appearance-addon-background: var(--cy-field-background-page);
+  --cy-field-appearance-disabled-background: var(--cy-field-background-page);
+  --cy-field-appearance-border: var(--cy-field-border-page);
+  --cy-field-appearance-hover: var(--cy-field-hover-page);
+  --cy-field-appearance-focus: var(--cy-field-focus-page);
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-field-appearance--card,
+:where(.calyth-site, .calyth-demo-surface) .locus-field-appearance--filled {
+  --cy-field-appearance-background: var(--cy-field-background-card);
+  --cy-field-appearance-background-hover: var(--cy-field-background-card);
+  --cy-field-appearance-background-focus: var(--cy-field-background-card);
+  --cy-field-appearance-addon-background: var(--cy-field-background-card);
+  --cy-field-appearance-disabled-background: var(--cy-field-background-card);
+  --cy-field-appearance-border: var(--cy-field-border);
+  --cy-field-appearance-hover: var(--cy-field-hover);
+  --cy-field-appearance-focus: var(--cy-field-focus);
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-field-appearance--transparent {
+  --cy-field-appearance-background: var(--cy-field-background-transparent);
+  --cy-field-appearance-background-hover: var(--cy-field-background-transparent);
+  --cy-field-appearance-background-focus: var(--cy-field-background-transparent);
+  --cy-field-appearance-addon-background: var(--cy-field-background-transparent);
+  --cy-field-appearance-disabled-background: var(--cy-field-background-transparent);
+  --cy-field-appearance-border: var(--cy-field-border-transparent);
+  --cy-field-appearance-hover: var(--cy-field-hover-transparent);
+  --cy-field-appearance-focus: var(--cy-field-focus-transparent);
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-field-appearance--transparent-strong {
+  --cy-field-appearance-background: var(--cy-field-background-transparent);
+  --cy-field-appearance-background-hover: var(--cy-field-background-transparent);
+  --cy-field-appearance-background-focus: var(--cy-field-background-transparent);
+  --cy-field-appearance-addon-background: var(--cy-field-background-transparent);
+  --cy-field-appearance-disabled-background: var(--cy-field-background-transparent);
+  --cy-field-appearance-border: var(--cy-field-border-transparent-strong);
+  --cy-field-appearance-hover: var(--cy-field-hover-transparent-strong);
+  --cy-field-appearance-focus: var(--cy-field-focus-transparent-strong);
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-field-appearance--borderless {
+  --cy-field-appearance-background: var(--cy-field-background-borderless);
+  --cy-field-appearance-background-hover: var(--cy-field-background-borderless-hover);
+  --cy-field-appearance-background-focus: var(--cy-field-background-borderless-focus);
+  --cy-field-appearance-disabled-background: var(--cy-field-background-borderless);
+  --cy-field-appearance-addon-background: var(--cy-field-background-transparent);
+  --cy-field-appearance-border: var(--cy-field-border-borderless);
+  --cy-field-appearance-hover: var(--cy-field-border-borderless);
+  --cy-field-appearance-focus: var(--cy-field-border-borderless);
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-field-appearance--borderless-raised {
+  --cy-field-appearance-background: var(--cy-field-background-borderless-raised);
+  --cy-field-appearance-background-hover: var(--cy-field-background-borderless-raised-hover);
+  --cy-field-appearance-background-focus: var(--cy-field-background-borderless-raised-focus);
+  --cy-field-appearance-disabled-background: var(--cy-field-background-borderless-raised);
+  --cy-field-appearance-addon-background: var(--cy-field-background-transparent);
+  --cy-field-appearance-border: var(--cy-field-border-borderless);
+  --cy-field-appearance-hover: var(--cy-field-border-borderless);
+  --cy-field-appearance-focus: var(--cy-field-border-borderless);
+}
+
+@media (hover: hover) {
+  :where(.calyth-site[data-cy-theme="graphite"], .calyth-demo-surface[data-cy-theme="graphite"]) :is(.locus-field-appearance--page, .locus-field-appearance--subtle, .locus-field-appearance--card, .locus-field-appearance--filled) {
+    --cy-field-appearance-background-hover: color-mix(in srgb, var(--cy-field-appearance-background) 93%, var(--cy-color-text-primary));
+  }
+}
+
+/* Explicit field sizes override density and inherit through the field wrapper. */
+:where(.calyth-site, .calyth-demo-surface) .locus-field-size--sm {
+  --cy-field-control-height: var(--cy-field-height-sm);
+  --cy-field-textarea-height: var(--cy-field-textarea-height-sm);
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-field-size--md {
+  --cy-field-control-height: var(--cy-field-height-md);
+  --cy-field-textarea-height: var(--cy-field-textarea-height-md);
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-field-size--lg {
+  --cy-field-control-height: var(--cy-field-height-lg);
+  --cy-field-textarea-height: var(--cy-field-textarea-height-lg);
+}
+
+:where(.calyth-site, .calyth-demo-surface) .locus-field { display: grid; gap: var(--cy-space-2); min-width: 0; color: var(--cy-color-text-primary); font-family: var(--cy-font-family-sans); }
+:where(.calyth-site, .calyth-demo-surface) .locus-field__label { font-size: var(--cy-font-size-sm); font-weight: var(--cy-font-weight-medium); color: var(--cy-color-text-secondary); }
+:where(.calyth-site, .calyth-demo-surface) .locus-field__hint { color: var(--cy-color-text-muted); font-size: var(--cy-font-size-xs); line-height: var(--cy-font-leading-body); }
+:where(.calyth-site, .calyth-demo-surface) .locus-field__error { color: var(--cy-color-feedback-danger); font-size: var(--cy-font-size-xs); }
+:where(.calyth-site, .calyth-demo-surface) .locus-field__required { color: var(--cy-color-feedback-danger); padding-inline-start: 2px; }
+:where(.calyth-site, .calyth-demo-surface) .locus-field__footer { display: flex; flex-wrap: wrap; align-items: start; gap: var(--cy-space-2) var(--cy-space-3); min-inline-size: 0; }
+:where(.calyth-site, .calyth-demo-surface) .locus-field__footer > :is(.locus-field__hint, .locus-field__error) { flex: 1 1 0; min-inline-size: 0; overflow-wrap: anywhere; }
+:where(.calyth-site, .calyth-demo-surface) .locus-field-counter { display: flex; align-items: center; gap: var(--cy-space-3); min-inline-size: 0; margin-inline-start: auto; color: var(--cy-field-counter-foreground); font-size: var(--cy-font-size-xs); line-height: var(--cy-font-leading-body); }
+:where(.calyth-site, .calyth-demo-surface) .locus-field-counter[data-mode="progress"] { flex: 1 0 100%; }
+:where(.calyth-site, .calyth-demo-surface) .locus-field-counter[data-state="near"] { color: var(--cy-field-counter-warning); }
+:where(.calyth-site, .calyth-demo-surface) .locus-field-counter[data-state="limit"] { color: var(--cy-field-counter-limit); }
+:where(.calyth-site, .calyth-demo-surface) .locus-field-counter__text { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+:where(.calyth-site, .calyth-demo-surface) .locus-field-counter__track { display: block; flex: 1 1 0; min-inline-size: 0; block-size: var(--cy-field-counter-height); background: var(--cy-field-counter-track); border-radius: var(--cy-radius-full); overflow: hidden; }
+:where(.calyth-site, .calyth-demo-surface) .locus-field-counter__status { position: absolute; inline-size: 1px; block-size: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+:where(.calyth-site, .calyth-demo-surface) .locus-field-counter__fill { display: block; inline-size: 100%; block-size: 100%; transform-origin: left; background: var(--cy-field-counter-fill); transition: transform var(--cy-motion-duration-fast) var(--cy-motion-easing-standard), background-color var(--cy-motion-duration-fast) var(--cy-motion-easing-standard); }
+:where(.calyth-site, .calyth-demo-surface) .locus-field-counter[data-state="near"] .locus-field-counter__fill { background: var(--cy-field-counter-warning); }
+:where(.calyth-site, .calyth-demo-surface) .locus-field-counter[data-state="limit"] .locus-field-counter__fill { background: var(--cy-field-counter-limit); }
+@media (prefers-reduced-motion: reduce) { :where(.calyth-site, .calyth-demo-surface) .locus-field-counter__fill { transition: none; } }
+@media (forced-colors: active) { :where(.calyth-site, .calyth-demo-surface) .locus-field-counter[data-mode] { color: CanvasText; } :where(.calyth-site, .calyth-demo-surface) .locus-field-counter__track { background: Canvas; outline: 1px solid CanvasText; } :where(.calyth-site, .calyth-demo-surface) .locus-field-counter[data-mode] .locus-field-counter__fill { background: Highlight; forced-color-adjust: none; } }
+:where(.calyth-site, .calyth-demo-surface) .locus-input, :where(.calyth-site, .calyth-demo-surface) .locus-select, :where(.calyth-site, .calyth-demo-surface) .locus-textarea {
+  display: block; width: 100%; min-width: 0; box-sizing: border-box;
+  border: 1px solid var(--cy-field-appearance-border, var(--cy-field-border)); border-radius: var(--cy-radius-control);
+  color: var(--cy-field-foreground); background: var(--cy-field-appearance-background, var(--cy-field-background));
+  caret-color: var(--cy-field-caret);
+  font-family: var(--cy-font-family-sans); font-size: var(--cy-font-size-md); font-weight: var(--cy-font-weight-regular);
+  line-height: var(--cy-font-leading-body);
+  transition: border-color var(--cy-motion-duration-fast) var(--cy-motion-easing-standard),
+    background-color var(--cy-motion-duration-fast) var(--cy-motion-easing-standard);
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-input, :where(.calyth-site, .calyth-demo-surface) .locus-select { min-height: var(--cy-field-control-height, var(--cy-control-height)); padding: 0 var(--cy-space-3); }
+:where(.calyth-site, .calyth-demo-surface) .locus-textarea { min-height: var(--cy-field-textarea-height, var(--cy-field-textarea-height-md)); padding: var(--cy-space-3); resize: vertical; }
+:where(.calyth-site, .calyth-demo-surface) .locus-select { appearance: auto; padding-inline-end: var(--cy-space-4); }
+:where(.calyth-site, .calyth-demo-surface) .locus-input::placeholder, :where(.calyth-site, .calyth-demo-surface) .locus-textarea::placeholder { color: var(--cy-field-placeholder); opacity: 1; }
+:where(.calyth-site, .calyth-demo-surface) .locus-input:hover:where(:not(:disabled):not(:focus):not(:is([aria-invalid="true"], [aria-invalid="grammar"], [aria-invalid="spelling"]))), :where(.calyth-site, .calyth-demo-surface) .locus-select:hover:where(:not(:disabled):not(:focus):not(:is([aria-invalid="true"], [aria-invalid="grammar"], [aria-invalid="spelling"]))), :where(.calyth-site, .calyth-demo-surface) .locus-textarea:hover:where(:not(:disabled):not(:focus):not(:is([aria-invalid="true"], [aria-invalid="grammar"], [aria-invalid="spelling"]))) {
+  border-color: var(--cy-field-appearance-hover, var(--cy-field-hover));
+  background: var(--cy-field-appearance-background-hover, var(--cy-field-appearance-background, var(--cy-field-background)));
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-input:focus, :where(.calyth-site, .calyth-demo-surface) .locus-select:focus, :where(.calyth-site, .calyth-demo-surface) .locus-textarea:focus {
+  border-color: var(--cy-field-appearance-focus, var(--cy-field-focus)); outline: none; box-shadow: none;
+  background: var(--cy-field-appearance-background-focus, var(--cy-field-appearance-background, var(--cy-field-background)));
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-input:disabled, :where(.calyth-site, .calyth-demo-surface) .locus-select:disabled, :where(.calyth-site, .calyth-demo-surface) .locus-textarea:disabled { opacity: .68; cursor: not-allowed; background: var(--cy-field-appearance-disabled-background, var(--cy-field-disabled)); }
+:where(.calyth-site, .calyth-demo-surface) .locus-input:is([aria-invalid="true"], [aria-invalid="grammar"], [aria-invalid="spelling"]), :where(.calyth-site, .calyth-demo-surface) .locus-select:is([aria-invalid="true"], [aria-invalid="grammar"], [aria-invalid="spelling"]), :where(.calyth-site, .calyth-demo-surface) .locus-textarea:is([aria-invalid="true"], [aria-invalid="grammar"], [aria-invalid="spelling"]) { border-color: var(--cy-field-invalid); }
+:where(.calyth-site, .calyth-demo-surface) .locus-input-wrap { position: relative; display: flex; align-items: center; width: 100%; }
+/* A stable, layout-neutral root keeps the same native input when adornments change. */
+:where(.calyth-site, .calyth-demo-surface) .locus-input-shell { display: contents; }
+:where(.calyth-site, .calyth-demo-surface) .locus-input-shell:has(> .locus-input-adornment--leading) { --cy-input-leading-width: calc(var(--cy-input-adornment-inset, var(--cy-space-3)) + var(--cy-space-4) + var(--cy-space-2)); }
+:where(.calyth-site, .calyth-demo-surface) .locus-input-shell:has(> .locus-input-adornment--trailing) { --cy-input-trailing-width: calc(var(--cy-input-adornment-inset, var(--cy-space-3)) + var(--cy-space-6) + var(--cy-space-2)); }
+:where(.calyth-site, .calyth-demo-surface) .locus-input-shell[data-adorned] { position: relative; display: block; inline-size: 100%; min-inline-size: 0; }
+:where(.calyth-site, .calyth-demo-surface) .locus-input-shell[data-adorned] > .locus-input { inline-size: 100%; padding-inline: var(--cy-input-leading-width, var(--cy-space-3)) var(--cy-input-trailing-width, var(--cy-space-3)); }
+:where(.calyth-site, .calyth-demo-surface) .locus-input-shell:focus-within > .locus-input:where(:not(:disabled)) { background: var(--cy-field-appearance-background-focus, var(--cy-field-appearance-background, var(--cy-field-background))); }
+:where(.calyth-site, .calyth-demo-surface) .locus-input-shell:focus-within > .locus-input:where(:not(:disabled, [aria-invalid="true"], [aria-invalid="grammar"], [aria-invalid="spelling"], .locus-field[data-invalid="true"] *)) { border-color: var(--cy-field-appearance-focus, var(--cy-field-focus)); }
+:where(.calyth-site, .calyth-demo-surface) .locus-input-adornment { position: absolute; z-index: 1; inset-block: var(--cy-control-border-width); display: inline-flex; align-items: center; gap: var(--cy-space-2); box-sizing: border-box; max-inline-size: 40%; overflow: hidden; white-space: nowrap; color: var(--cy-color-text-muted); font: var(--cy-font-size-sm)/var(--cy-font-leading-body) var(--cy-font-family-sans); }
+:where(.calyth-site, .calyth-demo-surface) .locus-input-adornment--leading { inset-inline-start: var(--cy-control-border-width); padding-inline: var(--cy-input-adornment-inset, var(--cy-space-3)) var(--cy-space-2); }
+:where(.calyth-site, .calyth-demo-surface) .locus-input-adornment--trailing { inset-inline-end: var(--cy-control-border-width); padding-inline: var(--cy-space-2) var(--cy-input-adornment-inset, var(--cy-space-3)); }
+:where(.calyth-site, .calyth-demo-surface) .locus-input-shell:has(> .locus-input:disabled) > .locus-input-adornment { opacity: .68; }
+:where(.calyth-site, .calyth-demo-surface) .locus-input-action { display: inline-grid; place-items: center; flex: none; inline-size: var(--cy-space-6); block-size: var(--cy-space-6); padding: 0; border: 0; border-radius: var(--cy-radius-xs); color: inherit; background: transparent; cursor: pointer; }
+@media (hover: hover) {
+  :where(.calyth-site, .calyth-demo-surface) .locus-input-action:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--cy-color-text-primary) 14%, transparent);
+    color: var(--cy-color-text-primary);
+  }
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-input-action:disabled { cursor: not-allowed; }
+:where(.calyth-site, .calyth-demo-surface) .locus-input-action:focus-visible { outline: var(--cy-control-border-width) solid var(--cy-field-focus); outline-offset: calc(var(--cy-control-border-width) * -1); }
+@media (forced-colors: active) { :where(.calyth-site, .calyth-demo-surface) .locus-input-action:focus-visible { outline-color: Highlight; } }
+:where(.calyth-site, .calyth-demo-surface) .locus-input-wrap__leading, :where(.calyth-site, .calyth-demo-surface) .locus-input-wrap__trailing { position: absolute; color: var(--cy-color-text-muted); font-size: var(--cy-font-size-sm); pointer-events: none; }
+:where(.calyth-site, .calyth-demo-surface) .locus-input-wrap__leading { inset-inline-start: 13px; } :where(.calyth-site, .calyth-demo-surface) .locus-input-wrap__trailing { inset-inline-end: 13px; }
+:where(.calyth-site, .calyth-demo-surface) .locus-input-wrap:has(.locus-input-wrap__leading) > .locus-input { padding-inline-start: 35px; }
+:where(.calyth-site, .calyth-demo-surface) .locus-input-wrap:has(.locus-input-wrap__trailing) > .locus-input { padding-inline-end: 36px; }
+
+:where(.calyth-site, .calyth-demo-surface) .locus-checkbox {
+  --locus-checkbox-size: calc(var(--cy-space-4) + var(--cy-control-border-width));
+  display: inline-grid; grid-template-columns: auto minmax(0, 1fr); align-items: center;
+  gap: var(--cy-space-2); inline-size: fit-content; max-inline-size: 100%; min-block-size: var(--cy-space-6);
+  color: var(--cy-color-text-secondary); font: var(--cy-font-size-sm)/var(--cy-font-leading-body) var(--cy-font-family-sans);
+  cursor: pointer;
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-checkbox__box { grid-area: 1 / 1; display: grid; }
+:where(.calyth-site, .calyth-demo-surface) .locus-checkbox__box :is(.locus-checkbox__input, .locus-checkbox__mark, .locus-checkbox__cover) {
+  grid-area: 1 / 1; inline-size: var(--locus-checkbox-size); block-size: var(--locus-checkbox-size);
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-checkbox__input {
+  appearance: none; box-sizing: border-box; margin: 0; padding: 0;
+  border: var(--cy-control-border-width) solid var(--cy-color-border-control); border-radius: var(--cy-radius-xs);
+  background: transparent; cursor: inherit;
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-checkbox__input:focus-visible {
+  outline: var(--cy-control-indicator-width) solid var(--cy-color-focus); outline-offset: var(--cy-space-1);
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-checkbox__input:is(:checked, :indeterminate) { border-color: var(--cy-color-accent-text); }
+:where(.calyth-site, .calyth-demo-surface) .locus-checkbox__mark {
+  fill: none; stroke: var(--cy-color-accent-text); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+  pointer-events: none;
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-checkbox__mark:not(.locus-checkbox__tick, .locus-checkbox__mixed) {
+  stroke-dasharray: 100 100; stroke-dashoffset: 100;
+  transition: stroke-dasharray var(--cy-motion-duration-emphasis) var(--cy-motion-easing-standard),
+    stroke-dashoffset var(--cy-motion-duration-emphasis) var(--cy-motion-easing-standard);
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-checkbox__input:checked + .locus-checkbox__mark:not(.locus-checkbox__tick, .locus-checkbox__mixed) { stroke-dasharray: 16.1 86.12; stroke-dashoffset: 102.22; }
+:where(.calyth-site, .calyth-demo-surface) .locus-checkbox[data-variant="bounce"] {
+  --locus-checkbox-size: calc(var(--cy-space-4) + var(--cy-control-indicator-width));
+  --locus-checkbox-cover-duration: .2s;
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-checkbox[data-variant="bounce"] .locus-checkbox__input {
+  background: var(--cy-color-selection-active-fill); border-color: transparent;
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-checkbox[data-variant="bounce"] .locus-checkbox__input:disabled { background: var(--cy-color-border-control); }
+:where(.calyth-site, .calyth-demo-surface) .locus-checkbox__cover {
+  box-sizing: border-box; border: var(--cy-control-border-width) solid var(--cy-color-border-control);
+  border-radius: var(--cy-radius-xs); background: var(--cy-color-bg-control); pointer-events: none;
+  scale: 1; transition: scale var(--locus-checkbox-cover-duration) var(--cy-motion-easing-standard);
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-checkbox__input:is(:checked, :indeterminate) ~ .locus-checkbox__cover { scale: 0; }
+:where(.calyth-site, .calyth-demo-surface) .locus-checkbox[data-variant="bounce"] .locus-checkbox__mixed { stroke: var(--cy-color-selection-active-mark); }
+:where(.calyth-site, .calyth-demo-surface) .locus-checkbox__tick { stroke: var(--cy-color-selection-active-mark); scale: 0; }
+:where(.calyth-site, .calyth-demo-surface) .locus-checkbox__input:checked + .locus-checkbox__tick { scale: 1; }
+:where(.calyth-site, .calyth-demo-surface) .locus-checkbox__input:checked:enabled + .locus-checkbox__tick {
+  animation: locus-checkbox-tick-in .1s var(--locus-checkbox-cover-duration) linear both;
+}
+@keyframes locus-checkbox-tick-in {
+  from { scale: 0; }
+  to { scale: 1; }
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-checkbox__label { grid-area: 1 / 2; overflow-wrap: anywhere; }
+:where(.calyth-site, .calyth-demo-surface) .locus-checkbox:has(.locus-checkbox__input:disabled) { opacity: .55; cursor: not-allowed; }
+@media (hover: hover) {
+  :where(.calyth-site, .calyth-demo-surface) .locus-checkbox:has(.locus-checkbox__input:enabled):hover { color: var(--cy-color-text-primary); }
+  :where(.calyth-site, .calyth-demo-surface) .locus-checkbox:where(:not([data-variant="bounce"]):has(.locus-checkbox__input:enabled)):hover .locus-checkbox__input {
+    background: color-mix(in srgb, var(--cy-color-text-primary) 14%, transparent);
+  }
+  :where(.calyth-site, .calyth-demo-surface) .locus-checkbox:hover .locus-checkbox__input:enabled ~ .locus-checkbox__cover { border-color: var(--cy-field-hover); }
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(.calyth-site, .calyth-demo-surface) .locus-checkbox :is(.locus-checkbox__mark, .locus-checkbox__cover) { transition: none; }
+  :where(.calyth-site, .calyth-demo-surface) .locus-checkbox__input:checked:enabled + .locus-checkbox__tick { animation: none; }
+}
+@media (forced-colors: active) {
+  :where(.calyth-site, .calyth-demo-surface) .locus-checkbox__input { border-color: CanvasText; }
+  :where(.calyth-site, .calyth-demo-surface) .locus-checkbox__input:is(:checked, :indeterminate) { border-color: Highlight; }
+  :where(.calyth-site, .calyth-demo-surface) .locus-checkbox__input:focus-visible { outline-color: Highlight; }
+  :where(.calyth-site, .calyth-demo-surface) .locus-checkbox__mark { forced-color-adjust: none; stroke: Highlight; }
+  :where(.calyth-site, .calyth-demo-surface) .locus-checkbox[data-variant="bounce"] .locus-checkbox__input:checked { forced-color-adjust: none; background: Highlight; }
+  :where(.calyth-site, .calyth-demo-surface) .locus-checkbox__cover { background: Canvas; border-color: CanvasText; }
+  :where(.calyth-site, .calyth-demo-surface) .locus-checkbox__tick { stroke: HighlightText; }
+}
+
+:where(.calyth-site, .calyth-demo-surface) .locus-switch { display: inline-flex; gap: var(--cy-space-3); align-items: center; cursor: pointer;
+  color: var(--cy-color-text-secondary); font: var(--cy-font-size-md)/1.4 var(--cy-font-family-sans); }
+:where(.calyth-site, .calyth-demo-surface) .locus-switch:has(input:disabled) { opacity: .55; cursor: not-allowed; }
+:where(.calyth-site, .calyth-demo-surface) .locus-switch__input { appearance: none; position: relative; display: inline-block; flex: none;
+  width: 42px; height: 25px; border: 1px solid var(--cy-color-border-control);
+  border-radius: var(--cy-radius-full); background: var(--cy-switch-track);
+  cursor: inherit; transition: background-color var(--cy-motion-duration-normal) var(--cy-motion-easing-standard); }
+:where(.calyth-site, .calyth-demo-surface) .locus-switch__input::before { content: ""; position: absolute; inset-block-start: 3px; inset-inline-start: 3px;
+  width: 17px; height: 17px; border-radius: var(--cy-radius-full); background: var(--cy-switch-mark);
+  transition: transform var(--cy-motion-duration-normal) var(--cy-motion-easing-standard); }
+:where(.calyth-site, .calyth-demo-surface) .locus-switch__input:checked { background: var(--cy-switch-active-track); border-color: var(--cy-switch-active-track); }
+:where(.calyth-site, .calyth-demo-surface) .locus-switch__input:checked::before { transform: translateX(17px); background: var(--cy-switch-active-mark); }
+:where(.calyth-site, .calyth-demo-surface) .locus-switch__input:dir(rtl):checked::before { transform: translateX(-17px); }
+
+/* Themeable tone utilities shared by buttons, badges, and colored cards. */
+:where(.calyth-site, .calyth-demo-surface) .locus-tone--white {
+  --cy-tone-fill: var(--cy-color-tone-white-fill);
+  --cy-tone-hover: var(--cy-color-tone-white-hover);
+  --cy-tone-on: var(--cy-color-tone-white-on);
+  --cy-tone-soft: var(--cy-color-tone-white-soft);
+  --cy-tone-text: var(--cy-color-tone-white-text);
+  --cy-tone-body: var(--cy-color-tone-white-body);
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-tone--blue {
+  --cy-tone-fill: var(--cy-color-tone-blue-fill);
+  --cy-tone-hover: var(--cy-color-tone-blue-hover);
+  --cy-tone-on: var(--cy-color-tone-blue-on);
+  --cy-tone-soft: var(--cy-color-tone-blue-soft);
+  --cy-tone-text: var(--cy-color-tone-blue-text);
+  --cy-tone-body: var(--cy-color-tone-blue-body);
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-tone--accent {
+  --cy-tone-fill: var(--cy-color-tone-accent-fill);
+  --cy-tone-hover: var(--cy-color-tone-accent-hover);
+  --cy-tone-on: var(--cy-color-tone-accent-on);
+  --cy-tone-soft: var(--cy-color-tone-accent-soft);
+  --cy-tone-text: var(--cy-color-tone-accent-text);
+  --cy-tone-body: var(--cy-color-tone-accent-body);
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-tone--green {
+  --cy-tone-fill: var(--cy-color-tone-green-fill);
+  --cy-tone-hover: var(--cy-color-tone-green-hover);
+  --cy-tone-on: var(--cy-color-tone-green-on);
+  --cy-tone-soft: var(--cy-color-tone-green-soft);
+  --cy-tone-text: var(--cy-color-tone-green-text);
+  --cy-tone-body: var(--cy-color-tone-green-body);
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-tone--yellow {
+  --cy-tone-fill: var(--cy-color-tone-yellow-fill);
+  --cy-tone-hover: var(--cy-color-tone-yellow-hover);
+  --cy-tone-on: var(--cy-color-tone-yellow-on);
+  --cy-tone-soft: var(--cy-color-tone-yellow-soft);
+  --cy-tone-text: var(--cy-color-tone-yellow-text);
+  --cy-tone-body: var(--cy-color-tone-yellow-body);
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-tone--red {
+  --cy-tone-fill: var(--cy-color-tone-red-fill);
+  --cy-tone-hover: var(--cy-color-tone-red-hover);
+  --cy-tone-on: var(--cy-color-tone-red-on);
+  --cy-tone-soft: var(--cy-color-tone-red-soft);
+  --cy-tone-text: var(--cy-color-tone-red-text);
+  --cy-tone-body: var(--cy-color-tone-red-body);
+}
+
+:where(.calyth-site, .calyth-demo-surface) .locus-card { min-width: 0; background: var(--cy-card-background); border: 1px solid var(--cy-card-border);
+  border-radius: var(--cy-radius-card); padding: var(--cy-space-6); color: var(--cy-color-text-primary); }
+:where(.calyth-site, .calyth-demo-surface) .locus-card__heading { font-family: var(--cy-font-family-sans); font-weight: var(--cy-font-weight-semibold); font-size: var(--cy-font-size-base); letter-spacing: var(--cy-font-tracking-heading); margin: 0 0 var(--cy-space-2); }
+:where(.calyth-site, .calyth-demo-surface) .locus-card__inset { background: var(--cy-card-inset-background); border-radius: var(--cy-radius-md); }
+:where(.calyth-site, .calyth-demo-surface) .locus-card--interactive:hover { background: var(--cy-card-hover-background); }
+:where(.calyth-site, .calyth-demo-surface) .locus-card--tone { background: var(--cy-tone-soft); border-color: var(--cy-tone-soft); }
+:where(.calyth-site, .calyth-demo-surface) .locus-card--tone .locus-card__heading { color: var(--cy-tone-text); }
+:where(.calyth-site, .calyth-demo-surface) .locus-card--tone .locus-card__description { color: var(--cy-tone-body); }
+:where(.calyth-site, .calyth-demo-surface) .locus-card__description { color: var(--cy-color-text-muted); margin: 0; line-height: var(--cy-font-leading-body); font-size: var(--cy-font-size-md); }
+
+:where(.calyth-site, .calyth-demo-surface) .locus-badge { display: inline-flex; align-items: center; gap: var(--cy-space-1); min-height: 23px; padding: 2px 8px;
+  border-radius: var(--cy-radius-sm); background: var(--cy-badge-background); color: var(--cy-badge-foreground);
+  font: var(--cy-font-weight-semibold) var(--cy-font-size-xs)/1.25 var(--cy-font-family-sans); white-space: nowrap; }
+:where(.calyth-site, .calyth-demo-surface) .locus-badge--neutral { background: var(--cy-color-bg-hover); color: var(--cy-color-text-secondary); }
+:where(.calyth-site, .calyth-demo-surface) .locus-badge--info { background: var(--cy-color-feedback-info-soft); color: var(--cy-color-feedback-info); }
+:where(.calyth-site, .calyth-demo-surface) .locus-badge--success { background: var(--cy-color-feedback-success-soft); color: var(--cy-color-feedback-success); }
+:where(.calyth-site, .calyth-demo-surface) .locus-badge--warning { background: var(--cy-color-feedback-warning-soft); color: var(--cy-color-feedback-warning); }
+:where(.calyth-site, .calyth-demo-surface) .locus-badge--danger { background: var(--cy-color-feedback-danger-soft); color: var(--cy-color-feedback-danger); }
+:where(.calyth-site, .calyth-demo-surface) .locus-badge--tone { background: var(--cy-tone-soft); color: var(--cy-tone-text); }
+/* A badge on its own tonal card needs a distinct background to remain a badge. */
+:where(.calyth-site, .calyth-demo-surface) .locus-card--tone .locus-badge--tone { border: 1px solid var(--cy-tone-text); }
+
+:where(.calyth-site, .calyth-demo-surface) .tabs-root { min-inline-size: 0; --cy-tabs-height: var(--cy-control-height); --cy-tabs-font-size: var(--cy-font-size-md); }
+:where(.calyth-site, .calyth-demo-surface) .locus-tabs-scroll { max-inline-size: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+:where(.calyth-site, .calyth-demo-surface) .locus-tabs { position: relative; isolation: isolate; display: flex; align-items: stretch; inline-size: max-content; box-sizing: border-box;
+  gap: var(--cy-tabs-gap); min-block-size: var(--cy-tabs-height, var(--cy-control-height)); }
+:where(.calyth-site, .calyth-demo-surface) .locus-tabs[data-variant="underline"] { min-inline-size: 100%; }
+:where(.calyth-site, .calyth-demo-surface) .locus-tabs[data-variant="underline"]::before { content: ""; position: absolute; inset-inline: 0; inset-block-end: 0; block-size: 1px; background: var(--cy-tabs-rail); }
+:where(.calyth-site, .calyth-demo-surface) .locus-tabs:is([data-variant="segmented"], [data-variant="segmented-flush"]) {
+  --cy-tabs-border-width: var(--cy-control-border-width);
+  --cy-tabs-segment-radius: max(0px, calc(var(--cy-tabs-radius) - var(--cy-tabs-padding) - var(--cy-tabs-border-width)));
+  padding: var(--cy-tabs-padding); border: var(--cy-tabs-border-width) solid var(--cy-tabs-rail); border-radius: var(--cy-tabs-radius); background: var(--cy-tabs-segmented-background);
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-tabs[data-variant="segmented-flush"] { --cy-tabs-padding: var(--cy-space-0); --cy-tabs-gap: var(--cy-space-0); --cy-tabs-border-width: var(--cy-space-0); }
+:where(.calyth-site, .calyth-demo-surface) .tabs-root[data-full-width] > .locus-tabs-scroll > .locus-tabs { min-inline-size: 100%; }
+:where(.calyth-site, .calyth-demo-surface) .tabs-root[data-full-width] > .locus-tabs-scroll > .locus-tabs > .locus-tab { flex-grow: 1; }
+:where(.calyth-site, .calyth-demo-surface) .locus-tab { position: relative; z-index: 1; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; gap: var(--cy-space-2);
+  min-block-size: var(--cy-tabs-height, var(--cy-control-height)); padding: 0 var(--cy-tabs-padding-inline); border: 0; box-sizing: border-box;
+  border-radius: var(--cy-tabs-radius); white-space: nowrap; background: transparent; color: var(--cy-tabs-foreground);
+  font: var(--cy-font-weight-medium) var(--cy-tabs-font-size, var(--cy-font-size-md))/1.25 var(--cy-font-family-sans); cursor: pointer; }
+:where(.calyth-site, .calyth-demo-surface) .locus-tabs[data-variant="pill"] > .locus-tab { border-radius: var(--cy-tabs-pill-radius); }
+:where(.calyth-site, .calyth-demo-surface) .locus-tabs:is([data-variant="segmented"], [data-variant="segmented-flush"]) > .locus-tab { min-block-size: calc(var(--cy-tabs-height, var(--cy-control-height)) - 2 * (var(--cy-tabs-padding) + var(--cy-tabs-border-width))); border-radius: var(--cy-tabs-segment-radius); }
+:where(.calyth-site, .calyth-demo-surface) .locus-tab:not(:disabled):hover, :where(.calyth-site, .calyth-demo-surface) .locus-tab[aria-selected="true"] { color: var(--cy-tabs-active-foreground); }
+:where(.calyth-site, .calyth-demo-surface) .locus-tab:focus-visible { outline-offset: -3px; }
+:where(.calyth-site, .calyth-demo-surface) .locus-tab:disabled { opacity: .5; cursor: not-allowed; }
+:where(.calyth-site, .calyth-demo-surface) .locus-tabs-size--sm { --cy-tabs-height: var(--cy-control-height-sm); --cy-tabs-font-size: var(--cy-font-size-sm); --cy-tabs-padding-inline: var(--cy-space-3); }
+:where(.calyth-site, .calyth-demo-surface) .locus-tabs-size--lg { --cy-tabs-height: var(--cy-control-height-lg); --cy-tabs-font-size: var(--cy-font-size-base); --cy-tabs-padding-inline: var(--cy-space-5); }
+:where(.calyth-site, .calyth-demo-surface) .locus-tabs__indicator { position: absolute; inset: 0 auto auto 0; pointer-events: none; inline-size: var(--cy-tabs-width); block-size: var(--cy-tabs-height-rect);
+  transform: translate3d(var(--cy-tabs-x), var(--cy-tabs-y), 0); transition: transform var(--cy-tabs-motion-duration) var(--cy-tabs-motion-easing), inline-size var(--cy-tabs-motion-duration) var(--cy-tabs-motion-easing), block-size var(--cy-tabs-motion-duration) var(--cy-tabs-motion-easing); }
+:where(.calyth-site, .calyth-demo-surface) .locus-tabs[data-variant="underline"] > .locus-tabs__indicator { block-size: var(--cy-tabs-indicator-height); background: var(--cy-tabs-underline);
+  transform: translate3d(var(--cy-tabs-x), calc(var(--cy-tabs-y) + var(--cy-tabs-height-rect) - var(--cy-tabs-indicator-height)), 0); }
+:where(.calyth-site, .calyth-demo-surface) .locus-tabs[data-variant="pill"] > .locus-tabs__indicator { border-radius: var(--cy-tabs-pill-radius); background: var(--cy-tabs-pill-background); }
+:where(.calyth-site, .calyth-demo-surface) .locus-tabs:is([data-variant="segmented"], [data-variant="segmented-flush"]) > .locus-tabs__indicator { border-radius: var(--cy-tabs-segment-radius); background: var(--cy-tabs-segmented-indicator); box-shadow: inset 0 0 0 var(--cy-tabs-border-width) var(--cy-tabs-rail); }
+:where(.calyth-site, .calyth-demo-surface) .locus-tabs[data-variant="segmented-flush"] > .locus-tabs__indicator { box-shadow: none; }
+:where(.calyth-site, .calyth-demo-surface) .locus-tabs__indicator[data-disabled] { opacity: .5; }
+@media (prefers-reduced-motion: reduce) { :where(.calyth-site, .calyth-demo-surface) .locus-tabs__indicator { transition: none; } }
+@media (forced-colors: active) {
+  :where(.calyth-site, .calyth-demo-surface) .locus-tab { forced-color-adjust: none; color: CanvasText; background: transparent; }
+  :where(.calyth-site, .calyth-demo-surface) .locus-tab[aria-selected="true"] { outline: 1px solid Highlight; outline-offset: -2px; }
+  :where(.calyth-site, .calyth-demo-surface) .locus-tab:focus-visible { outline-color: Highlight; }
+  :where(.calyth-site, .calyth-demo-surface) .locus-tabs:not([data-variant="underline"]) > .locus-tab[aria-selected="true"] { color: HighlightText; }
+  :where(.calyth-site, .calyth-demo-surface) .locus-tabs__indicator { forced-color-adjust: none; background: Highlight !important; }
+}
+:where(.calyth-site, .calyth-demo-surface) .locus-tabpanel { padding-block: var(--cy-space-4); color: var(--cy-color-text-secondary); font-size: var(--cy-font-size-md); line-height: var(--cy-font-leading-body); }
+:where(.calyth-site, .calyth-demo-surface) .locus-tabpanel[hidden] { display: none; }
+:where(.calyth-site, .calyth-demo-surface) .locus-tabpanel[data-animating] { overflow-x: clip; }
+:where(.calyth-site, .calyth-demo-surface) .locus-tabs__content { min-inline-size: 0; display: flow-root; }
+
+:where(.calyth-site, .calyth-demo-surface) .locus-alert { display: grid; gap: var(--cy-space-1); padding: var(--cy-space-4); border-radius: var(--cy-radius-md);
+  color: var(--cy-color-text-secondary); background: var(--cy-color-bg-surface-raised); font: var(--cy-font-size-md)/1.5 var(--cy-font-family-sans); }
+:where(.calyth-site, .calyth-demo-surface) .locus-alert__title { color: var(--cy-color-text-primary); font-weight: var(--cy-font-weight-semibold); }
+:where(.calyth-site, .calyth-demo-surface) .locus-alert--info { background: var(--cy-color-feedback-info-soft); }
+:where(.calyth-site, .calyth-demo-surface) .locus-alert--info .locus-alert__title { color: var(--cy-color-feedback-info); }
+:where(.calyth-site, .calyth-demo-surface) .locus-alert--success { background: var(--cy-color-feedback-success-soft); }
+:where(.calyth-site, .calyth-demo-surface) .locus-alert--success .locus-alert__title { color: var(--cy-color-feedback-success); }
+:where(.calyth-site, .calyth-demo-surface) .locus-alert--warning { background: var(--cy-color-feedback-warning-soft); }
+:where(.calyth-site, .calyth-demo-surface) .locus-alert--warning .locus-alert__title { color: var(--cy-color-feedback-warning); }
+:where(.calyth-site, .calyth-demo-surface) .locus-alert--danger { background: var(--cy-color-feedback-danger-soft); }
+:where(.calyth-site, .calyth-demo-surface) .locus-alert--danger .locus-alert__title { color: var(--cy-color-feedback-danger); }
+:where(.calyth-site, .calyth-demo-surface) .locus-alert--tone { background: var(--cy-tone-soft); color: var(--cy-tone-body); }
+:where(.calyth-site, .calyth-demo-surface) .locus-alert--tone .locus-alert__title { color: var(--cy-tone-text); }
+:where(.calyth-site, .calyth-demo-surface) .locus-skeleton { display: block; border-radius: var(--cy-radius-sm); background: var(--cy-color-bg-hover);
+  animation: locus-pulse 1.3s ease-in-out infinite alternate; }
+@keyframes locus-pulse { from { opacity: .48; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  :where(.calyth-site, .calyth-demo-surface) .locus-button, :where(.calyth-site, .calyth-demo-surface) .locus-input, :where(.calyth-site, .calyth-demo-surface) .locus-select, :where(.calyth-site, .calyth-demo-surface) .locus-textarea, :where(.calyth-site, .calyth-demo-surface) .locus-switch__input, :where(.calyth-site, .calyth-demo-surface) .locus-switch__input::before { transition: none; }
+  :where(.calyth-site, .calyth-demo-surface) .locus-button__spinner, :where(.calyth-site, .calyth-demo-surface) .locus-skeleton { animation: none; }
+}
+@media (forced-colors: active) {
+  :where(.calyth-site, .calyth-demo-surface) .locus-button, :where(.calyth-site, .calyth-demo-surface) .locus-input, :where(.calyth-site, .calyth-demo-surface) .locus-select, :where(.calyth-site, .calyth-demo-surface) .locus-textarea, :where(.calyth-site, .calyth-demo-surface) .locus-switch__input, :where(.calyth-site, .calyth-demo-surface) .locus-card { border: 1px solid CanvasText; forced-color-adjust: auto; }
+  :where(.calyth-site, .calyth-demo-surface) .locus-input:focus-visible, :where(.calyth-site, .calyth-demo-surface) .locus-select:focus-visible, :where(.calyth-site, .calyth-demo-surface) .locus-textarea:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+  :where(.calyth-site, .calyth-demo-surface) .locus-switch__input:checked { background: Highlight; }
+  :where(.calyth-site, .calyth-demo-surface) .locus-badge { border: 1px solid CanvasText; }
+  :where(.calyth-site, .calyth-demo-surface) .locus-button--tone { background: ButtonFace; color: ButtonText; border-color: ButtonText; }
+  :where(.calyth-site, .calyth-demo-surface) .locus-card--tone, :where(.calyth-site, .calyth-demo-surface) .locus-alert--tone { background: Canvas; color: CanvasText; border-color: CanvasText; }
+  :where(.calyth-site, .calyth-demo-surface) .locus-card--tone .locus-card__heading, :where(.calyth-site, .calyth-demo-surface) .locus-alert--tone .locus-alert__title { color: CanvasText; }
+  :where(.calyth-site, .calyth-demo-surface) .locus-badge--tone { background: Canvas; color: CanvasText; }
+}:where(.calyth-site, .calyth-demo-surface) .locus-accordion {
+  display: grid;
+  gap: var(--cy-space-2);
+}
+
+:where(.calyth-site, .calyth-demo-surface) .locus-collapsible {
+  min-inline-size: 0;
+  border-radius: var(--cy-radius-control);
+  background: var(--cy-color-bg-field-page);
+  color: var(--cy-color-text-primary);
+}
+
+:where(.calyth-site, .calyth-demo-surface) .locus-disclosure__heading { margin: 0; }
+
+:where(.calyth-site, .calyth-demo-surface) .locus-disclosure__trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cy-space-3);
+  inline-size: 100%;
+  min-block-size: var(--cy-control-height);
+  padding: var(--cy-space-2) var(--cy-space-4);
+  border: 0;
+  border-radius: var(--cy-radius-control);
+  color: inherit;
+  background: transparent;
+  text-align: start;
+  font: var(--cy-font-weight-medium) var(--cy-font-size-md)/var(--cy-font-leading-body) var(--cy-font-family-sans);
+}
+
+:where(.calyth-site, .calyth-demo-surface) .locus-disclosure__trigger:not(:disabled):hover { background: var(--cy-color-bg-hover); }
+:where(.calyth-site, .calyth-demo-surface) .locus-disclosure__trigger:disabled { color: var(--cy-color-text-muted); opacity: .65; }
+:where(.calyth-site, .calyth-demo-surface) .locus-disclosure__trigger:focus-visible { outline: 2px solid var(--cy-color-focus); outline-offset: -2px; }
+:where(.calyth-site, .calyth-demo-surface) .locus-disclosure__indicator-frame { display: grid; place-items: center; flex: none; color: var(--cy-color-text-muted); }
+:where(.calyth-site, .calyth-demo-surface) .locus-collapsible[data-open] > .locus-disclosure__heading .locus-disclosure__chevron { transform: rotate(180deg); }
+:where(.calyth-site, .calyth-demo-surface) .locus-collapsible[data-open] > .locus-disclosure__heading .locus-disclosure__plus { transform: rotate(45deg); }
+
+:where(.calyth-site, .calyth-demo-surface) .locus-disclosure__panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+}
+
+:where(.calyth-site, .calyth-demo-surface) .locus-collapsible[data-open] > .locus-disclosure__panel {
+  grid-template-rows: 1fr;
+  visibility: visible;
+}
+
+:where(.calyth-site, .calyth-demo-surface) .locus-disclosure__clip { min-block-size: 0; overflow: hidden; }
+:where(.calyth-site, .calyth-demo-surface) .locus-disclosure__content { padding: var(--cy-space-2) var(--cy-space-4) var(--cy-space-4); color: var(--cy-color-text-muted); overflow-wrap: anywhere; }
+
+:where(.calyth-site, .calyth-demo-surface) .locus-accordion:is([data-variant="divided"], [data-variant="plus"], [data-variant="circular"]) { gap: 0; }
+:where(.calyth-site, .calyth-demo-surface) .locus-accordion:is([data-variant="divided"], [data-variant="plus"], [data-variant="circular"]) > .locus-collapsible {
+  border-radius: 0;
+  background: transparent;
+}
+
+:where(.calyth-site, .calyth-demo-surface) .locus-accordion:is([data-variant="divided"], [data-variant="plus"]) > .locus-collapsible { padding-block: var(--cy-space-1); }
+
+:where(.calyth-site, .calyth-demo-surface) .locus-accordion:is([data-variant="divided"], [data-variant="plus"]) > .locus-collapsible > .locus-disclosure__heading > .locus-disclosure__trigger {
+  min-block-size: max(var(--cy-control-height), var(--cy-control-height-md));
+  overflow-wrap: anywhere;
+}
+
+:where(.calyth-site, .calyth-demo-surface) .locus-accordion:is([data-variant="plus"], [data-variant="circular"]) > .locus-collapsible > .locus-disclosure__heading > .locus-disclosure__trigger:hover {
+  background: transparent;
+}
+
+:where(.calyth-site, .calyth-demo-surface) .locus-accordion[data-variant="circular"] > .locus-collapsible:not(:last-child) {
+  border-block-end: 1px solid var(--cy-color-border-subtle);
+}
+
+:where(.calyth-site, .calyth-demo-surface) .locus-accordion[data-variant="circular"] > .locus-collapsible > .locus-disclosure__heading > .locus-disclosure__trigger {
+  min-block-size: var(--cy-control-height-lg);
+  padding-inline: 0;
+  overflow-wrap: anywhere;
+}
+
+:where(.calyth-site, .calyth-demo-surface) .locus-accordion[data-variant="circular"] > .locus-collapsible > .locus-disclosure__heading .locus-disclosure__indicator-frame {
+  inline-size: var(--cy-control-height-sm);
+  block-size: var(--cy-control-height-sm);
+  border-radius: 50%;
+  background: var(--cy-color-bg-row-hover);
+}
+
+:where(.calyth-site, .calyth-demo-surface) .locus-accordion[data-variant="circular"] > .locus-collapsible > .locus-disclosure__heading .locus-disclosure__trigger:not(:disabled):hover .locus-disclosure__indicator-frame {
+  background: var(--cy-color-bg-hover);
+  color: var(--cy-color-text-primary);
+}
+
+:where(.calyth-site, .calyth-demo-surface) .locus-accordion[data-variant="circular"] > .locus-collapsible > .locus-disclosure__panel > .locus-disclosure__clip > .locus-disclosure__content {
+  padding-inline: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :where(.calyth-site, .calyth-demo-surface) .locus-collapsible[data-animate] > .locus-disclosure__panel {
+    transition: grid-template-rows var(--cy-motion-duration-normal) var(--cy-motion-easing-standard), visibility 0s var(--cy-motion-duration-normal);
+  }
+
+  :where(.calyth-site, .calyth-demo-surface) .locus-collapsible[data-animate][data-open] > .locus-disclosure__panel { transition-delay: 0s; }
+  :where(.calyth-site, .calyth-demo-surface) .locus-collapsible[data-animate] > .locus-disclosure__heading .locus-disclosure__indicator {
+    transition: transform var(--cy-motion-duration-normal) var(--cy-motion-easing-standard);
+  }
+}
