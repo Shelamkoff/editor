@@ -1386,3 +1386,99 @@ test('renderer Poll reports an active synchronous subscription failure and conti
   assert.equal(poll.find('test-poll__status'), null)
   assert.deepEqual(errors, [failure])
 })
+
+test('failed initial Poll rendering retires provisional controls without affecting another output', () => {
+  const doc = ownerDocument(), created = []
+  const create = doc.createElement
+  doc.createElement = tag => {
+    const element = create(tag)
+    created.push(element)
+    return element
+  }
+  const renderer = createPollRenderer('test', {})
+  const parse = value => ({ textContent: value })
+  const live = renderer.render(block, parse, { ownerDocument: doc })
+  const start = created.length
+  const failure = new Error('option renderer failed')
+  let reads = 0, failOnce = true
+  const parseFailing = value => {
+    reads++
+    if (failOnce && value === 'No') { failOnce = false; throw failure }
+    return parse(value)
+  }
+  let recovered
+  try {
+    assert.throws(() => renderer.render(block, parseFailing, { ownerDocument: doc }), error => error === failure)
+    const failed = created.slice(start)
+    const provisional = failed[0]
+    const buttons = failed.filter(node => node.className?.split(' ').includes('test-poll__marker'))
+    assert.equal(buttons.length, 2)
+    const before = [...provisional.children], beforeReads = reads
+    for (const button of buttons) button.listeners.get('click')?.()
+    assert.equal(reads, beforeReads, 'a retired option restarted rendering')
+    assert.deepEqual(provisional.children, before)
+    live.querySelectorAll('.test-poll__marker')[1].listeners.get('click')()
+    assert.deepEqual(live.querySelectorAll('.test-poll__marker').map(node => node.getAttribute('aria-pressed')), ['false', 'true'])
+    recovered = renderer.render(block, parse, { ownerDocument: doc })
+    assert.deepEqual(recovered.querySelectorAll('.test-poll__marker').map(node => node.getAttribute('aria-pressed')), ['true', 'false'])
+  } finally {
+    renderer.destroy(live)
+    if (recovered) renderer.destroy(recovered)
+  }
+})
+
+test('failed Poll connection rendering aborts the provisional provider and ignores its callbacks', async () => {
+  const doc = ownerDocument(), connections = [], errors = [], loads = []
+  const providerFailure = new Error('subscription failed')
+  const renderFailure = new Error('error view failed')
+  let failParse = false, parseReads = 0
+  const renderer = createPollRenderer('test', {}, {
+    dataSource: {
+      async load(request) { loads.push(request); return revisionResult('1', 1, 1) },
+      async vote() { return emptyResults() },
+      subscribe(request) {
+        const entry = { ...request, releases: 0 }
+        connections.push(entry)
+        if (connections.length === 2) {
+          failParse = true
+          throw providerFailure
+        }
+        return () => { entry.releases++ }
+      },
+    },
+    onError: error => errors.push(error),
+  })
+  const render = () => renderer.render(block, value => {
+    parseReads++
+    if (failParse) throw renderFailure
+    return { textContent: value }
+  }, { ownerDocument: doc })
+  const live = render()
+  let recovered
+  try {
+    assert.throws(render, error => error === renderFailure)
+    failParse = false
+    const [active, retired] = connections
+    assert.equal(retired.signal.aborted, true)
+    assert.equal(active.signal.aborted, false)
+    const beforeReads = parseReads
+    retired.onUpdate(revisionResult('8', 4, 0))
+    retired.onError(new Error('late provider error'))
+    assert.equal(parseReads, beforeReads)
+    assert.deepEqual(errors, [providerFailure])
+    await settle()
+    assert.deepEqual(loads.map(request => request.signal), [active.signal])
+    active.onUpdate(revisionResult('2', 1, 3))
+    assert.deepEqual(live.querySelectorAll('.test-poll__pct').map(node => node.textContent), ['25%', '75%'])
+    recovered = render()
+    assert.equal(connections[2].signal.aborted, false)
+    await settle()
+    assert.equal(loads.length, 2)
+  } finally {
+    failParse = false
+    renderer.destroy(live)
+    if (recovered) renderer.destroy(recovered)
+  }
+  assert.equal(connections[0].releases, 1)
+  assert.equal(connections[2].releases, 1)
+})

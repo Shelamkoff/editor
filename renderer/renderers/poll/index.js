@@ -406,6 +406,26 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
     })
   }
 
+  /** @param {HTMLElement} element */
+  function retire(element) {
+    const state = states.get(element)
+    if (!state) return
+    // Revoke the lease before invoking caller-owned abort/unsubscribe code.
+    // Retained controls and a reentrant destroy must see an inactive result.
+    states.delete(element)
+    state.connectionVersion++
+    state.loadVersion++
+    state.voteVersion++
+    const controller = state.controller
+    const unsubscribe = state.unsubscribe
+    state.controller = null
+    state.unsubscribe = null
+    controller?.abort()
+    try { synchronousResult(unsubscribe?.()) } catch (error) {
+      invokeObserver(config.onError, [error])
+    }
+  }
+
   return {
     type: 'poll',
     schema: pollDataSchema,
@@ -434,27 +454,17 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
         ownerDocument: context.ownerDocument,
       }
       states.set(wrapper, state)
-      build(wrapper, state)
-      connect(wrapper, state)
-      return wrapper
-    },
-    destroy(element) {
-      const state = states.get(element)
-      if (!state) return
-      // Revoke the lease before invoking caller-owned abort/unsubscribe code.
-      // Retained controls and a reentrant destroy must see an inactive result.
-      states.delete(element)
-      state.connectionVersion++
-      state.loadVersion++
-      state.voteVersion++
-      const controller = state.controller
-      const unsubscribe = state.unsubscribe
-      state.controller = null
-      state.unsubscribe = null
-      controller?.abort()
-      try { synchronousResult(unsubscribe?.()) } catch (error) {
-        invokeObserver(config.onError, [error])
+      try {
+        build(wrapper, state)
+        connect(wrapper, state)
+        return wrapper
+      } catch (error) {
+        // Failed inline or provider projection must retire the unpublished output.
+        try { retire(wrapper) } catch {}
+        throw error
       }
+    },
+    destroy(element) { retire(element)
     },
   }
 }
