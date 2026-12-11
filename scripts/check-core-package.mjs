@@ -38,12 +38,16 @@ try {
 
   await writeFile(join(consumer, 'runtime.mjs'), [
     "import assert from 'node:assert/strict'",
-    "import { access } from 'node:fs/promises'",
+    "import { access, readFile } from 'node:fs/promises'",
     "import { createEditor } from '@shelamkoff/rector-core'",
     "import { normalizeRichText } from '@shelamkoff/rector-model/plugin-kit'",
     "assert.equal(typeof createEditor, 'function')",
     "assert.equal(typeof normalizeRichText, 'function')",
-    "await access(new URL(import.meta.resolve('@shelamkoff/rector-core/styles.css')))",
+    "const stylesheet = new URL(import.meta.resolve('@shelamkoff/rector-core/styles.css'))",
+    "const css = await readFile(stylesheet, 'utf8')",
+    "for (const [, , target] of css.matchAll(/@import\\s+(['\"])(\\.\\.?\\/[^'\"]+)\\1/g)) {",
+    "  await access(new URL(target, stylesheet))",
+    "}",
     "for (const name of ['rector-plugin-paragraph', 'rector-renderer', 'carousel', 'expose', 'masonry']) {",
     "  assert.throws(() => import.meta.resolve('@shelamkoff/' + name + '/package.json'), { code: 'ERR_MODULE_NOT_FOUND' })",
     '}',
