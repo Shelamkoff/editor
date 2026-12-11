@@ -20,7 +20,13 @@ function fixture({ resolve, apply, createObjectURL, reconcile, revokeFailure = n
       if (revokeFailure?.(url)) throw new Error('revoke failed')
     },
   }
-  const host = { contains: () => true }
+  const host = {
+    nodeType: 1,
+    tagName: 'P',
+    childNodes: [],
+    hasAttribute: () => false,
+    contains: () => true,
+  }
   const target = {
     closest(selector) {
       return selector === '[contenteditable="true"]' ? host : null
@@ -82,7 +88,7 @@ function fixture({ resolve, apply, createObjectURL, reconcile, revokeFailure = n
     registry: { blockTypes: ['video'], getBlockDefinition: () => plugin },
     reconciler: {
       resolveEditableTarget: () => owner,
-      getEditableFields: () => [{ key: 'text', mode: 'rich-text', element: {} }],
+      getEditableFields: () => [{ key: 'text', mode: 'rich-text', element: host }],
     },
     selection: { capture: () => typeof capture === 'function' ? capture(bookmark) : bookmark },
     view,
@@ -132,16 +138,16 @@ for (const deferred of [false, true]) test(`media Paste preserves focus handed t
   assert.deepEqual(f.revoked, f.created)
 })
 
-test('a successful blob-backed Paste remains readable across Undo until editor disposal', async () => {
+test('the controller retains committed media across a history notification until disposal', async () => {
   const f = fixture()
   try {
     assert.equal(f.paste().defaultPrevented, true)
     await f.settle()
     assert.equal(f.applied.length, 1)
     assert.deepEqual(f.created, ['blob:clipboard-owned-1'])
-    assert.deepEqual(f.revoked, [], 'successful media was revoked before history could redo it')
+    assert.deepEqual(f.revoked, [], 'successful media was revoked during Paste')
     f.controller.handleTransaction({ origin: 'history', name: 'history.undo' })
-    assert.deepEqual(f.revoked, [], 'Undo cannot destroy media retained by Redo')
+    assert.deepEqual(f.revoked, [], 'a history notification released an accepted URL')
   } finally { f.controller.destroy() }
   assert.deepEqual(f.revoked, ['blob:clipboard-owned-1'])
 })
@@ -179,10 +185,21 @@ test('rejected Paste commit revokes every newly created blob resource', async ()
 })
 
 test('no-op Paste does not retain a blob URL with no canonical document reference', async () => {
-  const f = fixture({ apply: () => ({ blockId: 'a', inserted: [] }) })
+  const diagnostics = []
+  const f = fixture({
+    apply: () => ({ blockId: 'a', inserted: [] }),
+    diagnostics: {
+      now: () => 0,
+      threshold: () => Infinity,
+      errorName: error => error.name,
+      emit: code => diagnostics.push(code),
+    },
+  })
   try {
     f.paste()
     await f.settle()
+    assert.equal(f.applied.length, 1)
+    assert.deepEqual(diagnostics, [])
     assert.equal(f.runtime.revision, 0)
     assert.deepEqual(f.revoked, ['blob:clipboard-owned-1'])
   } finally { f.controller.destroy() }
@@ -204,10 +221,17 @@ test('reentrant editor destruction during object-URL creation immediately revoke
 })
 
 test('an accepted video Paste keeps its blob when a post-commit view observer fails', async () => {
-  const f = fixture({ reconcile: () => { throw new Error('presentation observer failed') } })
+  let observations = 0
+  const f = fixture({
+    reconcile() {
+      observations++
+      throw new Error('presentation observer failed')
+    },
+  })
   try {
     f.paste()
     await f.settle()
+    assert.equal(observations, 1)
     assert.equal(f.runtime.revision, 1, 'canonical media was never committed')
     assert.deepEqual(f.revoked, [], 'observer failure destroyed media referenced by canonical history')
   } finally { f.controller.destroy() }

@@ -175,8 +175,7 @@ export class I18n {
    * Resolution order:
    *  1. primary dictionary
    *  2. fallback dictionary (if set)
-   *  3. `defaultValue` from options (if provided)
-   *  4. the key itself, verbatim
+   *  3. the key itself, verbatim
    *
    * For string values, returns the interpolated message.
    * For plural-form values (object with `one`/`few`/`many`/`other`), returns the
@@ -203,7 +202,7 @@ export class I18n {
    * The locale value should be a `PluralForms` object (`{ one, few, many, other }`).
    * If it's a plain string, it's interpolated with `{count}` like a regular message.
    *
-   * The plural form is chosen by CLDR rules for the current language. `count` is
+   * Primary messages use the current language. Fallback messages use English. `count` is
    * automatically merged into `params` so messages can use `{count}`.
    *
    * @param {MessageKey | (string & {})} key

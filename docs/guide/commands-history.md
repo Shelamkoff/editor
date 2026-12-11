@@ -67,7 +67,7 @@ Projection, publication and read-only transitions also reject nested persisted c
 
 ## Slash commands
 
-Typing `/` opens the command menu. On an empty block the menu offers registered block plugins; when inline plugins are registered, it can also open after existing text and offers the matching inline widgets. Entries are built from the configured `plugins` and `inlinePlugins` arrays, so there is no separate slash-command registry.
+Typing `/` in a rich-text field opens the command menu, including after existing text. Entries come from the configured `plugins` and `inlinePlugins` and include block types, their Toolbox variants, and inline widgets.
 
 Continue typing after `/` to filter by the plugin type and its localized title. The menu is anchored immediately below the `/query` text rather than to the left edge of the block. It follows the editor when its scroll container moves and flips above the command when the viewport does not have enough space below it.
 

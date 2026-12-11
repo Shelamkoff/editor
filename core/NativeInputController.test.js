@@ -620,16 +620,33 @@ test('a nonmatching inline event retires its envelope rather than borrowing its 
         eventHost:owner.element,inputType:event.inputType,
         trusted:true,originalEvent:event,generation:1,revision:2}
     },
-    completeNativeDeletion(){events.push('settled')},
+    completeNativeDeletion() {
+      events.push('settled')
+      return { status: 'committed' }
+    },
   }
   const {controller,runtime,child,calls}=harness({inlineWidgetInput})
   runtime.generation=1
   runtime.revision=2
-  controller.handleBeforeInput({target:child,inputType:'deleteWordBackward',
-    isTrusted:true,defaultPrevented:false})
-  controller.handleInput({target:child,inputType:'deleteWordBackward',isTrusted:false})
-  assert.deepEqual(events,[])
-  assert.equal(calls.length,1)
+  const prepare = () => controller.handleBeforeInput({
+    target: child, inputType: 'deleteWordBackward', isTrusted: true, defaultPrevented: false,
+  })
+  const input = isTrusted => controller.handleInput({ target: child, inputType: 'deleteWordBackward', isTrusted })
+
+  prepare()
+  input(false)
+  assert.deepEqual(events, [])
+  assert.equal(calls.length, 1)
+
+  input(true)
+  assert.deepEqual(events, [])
+  assert.equal(calls.length, 2)
+
+  prepare()
+  input(true)
+  assert.deepEqual(events, ['settled'])
+  assert.equal(calls.length, 2)
+  controller.destroy()
 })
 
 test('native widget deletion resolves through the parent after the widget root is denied field ownership',()=>{

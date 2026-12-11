@@ -23,7 +23,10 @@ function setup({ revision } = {}) {
     setCurrent: value => controls.push(['current', value]),
     select: value => controls.push(['select', value]),
     clearSelection: () => controls.push(['clear']),
-    focus: () => controls.push(['focus']),
+    focus() {
+      controls.push(['focus'])
+      return true
+    },
     reconcileInteraction() {},
   }
   let destroyed = false
@@ -262,7 +265,7 @@ test('public focus target cannot destroy editor while preparing its field select
 
 test('public focus without a target remains supported', () => {
   const { api, handle, controls } = setup()
-  assert.equal(Boolean(api.focus('a')), true)
+  assert.equal(api.focus('a'), true)
   assert.deepEqual(controls, [['focus']])
   handle.destroy()
 })
@@ -331,10 +334,14 @@ test('public conversion target getter cannot destroy editor during draft plannin
 
 test('public conversion snapshots ordinary target fields while retaining optional undefined', () => {
   const { api, runtime, handle, view } = setup()
-  view.convert = (id, target, authority) => runtime.convert(id, target, authority)
   const target = { type: 'paragraph', toolboxItemId: undefined }
+  view.convert = (id, captured, authority) => {
+    target.type = 'other'
+    target.toolboxItemId = 'later'
+    assert.deepEqual(captured, { type: 'paragraph', toolboxItemId: undefined })
+    return runtime.convert(id, captured, authority)
+  }
   const result = api.convert('a', target)
-  target.type = 'other'
   assert.equal(result.type, 'paragraph')
   assert.equal(result.data.text, 'A')
   assert.equal(runtime.canUndo, false)

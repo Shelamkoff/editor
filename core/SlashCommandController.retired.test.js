@@ -62,18 +62,26 @@ test('captured Slash input event cannot access a retired editing host after dest
   assert.equal(h.controller.isOpen, false)
 })
 
-test('Slash retained keyboard and scroll callbacks do not recreate menu after teardown', () => {
-  const h = fixture()
+test('Slash retained keyboard and scroll callbacks do not recreate menu after teardown', t => {
+  const h = activeSlashKeyHarness({ blockItem: true })
+  t.after(() => h.controller.destroy())
+  h.input()
+  assert.equal(h.controller.isOpen, true)
   const keyboard = h.handlers.get('keydown')
+  const [scroll] = getEventListeners(h.root.ownerDocument, 'scroll')
+  assert.equal(typeof scroll, 'function')
   h.controller.destroy()
+  h.root.getBoundingClientRect = () => { throw new Error('retired Slash menu read layout') }
   let prevented = false
   assert.doesNotThrow(() => keyboard({
-    key: 'Enter', target: {}, defaultPrevented: false,
+    key: 'Enter', target: h.field, defaultPrevented: false,
     preventDefault() { prevented = true },
   }))
+  assert.doesNotThrow(() => scroll())
   assert.equal(prevented, false)
   assert.equal(h.controller.isOpen, false)
-  h.controller.destroy()
+  assert.deepEqual(h.menu.children, [])
+  assert.equal(h.menu.removed, true)
 })
 test('failed Slash command metadata preparation leaves no orphan menu', () => {
   let attached = false, removed = 0

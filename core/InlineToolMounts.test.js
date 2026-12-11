@@ -413,13 +413,16 @@ test('inline mount cannot overwrite ownership acquired while reading a later arr
 test('inline mounts reject invalid array lengths before acquiring any source', () => {
   const source = tool('first')
   for (const length of [-1, 0.5, NaN, Infinity, '0', 0x100000000]) {
+    let sourceReads = 0
     const sources = new Proxy([source], {
       get(target, key, receiver) {
         if (key === 'length') return length
+        if (key === '0') sourceReads++
         return Reflect.get(target, key, receiver)
       },
     })
     assert.throws(() => new InlineToolMounts(sources, runtime), /valid array length/)
+    assert.equal(sourceReads, 0, 'Invalid length must be rejected before reading a tool source')
   }
   new InlineToolMounts([source], runtime).destroy()
 })

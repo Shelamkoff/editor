@@ -398,6 +398,7 @@
 
 .oe-toolbar__drag {
   cursor: pointer;
+  touch-action: none;
 }
 
 .oe-editor .oe-action-btn--quiet {

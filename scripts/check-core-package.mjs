@@ -74,6 +74,8 @@ try {
     run(join(root, 'tests/browser/native-insertion.mjs'), [], consumer)
     run(join(root, 'tests/browser/pre-line-selection.mjs'), [], consumer)
     run(join(root, 'tests/browser/clipboard-paste-ownership.mjs'), [], consumer)
+    run(join(root, 'tests/browser/clipboard-carrier-fallback.mjs'), [], consumer)
+    run(join(root, 'tests/browser/clipboard-selection.mjs'), [], consumer)
   }
   console.log('The Rector Core and Rector Model archives install and resolve independently.')
 } finally {

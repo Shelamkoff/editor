@@ -44,3 +44,6 @@ jobs:
           tests/browser/inline-paste-pattern.mjs
           tests/browser/removal-order.mjs
           tests/browser/keyboard-focus.mjs
+          tests/browser/stale-slash.mjs
+          tests/browser/touch-drag.mjs
+          tests/browser/ready-observers.mjs

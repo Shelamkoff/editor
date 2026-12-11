@@ -713,9 +713,9 @@ test('ordinary synchronous DOM mutation still invokes its producer once', () => 
     prepareValue,
     readData: () => ({ text: 'Original' }),
     updateData() {},
-    commitDomMutation(operation) { operation(); return 'host result' },
+    commitDomMutation(operation) { operation() },
   })
-  assert.equal(context.commitDomMutation(() => { executions++ }), 'host result')
+  assert.equal(context.commitDomMutation(() => { executions++ }), undefined)
   assert.equal(executions, 1)
 })
 
@@ -826,7 +826,8 @@ test('an active instance does not expose a snapshot after its own read callback 
 
 test('a valid host projection edit may invoke its DOM producer after entering the projection phase', () => {
   const scope = new InstanceScope({ staged: false, generation: 3 })
-  let phase = 'idle', executions = 0
+  let phase = 'idle'
+  const editingPhases = []
   scope.configure({
     currentGeneration: () => 3,
     phase: () => phase,
@@ -837,16 +838,12 @@ test('a valid host projection edit may invoke its DOM producer after entering th
     updateData() {},
     commitDomMutation(operation) {
       phase = 'editing-projection'
-      try { return operation() }
+      try { operation() }
       finally { phase = 'idle' }
     },
   })
-  assert.equal(context.commitDomMutation(() => {
-    executions++
-    return 'edited'
-  }), 'edited')
-  assert.equal(executions, 1,
-    'generation revocation guard incorrectly rejected a valid synchronous projection edit')
+  assert.equal(context.commitDomMutation(() => { editingPhases.push(phase) }), undefined)
+  assert.deepEqual(editingPhases, ['editing-projection'])
 })
 
 

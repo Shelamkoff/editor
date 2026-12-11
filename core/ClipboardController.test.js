@@ -247,6 +247,18 @@ for (const text of ['', 'Keep text fallback']) {
   })
 }
 
+test('an empty Paste is consumed without replacing the selected text', () => {
+  const h = clipboardHarness({ formats: ['text/plain'], accepts: () => false })
+  h.bookmark.focus.offset = 1
+  let edits = 0
+  h.runtime.replaceLogicalRange = () => { edits++ }
+  try {
+    h.paste()
+    assert.equal(h.event.defaultPrevented, true)
+    assert.equal(edits, 0)
+  } finally { h.controller.destroy() }
+})
+
 test('present but empty private clipboard MIME is a consumed rejection without text fallback', () => {
   const fixture = clipboardHarness({
     formats: [CLIPBOARD_FRAGMENT_MIME, 'text/plain'],
@@ -955,34 +967,47 @@ test('read-only Copy still exports an owned whole-block clipboard fragment', () 
   h.controller.destroy()
 })
 
-test('clipboard data writer teardown cancels an uncommitted Cut before model mutation', () => {
-  let active = true
-  const crossSelection = {
-    get active() { return active },
-    wholeBlockIds: ['a'],
-    bookmark: { anchor: { blockId: 'a', fieldKey: 'text', offset: 0 },
-      focus: { blockId: 'a', fieldKey: 'text', offset: 1 } },
-    clear() { active = false },
-  }
-  const h = clipboardHarness({ crossSelection, accepts: () => false })
-  h.reconciler.getElement = () => null
-  h.runtime.prepareLogicalClipboardSlice = () => ({
-    parts: [{ kind: 'block', block: {
-      id: 'a', type: 'paragraph', dataVersion: 2, data: { text: 'A' },
-    } }],
+for (const destroyed of [true, false]) {
+  const name = destroyed
+    ? 'clipboard data writer teardown cancels an uncommitted Cut before model mutation'
+    : 'Cut leaves source blocks untouched if the private clipboard write is dropped'
+  test(name, () => {
+    let active = true
+    const crossSelection = {
+      get active() { return active },
+      wholeBlockIds: ['a'],
+      bookmark: { anchor: { blockId: 'a', fieldKey: 'text', offset: 0 },
+        focus: { blockId: 'a', fieldKey: 'text', offset: 1 } },
+      clear() { active = false },
+    }
+    const h = clipboardHarness({ crossSelection, accepts: () => false })
+    h.reconciler.getElement = () => null
+    h.runtime.prepareLogicalClipboardSlice = () => ({
+      parts: [{ kind: 'block', block: {
+        id: 'a', type: 'paragraph', dataVersion: 2, data: { text: 'A' },
+      } }],
+    })
+    let commits = 0
+    h.runtime.applyPreparedClipboardCut = () => { commits++; return { blockId: 'a' } }
+    const clipboard = new Map()
+    h.event.clipboardData.setData = (kind, value) => {
+      if (!destroyed && kind === CLIPBOARD_FRAGMENT_MIME) return
+      clipboard.set(kind, value)
+      if (destroyed && kind === 'text/plain') h.controller.destroy()
+    }
+    h.event.clipboardData.getData = kind => clipboard.get(kind) ?? ''
+    try {
+      h.cut()
+      assert.equal(h.event.defaultPrevented, true)
+      assert.equal(commits, 0)
+      assert.equal(active, true)
+      if (!destroyed) {
+        assert.equal(clipboard.has('text/html'), true)
+        assert.equal(clipboard.has(CLIPBOARD_FRAGMENT_MIME), false)
+      }
+    } finally { h.controller.destroy() }
   })
-  let commits = 0
-  h.runtime.applyPreparedClipboardCut = () => { commits++; return { blockId: 'a' } }
-  const clipboard = new Map()
-  h.event.clipboardData.setData = (kind, value) => {
-    clipboard.set(kind, value)
-    if (kind === 'text/plain') h.controller.destroy()
-  }
-  h.event.clipboardData.getData = kind => clipboard.get(kind) ?? ''
-  h.cut()
-  assert.equal(commits, 0, 'Cut attempted a canonical edit after clipboard writer retired the editor')
-  assert.equal(active, true, 'retired Cut cleared author selection')
-})
+}
 
 
 test('cross-block plain-text Paste preserves a committed transaction but skips detached presentation', () => {

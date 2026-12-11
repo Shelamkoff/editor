@@ -111,6 +111,13 @@ test('a plugin callback without actual focus cannot publish a successful focus c
 for (const destination of ['c', 'foreign']) {
   test(`native focus to ${destination} supersedes a pending request without restoring its old selection`, () => {
     const h = fixture()
+    const previous = h.elements.get('a')
+    const point = { blockId: 'a', fieldKey: 'text', offset: 1 }
+    h.document.activeElement = previous
+    h.selection.capture = () => ({ anchor: point, focus: { ...point } })
+    h.reconciler.getEditableFields = id => id === 'a'
+      ? [{ key: 'text', mode: 'plain-text', element: previous }]
+      : []
     let carets = 0, restores = 0
     h.reconciler.focus = () => {
       const element = h.elements.get(destination) ?? { id: destination }
@@ -119,7 +126,11 @@ for (const destination of ['c', 'foreign']) {
       return true
     }
     h.selection.setCaret = () => { carets++; return true }
-    h.selection.restore = () => { restores++; return true }
+    h.selection.restore = () => {
+      restores++
+      h.document.activeElement = previous
+      return true
+    }
     assert.equal(h.state.focus('b', { offset: 2 }, { selection: h.selection }), false)
     assert.equal(carets, 0)
     assert.equal(restores, 0)

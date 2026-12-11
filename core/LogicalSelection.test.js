@@ -162,14 +162,22 @@ test('fieldless block focus cannot claim a replaced shell with the same ID', () 
 
 test('fieldless block focus failure is reported without leaking an exception', () => {
   const doc = { activeElement: null, defaultView: { getSelection() { return null } } }
+  let focusCalls = 0
+  const shell = {
+    focus() {
+      focusCalls++
+      throw new Error('host was detached')
+    },
+  }
   const reconciler = {
     resolveEditableTarget() { return null },
     getEditableFields() { return [] },
-    getElement() { return { focus() { throw new Error('host was detached') } } },
+    getElement() { return shell },
   }
   const logical = new LogicalSelection({ root: { ownerDocument: doc }, reconciler })
   const point = { blockId: 'a', fieldKey: '', offset: 0 }
   assert.equal(logical.restore({ anchor: point, focus: { ...point } }), false)
+  assert.equal(focusCalls, 1)
 })
 
 test('plain-text capture does not return an owner retired during target resolution', () => {

@@ -510,11 +510,15 @@ test('conversion caret focus remount cannot leave a stale selected range behind'
       if (id === 'b' && replacing) ctx.replace('b')
     },
   })
+  const original = h.fields.get('b').element
+  let collapseCalls = 0
   replacing = true
-  h.native.collapse = () => { throw Error('old focus field should not reach collapse') }
+  h.native.collapse = () => { collapseCalls++ }
   assert.equal(h.controller.restore({
     anchor: h.point('a', 1), focus: h.point('b', 2), conversionCaret: true,
   }), false)
+  assert.notEqual(h.fields.get('b').element, original)
+  assert.equal(collapseCalls, 0)
   assert.equal(h.calls.selected, 0)
   assert.equal(h.controller.active, false)
   assert.equal(h.calls.current ?? 0, 0)

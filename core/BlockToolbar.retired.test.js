@@ -177,7 +177,7 @@ function menuHandoffFixture({ clearOnFocus = true, duringFocus = () => {} } = {}
       const event = new Event('focusin')
       Object.defineProperties(event, { target: { value: element }, relatedTarget: { value: previous } })
       document.dispatchEvent(event)
-      if (element === toolbox || element === settings) duringFocus({ runtime, native, document, field, root, outside, menu: element })
+      if (element === toolbox || element === settings) duringFocus({ runtime, native, document, field, root, outside, plus, menu: element })
     },
   })
   const root = document.createElement('main')
@@ -278,15 +278,15 @@ test('the Add button keeps author focus until its explicit menu handoff', () => 
 })
 
 test('focus reentry cannot renew the old toolbar interval even if the menu regains focus', () => {
-  let visited = false
-  const h = menuHandoffFixture({ duringFocus({ outside, menu }) {
-    if (visited) return
-    visited = true
-    outside.focus()
+  let visits = 0
+  const h = menuHandoffFixture({ duringFocus({ plus, menu }) {
+    if (++visits > 1) return
+    plus.focus()
     menu.focus()
   } })
   try {
     h.toolbar.openToolbox()
+    assert.equal(visits, 2)
     assert.equal(h.document.activeElement, h.toolbox)
     h.action()
     assert.deepEqual(h.commands, [])

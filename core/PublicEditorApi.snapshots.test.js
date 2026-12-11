@@ -11,6 +11,17 @@ const makeData = label => ({
   rows: [{ cells: [{ text: '<em>First cell</em>', metadata: { alignment: 'left' } }] }],
 })
 
+function authoredBlocks(inline) {
+  return ['a', 'b', 'unknown'].map(id => ({
+    id,
+    type: id === 'unknown' ? 'not-registered' : 'snapshot-test',
+    dataVersion: 1,
+    data: makeData(id),
+    tunes: { textAlign: 'left' },
+    ...(inline ? { inline: { opaque: { type: 'future-widget', dataVersion: 7, data: { label: id, nested: { value: 1 } } } } } : {}),
+  }))
+}
+
 function fixture({ inline = true, projector = undefined } = {}) {
   const schema = createVersionedDataSchema({
     currentVersion: 1,
@@ -30,14 +41,7 @@ function fixture({ inline = true, projector = undefined } = {}) {
       getBlockDefinition: type => definitions.get(type),
       getInlineDefinition: () => undefined,
     },
-    data: { version: '2.0.0', blocks: ['a', 'b', 'unknown'].map(id => ({
-      id,
-      type: id === 'unknown' ? 'not-registered' : definition.type,
-      dataVersion: 1,
-      data: makeData(id),
-      tunes: { textAlign: 'left' },
-      ...(inline ? { inline: { opaque: { type: 'future-widget', dataVersion: 7, data: { label: id, nested: { value: 1 } } } } } : {}),
-    })) },
+    data: { version: '2.0.0', blocks: authoredBlocks(inline) },
     projector,
     onCommit: event => events.push(event),
   })
@@ -71,9 +75,9 @@ test('public save copies each payload once and returns a fresh editable document
   const editor = new EditorHandle({ runtime })
   try {
     const { result: saved, traversals } = observePayloadTraversals(t, () => editor.save())
-    const { blocks: expected, version } = runtime.save()
-    assert.equal(saved.version, version)
-    assert.equal(typeof saved.time, 'number')
+    const expected = authoredBlocks(true)
+    assert.equal(saved.version, '2.0.0')
+    assert.equal(Number.isFinite(saved.time), true)
     assert.deepEqual(saved.blocks, expected)
     assert.equal(traversals, expected.length, 'the detached document was copied again by the public handle')
 
