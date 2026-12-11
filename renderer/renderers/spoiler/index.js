@@ -85,7 +85,13 @@ export function createSpoilerRenderer(classPrefix, /** @type {Record<string, imp
 
             // Install only after successful inline parsing and construction.
             disposers.set(wrapper, () => toggle.removeEventListener('click', onClick))
-            toggle.addEventListener('click', onClick)
+            try {
+                toggle.addEventListener('click', onClick)
+            } catch (error) {
+                disposers.delete(wrapper)
+                toggle.removeEventListener('click', onClick)
+                throw error
+            }
             return wrapper
         },
 

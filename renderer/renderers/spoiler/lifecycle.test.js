@@ -107,3 +107,50 @@ for (const failedField of ['Title', 'Body']) test(`failed Spoiler ${failedField}
   }, { ownerDocument: document }), error => error === failure)
   assert.equal(attached, 0)
 })
+
+for (const stage of ['before', 'after']) test(`failed Spoiler listener registration (${stage} installation) retires only the provisional disclosure`, () => {
+  const ownerDocument = createDocument()
+  const renderer = createSpoilerRenderer('article', {})
+  const render = () => renderer.render({ data: { label: 'Title', content: 'Body' } },
+    value => Object.assign(ownerDocument.createElement('span'), { textContent: value }), { ownerDocument })
+  const live = render(), liveButton = live.children[0].children[0], liveBody = live.children[1]
+  const failure = new Error('registration failed')
+  const external = () => {}
+  const create = ownerDocument.createElement
+  let failedButton
+  ownerDocument.createElement = tag => {
+    const element = create(tag)
+    if (tag === 'button') {
+      failedButton = element
+      const add = element.addEventListener.bind(element)
+      add('click', external)
+      element.addEventListener = (name, callback) => {
+        if (stage === 'after') add(name, callback)
+        throw failure
+      }
+    }
+    return element
+  }
+  try {
+    assert.throws(render, error => error === failure)
+    assert.ok(failedButton)
+    assert.deepEqual(getEventListeners(failedButton, 'click'), [external])
+    failedButton.dispatchEvent(new Event('click'))
+    assert.equal(failedButton.getAttribute('aria-expanded'), 'false')
+    liveButton.dispatchEvent(new Event('click'))
+    assert.equal(liveButton.getAttribute('aria-expanded'), 'true')
+    assert.equal(liveBody.hidden, false)
+    ownerDocument.createElement = create
+    const recovered = render()
+    try {
+      recovered.children[0].children[0].dispatchEvent(new Event('click'))
+      assert.equal(recovered.children[1].hidden, false)
+    } finally { renderer.destroy(recovered) }
+  } finally {
+    ownerDocument.createElement = create
+    renderer.destroy(live)
+    if (failedButton) for (const listener of getEventListeners(failedButton, 'click')) {
+      failedButton.removeEventListener('click', listener)
+    }
+  }
+})
