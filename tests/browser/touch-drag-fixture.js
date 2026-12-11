@@ -52,8 +52,17 @@ for (const type of ['pointerup', 'pointercancel']) {
 }
 
 globalThis.touchDragFixture = {
-  prepare() {
+  async prepare() {
+    await Promise.all(Array.from(document.querySelectorAll('link[rel="stylesheet"]'), link => {
+      if (link.sheet) return Promise.resolve()
+      return new Promise((resolve, reject) => {
+        link.addEventListener('load', resolve, { once: true })
+        link.addEventListener('error', () => reject(new Error('Could not load a fixture stylesheet')), { once: true })
+      })
+    }))
     if (!editor.blocks.focus('A', { fieldKey: 'text', offset: 'start' })) throw new Error('Rejected focus')
+    // Let Chromium incorporate the focused toolbar into its hit testing before dispatching touch input.
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     const handle = holder.querySelector('.oe-toolbar__drag')
     const { left, top, width, height } = handle.getBoundingClientRect()
     const blockBounds = text => [...holder.querySelectorAll('p')]
