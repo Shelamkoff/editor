@@ -47,7 +47,7 @@ export function renderGallerySettings(context, { signal } = {}){
     const element=document.createElement('input')
     element.type='checkbox'
     element.checked=checked
-    element.className=CSS.switch+(checked?' '+CSS.switchActive:'')
+    element.className='oe-switch '+CSS.switch+(checked?' '+CSS.switchActive:'')
     element.addEventListener('change',()=>onChange(element.checked),{signal:fieldsController.signal})
     return element
   }
@@ -79,6 +79,7 @@ export function renderGallerySettings(context, { signal } = {}){
     root.appendChild(grid)
 
     const switches=document.createElement('div')
+    switches.className='oe-gallery__switches'
     for(const key of optionKeys){
       const option=line(
         context.t(galleryLabel('opt'+key[0].toUpperCase()+key.slice(1),key[0].toUpperCase()+key.slice(1))),

@@ -1,5 +1,5 @@
 import { setTrustedHtml } from '../shared/sanitize/sanitizeHtml.js'
-import { el } from '../shared/editorDom.js'
+import { el, positionInlineToolbarPopup } from '../shared/editorDom.js'
 import { createSvgIcon } from '../shared/editorIcons.js'
 import { normalizeAuthoredText } from './inlineContent.js'
 import {
@@ -208,6 +208,8 @@ export function createFontSizeTool(label) {
 
     isOpen = true
     dropdownEl.style.display = ''
+    const toolbar = dropdownEl.parentElement
+    if (toolbar) positionInlineToolbarPopup(dropdownEl, toolbar)
     updateActiveItem()
     const size = getCurrentFontSize(range, documentFor(range))
     const pixels = size.endsWith('px') ? Number(size.slice(0, -2)) : NaN
@@ -376,7 +378,7 @@ export function createFontSizeTool(label) {
   /** @param {HTMLElement} toolbarRoot */
   function buildDropdown(toolbarRoot) {
     const doc = toolbarRoot.ownerDocument
-    dropdownEl = el('div', 'oe-font-size-dropdown', undefined, doc)
+    dropdownEl = el('div', 'oe-font-size-dropdown', { 'data-oe-inline-menu': '' }, doc)
     dropdownEl.style.display = 'none'
     const dropdown = dropdownEl
     const isCurrent = () => dropdownEl === dropdown && inputEl === input

@@ -337,6 +337,7 @@ export function createGalleryPlugin(config={}){
               remove.type='button'
               remove.className=CSS.slotRemove
               remove.textContent='×'
+              remove.setAttribute('aria-label',runtimeContext.t('delete','Delete'))
               remove.addEventListener('click',()=>updateData(current=>({...current,images:current.images.filter(item=>item.id!==image.id)})),{signal:viewController.signal})
 
               const earlier=document.createElement('button')
@@ -375,6 +376,7 @@ export function createGalleryPlugin(config={}){
             settings.className=CSS.actionBtn
             insertTrustedHtml(settings,'afterbegin',ICON_SETTINGS)
             settings.append(document.createTextNode(runtimeContext.t('settings','Settings')))
+            settings.classList.add('oe-action-btn--quiet')
             settings.setAttribute('aria-haspopup','true')
             settings.setAttribute('aria-expanded','false')
             const panel=document.createElement('div')

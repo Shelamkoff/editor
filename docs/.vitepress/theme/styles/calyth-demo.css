@@ -63,9 +63,11 @@
   color: var(--cy-color-text-secondary);
 }
 
-/* BlockToolbar positions the two 24px buttons together at the desktop block edge. */
-.calyth-site .oe-editor:not(.oe-editor--mobile) .oe-toolbar {
-  --cy-control-height-sm: 24px;
+.calyth-site .live-demo .oe-editor {
+  --cy-control-height: var(--oe-control-height);
+  --cy-control-height-sm: var(--oe-control-height-compact);
+  --cy-radius-control: var(--oe-control-radius);
+  --cy-field-textarea-height-md: var(--oe-control-textarea-height);
 }
 
 .VPLocalSearchBox.calyth-demo-surface {
@@ -82,21 +84,50 @@
 }
 
 .VPLocalSearchBox.calyth-demo-surface .shell {
-  width: min(580px, calc(100% - 32px));
+  width: min(32rem, calc(100% - 32px));
   max-height: min(78dvh, 670px);
   margin: min(15vh, 135px) auto auto;
   padding: 0;
   gap: 0;
   overflow: hidden;
+  border-radius: var(--cy-radius-control);
 }
 
 .VPLocalSearchBox.calyth-demo-surface .search-bar {
   margin: 0;
-  padding: 0 var(--cy-space-4);
+  padding: 0 var(--cy-space-3);
   background: transparent;
   border: 0;
   border-bottom: 1px solid var(--cy-color-border-subtle);
   border-radius: 0 !important;
+  gap: var(--cy-space-2);
+  min-height: var(--cy-control-height-sm);
+}
+
+.VPLocalSearchBox.calyth-demo-surface .search-input {
+  min-width: 0;
+  height: auto;
+  min-height: var(--cy-control-height-sm);
+  padding: 6px 0;
+  font-size: var(--cy-font-size-md);
+}
+
+.VPLocalSearchBox.calyth-demo-surface .search-icon {
+  margin: 0;
+}
+
+.VPLocalSearchBox.calyth-demo-surface .search-actions button {
+  display: grid;
+  place-items: center;
+  min-width: var(--cy-control-height-sm);
+  min-height: var(--cy-control-height-sm);
+  padding: 0;
+  background: transparent;
+}
+
+.VPLocalSearchBox.calyth-demo-surface .search-actions button:enabled:hover {
+  background: transparent;
+  color: var(--cy-color-text-primary);
 }
 
 .VPLocalSearchBox.calyth-demo-surface .search-bar:focus-within {

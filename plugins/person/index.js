@@ -1,4 +1,5 @@
 import { isRichTextEmpty } from '../../shared/richTextEmpty.js'
+import { copyThemeProperties } from '../../shared/editorDom.js'
 // @ts-check
 import { snapshotConfigRecords } from '../shared/configRecords.js'
 import { setSanitizedHtml } from '../../plugin-kit/index.js'
@@ -15,6 +16,11 @@ import { isSupportedImageFile, triggerFileInput } from '../shared/fileInput.js'
 import { resolveSocialIcon, SOCIAL_ICONS } from './socialResolver.js'
 
 const editorStyles=new URL('./person.css',import.meta.url).href
+const cropperThemeProperties = [
+  '--oe-overlay-dark', '--oe-surface-elevated', '--oe-surface-2', '--oe-border',
+  '--oe-text-1', '--oe-text-2', '--oe-accent', '--oe-accent-hover', '--oe-row-hover', '--oe-focus-ring',
+  '--oe-control-height', '--oe-control-height-compact', '--oe-control-radius', '--oe-control-font-size', '--oe-control-line-height',
+]
 const ICON='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.2 18.8A6 6 0 0 1 10 16h4a6 6 0 0 1 3.8 2.8"/></svg>'
 const CAMERA='<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 20H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1a2 2 0 0 0 2-2a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1a2 2 0 0 0 2 2h1a2 2 0 0 1 2 2v3"/><circle cx="12" cy="13" r="3"/></svg>'
 const REMOVE='<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>'
@@ -268,11 +274,17 @@ export function createPersonPlugin(config={}){
                     let mime=file.type||'application/octet-stream'
                     if(document===globalThis.document&&!requiresTrustedHtml(document)){
                       cropperDialog?.destroy()
+                      const view=document.defaultView
+                      const viewportSize=Math.max(1,Math.min(360,(view?.innerWidth??424)-64,(view?.innerHeight??536)-176))
                       const dialog=new CropperDialog(file,{
+                        viewportSize,
+                        theme:wrapper.closest('.oe-theme-light')?'light':'dark',
                         title:runtimeContext.t('cropTitle','Crop avatar'),
                         confirmText:runtimeContext.t('cropConfirm','Apply'),
                         cancelText:runtimeContext.t('cropCancel','Cancel'),
                       })
+                      dialog.element.classList.add('oe-person-cropper')
+                      copyThemeProperties(wrapper,dialog.element,cropperThemeProperties)
                       cropperDialog=dialog
                       cropperTask=task
                       dialog.open()

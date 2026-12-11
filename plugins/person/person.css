@@ -63,6 +63,21 @@
 .oe-person__avatar-wrap:hover .oe-person__avatar-upload,
 .oe-person__avatar-upload:focus-visible {
   opacity: 1;
+  outline-offset: -3px;
+}
+
+@media (hover: none) {
+  .oe-person__avatar-upload {
+    inset: auto 0 0;
+    min-height: var(--oe-control-height);
+    background: var(--oe-surface-elevated);
+    color: var(--oe-text-1);
+    opacity: 1;
+  }
+  .oe-person__avatar-upload svg {
+    width: 18px;
+    height: 18px;
+  }
 }
 
 /* ── Info section ─────────────────────────────────────────────────────────── */
@@ -200,8 +215,7 @@
 }
 
 .oe-person__link-remove:hover {
-  background: rgba(239, 68, 68, 0.15);
-  color: var(--oe-danger, #f87171);
+  color: var(--oe-danger);
 }
 
 /* ── Add link button ──────────────────────────────────────────────────────── */
@@ -409,7 +423,45 @@
   to { transform: rotate(360deg); }
 }
 
-/* Cropper modal styles are in cropper/styles/cropper.css — no duplicates here. */
+.oe-person-cropper.oe-cropper-overlay {
+  --oe-cropper-overlay-bg: var(--oe-overlay-dark);
+  --oe-cropper-dialog-bg: var(--oe-surface-elevated);
+  --oe-cropper-accent-hover: var(--oe-accent-hover);
+  --oe-cropper-btn-hover: var(--oe-row-hover);
+  box-sizing: border-box;
+}
+
+.oe-person-cropper .oe-cropper-dialog {
+  box-sizing: border-box;
+  max-block-size: calc(100dvh - 32px);
+  overflow: auto;
+  background: var(--oe-surface-elevated);
+  border: 1px solid var(--oe-border);
+}
+
+.oe-person-cropper .oe-cropper-btns {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.oe-person-cropper .oe-cropper-btn {
+  min-height: var(--oe-control-height);
+  padding: 6px 12px;
+  border-radius: var(--oe-control-radius);
+  font-size: var(--oe-control-font-size);
+  line-height: var(--oe-control-line-height);
+  width: auto;
+}
+
+.oe-person-cropper .oe-cropper-toolbar__btn {
+  width: var(--oe-control-height-compact);
+  height: var(--oe-control-height-compact);
+}
+
+.oe-person-cropper :is(button, input, .oe-cropper-viewport):focus-visible {
+  outline: 2px solid var(--oe-focus-ring, Highlight);
+  outline-offset: 2px;
+}
 
 /* ── Light theme ──────────────────────────────────────────────────────────── */
 

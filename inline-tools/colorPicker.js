@@ -8,6 +8,7 @@ import {
 } from './utils.js'
 import { parseColorInput } from '@shelamkoff/color-picker'
 import { createOwnedColorPicker } from '../shared/colorPickerRealm.js'
+import { positionInlineToolbarPopup } from '../shared/editorDom.js'
 
 const ELEMENT_NODE = 1
 
@@ -90,6 +91,8 @@ export function createBgColorTool(label) {
     const background = findBgSpan(range, documentFor(range))?.style.backgroundColor
     pickerOpen = true
     picker.open(background && parseColorInput(background) ? background : '#ffffff')
+    const toolbar = picker.element.parentElement
+    if (toolbar) positionInlineToolbarPopup(picker.element, toolbar)
   }
 
   function closePicker() {
@@ -236,6 +239,7 @@ export function createBgColorTool(label) {
           showRemove: true,
         })
         picker.element.addEventListener('keydown', onPickerKeyDown, true)
+        picker.element.setAttribute('data-oe-inline-menu', '')
         toolbar.appendChild(picker.element)
       }
 

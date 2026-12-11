@@ -116,7 +116,7 @@ function renderImageSettings(context,signal,focusOwner){
     const element=document.createElement('input')
     element.type='checkbox'
     element.checked=checked
-    element.className='oe-image__switch'+(checked?' oe-image__switch--active':'')
+    element.className='oe-switch oe-image__switch'+(checked?' oe-image__switch--active':'')
     listenChange(element,()=>onChange(element.checked))
     return element
   }
@@ -284,6 +284,7 @@ export function createImagePlugin(config={}){
           const dropdown=document.createElement('div')
           dropdown.className=CSS.dropdown
           const settings=action(runtimeContext.t('settings','Settings'),ICON_SETTINGS)
+          settings.classList.add('oe-action-btn--quiet')
           settings.setAttribute('aria-haspopup','true');settings.setAttribute('aria-expanded','false')
           const panel=document.createElement('div')
           panel.className=CSS.dropdownPanel

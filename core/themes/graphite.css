@@ -1,8 +1,10 @@
+/* Color roles from Palm UI Graphite (palmui/tokens, tokens/themes/graphite.json). */
 .oe-editor.oe-theme-graphite {
   color-scheme: dark;
   --oe-bg: #191919;
   --oe-card: #1f1f1f;
   --oe-card-hover: #272727;
+  --oe-row-hover: #333333;
   --oe-surface: #272727;
   --oe-surface-2: #242424;
   --oe-surface-elevated: #303030;
@@ -16,7 +18,15 @@
   --oe-accent-alpha: #222f46;
   --oe-accent-text: #9bbcff;
   --oe-border-focus: #6d9afb;
-  --oe-focus-ring: var(--oe-border-focus);
+  --oe-choice-border: #8c8c8c;
+  --oe-field-border: #808080;
+  --oe-field-border-hover: #969696;
+  --oe-field-disabled-bg: #292929;
+  --oe-accent-hover: #3564ae;
+  --oe-warning-icon: #e6c064;
+  --oe-warning-bg: #382d1e;
+  --oe-warning-border: var(--oe-warning-icon);
+  --oe-embed-placeholder: var(--oe-surface);
   --oe-input-bg: #343434;
   --oe-input-bg-hover: #404040;
   --oe-selection-bg: var(--oe-accent);
@@ -62,15 +72,13 @@
   --er-warning-bg: #382d1e;
   --er-warning-border: #5b492d;
   --er-warning-accent: #e6c064;
+  --er-embed-placeholder: var(--er-surface);
+  --er-embed-placeholder-icon: var(--er-text-3);
 
   background-color: var(--er-bg);
   accent-color: var(--er-accent);
 }
 
-.oe-editor.oe-theme-graphite :where(button, input, select, textarea, a[href], [role='button']):focus-visible {
-  outline: 2px solid var(--oe-focus-ring);
-  outline-offset: 2px;
-}
 
 .editor-content.editor-content--graphite :where(button, summary, a[href], [role='button']):focus-visible {
   outline: 2px solid var(--er-focus-ring);
@@ -79,7 +87,7 @@
 
 .oe-editor.oe-theme-graphite .oe-checklist__checkbox[aria-pressed='false'],
 .editor-content.editor-content--graphite .editor-checklist__checkbox[aria-checked='false'] {
-  border-color: #8c8c8c;
+  border-color: var(--oe-choice-border, #8c8c8c);
 }
 
 /* Accent fills and accented foregrounds have different contrast requirements. */

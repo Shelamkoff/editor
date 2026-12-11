@@ -335,19 +335,8 @@ watch(editorTheme, (theme, previousTheme) => {
 /* Images: VP sets display:block and max-width:100% which breaks gallery grid */
 :where(.live-demo .oe-editor) img { display: revert; max-width: revert; }
 
-/* Buttons: VP applies 4px auto outline on :focus-visible. */
-:where(.live-demo .oe-editor) button:focus,
-:where(.live-demo .oe-editor) button:focus-visible { outline: none; }
-
 /* Inputs: VP sets background:transparent and inherits vp colors. */
 :where(.live-demo .oe-editor) input { background-color: revert; }
-:where(.live-demo .oe-editor) .oe-toolbox__filter-input:focus,
-:where(.live-demo .oe-editor) .oe-toolbox__filter-input:focus-visible,
-:where(.live-demo .oe-editor) .oe-inline-toolbar__type-filter-input:focus,
-:where(.live-demo .oe-editor) .oe-inline-toolbar__type-filter-input:focus-visible {
-  outline: none;
-  box-shadow: none;
-}
 :where(.live-demo .oe-editor) input::placeholder,
 :where(.live-demo .oe-editor) textarea::placeholder { color: revert; }
 

@@ -443,15 +443,60 @@
   border-radius: .75rem;
   padding: 3rem 3.5rem 2rem;
   background: var(--er-surface, #111);
-  color: var(--er-text, #fff);
+  color: var(--er-text-1, #fff);
 }
+.editor-gallery__expose {
+  background: var(--er-bg, #191919);
+  color: var(--er-text-1, #f0f0f0);
+}
+.editor-gallery__expose .expose__toolbar {
+  background: color-mix(in srgb, var(--er-bg, #191919) 90%, transparent);
+}
+.editor-gallery__expose :is(.expose__toolbar-btn, .expose__nav) {
+  color: var(--er-text-2, #c5c5c5);
+}
+.editor-gallery__expose :is(.expose__toolbar-btn, .expose__nav):hover {
+  color: var(--er-text-1, #f0f0f0);
+}
+.editor-gallery__expose .expose__toolbar-btn--active {
+  color: var(--er-accent-text);
+}
+.editor-gallery__expose :is(.expose__toolbar-btn, .expose__nav)::before {
+  background: var(--er-surface-hover, #343434);
+}
+.editor-gallery__expose .editor-gallery__expose-close::before {
+  content: none;
+}
+.editor-gallery__expose :is(button, a[href]):focus-visible {
+  outline: 2px solid var(--er-focus-ring, Highlight);
+  outline-offset: 2px;
+}
+
 .editor-gallery__lightbox::backdrop { background: rgba(0, 0, 0, .8); }
 .editor-gallery__lightbox-image { display: block; width: 100%; max-height: 78vh; object-fit: contain; }
 .editor-gallery__lightbox-caption { margin: .75rem 0 0; text-align: center; }
 .editor-gallery__lightbox-close, .editor-gallery__lightbox-prev, .editor-gallery__lightbox-next {
   position: absolute; border: 0; background: rgba(0, 0, 0, .55); color: #fff; cursor: pointer;
 }
-.editor-gallery__lightbox-close { top: .75rem; right: .75rem; width: 2rem; height: 2rem; border-radius: 999px; font-size: 1.5rem; }
+.editor-gallery__lightbox-close {
+  inset-block-start: .5rem;
+  inset-inline-end: .5rem;
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  border-radius: .375rem;
+  background: transparent;
+  color: var(--er-text-2, #c5c5c5);
+  font: 1.5rem/1 system-ui, sans-serif;
+  transition: color .15s ease;
+}
+.editor-gallery__lightbox-close:hover { color: var(--er-text-1, #fff); }
+.editor-gallery__lightbox-close:focus-visible {
+  outline: 2px solid var(--er-focus-ring, Highlight);
+  outline-offset: 2px;
+}
 .editor-gallery__lightbox-prev, .editor-gallery__lightbox-next { top: 50%; transform: translateY(-50%); width: 2.5rem; height: 3rem; font-size: 2rem; }
 .editor-gallery__lightbox-prev { left: .5rem; }
 .editor-gallery__lightbox-next { right: .5rem; }

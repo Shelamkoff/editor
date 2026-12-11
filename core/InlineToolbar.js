@@ -1,4 +1,5 @@
 import { convertedSelection, restoreConvertedSelection } from './conversionSelection.js'
+import { positionInlineToolbarPopup } from '../shared/editorDom.js'
 // @ts-check
 import { handleMenuKeydown } from '../plugin-kit/index.js'
 import { setTrustedHtml } from '../shared/sanitize/sanitizeHtml.js'
@@ -74,6 +75,7 @@ export class InlineToolbar {
   #readOnly = false
   #onSelectionChange
   #onMouseUp
+  #onResize
   #pendingDragSelection = false
   #documentClick
   #documentFocus
@@ -405,6 +407,22 @@ export class InlineToolbar {
       this.#refreshFromSelection()
     }
     document.addEventListener('mouseup', this.#onMouseUp)
+    this.#onResize = () => {
+      if (this.#destroyed || !this.#range || this.#element.style.display === 'none') return
+      this.#position(this.#range)
+      if (this.#typeSelect.getAttribute('aria-expanded') === 'true') {
+        positionInlineToolbarPopup(this.#typeDropdown, this.#element, this.#typeSelect)
+      }
+      if (this.#controlSelect.getAttribute('aria-expanded') === 'true') {
+        positionInlineToolbarPopup(this.#controlDropdown, this.#element, this.#controlSelect)
+      }
+      for (const popup of this.#element.querySelectorAll(':scope > [data-oe-inline-menu]')) {
+        if (popup instanceof view.HTMLElement && popup.offsetWidth > 0) {
+          positionInlineToolbarPopup(popup, this.#element)
+        }
+      }
+    }
+    document.defaultView?.addEventListener('resize', this.#onResize)
     this.#documentClick = event => {
       if (this.#destroyed) return
       if (this.#element.contains(event.target)) return
@@ -697,6 +715,7 @@ export class InlineToolbar {
     const document = this.#root.ownerDocument
     if (this.#onSelectionChange) release(() => document.removeEventListener('selectionchange', this.#onSelectionChange))
     if (this.#onMouseUp) release(() => document.removeEventListener('mouseup', this.#onMouseUp))
+    if (this.#onResize) release(() => document.defaultView?.removeEventListener('resize', this.#onResize))
     if (this.#documentFocus) release(() => document.removeEventListener('focusin', this.#documentFocus, { capture: true }))
     if (this.#documentKeyDown) release(() => document.removeEventListener('keydown', this.#documentKeyDown, { capture: true }))
     release(() => this.#clearControlHandoff())
@@ -924,36 +943,18 @@ export class InlineToolbar {
     const rootRect = this.#root.getBoundingClientRect()
     const width = this.#element.offsetWidth
     const height = this.#element.offsetHeight
-    const viewportWidth = this.#root.ownerDocument.defaultView?.innerWidth ?? rootRect.right
+    const view = this.#root.ownerDocument.defaultView
+    const viewportWidth = view?.innerWidth ?? rootRect.right
+    const viewportHeight = view?.innerHeight ?? rootRect.bottom
     const minLeft = Math.max(4, rootRect.left + 4)
     const maxLeft = Math.min(viewportWidth - 4, rootRect.right - 4) - width
     const left = Math.max(minLeft, Math.min(rect.left + rect.width / 2 - width / 2, maxLeft))
-    const below = rect.top < height + 16
+    const gap = 8
+    const preferredTop = rect.top >= height + gap * 2 ? rect.top - height - gap : rect.bottom + gap
+    const top = Math.max(gap, Math.min(preferredTop, viewportHeight - height - gap))
     this.#element.style.position = 'absolute'
-    this.#element.style.top = `${(below ? rect.bottom : rect.top) - rootRect.top}px`
-    this.#element.style.left = `${left + width / 2 - rootRect.left}px`
-    this.#element.style.transform = below ? 'translateX(-50%)' : 'translateX(-50%) translateY(-100%)'
-    this.#element.style.marginTop = below ? '8px' : '-8px'
-  }
-
-  /** @param {HTMLElement} menu @param {HTMLElement} trigger */
-  #positionDropdown(menu, trigger) {
-    const toolbar = this.#element.getBoundingClientRect()
-    const anchor = trigger.getBoundingClientRect()
-    const window = this.#root.ownerDocument.defaultView
-    const margin = 8
-    const gap = 4
-    menu.style.transform = 'none'
-    menu.style.maxHeight = '224px'
-    const bounds = menu.getBoundingClientRect()
-    const below = Math.max(0, (window?.innerHeight ?? toolbar.bottom) - margin - toolbar.bottom - gap)
-    const above = Math.max(0, toolbar.top - margin - gap)
-    const useBelow = bounds.height <= below || below >= above
-    menu.style.maxHeight = Math.min(224, useBelow ? below : above) + 'px'
-    const height = menu.getBoundingClientRect().height
-    const left = Math.max(margin, Math.min(anchor.left, (window?.innerWidth ?? toolbar.right) - margin - bounds.width))
-    menu.style.left = (left - toolbar.left - this.#element.clientLeft) + 'px'
-    menu.style.top = (useBelow ? toolbar.height + gap : -height - gap) - this.#element.clientTop + 'px'
+    this.#element.style.top = `${top - rootRect.top}px`
+    this.#element.style.left = `${left - rootRect.left}px`
   }
 
   #updateActiveStates(resolved) {
@@ -1183,7 +1184,7 @@ export class InlineToolbar {
         for (const item of this.#typeDropdown.querySelectorAll('.oe-inline-toolbar__type-item')) {
           item.style.display = !query || (item.dataset.search ?? '').includes(query) ? '' : 'none'
         }
-        this.#positionDropdown(this.#typeDropdown, this.#typeSelect)
+        positionInlineToolbarPopup(this.#typeDropdown, this.#element, this.#typeSelect)
       })
       filter.append(input)
       this.#typeDropdown.append(filter)
@@ -1220,7 +1221,7 @@ export class InlineToolbar {
       this.#typeDropdown.append(item)
     }
     this.#typeDropdown.style.display = ''
-    this.#positionDropdown(this.#typeDropdown, this.#typeSelect)
+    positionInlineToolbarPopup(this.#typeDropdown, this.#element, this.#typeSelect)
     this.#typeSelect.setAttribute('aria-expanded', 'true')
   }
 
@@ -1392,7 +1393,7 @@ export class InlineToolbar {
     this.#controlDropdown.setAttribute('aria-label', prepared.label)
     this.#controlDropdown.replaceChildren(fragment)
     this.#controlDropdown.style.display = ''
-    this.#positionDropdown(this.#controlDropdown, this.#controlSelect)
+    positionInlineToolbarPopup(this.#controlDropdown, this.#element, this.#controlSelect)
     this.#controlSelect.setAttribute('aria-expanded', 'true')
   }
 

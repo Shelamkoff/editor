@@ -436,7 +436,7 @@ export function createCarouselPlugin(config={}){
             const appendSettings=actions=>{
               const signal=actionSignal()
               const settings=actionButton(runtimeContext.t('settings','Settings'),undefined,ICON_SETTINGS)
-              settings.classList.add('oe-carousel-block__settings-toggle')
+              settings.classList.add('oe-carousel-block__settings-toggle','oe-action-btn--quiet')
               settings.setAttribute('aria-haspopup','dialog')
               settings.setAttribute('aria-expanded','false')
               settings.addEventListener('mousedown',event=>event.preventDefault(),{signal})

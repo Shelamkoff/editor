@@ -20,14 +20,14 @@
   --cy-font-leading-body: 1.5;
   --cy-radius-xs: 4px;
   --cy-radius-sm: 6px;
-  --cy-radius-control: 9px;
+  --cy-radius-control: var(--oe-control-radius);
   --cy-radius-card: 18px;
   --cy-radius-full: 999px;
   --cy-control-border-width: 1px;
   --cy-control-indicator-width: 2px;
-  --cy-control-height: 44px;
-  --cy-control-height-sm: 36px;
-  --cy-field-textarea-height-md: 112px;
+  --cy-control-height: var(--oe-control-height);
+  --cy-control-height-sm: var(--oe-control-height-compact);
+  --cy-field-textarea-height-md: var(--oe-control-textarea-height);
   --cy-motion-duration-fast: 120ms;
   --cy-motion-duration-normal: 180ms;
   --cy-motion-duration-emphasis: 450ms;
@@ -36,7 +36,7 @@
   --cy-color-text-primary: var(--oe-text-1);
   --cy-color-text-secondary: var(--oe-text-2);
   --cy-color-text-muted: var(--oe-text-3);
-  --cy-color-border-control: var(--oe-text-3);
+  --cy-color-border-control: var(--oe-choice-border);
   --cy-color-accent-text: var(--oe-accent-text, var(--oe-accent));
   --cy-color-focus: var(--oe-focus-ring, var(--oe-border-focus));
   --cy-color-feedback-danger: var(--oe-danger);
@@ -49,34 +49,25 @@
   --cy-field-background: var(--oe-input-bg);
   --cy-field-foreground: var(--cy-color-text-primary);
   --cy-field-border: var(--cy-color-border-control);
-  --cy-field-hover: var(--cy-color-text-secondary);
+  --cy-field-hover: var(--oe-field-border-hover);
   --cy-field-focus: var(--cy-color-focus);
   --cy-field-invalid: var(--cy-color-feedback-danger);
   --cy-field-placeholder: var(--oe-text-3);
-  --cy-field-disabled: var(--oe-surface);
+  --cy-field-disabled: var(--oe-field-disabled-bg);
   --cy-field-caret: var(--cy-field-foreground);
   --cy-button-primary-background: var(--oe-accent);
   --cy-button-primary-foreground: var(--oe-text-on-accent);
-  --cy-button-primary-hover: color-mix(in srgb, var(--cy-button-primary-background) 85%, var(--cy-button-primary-foreground));
+  --cy-button-primary-hover: var(--oe-accent-hover);
   --cy-button-secondary-background: var(--oe-input-bg);
   --cy-button-secondary-foreground: var(--cy-color-text-primary);
   --cy-button-secondary-hover: var(--oe-input-bg-hover);
   --cy-button-secondary-border: var(--oe-border);
-  --cy-switch-track: var(--oe-input-bg);
-  --cy-switch-mark: var(--cy-color-text-primary);
-  --cy-switch-active-track: var(--oe-accent);
-  --cy-switch-active-mark: var(--oe-text-on-accent);
 }
 
 :where(.oe-theme-graphite) .oe-settings-drawer {
   --cy-color-text-muted: #aeaeae;
-  --cy-color-border-control: #8c8c8c;
   --cy-drawer-backdrop: #191919;
-  --cy-field-border: #808080;
-  --cy-field-hover: #969696;
-  --cy-field-disabled: #292929;
   --cy-field-caret: #ffffff;
-  --cy-button-primary-hover: #3564ae;
 }
 
 :where(.oe-settings-drawer) .locus-button,
@@ -372,46 +363,6 @@
   cursor: not-allowed;
 }
 
-:where(.oe-settings-drawer) .locus-switch__input {
-  appearance: none;
-  position: relative;
-  display: inline-block;
-  flex: none;
-  width: 42px;
-  height: 25px;
-  border: 1px solid var(--cy-color-border-control);
-  border-radius: var(--cy-radius-full);
-  background: var(--cy-switch-track);
-  cursor: inherit;
-  transition: background-color var(--cy-motion-duration-normal) var(--cy-motion-easing-standard);
-}
-
-:where(.oe-settings-drawer) .locus-switch__input::before {
-  content: "";
-  position: absolute;
-  inset-block-start: 3px;
-  inset-inline-start: 3px;
-  width: 17px;
-  height: 17px;
-  border-radius: var(--cy-radius-full);
-  background: var(--cy-switch-mark);
-  transition: transform var(--cy-motion-duration-normal) var(--cy-motion-easing-standard);
-}
-
-:where(.oe-settings-drawer) .locus-switch__input:checked {
-  background: var(--cy-switch-active-track);
-  border-color: var(--cy-switch-active-track);
-}
-
-:where(.oe-settings-drawer) .locus-switch__input:checked::before {
-  transform: translateX(17px);
-  background: var(--cy-switch-active-mark);
-}
-
-:where(.oe-settings-drawer) .locus-switch__input:dir(rtl):checked::before {
-  transform: translateX(-17px);
-}
-
 :where(.oe-settings-drawer) .locus-dialog__panel {
   display: flex;
   flex-direction: column;
@@ -462,13 +413,15 @@
   border-radius: var(--cy-radius-control);
   color: var(--cy-color-text-muted);
   cursor: pointer;
-  min-inline-size: var(--cy-control-height);
-  min-block-size: var(--cy-control-height);
+  min-inline-size: var(--oe-control-height);
+  min-block-size: var(--oe-control-height);
   padding: var(--cy-space-2);
+  transition: color var(--oe-transition);
 }
 
 :where(.oe-settings-drawer) .locus-dialog__close:hover {
   color: var(--cy-drawer-foreground);
+  background: transparent;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -514,15 +467,23 @@
   border-end-start-radius: var(--cy-radius-card);
 }
 
+@media (max-width: 28rem) {
+  :where(.oe-settings-drawer).locus-dialog--drawer > .locus-dialog__panel {
+    border: 0;
+    border-radius: 0;
+  }
+}
+
 @media (forced-colors: active) {
   :where(.oe-settings-drawer).locus-dialog--drawer > .locus-dialog__panel {
     border-color: CanvasText;
   }
 }
 
-/* The editor's shared Graphite focus ring has higher specificity than the kit fields. */
+/* Fields show keyboard focus on their boundary inside the scrollable drawer. */
 .oe-settings-drawer.locus-dialog--drawer :is(.locus-input, .locus-select, .locus-textarea):focus-visible {
-  outline: none;
+  outline: 2px solid var(--cy-field-focus);
+  outline-offset: -2px;
 }
 
 @media (forced-colors: active) {

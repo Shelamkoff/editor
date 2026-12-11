@@ -144,7 +144,7 @@ export function createLinkPreviewPlugin(config={}){
           const dropdownLayer=createPluginLayer(wrapper,context.signal)
           const settings=document.createElement('button')
           settings.type='button'
-          settings.className='oe-lp__action-btn'
+          settings.className='oe-lp__action-btn oe-action-btn--quiet'
           settings.textContent=runtimeContext.t('settings','Settings')
           settings.setAttribute('aria-expanded','false')
           const panel=document.createElement('div')

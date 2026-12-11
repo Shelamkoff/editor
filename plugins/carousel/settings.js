@@ -228,7 +228,7 @@ export function renderCarouselSettings(context, options = {}){
       text.textContent=context.t(carouselLabel(key,key[0].toUpperCase()+key.slice(1)))
       const input=document.createElement('input')
       input.type='checkbox'
-      input.className='locus-switch__input'
+      input.className='locus-switch__input oe-switch'
       input.checked=data.options[key]===true
       if(key==='autoplay'&&data.options.plugins?.autoScroll){
         input.disabled=true

@@ -20,6 +20,8 @@
   --er-border: #1a1a1a;
   --er-border-hover: #2a2a2a;
   --er-accent: #4357b4;
+  --er-accent-text: #a78bfa;
+  --er-focus-ring: var(--er-accent);
   --er-text-on-accent: #fff;
   --er-danger: #f87171;
 
@@ -72,6 +74,7 @@
   --er-border: #e0e0e4;
   --er-border-hover: #d0d0d4;
   --er-accent: #4357b4;
+  --er-accent-text: var(--er-accent);
   --er-text-on-accent: #fff;
 
   --er-code-bg: #f6f8fa;

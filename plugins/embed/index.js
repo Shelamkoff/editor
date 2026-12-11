@@ -160,7 +160,7 @@ export function createEmbedPlugin(config = {}) {
           settings.className = 'oe-embed__dropdown'
           const settingsButton = document.createElement('button')
           settingsButton.type = 'button'
-          settingsButton.className = 'oe-embed__action-btn'
+          settingsButton.className = 'oe-embed__action-btn oe-action-btn--quiet'
           settingsButton.textContent = runtimeContext.t('settings', 'Settings')
           settingsButton.setAttribute('aria-haspopup', 'true')
           settingsButton.setAttribute('aria-expanded', 'false')

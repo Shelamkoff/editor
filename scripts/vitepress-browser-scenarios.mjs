@@ -508,12 +508,13 @@ async function verifyCalythSearch(client, { mobile = false } = {}) {
       const style = getComputedStyle(button)
       return {
         width: buttonRect.width,
+        height: buttonRect.height,
         keyOnRight: keysRect.right <= buttonRect.right && keysRect.left > labelRect.right,
         borderWidth: style.borderTopWidth,
         borderColor: style.borderTopColor,
       }
     })()`)
-    assert(header?.width >= 280 && header.keyOnRight, `Calyth desktop search field lost its width or right-aligned key hint: ${JSON.stringify(header)}`)
+    assert(header?.width >= 150 && header.width <= 240 && header.height === 36 && header.keyOnRight, `Calyth desktop search field lost its width or right-aligned key hint: ${JSON.stringify(header)}`)
     assert(header.borderWidth !== '0px' && header.borderColor !== 'rgba(0, 0, 0, 0)', 'Calyth search field has no visible border')
     await evaluate(client, `${query(homeSearch)}.focus({ preventScroll: true })`)
     await pressDemoKey(client, 'k', 75, { code: 'KeyK', modifiers: 2 })
@@ -1369,7 +1370,7 @@ try {
         }
       })()`, 'visible Carousel URL editor')
       assert(source.position === 'absolute' && source.display === 'grid' && source.background === 'rgb(48, 48, 48)'
-        && source.fieldMinHeight >= 40 && source.fieldWidth > 200 && source.insideViewport,
+        && source.fieldMinHeight === 36 && source.fieldWidth > 200 && source.insideViewport,
       `Carousel URL editor did not fit the Graphite demo: ${JSON.stringify(source)}`)
       await captureScreenshot(client, join(qaRoot, screenshot))
       await client.send('Input.insertText', { text: source.url })
@@ -1430,7 +1431,7 @@ try {
         && htmlEditorStyled.panelWidth <= 512
         && htmlEditorStyled.textAlign === 'left'
         && htmlEditorStyled.rows === 6
-        && htmlEditorStyled.fieldMinHeight >= 144,
+        && htmlEditorStyled.fieldMinHeight === 96,
       `Homepage demo rendered an inconsistent carousel HTML editor: ${JSON.stringify(htmlEditorStyled)}`,
     )
     await delay(200)
@@ -1448,7 +1449,7 @@ try {
         if (!dialog?.checkVisibility() || !backdrop || !field?.checkVisibility() || !toggle) return null
         const rect = dialog.getBoundingClientRect()
         const viewport = drawer.getBoundingClientRect()
-        const maxWidth = 32 * parseFloat(getComputedStyle(document.documentElement).fontSize)
+        const maxWidth = 28 * parseFloat(getComputedStyle(document.documentElement).fontSize)
         return {
           expanded: carousel.querySelector(${JSON.stringify(carouselSettingsToggle)}).getAttribute('aria-expanded'),
           modal: dialog.getAttribute('aria-modal'), label: dialog.getAttribute('aria-label'), focused: dialog.contains(document.activeElement),
@@ -1467,7 +1468,7 @@ try {
         && settings.calyth && settings.position === 'fixed' && settings.background === 'rgb(48, 48, 48)'
         && Math.abs(settings.width - settings.targetWidth) <= 1 && Math.abs(settings.rightGap) <= 1
         && Math.abs(settings.top) <= 1 && Math.abs(settings.bottomGap) <= 1 && Math.abs(settings.backdropEdge) <= 1
-        && settings.fieldHeight >= 36 && settings.fieldBackground === 'rgb(52, 52, 52)'
+        && settings.fieldHeight === 36 && settings.fieldBackground === 'rgb(52, 52, 52)'
         && settings.toggleWidth === 42 && settings.toggleHeight === 25,
       `Carousel settings drawer did not fit the Graphite demo: ${JSON.stringify(settings)}`)
       await captureScreenshot(client, join(qaRoot, screenshot))

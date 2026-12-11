@@ -1,5 +1,6 @@
 // @ts-check
 import { galleryDataSchema } from '../../../shared/blockSchemas/gallery.js'
+import { copyThemeProperties } from '../../../shared/editorDom.js'
 import {
   Expose,
   createCaptions,
@@ -22,6 +23,9 @@ const styles = registerBundledRendererStyle(new URL('./styles.css', import.meta.
 const exposeStyles = exposeStylesUrl
 
 const MAX_VISIBLE = 6
+const viewerThemeProperties = [
+  '--er-bg', '--er-surface', '--er-surface-hover', '--er-text-1', '--er-text-2', '--er-accent-text', '--er-focus-ring',
+]
 /** @typedef {'L' | 'P' | 'S'} Orientation */
 
 /**
@@ -168,15 +172,18 @@ export function createGalleryRenderer(classPrefix, locale) {
         const idx = Array.from(container.querySelectorAll(`.${classPrefix}-gallery__item`)).indexOf(item)
         if (idx === -1) return
 
+        const viewerClass = createDerivedRendererClassName(container, classPrefix, 'gallery')
+        const closeLabel = localeText(locale, 'renderer.gallery.close', 'Close gallery')
+
         // Expose creates the overlay in its module's document and expects
         // ordinary HTML strings for toolbar icons. Use a dialog in the
         // output document for a foreign realm or enforcing Trusted Types.
         if (ownerDocument !== globalThis.document || requiresTrustedHtml(ownerDocument)) {
           let fallback = null
           fallback = openOwnedGalleryDialog(
-            ownerDocument, images, idx, createDerivedRendererClassName(container, classPrefix, 'gallery'),
+            container, images, idx, viewerClass,
             {
-              close: localeText(locale, 'renderer.gallery.close', 'Close gallery'),
+              close: closeLabel,
               previous: localeText(locale, 'renderer.gallery.previous', 'Previous image'),
               next: localeText(locale, 'renderer.gallery.next', 'Next image'),
               zoomIn: localeText(locale, 'renderer.gallery.zoomIn', 'Zoom in'),
@@ -217,6 +224,21 @@ export function createGalleryRenderer(classPrefix, locale) {
         if (autoplay) plugins.push(autoplay)
         plugins.push(createTransform())
         plugins.push(createDownload())
+        plugins.push({
+          name: 'rector-gallery-theme',
+          install(context) {
+            context.on('open', () => {
+              const overlay = context.getOverlay()
+              if (!overlay) return
+              overlay.classList.add(viewerClass('__expose'))
+              copyThemeProperties(container, overlay, viewerThemeProperties)
+              const close = overlay.querySelector('.expose__toolbar-btn[aria-label="Close"]')
+              close?.classList.add(viewerClass('__expose-close'))
+              close?.setAttribute('aria-label', closeLabel)
+              close?.setAttribute('title', closeLabel)
+            })
+          },
+        })
 
         /** @type {Array<'counter'>} */
         const toolbar = single ? [] : ['counter']
@@ -268,7 +290,7 @@ export function createGalleryRenderer(classPrefix, locale) {
 /**
  * Open the gallery entirely inside its owning document when Expose's ambient
  * document or plain HTML sinks are incompatible with that document.
- * @param {Document} ownerDocument
+ * @param {HTMLElement} owner
  * @param {Array<{ url: string; caption?: string }>} images
  * @param {number} startIndex
  * @param {(suffix: string) => string} className
@@ -277,8 +299,10 @@ export function createGalleryRenderer(classPrefix, locale) {
  * @param {import('../../../shared/blockDataTypes.js').GalleryOptions} [options]
  * @returns {{ destroy(): void }}
  */
-function openOwnedGalleryDialog(ownerDocument, images, startIndex, className, labels, onClose, options = {}) {
+function openOwnedGalleryDialog(owner, images, startIndex, className, labels, onClose, options = {}) {
+  const ownerDocument = owner.ownerDocument
   const dialog = ownerDocument.createElement('dialog')
+  copyThemeProperties(owner, dialog, viewerThemeProperties)
   dialog.className = className('__lightbox')
   dialog.setAttribute('aria-label', labels.close)
   const surface = ownerDocument.createElement('div')

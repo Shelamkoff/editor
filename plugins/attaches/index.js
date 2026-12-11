@@ -438,7 +438,7 @@ export function createAttachesPlugin(config={}){
                 dropdown.className='oe-attaches__dropdown'
                 const settings=document.createElement('button')
                 settings.type='button'
-                settings.className='oe-attaches__action-btn'
+                settings.className='oe-attaches__action-btn oe-action-btn--quiet'
                 settings.textContent=runtimeContext.t('settings','Settings')
                 settings.setAttribute('aria-haspopup','true')
                 settings.setAttribute('aria-expanded','false')

@@ -116,8 +116,8 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 1.25rem;
-  height: 1.25rem;
+  width: 24px;
+  height: 24px;
   margin-top: 0.1875rem;
   border: none;
   border-radius: 50%;
@@ -130,13 +130,13 @@
   padding: 0;
 }
 
-.oe-poll__option:hover .oe-poll__option-remove {
+.oe-poll__option:hover .oe-poll__option-remove,
+.oe-poll__option-remove:focus-visible {
   opacity: 1;
 }
 
 .oe-poll__option-remove:hover {
-  background: rgba(239, 68, 68, 0.15);
-  color: var(--oe-danger, #f87171);
+  color: var(--oe-danger);
 }
 
 /* ── Add option button ────────────────────────────────────────────────────── */
@@ -307,20 +307,21 @@
   align-items: center;
   justify-content: center;
   gap: 0.3125rem;
-  padding: 0.3125rem 0.5rem;
+  padding: 4px 8px;
   border: none;
-  border-radius: 0.375rem;
+  border-radius: var(--oe-control-radius);
   background: transparent;
   color: var(--oe-text-1, #fff);
-  font-size: 0.6875rem;
+  font-size: var(--oe-control-font-size);
   font-weight: 500;
   cursor: pointer;
   transition: color 0.15s;
   white-space: nowrap;
-  line-height: 1;
+  line-height: var(--oe-control-line-height);
   isolation: isolate;
   font-family: inherit;
   outline: none;
+  min-height: var(--oe-control-height-compact);
 }
 
 .oe-poll__action-btn::before {

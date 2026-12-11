@@ -2,14 +2,18 @@ import { createApp, h, shallowRef, Teleport, type Component, type ShallowRef } f
 import Select from './vendor/select/Select.vue'
 
 const selectFields = '.oe-image__style-label select, .oe-carousel-block__settings-panel select, .rector-toc__setting select'
-const textFields = 'input:not([type]), input:is([type="text"],[type="number"],[type="url"],[type="email"],[type="search"],[type="tel"],[type="password"]), textarea.oe-source-editor__field'
-const switches = 'input.oe-image__switch, input.oe-gallery__switch'
+const textFields = 'input:not([type]), input:is([type="text"],[type="number"],[type="url"],[type="email"],[type="search"],[type="tel"],[type="password"])'
 const tocCheckbox = '.rector-toc__setting input[type="checkbox"]'
-const primaryButtons = '.oe-source-editor__button--primary, .oe-poll__submit'
-const secondaryButtons = '.oe-source-editor__button--secondary, .oe-poll__option-add, .oe-person__link-add'
-const iconButtons = '.oe-toolbar__btn, .oe-person__avatar-upload, .oe-person__tab-add, .oe-person__link-remove, .oe-poll__option-remove'
+const primaryButtons = '.oe-poll__submit'
+const secondaryButtons = '.oe-poll__option-add, .oe-person__link-add'
+const iconButtons = '.oe-person__tab-add'
 const mediaButtons = '.oe-image__action-btn, .oe-gallery__action-btn, .oe-embed__action-btn, .oe-carousel-block__action-btn, .oe-attaches__action-btn, .oe-lp__action-btn, .oe-poll__action-btn'
-const actions = `button:is(${primaryButtons}, ${secondaryButtons}, ${iconButtons}, ${mediaButtons})`
+const actions = `button:is(${primaryButtons}, ${secondaryButtons}, ${iconButtons}, ${mediaButtons}):not(.oe-action-btn--quiet)`
+const editorFields = [
+  '.oe-toolbox__filter-input', '.oe-inline-toolbar__type-filter-input', '.oe-code-dropdown__search',
+  '.oe-font-size-input', '.oe-inline-toolbar__link-input', '.oe-source-editor__field', '.oe-color-hex',
+  '.oe-image__style-input', '.oe-gallery__style-input', '.oe-embed__style-input', '.oe-embed__url-input', '.oe-lp__url-input',
+].join(', ')
 const watchedFields = `input, select, textarea, ${actions}`
 let nextEditor = 0
 
@@ -241,7 +245,7 @@ export function attachCalythEditorControls(holder: HTMLElement, language: 'en' |
         : control.matches(primaryButtons) ? 'primary'
           : control.matches(secondaryButtons) ? 'secondary' : 'ghost'
       const classes = ['locus-button', `locus-button--${variant}`]
-      if (!control.matches('.oe-source-editor__button, .oe-poll__submit')) classes.push('locus-button--sm')
+      if (!control.matches('.oe-poll__submit')) classes.push('locus-button--sm')
       if (control.matches(iconButtons) || !control.textContent?.trim()) classes.push('locus-button--icon')
       decorated.set(control, addClasses(control, ...classes))
       return
@@ -250,13 +254,7 @@ export function attachCalythEditorControls(holder: HTMLElement, language: 'en' |
       decorated.set(control, decorateTocCheckbox(control, label))
       return
     }
-    if (control.matches(switches)) {
-      const releaseInput = addClasses(control, 'locus-switch__input')
-      const releaseLabel = label ? addClasses(label, 'locus-switch') : null
-      decorated.set(control, () => { releaseInput(); releaseLabel?.() })
-      return
-    }
-    if (control.matches('.locus-input, .locus-textarea')) return
+    if (control.matches(editorFields) || control.matches('.locus-input, .locus-textarea')) return
     const releaseInput = addClasses(control, control.tagName === 'TEXTAREA' ? 'locus-textarea' : 'locus-input')
     const releaseLabel = label ? addClasses(label, 'locus-field') : null
     const caption = label?.querySelector(':scope > span')
@@ -283,7 +281,7 @@ export function attachCalythEditorControls(holder: HTMLElement, language: 'en' |
       release()
       decorated.delete(control)
     }
-    for (const control of root.querySelectorAll<HTMLElement>(`${textFields}, ${switches}, ${tocCheckbox}, ${actions}`)) decorate(control)
+    for (const control of root.querySelectorAll<HTMLElement>(`${textFields}, ${tocCheckbox}, ${actions}`)) decorate(control)
   }
 
   const observer = new window.MutationObserver(records => {
