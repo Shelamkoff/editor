@@ -24,6 +24,7 @@ test('media schemas expose editor-valid defaults', () => {
     const value = schema.createDefault()
     assert.deepEqual(schema.encode(value).data, value)
   }
+  assert.equal(galleryDataSchema.createDefault().layout, 'auto')
 })
 
 test('media schemas reject unsafe local URLs instead of silently preserving them', () => {

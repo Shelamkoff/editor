@@ -81,7 +81,9 @@ export class ProjectionAnimator {
 
   animateRemovals(container, snapshots) {
     if (!this.#enabled || this.#removeMs === 0) return
-    for (const snapshot of snapshots) {
+    // Original indices include the earlier removal slots.
+    const ordered = [...snapshots].sort((left, right) => left.index - right.index)
+    for (const snapshot of ordered) {
       // Animation is post-commit presentation. A broken DOM adapter for one
       // spacer must not stop later animations or document/owner cleanup.
       let spacer

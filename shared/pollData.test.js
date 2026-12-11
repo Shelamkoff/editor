@@ -83,11 +83,14 @@ test('single-choice runtime keeps one selection and unique voters', () => {
 test('runtime voter limit is a non-negative integer with a stable fallback', () => {
   const input = {
     options: [],
-    voters: [{ id: '1' }, { id: '2' }, { id: '3' }],
+    voters: Array.from({ length: 51 }, (_, index) => ({ id: String(index + 1) })),
   }
   assert.deepEqual(normalizePollResults(input, [], 1.9).voters, [{ id: '1' }])
   assert.deepEqual(normalizePollResults(input, [], -2).voters, [])
-  assert.equal(normalizePollResults(input, [], Number.NaN).voters.length, 3)
+
+  const expectedVoters = input.voters.slice(0, 50)
+  assert.deepEqual(normalizePollResults(input, []).voters, expectedVoters)
+  assert.deepEqual(normalizePollResults(input, [], Number.NaN).voters, expectedVoters)
 })
 
 test('runtime voter normalization stops once it has retained the configured number of unique voters', () => {
@@ -124,11 +127,14 @@ test('multiple-choice local voting counts ballots rather than selected options',
 })
 
 test('poll revisions use host ordering only when it is explicitly provided', () => {
-  assert.equal(shouldAcceptPollRevision('2', '1'), true)
-  assert.equal(shouldAcceptPollRevision('1', '1'), false)
+  assert.equal(shouldAcceptPollRevision('rev-a', 'rev-z'), true)
+  assert.equal(shouldAcceptPollRevision('rev-z', 'rev-a'), true)
+  assert.equal(shouldAcceptPollRevision('rev-a', 'rev-a'), false)
+
   const numeric = (next, current) => Number(next) - Number(current)
   assert.equal(shouldAcceptPollRevision('4', '5', numeric), false)
   assert.equal(shouldAcceptPollRevision('6', '5', numeric), true)
+  assert.equal(shouldAcceptPollRevision('rev-a', 'rev-z', () => 0), false)
 })
 
 test('Poll revision ordering rejects async and malformed comparator results', async () => {

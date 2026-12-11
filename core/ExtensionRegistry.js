@@ -8,15 +8,15 @@ import { synchronousResult } from '../shared/synchronousResult.js'
 import { invokeObserver } from '../shared/invokeObserver.js'
 import { EMPTY_CONTENT_STYLES } from '../shared/contentStyles.js'
 
-const regExpSource = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source').get
+const regExpGlobal = Object.getOwnPropertyDescriptor(RegExp.prototype, 'global').get
 
 /** @param {RegExp} pattern */
 function snapshotPastePattern(pattern) {
-  if (!(pattern instanceof RegExp)) {
-    // The intrinsic getter verifies the native slot even across realms.
-    try { regExpSource.call(pattern) }
-    catch { throw new TypeError('Inline paste patterns must be RegExp values') }
-  }
+  // The intrinsic flag getter verifies the native slot across realms.
+  // RegExp.prototype itself has no slot and returns undefined.
+  let hasNativeSlot = false
+  try { hasNativeSlot = typeof regExpGlobal.call(pattern) === 'boolean' } catch {}
+  if (!hasNativeSlot) throw new TypeError('Inline paste patterns must be RegExp values')
   return new RegExp(pattern.source, pattern.flags)
 }
 
@@ -513,7 +513,7 @@ export class ExtensionRegistry {
           const runtime = snapshotBlockRuntime(runtimeSource, `Block definition "${definition.type}"`, destroySource, assertActive)
           this.#blockRuntimes.set(definition.type, runtime)
         } catch (error) {
-          try { destroySource?.() } catch {}
+          this.#destroy(destroySource)
           throw error
         }
       }
@@ -545,7 +545,7 @@ export class ExtensionRegistry {
           const runtime = snapshotInlineRuntime(runtimeSource, `Inline definition "${definition.type}"`, destroySource, assertActive)
           this.#inlineRuntimes.set(definition.type, runtime)
         } catch (error) {
-          try { destroySource?.() } catch {}
+          this.#destroy(destroySource)
           throw error
         }
       }
@@ -567,12 +567,19 @@ export class ExtensionRegistry {
   hasInline(type) { return this.#inlineDefinitions.has(type) }
 
   destroy() {
+    this.#destroy()
+  }
+
+  /** @param {() => void} [destroyProvisional] */
+  #destroy(destroyProvisional) {
     if (this.#destroyed) return
     this.#destroyed = true
     // The owning document may supply a custom AbortController whose abort()
     // throws synchronously. Cleanup must still release every registered
     // runtime and stylesheet; one failed disposer cannot retain the editor.
     try { this.#abortController.abort() } catch {}
+    // The failed setup is the newest runtime and must retire first.
+    try { destroyProvisional?.() } catch {}
 
     for (const runtime of [...this.#inlineRuntimes.values()].reverse()) {
       try { runtime.destroy() } catch {}
