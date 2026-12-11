@@ -10,7 +10,7 @@ This page builds the smallest complete integration. The following chapters expla
 - Node.js `^20.19.0 || >=22.12.0` for installation and build tooling
 - An application that can import CSS and ESM packages
 
-Rector relies on native `contenteditable`, Selection/Range, clipboard, focus, keyboard, and composition behavior. Core CI runs Node.js tests, checks TypeScript declarations, and verifies the installed package archives. The TOC integration suite exercises editor mounting, heading edits, Undo/Redo, and TOC navigation in Chromium. [Core workflow](https://github.com/Shelamkoff/editor/blob/master/.github/workflows/verify.yml) · [TOC integration run](https://github.com/Shelamkoff/rector-toc-plugin/actions/runs/48834549226/job/150157629738)
+Rector relies on native `contenteditable`, Selection/Range, clipboard, focus, keyboard, and composition behavior. Core CI runs Node.js tests, checks TypeScript declarations and installed package archives, and verifies history retention in Chromium. The TOC integration suite exercises editor mounting, heading edits, Undo/Redo, and TOC navigation in Chromium. [Core workflow](https://github.com/Shelamkoff/editor/actions/workflows/verify.yml) · [TOC integration run](https://github.com/Shelamkoff/rector-toc-plugin/actions/runs/48834549226/job/150157629738)
 
 ## Install
 
