@@ -13,6 +13,7 @@ function ownerDocument() {
   const doc = { defaultView: { AbortController } }
   doc.createElement = tag => tag === 'template' ? plainTextTemplate(doc) : ({
     tagName: tag, ownerDocument: doc, children: [], style: {}, attributes: {}, dataset: {},
+    get childNodes() { return this.children },
     classList: { add() {}, remove() {}, toggle() {} }, listeners: new Map(),
     setAttribute(name, value) { this.attributes[name] = value },
     getAttribute(name) {
@@ -1797,4 +1798,126 @@ test('failed pre-submit projection preserves the published ballot and permits di
     assert.equal(votes[0].revision, '1')
     assert.deepEqual(output.querySelectorAll('.test-poll__pct').map(node => node.textContent), ['25%', '75%'])
   } finally { renderer.destroy(output) }
+})
+
+for (const stage of ['before', 'partial', 'after', 'successor', 'recovery failure']) {
+  test(`Poll DOM publication failure (${stage}) preserves only the appropriate view ownership`, async () => {
+    const f = subscriptionDocument(), votes = []
+    let publish
+    const failure = new Error('DOM publication failed')
+    const recoveryFailure = new Error('DOM recovery failed')
+    const renderer = createPollRenderer('test', {}, {
+      dataSource: {
+        async load() { return { ...revisionResult('1', 3, 1), currentUserVote: ['yes'] } },
+        async vote(request) {
+          votes.push(request)
+          return { ...revisionResult('4', 1, 3), currentUserVote: request.optionIds }
+        },
+        subscribe({ onUpdate }) { publish = onUpdate },
+      },
+    })
+    const output = renderer.render(block, value => ({ textContent: value }), { ownerDocument: f.document })
+    const controls = () => [...output.querySelectorAll('.test-poll__marker'), output.querySelector('.test-poll__submit')].filter(Boolean)
+    const percentages = () => output.querySelectorAll('.test-poll__pct').map(node => node.textContent)
+    const selection = () => output.querySelectorAll('.test-poll__marker').map(node => node.getAttribute('aria-pressed'))
+    const replace = output.replaceChildren.bind(output)
+    try {
+      await settle()
+      const old = [...output.children], oldControls = controls()
+      const oldSubscriptions = oldControls.map(f.listeners)
+      const created = new Set(f.targets.keys())
+      let attempts = 0
+      output.replaceChildren = (...nodes) => {
+        attempts++
+        if (attempts === 1) {
+          if (stage === 'partial' || stage === 'recovery failure') replace(nodes[0])
+          else if (stage === 'after' || stage === 'successor') replace(...nodes)
+          if (stage === 'successor') publish({ ...revisionResult('3', 1, 3), currentUserVote: ['no'] })
+          throw failure
+        }
+        if (stage === 'recovery failure' && attempts === 2) throw recoveryFailure
+        replace(...nodes)
+      }
+      const next = { ...revisionResult('2', 2, 2), currentUserVote: ['no'] }
+      assert.throws(() => publish(next), error => stage === 'recovery failure'
+        ? error instanceof AggregateError && error.errors[0] === failure && error.errors[1] === recoveryFailure
+        : error === failure)
+      output.replaceChildren = replace
+      const visible = new Set(controls())
+      const discarded = [...f.targets.keys()].filter(node => !created.has(node) && !visible.has(node))
+      for (const node of discarded) assert.deepEqual(f.listeners(node), [])
+      assert.deepEqual(votes, [])
+
+      if (stage === 'successor') {
+        assert.deepEqual(percentages(), ['25%', '75%'])
+        assert.deepEqual(selection(), ['false', 'true'])
+        for (const node of oldControls) assert.deepEqual(f.listeners(node), [])
+        assert.ok(controls().every(node => f.listeners(node).length > 0))
+        f.click(controls().at(-1))
+        await settle()
+        assert.equal(votes.length, 1)
+        assert.equal(votes[0].revision, '3')
+        assert.deepEqual(votes[0].optionIds, ['no'])
+      } else if (stage === 'recovery failure') {
+        for (const node of f.targets.keys()) assert.deepEqual(f.listeners(node), [])
+        publish({ ...revisionResult('3', 1, 3), currentUserVote: ['no'] })
+        assert.deepEqual(percentages(), ['25%', '75%'])
+        assert.ok(controls().every(node => f.listeners(node).length > 0))
+      } else {
+        assert.equal(output.children.length, old.length)
+        for (const [index, node] of old.entries()) assert.equal(output.children[index], node)
+        assert.deepEqual(oldControls.map(f.listeners), oldSubscriptions)
+        assert.deepEqual(percentages(), ['75%', '25%'])
+        assert.deepEqual(selection(), ['true', 'false'])
+        f.click(oldControls.at(-1))
+        assert.deepEqual(votes, [], 'a retained control cannot submit an undisplayed result')
+        assert.deepEqual(percentages(), ['50%', '50%'])
+        assert.deepEqual(selection(), ['false', 'true'])
+        for (const node of oldControls) assert.deepEqual(f.listeners(node), [])
+        f.click(controls().at(-1))
+        await settle()
+        assert.equal(votes.length, 1)
+        assert.equal(votes[0].revision, '2')
+        assert.deepEqual(votes[0].optionIds, ['no'])
+      }
+    } finally {
+      output.replaceChildren = replace
+      renderer.destroy(output)
+    }
+    assert.ok([...f.targets.keys()].every(node => f.listeners(node).length === 0))
+  })
+}
+
+test('Poll does not dispatch a vote from a control inserted before its publication completes', async () => {
+  const f = subscriptionDocument(), votes = []
+  let publish
+  const renderer = createPollRenderer('test', {}, {
+    dataSource: {
+      async load() { return { ...revisionResult('1', 3, 1), currentUserVote: ['yes'] } },
+      async vote(request) { votes.push(request); return revisionResult('3', 1, 3) },
+      subscribe({ onUpdate }) { publish = onUpdate },
+    },
+  })
+  const output = renderer.render(block, value => ({ textContent: value }), { ownerDocument: f.document })
+  const replace = output.replaceChildren.bind(output)
+  try {
+    await settle()
+    let clicked = false
+    output.replaceChildren = (...nodes) => {
+      replace(...nodes)
+      if (!clicked) {
+        clicked = true
+        f.click(output.querySelector('.test-poll__submit'))
+      }
+    }
+    publish({ ...revisionResult('2', 2, 2), currentUserVote: ['no'] })
+    assert.equal(clicked, true)
+    assert.deepEqual(votes, [])
+    output.replaceChildren = replace
+    f.click(output.querySelector('.test-poll__submit'))
+    await settle()
+    assert.equal(votes.length, 1)
+    assert.equal(votes[0].revision, '2')
+    assert.deepEqual(votes[0].optionIds, ['no'])
+  } finally { output.replaceChildren = replace; renderer.destroy(output) }
 })

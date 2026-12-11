@@ -162,7 +162,8 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
       && state.submitting === submitting && state.error === error && state.hasVoted === hasVoted
       && state.selectionPending === selectionPending && state.selected.size === selected.length
       && selected.every(id => state.selected.has(id))
-    const ownsView = () => states.get(wrapper) === state && state.controlDisposers === disposers
+    let published = false
+    const ownsView = () => published && states.get(wrapper) === state && state.controlDisposers === disposers
       && state.pendingControlDisposers === null
 
     /** @param {HTMLButtonElement} element @param {string | null} key @param {() => void} listener */
@@ -191,13 +192,35 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
       const next = projectView(wrapper, state, focusedKey, isCurrent, bindControl, children)
       if (!isCurrent()) return
       const previous = state.controlDisposers
-      // Publish ownership before the DOM operation can run connected callbacks.
-      // A newer projection can then replace these controls independently.
+      const previousChildren = Array.from(wrapper.childNodes)
+      // Reserve ownership before connected callbacks can publish a successor.
+      // Controls cannot act until the complete DOM operation succeeds.
       state.controlDisposers = disposers
       state.pendingControlDisposers = null
-      try { wrapper.replaceChildren(...children) }
-      catch (error) {
-        if (isCurrent()) state.controlDisposers = previous
+      try {
+        wrapper.replaceChildren(...children)
+        published = true
+      } catch (error) {
+        if (isCurrent()) {
+          try {
+            const actual = Array.from(wrapper.childNodes)
+            if (actual.length !== previousChildren.length
+              || actual.some((node, index) => node !== previousChildren[index])) {
+              if (wrapper.ownerDocument !== state.ownerDocument
+                || previousChildren.some(node => node.ownerDocument !== state.ownerDocument
+                  || (node.parentNode && node.parentNode !== wrapper))) {
+                throw new Error('Poll previous view no longer belongs to its renderer')
+              }
+              wrapper.replaceChildren(...previousChildren)
+            }
+            if (isCurrent()) state.controlDisposers = previous
+          } catch (recovery) {
+            // Neither partially published view may retain actionable controls
+            // if restoration fails. Never retire a reentrant successor.
+            if (isCurrent()) state.controlDisposers = []
+            throw new AggregateError([error, recovery], 'Poll DOM publication failed and recovery was incomplete')
+          }
+        }
         throw error
       } finally {
         if (state.controlDisposers !== previous) releaseControls(previous)
