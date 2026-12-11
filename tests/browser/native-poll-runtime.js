@@ -472,4 +472,74 @@ for(const mode of ['direct','registry','preset','async'])test('Poll renderer '+m
  }finally{renderer.destroy();holder.remove()}
 })
 
+
+for (const operation of ['load', 'vote']) test('Poll restores native submit activation after a failed async ' + operation + ' projection', async () => {
+  const holder = document.createElement('section')
+  document.body.appendChild(holder)
+  const errors = [], votes = []
+  const failure = new Error('Inline projection failed')
+  const result = (revision, yes, no, selection) => ({
+    revision, total: yes + no, options: [{ id: 'yes', votes: yes }, { id: 'no', votes: no }],
+    currentUserVote: [selection],
+  })
+  let finish, failProjection = false
+  const pending = () => new Promise(resolve => { finish = resolve })
+  const initial = result('1', 3, 1, 'yes')
+  const definition = createPollRenderer('article', {}, {
+    dataSource: {
+      load: () => operation === 'load' ? pending() : Promise.resolve(initial),
+      vote(request) {
+        votes.push(request)
+        return operation === 'vote' && votes.length === 1 ? pending()
+          : Promise.resolve(result('3', 1, 3, request.optionIds[0]))
+      },
+    },
+    onError: error => errors.push(error),
+  })
+  let output
+  try {
+    output = definition.render({
+      id: 'native-recovery', type: 'poll', dataVersion: 1,
+      data: { pollId: 'native-recovery', question: 'Choose one', type: 'single', resultsMode: 'always',
+        options: [{ id: 'yes', text: 'Yes' }, { id: 'no', text: 'No' }], initialResults: initial },
+    }, value => {
+      if (failProjection && value === 'No') throw failure
+      const fragment = document.createDocumentFragment()
+      fragment.append(document.createTextNode(value))
+      return fragment
+    }, { ownerDocument: document })
+    holder.append(output)
+    await pause(0)
+    const submit = () => output.querySelector('.article-poll__submit')
+    if (operation === 'vote') {
+      output.querySelectorAll('.article-poll__marker')[1].click()
+      submit().click()
+    }
+    const previous = submit(), sent = votes.length
+    assert(previous.disabled, 'Fixture must use a physically disabled submit')
+    assert(typeof finish === 'function')
+    failProjection = true
+    finish(result('2', 2, 2, 'no'))
+    await pause(0)
+    equal(errors.length, 1)
+    assert(errors[0] === failure)
+    assert(submit() === previous, 'Projection failure must preserve the published control')
+    equal(previous.disabled, false)
+    equal(previous.getAttribute('aria-disabled'), null)
+    equal(previous.textContent, 'Refresh poll')
+    failProjection = false
+    previous.click()
+    equal(votes.length, sent, 'Native refresh must not replay the ballot')
+    assert(submit() !== previous)
+    equal(submit().textContent, 'Vote')
+    equal([...output.querySelectorAll('.article-poll__pct')].map(node => node.textContent), ['50%', '50%'])
+    submit().click()
+    await pause(0)
+    equal(votes.length, sent + 1)
+    equal(votes.at(-1).revision, '2')
+    equal(votes.at(-1).optionIds, ['no'])
+    equal(errors.length, 1)
+  } finally { if (output) definition.destroy(output); holder.remove() }
+})
+
 await run()

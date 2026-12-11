@@ -31,6 +31,7 @@ export default {
   'renderer.gallery.download': 'Скачать изображение',
   'renderer.poll.selectOption': 'Выбрать вариант',
   'renderer.poll.vote': 'Проголосовать',
+  'renderer.poll.refresh': 'Обновить отображение опроса',
   'renderer.poll.loading': 'Загрузка результатов…',
   'renderer.poll.submitting': 'Отправка голоса…',
   'renderer.poll.loadError': 'Не удалось загрузить результаты опроса',

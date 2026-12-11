@@ -31,6 +31,7 @@ export default {
   'renderer.gallery.download': 'Download image',
   'renderer.poll.selectOption': 'Select option',
   'renderer.poll.vote': 'Vote',
+  'renderer.poll.refresh': 'Refresh poll',
   'renderer.poll.loading': 'Loading results…',
   'renderer.poll.submitting': 'Submitting…',
   'renderer.poll.loadError': 'Could not load poll results',

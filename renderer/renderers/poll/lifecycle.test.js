@@ -16,6 +16,7 @@ function ownerDocument() {
     get childNodes() { return this.children },
     classList: { add() {}, remove() {}, toggle() {} }, listeners: new Map(),
     setAttribute(name, value) { this.attributes[name] = value },
+    removeAttribute(name) { delete this.attributes[name] },
     getAttribute(name) {
       if (name.startsWith('data-')) return this.dataset[name.slice(5).replace(/-([a-z])/g, (_match, letter) => letter.toUpperCase())] ?? null
       return this.attributes[name] ?? null
@@ -1985,6 +1986,87 @@ for (const operation of ['load', 'vote']) {
         failProjection = false
         renderer.destroy(output)
       }
+    })
+  }
+}
+
+for (const operation of ['load', 'vote']) {
+  for (const outcome of ['fulfilled', 'rejected']) {
+    test(`renderer Poll recovers a failed ${operation} completion view without another provider notification (${outcome})`, async () => {
+      const doc = ownerDocument(), errors = [], votes = []
+      const providerFailure = new Error('Remote request failed')
+      const projectionFailure = new Error('Inline projection failed')
+      let finish, reject, failProjection = false
+      const pending = () => new Promise((resolve, refuse) => { finish = resolve; reject = refuse })
+      const initial = { ...revisionResult('1', 3, 1), currentUserVote: ['yes'] }
+      const renderer = createPollRenderer('test', { 'renderer.poll.refresh': 'Refresh results display' }, {
+        dataSource: {
+          load() { return operation === 'load' ? pending() : Promise.resolve(initial) },
+          vote(request) {
+            votes.push(request)
+            return votes.length === 1 && operation === 'vote' ? pending()
+              : Promise.resolve({ ...revisionResult('4', 1, 3), currentUserVote: request.optionIds })
+          },
+        },
+        onError(error) { errors.push(error) },
+      })
+      const output = renderer.render({ ...block, data: { ...block.data, initialResults: initial } }, value => {
+        if (failProjection && value === 'No') throw projectionFailure
+        return { textContent: value }
+      }, { ownerDocument: doc })
+      const submit = () => output.querySelector('.test-poll__submit')
+      const selection = () => output.querySelectorAll('.test-poll__marker').map(node => node.getAttribute('aria-pressed'))
+      const percentages = () => output.querySelectorAll('.test-poll__pct').map(node => node.textContent)
+      // Like native button.click(), do not dispatch a click on a disabled button.
+      const activate = node => { if (!node.disabled) node.listeners.get('click')?.() }
+      try {
+        await settle()
+        if (operation === 'vote') {
+          activate(output.querySelectorAll('.test-poll__marker')[1])
+          activate(submit())
+        }
+        const previous = submit(), dispatched = votes.length
+        assert.equal(previous.disabled, true)
+        assert.equal(typeof finish, 'function')
+        failProjection = true
+        if (outcome === 'fulfilled') finish({ ...revisionResult('2', 2, 2), currentUserVote: ['no'] })
+        else reject(providerFailure)
+        await settle()
+        const initialErrors = outcome === 'fulfilled' ? [projectionFailure] : [providerFailure, projectionFailure]
+        assert.deepEqual(errors, initialErrors)
+        assert.equal(submit(), previous)
+        assert.equal(previous.disabled, false)
+        assert.equal(previous.getAttribute('aria-disabled'), null)
+        assert.equal(previous.textContent, 'Refresh results display')
+        assert.equal(votes.length, dispatched)
+
+        activate(previous)
+        assert.equal(submit(), previous, 'a repeated projection failure retains the retry action')
+        assert.equal(previous.disabled, false)
+        assert.equal(votes.length, dispatched)
+        assert.deepEqual(errors, [...initialErrors, projectionFailure], 'the explicit retry failure must be reported once')
+        const reported = errors.length
+
+        failProjection = false
+        activate(previous)
+        assert.equal(votes.length, dispatched, 'refresh must never submit a ballot')
+        assert.ok(submit() !== previous)
+        assert.equal(previous.listeners.has('click'), false)
+        assert.equal(submit().textContent, 'Vote')
+        assert.equal(submit().disabled, false)
+        assert.deepEqual(percentages(), outcome === 'fulfilled' ? ['50%', '50%'] : ['75%', '25%'])
+        const choice = outcome === 'fulfilled' || operation === 'vote' ? 'no' : 'yes'
+        assert.deepEqual(selection(), choice === 'no' ? ['false', 'true'] : ['true', 'false'])
+        assert.equal(errors.length, reported)
+
+        activate(submit())
+        await settle()
+        assert.equal(votes.length, dispatched + 1)
+        assert.equal(votes.at(-1).revision, outcome === 'fulfilled' ? '2' : '1')
+        assert.deepEqual(votes.at(-1).optionIds, [choice])
+        assert.equal(submit().textContent, 'Vote')
+        assert.equal(submit().disabled, false)
+      } finally { renderer.destroy(output) }
     })
   }
 }

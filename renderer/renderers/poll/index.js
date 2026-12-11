@@ -53,6 +53,8 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
   const states = new WeakMap()
   /** @type {WeakMap<Element, { wrapper: HTMLElement, key: string | null }>} */
   const controlOwners = new WeakMap()
+  /** @type {WeakMap<Array<() => void>, () => void>} */
+  const recoveryActions = new WeakMap()
 
   /** @param {string} key @param {string} fallback */
   const t = (key, fallback) => localeText(locale, `renderer.poll.${key}`, fallback)
@@ -122,7 +124,13 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
     else state.submitting = false
     try { build(wrapper, state) }
     catch (error) {
-      if (owns()) invokeObserver(config.onError, [error])
+      if (!owns()) return
+      const recover = recoveryActions.get(state.controlDisposers)
+      invokeObserver(config.onError, [error])
+      if (owns()) {
+        try { recover?.() }
+        catch (failure) { if (owns()) invokeObserver(config.onError, [failure]) }
+      }
     }
   }
 
@@ -161,6 +169,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
 
   /** @param {Array<() => void>} disposers */
   function releaseControls(disposers) {
+    recoveryActions.delete(disposers)
     for (const dispose of disposers.splice(0)) dispose()
   }
 
@@ -190,8 +199,15 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
 
     /** @param {HTMLButtonElement} element @param {string | null} key @param {() => void} listener */
     const bindControl = (element, key, listener) => {
+      let retryProjection = false
       const onClick = () => {
         if (!ownsView()) return
+        if (retryProjection) {
+          if (element.parentNode !== wrapper || element.ownerDocument !== state.ownerDocument) return
+          try { build(wrapper, state) }
+          catch (error) { if (ownsView()) invokeObserver(config.onError, [error]) }
+          return
+        }
         // Refresh a stale view rather than submitting an unseen revision or
         // changing an option based on a selection the user has not seen.
         if (!matchesView()) { build(wrapper, state); return }
@@ -205,6 +221,21 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
       disposers.push(dispose)
       try { element.addEventListener('click', onClick) }
       finally { if (!isCurrent()) dispose() }
+      if (key === null && isCurrent()) {
+        recoveryActions.set(disposers, () => {
+          const canRecover = () => ownsView() && !matchesView() && element.parentNode === wrapper
+            && element.ownerDocument === state.ownerDocument
+          if (!canRecover()) return
+          const label = t('refresh', 'Refresh poll')
+          if (!canRecover()) return
+          // The retained submit button may be physically disabled. Turn it
+          // into a projection-only action, without replaying the remote vote.
+          retryProjection = true
+          element.textContent = label
+          element.disabled = false
+          element.removeAttribute('aria-disabled')
+        })
+      }
       return isCurrent()
     }
 
