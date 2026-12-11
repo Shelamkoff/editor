@@ -455,6 +455,9 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
       return
     }
     const controller = state.controller
+    // Keep the selected options and displayed revision from the same ballot.
+    // Preparing the pending view can synchronously admit a newer result.
+    const revision = state.results.revision
     const connectionVersion = state.connectionVersion
     const voteVersion = ++state.voteVersion
     const ownsVote = () => states.get(wrapper) === state && state.controller === controller
@@ -476,7 +479,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
       voteRequest = config.dataSource.vote({
         pollId: state.data.pollId,
         optionIds: selected,
-        revision: state.results.revision,
+        revision,
         signal: controller.signal,
       })
     } catch (error) {

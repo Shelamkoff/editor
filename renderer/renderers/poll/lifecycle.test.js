@@ -2070,3 +2070,127 @@ for (const operation of ['load', 'vote']) {
     })
   }
 }
+
+test('renderer Poll submits the selection and revision from the same displayed ballot when a subscription publishes during preparation', async () => {
+  const doc = ownerDocument(), votes = [], errors = []
+  let publish, advanceOnParse = false
+  const renderer = createPollRenderer('test', {}, {
+    compareRevisions: (next, current) => Number(next) - Number(current),
+    dataSource: {
+      async load() { return { ...revisionResult('1', 3, 1), currentUserVote: ['yes'] } },
+      vote(request) {
+        return new Promise(resolve => votes.push({ ...request, resolve }))
+      },
+      subscribe({ onUpdate }) { publish = onUpdate },
+    },
+    onError: error => errors.push(error),
+  })
+  const output = renderer.render(block, value => {
+    if (advanceOnParse && value === 'No') {
+      advanceOnParse = false
+      publish({ ...revisionResult('2', 2, 2), currentUserVote: ['yes'] })
+    }
+    return { textContent: value }
+  }, { ownerDocument: doc })
+  const markers = () => output.querySelectorAll('.test-poll__marker')
+  const submit = () => output.querySelector('.test-poll__submit')
+  const percentages = () => output.querySelectorAll('.test-poll__pct').map(node => node.textContent)
+  const selection = () => markers().map(node => node.getAttribute('aria-pressed'))
+  try {
+    await settle()
+    assert.deepEqual(percentages(), ['75%', '25%'])
+    markers()[1].listeners.get('click')()
+    assert.deepEqual(selection(), ['false', 'true'])
+    advanceOnParse = true
+    submit().listeners.get('click')()
+    assert.equal(advanceOnParse, false)
+    assert.equal(votes.length, 1)
+    assert.deepEqual({ pollId: votes[0].pollId, optionIds: votes[0].optionIds, revision: votes[0].revision },
+      { pollId: 'p', optionIds: ['no'], revision: '1' })
+    assert.deepEqual(percentages(), ['50%', '50%'])
+    assert.equal(votes[0].signal.aborted, false)
+    votes[0].resolve({ ...revisionResult('3', 1, 3), currentUserVote: ['no'] })
+    await settle()
+    assert.deepEqual(percentages(), ['25%', '75%'])
+    assert.deepEqual(selection(), ['false', 'true'])
+    assert.equal(submit().disabled, false)
+    assert.deepEqual(errors, [])
+  } finally { renderer.destroy(output) }
+})
+
+for (const stage of ['error observer', 'refresh label']) {
+  for (const action of ['destroy', 'successor']) {
+    test(`renderer Poll preserves ${action} during recovery from ${stage}`, async () => {
+      const doc = ownerDocument(), errors = [], votes = []
+      const failure = new Error('Completion view failed')
+      const replacement = { textContent: 'Replacement owned by host' }
+      let output, publish, finish, failProjection = false, activated = false
+      const intervene = () => {
+        if (activated) return
+        activated = true
+        failProjection = false
+        if (action === 'destroy') {
+          renderer.destroy(output)
+          output.replaceChildren(replacement)
+        } else publish({ ...revisionResult('3', 1, 3), currentUserVote: ['no'] })
+      }
+      const locale = {}
+      Object.defineProperty(locale, 'renderer.poll.refresh', {
+        get() {
+          if (stage === 'refresh label') intervene()
+          return 'Refresh only'
+        },
+      })
+      const renderer = createPollRenderer('test', locale, {
+        compareRevisions: (next, current) => Number(next) - Number(current),
+        dataSource: {
+          load() { return new Promise(resolve => { finish = resolve }) },
+          async vote(request) {
+            votes.push(request)
+            return { ...revisionResult('4', 1, 3), currentUserVote: request.optionIds }
+          },
+          subscribe({ onUpdate }) { publish = onUpdate },
+        },
+        onError(error) {
+          errors.push(error)
+          if (stage === 'error observer') intervene()
+        },
+      })
+      output = renderer.render(block, value => {
+        if (failProjection && value === 'No') throw failure
+        return { textContent: value }
+      }, { ownerDocument: doc })
+      try {
+        await settle()
+        const previous = output.querySelector('.test-poll__submit')
+        const oldClick = previous.listeners.get('click')
+        assert.equal(previous.disabled, true)
+        const label = previous.textContent
+        failProjection = true
+        finish({ ...revisionResult('2', 2, 2), currentUserVote: ['no'] })
+        await settle()
+        assert.equal(activated, true)
+        assert.deepEqual(errors, [failure])
+        assert.equal(previous.textContent, label, 'a retired recovery action modified its old control')
+        assert.equal(previous.disabled, true)
+        assert.equal(previous.listeners.has('click'), false)
+        oldClick()
+        assert.deepEqual(votes, [])
+        if (action === 'destroy') {
+          assert.deepEqual(output.children, [replacement])
+        } else {
+          const submit = output.querySelector('.test-poll__submit')
+          assert.equal(submit.textContent, 'Vote')
+          assert.equal(submit.disabled, false)
+          assert.deepEqual(output.querySelectorAll('.test-poll__pct').map(node => node.textContent), ['25%', '75%'])
+          submit.listeners.get('click')()
+          await settle()
+          assert.equal(votes.length, 1)
+          assert.equal(votes[0].revision, '3')
+          assert.deepEqual(votes[0].optionIds, ['no'])
+          assert.deepEqual(errors, [failure])
+        }
+      } finally { renderer.destroy(output) }
+    })
+  }
+}
