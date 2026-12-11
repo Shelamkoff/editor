@@ -57,6 +57,7 @@ async function initEditor() {
     { createMentionRenderer },
     { createDefaultInlineTools },
     localeModule,
+    pluginLocaleModule,
     rendererLocaleModule,
     { EditorRenderer },
     { createTocSource, createTocPlugin },
@@ -73,6 +74,9 @@ async function initEditor() {
       ? import('@shelamkoff/rector-core/locale/ru')
       : import('@shelamkoff/rector-core/locale/en'),
     props.lang === 'ru'
+      ? import('../demo/plugin-messages.ru.json')
+      : import('../demo/plugin-messages.en.json'),
+    props.lang === 'ru'
       ? import('@shelamkoff/rector-renderer/locale/ru')
       : import('@shelamkoff/rector-renderer/locale/en'),
     import('@shelamkoff/rector-renderer'),
@@ -83,6 +87,8 @@ async function initEditor() {
 
   const localeDict = {
     ...localeModule.default,
+    ...pluginLocaleModule.default,
+    __lang: props.lang === 'ru' ? 'ru' : 'en',
     'plugin.toc.title': props.lang === 'ru' ? 'Оглавление' : 'Table of contents',
   }
   const mentionItems = props.lang === 'ru'
