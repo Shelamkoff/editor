@@ -25,8 +25,12 @@ test('Carousel wire data accepts its media variants and requires valid media sou
   const encoded = carouselDataSchema.encode({ slides, options: { ...options, aspectRatio: '16 / 9' } })
   assert.deepEqual(carouselDataSchema.decode(encoded).data.slides, slides)
   assert.equal(encoded.data.options.aspectRatio, '16 / 9')
-  for (const [type, src] of [['image', 'javascript:x'], ['image', ''], ['video', '']]) {
-    assert.throws(() => carouselDataSchema.encode({ slides: [{ id: 'x', type, src }], options }), TypeError)
+  const [image, video] = slides
+  for (const [slide, src] of [[image, ' /image.jpg'], [image, 'javascript:x'], [image, ''], [video, '']]) {
+    assert.throws(
+      () => carouselDataSchema.encode({ slides: [{ ...slide, src }], options }),
+      { name: 'TypeError', message: /URL value is not canonical for policy "media"/ },
+    )
   }
 })
 

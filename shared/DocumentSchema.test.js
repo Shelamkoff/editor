@@ -147,18 +147,30 @@ test('unregistered current types stay inert and owned', () => {
 
 test('known and unknown inline widgets use the same exact current boundary', () => {
   const input = {
-    known: { type: 'mention', dataVersion: 1, data: { value: 'A' } },
-    opaque: { type: 'future-inline', dataVersion: 4, data: { value: 'B' } },
+    known: { type: 'mention', dataVersion: 1, data: { value: 7 } },
+    opaque: { type: 'future-inline', dataVersion: 4, data: { value: 8 } },
   }
-  const decoded = decodeCurrentInlineMap(input, {
-    getInlineSchema: type => type === 'mention' ? currentV1 : undefined,
+  const resolvers = { getInlineSchema: type => type === 'mention' ? currentV1 : undefined }
+  assert.deepEqual(decodeCurrentInlineMap(input, resolvers), {
+    known: { type: 'mention', dataVersion: 1, data: { value: '7' } },
+    opaque: { type: 'future-inline', dataVersion: 4, data: { value: 8 } },
   })
-  assert.deepEqual(decoded, input)
 
+  for (const widget of Object.values(input)) {
+    assert.throws(
+      () => decodeCurrentInlineMap({ entry: { ...widget, unexpected: true } }, resolvers),
+      { name: 'TypeError', message: /unsupported field "unexpected"/ },
+    )
+    const { type, data } = widget
+    assert.throws(
+      () => decodeCurrentInlineMap({ entry: { type, data } }, resolvers),
+      { name: 'TypeError', message: /dataVersion is required/ },
+    )
+  }
   assert.throws(
     () => decodeCurrentInlineMap({
       known: { type: 'mention', dataVersion: 2, data: { value: 'old' } },
-    }, { getInlineSchema: () => currentV1 }),
+    }, resolvers),
     /Unsupported inline widget "mention" data version 2/,
   )
 })

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { paragraphDataSchema } from './paragraph.js'
 import { headingDataSchema } from './heading.js'
 
-test('Paragraph v2 schema removes legacy alignment and emits current dataVersion', () => {
+test('Paragraph v2 rejects legacy records and encodes current text', () => {
   assert.deepEqual(paragraphDataSchema.createDefault(), { text: '' })
 
   assert.throws(
@@ -22,7 +22,7 @@ test('Paragraph v2 schema removes legacy alignment and emits current dataVersion
   })
 })
 
-test('Heading v2 schema removes legacy alignment and validates levels', () => {
+test('Heading v2 rejects legacy records and encodes integer levels 2 through 6', () => {
   assert.deepEqual(headingDataSchema.createDefault(), { text: '', level: 2 })
 
   assert.throws(
@@ -33,10 +33,18 @@ test('Heading v2 schema removes legacy alignment and validates levels', () => {
     /Unsupported data version 1/,
   )
 
-  assert.throws(
-    () => headingDataSchema.encode({ text: 'Title', level: 1 }),
-    /Heading level must be an integer from 2 through 6/,
-  )
+  for (const level of [2, 3, 4, 5, 6]) {
+    assert.deepEqual(headingDataSchema.encode({ text: 'Title', level }), {
+      dataVersion: 2,
+      data: { text: 'Title', level },
+    })
+  }
+  for (const level of [1, 7, 2.5]) {
+    assert.throws(
+      () => headingDataSchema.encode({ text: 'Title', level }),
+      { name: 'RangeError', message: /Heading level must be an integer from 2 through 6/ },
+    )
+  }
 })
 
 test('text block schemas reject malformed current data instead of coercing it', () => {
@@ -51,10 +59,16 @@ test('text block schemas reject malformed current data instead of coercing it', 
 })
 
 test('text block schema defaults are detached values', () => {
-  const first = paragraphDataSchema.createDefault()
-  const second = paragraphDataSchema.createDefault()
-  first.text = 'changed'
-  assert.deepEqual(second, { text: '' })
+  for (const [schema, expected] of [
+    [paragraphDataSchema, { text: '' }],
+    [headingDataSchema, { text: '', level: 2 }],
+  ]) {
+    const first = schema.createDefault()
+    const second = schema.createDefault()
+    first.text = 'changed'
+    assert.notStrictEqual(first, second)
+    assert.deepEqual(second, expected)
+  }
 })
 
 
