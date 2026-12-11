@@ -25,19 +25,19 @@ test('invokeObserver contains rejected callback promises', async () => {
 })
 
 test('invokeObserver also contains failures in the error reporter', async () => {
-  assert.doesNotThrow(() => invokeObserver(
-    () => { throw new Error('callback failure') },
-    [],
-    () => { throw new Error('reporter failure') },
-  ))
+  const reported = []
+  const syncFailure = new Error('callback failure')
+  const asyncFailure = new Error('async callback failure')
+  const report = error => {
+    reported.push(error)
+    throw new Error('reporter failure')
+  }
 
-  invokeObserver(
-    async () => { throw new Error('async callback failure') },
-    [],
-    () => { throw new Error('async reporter failure') },
-  )
-  await Promise.resolve()
-  await Promise.resolve()
+  assert.doesNotThrow(() => invokeObserver(() => { throw syncFailure }, [], report))
+  invokeObserver(async () => { throw asyncFailure }, [], report)
+
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(reported, [syncFailure, asyncFailure])
 })
 
 test('observer delivers the original arguments synchronously once and ignores its return value', () => {

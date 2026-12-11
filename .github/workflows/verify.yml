@@ -31,6 +31,8 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run test:package
-      - name: Verify the history budget in Chromium
+        env:
+          EDITOR_TEST_NATIVE_INSERTION: ${{ matrix.node == '24' }}
+      - name: Verify editor history and lifecycle in Chromium
         if: matrix.node == '24'
-        run: node --test tests/browser/history-budget.mjs
+        run: node --test tests/browser/history-budget.mjs tests/browser/editor-lifecycle.mjs

@@ -66,6 +66,9 @@ try {
   ].join('\n'))
   run(join(root, 'node_modules/typescript/bin/tsc'), ['--strict', '--noEmit', '--target', 'ES2022',
     '--module', 'NodeNext', 'types.ts'], consumer)
+  if (process.env.EDITOR_TEST_NATIVE_INSERTION === 'true') {
+    run(join(root, 'tests/browser/native-insertion.mjs'), [], consumer)
+  }
   console.log('The Rector Core and Rector Model archives install and resolve independently.')
 } finally {
   const resolved = await realpath(temporary)

@@ -853,18 +853,21 @@ test('transaction metadata accessors cannot author a second transaction before d
 
 test('transaction command name is an owned one-read snapshot for history and events', () => {
   const emitted = []
-  const { engine, store, history } = harness({ onCommit: event => emitted.push(event) })
+  const { engine, store } = harness({ onCommit: event => emitted.push(event) })
   let reads = 0
   const metadata = {
     origin: 'user',
     get name() { return ++reads === 1 ? 'first-name' : 'changed-name' },
   }
   engine.execute(metadata, tx => tx.update('a', block('a', 'Next')))
-  assert.equal(reads, 1, 'one command observed multiple names from external accessor')
-  assert.equal(emitted.length, 1)
-  assert.equal(emitted[0].name, 'first-name')
   assert.equal(store.get('a').data.text, 'Next')
-  assert.equal(history.undoDepth, 1)
+  assert.equal(engine.undo(), true)
+  assert.equal(store.get('a').data.text, 'a')
+  assert.deepEqual(emitted.map(({ action, name }) => ({ action, name })), [
+    { action: 'commit', name: 'first-name' },
+    { action: 'undo', name: 'first-name' },
+  ])
+  assert.equal(reads, 1, 'one command observed multiple names from external accessor')
 })
 
 
@@ -964,18 +967,25 @@ test('slow-operation diagnostics cannot reenter authoring after the command comm
 
 test('throwing slow diagnostic cannot override an already committed transaction result', () => {
   let clock = 1
+  const slowOperations = []
   const { engine, store, history } = harness({
     diagnostics: {
       now() { return clock++ },
       threshold() { return 0 },
       errorName(error) { return error?.name ?? 'UnknownError' },
-      emit(code) { if (code === 'command.slow') throw Error('metrics observer is offline') },
+      emit(code, details) {
+        if (code !== 'command.slow') return
+        slowOperations.push(details.operation)
+        throw new Error('metrics observer is offline')
+      },
     },
   })
-  assert.equal(engine.execute({ origin: 'user', name: 'update' }, tx => {
+  const result = engine.execute({ origin: 'user', name: 'update' }, tx => {
     tx.update('a', block('a', 'Accepted'))
     return 'committed'
-  }), 'committed', 'diagnostic emission replaced a successful canonical command result')
+  })
+  assert.deepEqual(slowOperations, ['update'])
+  assert.equal(result, 'committed', 'diagnostic emission replaced a successful canonical command result')
   assert.equal(store.get('a').data.text, 'Accepted')
   assert.equal(store.revision, 1)
   assert.equal(history.undoDepth, 1)
@@ -1241,30 +1251,41 @@ test('failed final journal capture never strands the engine in the building phas
 })
 
 
-test('projection and immutable event share the owned journal, without giving projection mutable history', () => {
+test('projection and commit events expose immutable forward and undo journals', () => {
+  const before = { id: 'a', type: 'paragraph', data: { text: 'a' } }
+  const after = { id: 'a', type: 'paragraph', data: { text: 'accepted' } }
+  const forward = [{ kind: 'block.update', id: 'a', before, after }]
+  const backward = [{ kind: 'block.update', id: 'a', before: after, after: before }]
   const store = new DocumentStore({ version: '2.0.0', blocks: [block('a')] })
   const history = new HistoryStore()
-  let captured, published
+  const projected = [], published = []
   const engine = new TransactionEngine({
     store, history,
     projector: { prepare({ changes }) {
-      captured = changes
       assert.throws(() => { changes[0].after.data.text = 'injected' }, TypeError)
       assert.throws(() => changes.push({}), TypeError)
+      projected.push(changes)
       return { apply() {}, recover() {}, finalize() {}, discard() {} }
     } },
-    onCommit(event) { published = event },
+    onCommit(event) { published.push(event) },
   })
   engine.execute({ origin: 'user', name: 'edit' }, tx => tx.update('a', block('a', 'accepted')))
-  assert.equal(published.changes, captured)
-  assert.equal(store.get('a').data.text, 'accepted')
-  assert.equal(history.peekUndo().changes[0].after.data.text, 'accepted')
-  const publicHistory = history.peekUndo()
-  publicHistory.changes[0].after.data.text = 'caller'
-  assert.equal(published.changes[0].after.data.text, 'accepted')
+  assert.deepEqual(store.get('a'), after)
+  const retained = history.peekUndo()
+  assert.deepEqual(retained.changes, forward)
+  retained.changes[0].after.data.text = 'caller'
   assert.equal(engine.undo(), true)
-  assert.equal(published.changes, captured)
-  assert.equal(store.get('a').data.text, 'a')
+  assert.deepEqual(store.get('a'), before)
+  assert.deepEqual(projected, [forward, backward])
+  assert.deepEqual(published.map(({ action, changes }) => [action, changes]), [
+    ['commit', forward],
+    ['undo', backward],
+  ])
+  for (const event of published) {
+    assert.throws(() => { event.action = 'redo' }, TypeError)
+    assert.throws(() => event.changes.push({}), TypeError)
+    assert.throws(() => { event.changes[0].after.data.text = 'caller' }, TypeError)
+  }
 })
 
 // The projection port records an independently modeled visible document and
