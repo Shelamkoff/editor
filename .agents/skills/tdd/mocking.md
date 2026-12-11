@@ -1,22 +1,21 @@
 # When to Mock
 
-Choose doubles by the boundary under test, not by who owns the dependency. Prefer real domain objects. Use a double when a dependency crosses a meaningful boundary or introduces nondeterminism:
+Mock at **system boundaries** only:
 
-- External services or application ports (payment, email, etc.)
-- Persistence ports for isolated service behavior; use a real test database to verify persistence or transactions
+- External APIs (payment, email, etc.)
+- Databases (sometimes - prefer test DB)
 - Time/randomness
-- File system boundaries
+- File system (sometimes)
 
-A port defined in your own code can represent such a boundary. Do not replace the behavior you are trying to verify, or mock every internal helper merely because it can be mocked.
+Don't mock:
 
-- Use a **stub** for controlled responses and a **fake** when a small working implementation makes the test clearer.
-- Use a **spy or mock** when the contract promises communication, such as a payment request or dispatched event.
-- Assert arguments, count, or order only when they are part of that promise. Avoid incidental interactions.
-- Keep doubles consistent with the real dependency's contract. A passing test with a fake does not establish that the real adapter or framework wiring works.
+- Your own classes/modules
+- Internal collaborators
+- Anything you control
 
 ## Designing for Mockability
 
-Expose dependencies at meaningful boundaries. Do not add a new abstraction solely to satisfy a mocking framework.
+At system boundaries, design interfaces that are easy to mock:
 
 **1. Use dependency injection**
 
@@ -35,6 +34,26 @@ function processPayment(order) {
 }
 ```
 
-**2. Match the interface to the responsibility**
+**2. Prefer SDK-style interfaces over generic fetchers**
 
-A payment port exposing `charge()` can express the service's needs more clearly than a generic HTTP client. A transport adapter may legitimately depend on a generic client. Keep the existing boundary when it fits; choose the double and assertions for the contract being tested instead of redesigning production code around the test.
+Create specific functions for each external operation instead of one generic function with conditional logic:
+
+```typescript
+// GOOD: Each function is independently mockable
+const api = {
+  getUser: (id) => fetch(`/users/${id}`),
+  getOrders: (userId) => fetch(`/users/${userId}/orders`),
+  createOrder: (data) => fetch('/orders', { method: 'POST', body: data }),
+};
+
+// BAD: Mocking requires conditional logic inside the mock
+const api = {
+  fetch: (endpoint, options) => fetch(endpoint, options),
+};
+```
+
+The SDK approach means:
+- Each mock returns one specific shape
+- No conditional logic in test setup
+- Easier to see which endpoints a test exercises
+- Type safety per endpoint

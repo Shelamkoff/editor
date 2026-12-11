@@ -1,89 +1,262 @@
 ---
-title: Choose Pinia for Meaningful Shared Application State
-impact: HIGH
-impactDescription: A clear state boundary prevents SSR leaks, duplicate server state, and ad-hoc global singletons
+title: Use Pinia for Large-Scale Vue Applications
+impact: MEDIUM
+impactDescription: Hand-rolled reactive stores lack DevTools integration, TypeScript support, and debugging capabilities needed for production apps
 type: best-practice
-tags: [vue3, nuxt4, pinia, state-management, ssr, architecture]
+tags: [vue3, pinia, state-management, devtools, architecture, scalability]
 ---
 
-# Choose Pinia for Meaningful Shared Application State
+# Use Pinia for Large-Scale Vue Applications
 
-Pinia is the official Vue store library and integrates with Nuxt through
-`@pinia/nuxt`. It is a strong choice when shared state has application/domain
-behavior, actions, DevTools needs or plugin requirements.
+**Impact: MEDIUM** - While Vue's Composition API allows creating simple reactive stores with `reactive()` and `ref()`, these hand-rolled solutions lack the tooling, conventions, and debugging capabilities needed for large-scale production applications. Pinia is the official Vue state management solution and should be used for any non-trivial application.
 
-It is **not** necessary to move every shared value into Pinia. Nuxt provides
-`useState()` for small SSR-safe shared values, and remote data belongs in the
-application's server-state cache when one is already established.
+## Task Checklist
 
-## Use Pinia When
+- [ ] Use Pinia for applications with shared state across multiple components
+- [ ] Use Pinia when team collaboration requires consistent patterns
+- [ ] Use Pinia when you need Vue DevTools state debugging
+- [ ] Hand-rolled `reactive()` is acceptable only for simple, single-developer apps
+- [ ] Migrate from Vuex to Pinia (Vuex is in maintenance mode)
 
-- state is shared across unrelated components/routes;
-- state has meaningful actions/invariants;
-- DevTools/action tracing improves maintainability;
-- a Pinia plugin or store lifecycle is required;
-- the existing feature already owns a Pinia store.
+## When Hand-Rolled State is Acceptable
 
-## Prefer a Simpler Boundary When
+Simple reactive state is fine for:
+- Prototypes and proof-of-concepts
+- Very small applications with minimal shared state
+- Single-developer projects with limited scope
+- Learning purposes
 
-- state is purely component-local;
-- a reusable composable can own instance-local state;
-- the value is a small Nuxt-wide serializable preference/config flag;
-- state is already owned by the URL;
-- data is remote server state cached by TanStack Query/useAsyncData/useFetch.
+```javascript
+// Simple hand-rolled store - OK for small apps
+import { reactive, readonly } from 'vue'
 
-## Nuxt 4
+export const store = reactive({
+  count: 0,
+  increment() {
+    this.count++
+  }
+})
+```
 
-With Nuxt, install/use Pinia through the official module and let Nuxt create the
-request-safe application instance.
+## When to Use Pinia
 
-    export default defineNuxtConfig({
-      modules: ['@pinia/nuxt'],
-      pinia: {
-        storesDirs: ['./app/modules/**/stores'],
-      },
-    })
+Use Pinia when you have any of these requirements:
 
-Do not manually call `createPinia()` in a parallel application bootstrap.
+### 1. DevTools Integration
 
-## Setup Stores
+Pinia provides rich Vue DevTools support:
+- Timeline of state changes
+- State inspection and editing
+- Time-travel debugging
+- Action tracking
 
-Both Pinia store syntaxes are supported. In a Composition API application such
-as ecom, setup stores are a natural default:
+```javascript
+// Pinia store - fully visible in DevTools
+import { defineStore } from 'pinia'
 
-    export const useCartStore = defineStore('cart', () => {
-      const items = ref<CartItem[]>([])
-      const total = computed(() =>
-        items.value.reduce((sum, item) => sum + item.total, 0),
-      )
+export const useCounterStore = defineStore('counter', {
+  state: () => ({ count: 0 }),
+  actions: {
+    increment() {
+      this.count++  // Tracked in DevTools timeline
+    }
+  }
+})
+```
 
-      function clear(): void {
-        items.value = []
-      }
+### 2. TypeScript Support
 
-      return { items, total, clear }
-    })
+Pinia has excellent TypeScript inference:
 
-Return all reactive state from setup stores. See the dedicated setup-store
-reference for the SSR/DevTools rationale.
+```typescript
+// Full type inference without extra configuration
+import { defineStore } from 'pinia'
 
-## SSR
+export const useUserStore = defineStore('user', {
+  state: () => ({
+    name: '',
+    age: 0,
+    preferences: {
+      theme: 'light' as 'light' | 'dark'
+    }
+  }),
 
-Never replace Pinia/Nuxt request isolation with exported module-level
-`reactive()` or `ref()` singletons. A long-running server can reuse modules
-between requests.
+  getters: {
+    // Return type is inferred
+    displayName: (state) => state.name || 'Anonymous'
+  },
 
-Also avoid storing secrets or server-only credentials in hydrated client state.
+  actions: {
+    // Full parameter type checking
+    setUser(name: string, age: number) {
+      this.name = name
+      this.age = age
+    }
+  }
+})
 
-## Server State
+// Usage is fully typed
+const userStore = useUserStore()
+userStore.name  // string
+userStore.displayName  // string
+userStore.setUser('John', 30)  // Type-checked
+```
 
-Do not use Pinia merely as a second cache for data already managed by a query
-library. Duplicating the same resource across Pinia and TanStack Query creates
-two sources of truth and more invalidation paths.
+### 3. Team Collaboration
 
-## Official References
+Pinia enforces conventions that help teams:
 
-- https://pinia.vuejs.org/core-concepts/
-- https://pinia.vuejs.org/ssr/
-- https://pinia.vuejs.org/ssr/nuxt.html
-- https://nuxt.com/docs/4.x/getting-started/state-management
+```javascript
+// Consistent structure across all stores
+// stores/products.js
+export const useProductsStore = defineStore('products', {
+  state: () => ({ /* ... */ }),
+  getters: { /* ... */ },
+  actions: { /* ... */ }
+})
+
+// stores/cart.js - Same structure
+export const useCartStore = defineStore('cart', {
+  state: () => ({ /* ... */ }),
+  getters: { /* ... */ },
+  actions: { /* ... */ }
+})
+```
+
+### 4. Hot Module Replacement (HMR)
+
+Pinia supports HMR out of the box - state persists during development:
+
+```javascript
+// State survives code changes during development
+// No need to re-login or re-create state after every edit
+```
+
+### 5. Server-Side Rendering (SSR)
+
+Pinia handles SSR state correctly:
+
+```javascript
+// Automatic per-request state isolation
+// State serialization for hydration
+// No cross-request pollution
+```
+
+### 6. Plugin Ecosystem
+
+Pinia supports plugins for common needs:
+
+```javascript
+import { createPinia } from 'pinia'
+import piniaPluginPersistedstate from 'pinia-plugin-persistedstate'
+
+const pinia = createPinia()
+pinia.use(piniaPluginPersistedstate)
+
+// Now stores can persist to localStorage
+export const useSettingsStore = defineStore('settings', {
+  state: () => ({
+    theme: 'light',
+    language: 'en'
+  }),
+  persist: true  // Automatically saved/restored
+})
+```
+
+## Pinia vs Hand-Rolled Comparison
+
+| Feature | Hand-Rolled `reactive()` | Pinia |
+|---------|-------------------------|-------|
+| DevTools integration | No | Yes |
+| TypeScript inference | Manual | Automatic |
+| HMR support | No | Yes |
+| SSR support | Manual | Built-in |
+| Plugins | No | Yes |
+| Time-travel debugging | No | Yes |
+| Learning curve | Lower | Slightly higher |
+| Bundle size | Smaller | ~1KB |
+| Team conventions | None | Enforced |
+
+## Migration from Vuex
+
+Vuex is now in maintenance mode. Migrate to Pinia for new features:
+
+```javascript
+// Vuex (legacy)
+export default createStore({
+  state: { count: 0 },
+  mutations: {
+    INCREMENT(state) { state.count++ }
+  },
+  actions: {
+    increment({ commit }) { commit('INCREMENT') }
+  }
+})
+
+// Pinia (recommended)
+export const useCounterStore = defineStore('counter', {
+  state: () => ({ count: 0 }),
+  actions: {
+    increment() { this.count++ }  // No mutations needed!
+  }
+})
+```
+
+**Pinia advantages over Vuex:**
+- No mutations (simpler mental model)
+- Better TypeScript support
+- No nested modules complexity
+- Smaller bundle size
+- Composition API style available
+
+## Pinia Store Styles
+
+Choose the style that fits your team:
+
+### Options Style (Similar to Options API)
+
+```javascript
+export const useCounterStore = defineStore('counter', {
+  state: () => ({ count: 0 }),
+  getters: {
+    double: (state) => state.count * 2
+  },
+  actions: {
+    increment() { this.count++ }
+  }
+})
+```
+
+### Setup Style (Composition API)
+
+```javascript
+export const useCounterStore = defineStore('counter', () => {
+  const count = ref(0)
+  const double = computed(() => count.value * 2)
+  function increment() { count.value++ }
+
+  return { count, double, increment }
+})
+```
+
+## Quick Start
+
+```bash
+npm install pinia
+```
+
+```javascript
+// main.js
+import { createApp } from 'vue'
+import { createPinia } from 'pinia'
+import App from './App.vue'
+
+const app = createApp(App)
+app.use(createPinia())
+app.mount('#app')
+```
+
+## Reference
+- [Vue.js - State Management](https://vuejs.org/guide/scaling-up/state-management.html)
+- [Pinia Documentation](https://pinia.vuejs.org/)
+- [Pinia vs Vuex](https://pinia.vuejs.org/introduction.html#comparison-with-vuex)

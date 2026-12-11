@@ -1,68 +1,227 @@
 ---
-title: Return Store-Owned State Without Exposing Secrets or Infrastructure
+title: Return All State Properties in Pinia Setup Stores
 impact: HIGH
-impactDescription: Hidden or readonly owned state breaks Pinia integration; returning secrets exposes them to the client
+impactDescription: Not returning state properties in setup stores breaks SSR, DevTools, and plugin compatibility
 type: gotcha
-tags: [vue3, pinia, setup-stores, ssr, ownership]
+tags: [vue3, pinia, state-management, setup-stores, ssr, devtools]
 ---
 
-# Return the state the store owns
+# Return All State Properties in Pinia Setup Stores
 
-Pinia setup stores must return their owned state so hydration, DevTools and
-plugins can observe it. Keep that state mutable for Pinia; do not wrap it in
-readonly. Computed getters are naturally readonly and are supported.
+**Impact: HIGH** - When using Pinia's setup store syntax (Composition API style), you MUST return all state properties from the setup function. Private state that isn't returned will break Server-Side Rendering (SSR), Vue DevTools inspection, and Pinia plugins.
 
-This is not an instruction to return every variable in the closure. Injected
-route/router/app values are not owned state. Plain implementation handles such
-as an in-flight promise or AbortController are not serializable application state.
-Their lifetime must still be app/request-scoped and cleaned up where necessary.
+This is a critical gotcha that can cause silent failures in production.
 
-Complete example with non-sensitive UI state:
+## Task Checklist
 
-```ts
+- [ ] Return ALL reactive state properties from setup stores
+- [ ] Do not create "private" state by omitting it from the return
+- [ ] If you need private state, use a prefix convention instead (e.g., `_internal`)
+- [ ] Test stores with DevTools to verify all state is visible
+- [ ] Verify SSR hydration includes all necessary state
+
+## The Problem: Private State in Setup Stores
+
+```javascript
+// stores/user.js - WRONG: Private state breaks SSR/DevTools
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { ref, computed } from 'vue'
 
-export const useSelectionStore = defineStore('selection', () => {
-  const selectedIds = ref<string[]>([])
-  const count = computed(() => selectedIds.value.length)
+export const useUserStore = defineStore('user', () => {
+  // Public state
+  const name = ref('')
+  const email = ref('')
 
-  function select(id: string): void {
-    if (!selectedIds.value.includes(id)) selectedIds.value.push(id)
+  // "Private" state - NOT returned
+  const authToken = ref('')  // Won't be serialized for SSR!
+  const lastFetchTime = ref(null)  // Won't appear in DevTools!
+
+  const isLoggedIn = computed(() => !!authToken.value)
+
+  async function login(credentials) {
+    const response = await fetch('/api/login', {
+      method: 'POST',
+      body: JSON.stringify(credentials)
+    })
+    const data = await response.json()
+
+    authToken.value = data.token  // This state won't transfer to client in SSR!
+    name.value = data.name
+    email.value = data.email
+    lastFetchTime.value = Date.now()
   }
-  function reset(): void {
-    selectedIds.value = []
-  }
 
-  return { selectedIds, count, select, reset }
+  // WRONG: Not returning authToken and lastFetchTime
+  return {
+    name,
+    email,
+    isLoggedIn,
+    login
+  }
 })
 ```
 
-## No secret-state workaround
+**What breaks:**
 
-Do not use bearer tokens or session-cookie values as example hydrated state.
-An underscore prefix communicates naming, not privacy. A hidden ref is also not
-a security boundary. Keep server-only credentials server-side and preserve the
-application's cookie/session transport. Browser-visible anti-CSRF tokens required
-by the protocol are distinct; follow the existing in-memory/header contract and
-exclude them from logs, URLs and generic persistence.
+1. **SSR Hydration**: `authToken` and `lastFetchTime` won't be serialized and sent to the client
+2. **DevTools**: These properties won't appear in the store inspector
+3. **Plugins**: Persistence plugins won't save these properties
+4. **Time-travel debugging**: Can't track changes to hidden state
 
-Return presentation state (for example an account view and explicit session
-status), not the credentials proving a session. Do not bypass the approved API
-repository with an ad-hoc fetch in a store example.
+## The Solution: Return Everything
 
-## Ordinary composables are not Pinia stores
+```javascript
+// stores/user.js - CORRECT: All state returned
+import { defineStore } from 'pinia'
+import { ref, computed } from 'vue'
 
-A readonly facade can be a valid ordinary composable API. It must not be copied
-blindly into a setup store: Pinia needs its owned state, and hydration/plugins may
-need to assign to it. Keep ownership explicit at the seam.
+export const useUserStore = defineStore('user', () => {
+  // All state properties
+  const name = ref('')
+  const email = ref('')
+  const authToken = ref('')
+  const lastFetchTime = ref(null)
 
-When testing a store, use a fresh Pinia per test/app and check actions, reset and
-hydration behavior. Confirm no secrets or runtime infrastructure enter serialized
-state. An object dump in DevTools is not an SSR isolation test.
+  // Getters
+  const isLoggedIn = computed(() => !!authToken.value)
 
-## Primary sources
+  // Actions
+  async function login(credentials) {
+    const response = await fetch('/api/login', {
+      method: 'POST',
+      body: JSON.stringify(credentials)
+    })
+    const data = await response.json()
 
-- [Pinia setup stores](https://pinia.vuejs.org/core-concepts/#setup-stores)
-- [Pinia SSR](https://pinia.vuejs.org/ssr/)
-- [Pinia Nuxt](https://pinia.vuejs.org/ssr/nuxt.html)
+    authToken.value = data.token
+    name.value = data.name
+    email.value = data.email
+    lastFetchTime.value = Date.now()
+  }
+
+  function logout() {
+    authToken.value = ''
+    name.value = ''
+    email.value = ''
+  }
+
+  // CORRECT: Return ALL state, getters, and actions
+  return {
+    // State
+    name,
+    email,
+    authToken,
+    lastFetchTime,
+    // Getters
+    isLoggedIn,
+    // Actions
+    login,
+    logout
+  }
+})
+```
+
+## If You Need "Private" State
+
+Use naming conventions instead of actually hiding state:
+
+```javascript
+import { defineStore } from 'pinia'
+import { ref, computed } from 'vue'
+
+export const useUserStore = defineStore('user', () => {
+  // Convention: underscore prefix for "internal" state
+  // Still returned, but signals it's not for external use
+  const _authToken = ref('')
+  const _lastFetchTime = ref(null)
+
+  // Public state
+  const name = ref('')
+  const email = ref('')
+
+  const isLoggedIn = computed(() => !!_authToken.value)
+
+  // Return everything - convention communicates intent
+  return {
+    // "Private" - use with caution
+    _authToken,
+    _lastFetchTime,
+    // Public
+    name,
+    email,
+    isLoggedIn
+  }
+})
+```
+
+## Option Stores Don't Have This Problem
+
+With the Options API syntax, all state is automatically tracked:
+
+```javascript
+// stores/user.js - Options syntax: all state is tracked automatically
+import { defineStore } from 'pinia'
+
+export const useUserStore = defineStore('user', {
+  state: () => ({
+    name: '',
+    email: '',
+    authToken: '',  // Automatically included
+    lastFetchTime: null  // Automatically included
+  }),
+
+  getters: {
+    isLoggedIn: (state) => !!state.authToken
+  },
+
+  actions: {
+    async login(credentials) {
+      // ...
+    }
+  }
+})
+```
+
+## How Setup Stores Map to State
+
+Understanding the mapping helps avoid mistakes:
+
+```javascript
+defineStore('example', () => {
+  // ref() becomes state
+  const count = ref(0)  // → state.count
+
+  // computed() becomes getters
+  const double = computed(() => count.value * 2)  // → getters.double
+
+  // Regular functions become actions
+  function increment() {  // → actions.increment
+    count.value++
+  }
+
+  // CRITICAL: Must return all of them
+  return { count, double, increment }
+})
+```
+
+## Debugging: Verify All State is Returned
+
+```javascript
+// Test that DevTools can see all state
+import { useUserStore } from '@/stores/user'
+
+const userStore = useUserStore()
+
+// In DevTools console or tests:
+console.log(userStore.$state)
+// Should include ALL reactive state properties
+
+// Check what's returned
+console.log(Object.keys(userStore))
+// Should include: name, email, authToken, lastFetchTime, isLoggedIn, login, logout
+```
+
+## Reference
+- [Pinia - Setup Stores](https://pinia.vuejs.org/core-concepts/#setup-stores)
+- [Pinia - SSR](https://pinia.vuejs.org/ssr/)
+- [Mastering Pinia - Common Mistakes](https://masteringpinia.com/blog/top-5-mistakes-to-avoid-when-using-pinia)

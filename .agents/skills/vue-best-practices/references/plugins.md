@@ -1,74 +1,166 @@
 ---
-title: "Vue Plugins Inside an Owned Nuxt Application"
-impact: HIGH
-impactDescription: "A standalone install contract must not create a second Nuxt bootstrap or unapproved transport"
+title: Vue Plugin Best Practices
+impact: MEDIUM
+impactDescription: Incorrect plugin structure or injection key strategy causes install failures, collisions, and unsafe APIs
 type: best-practice
-tags: [vue3, nuxt4, plugins, injection, typescript]
+tags: [vue3, plugins, provide-inject, typescript, dependency-injection]
 ---
 
-# Distinguish Vue plugins from Nuxt plugins
+# Vue Plugin Best Practices
 
-A Vue plugin implements app.use via an install function/object. A Nuxt app plugin
-uses defineNuxtPlugin and participates in the existing app/request lifecycle.
-They are related integration points, not interchangeable file formats.
+**Impact: MEDIUM** - Vue plugins should follow the `app.use()` contract, expose explicit capabilities, and use collision-safe injection keys. This keeps plugin setup predictable and composable across large apps.
 
-In ecom register an approved Vue plugin through an appropriate Nuxt app plugin
-using nuxtApp.vueApp.use. Do not create another createApp, router, Pinia instance,
-HTTP client or server-state cache. Keep real ordering dependencies explicit.
+## Task List
 
-## A narrow typed Vue install contract
+- Export plugins as an object with `install()` or as an install function
+- Use the `app` instance in `install()` to register components/directives/provides
+- Type plugin APIs with `Plugin` (and options tuple types when needed)
+- Use symbol keys (prefer `InjectionKey<T>`) for `provide/inject` in plugins
+- Add a small typed composable wrapper for required injections to fail fast
 
-This complete standalone module illustrates a pure formatter capability, not a
-replacement for ecom's existing formatting utilities. Add such a plugin only if
-app-level injection is an actual variation point; a plain import is often simpler.
+## Structure Plugins for `app.use()`
 
+A Vue plugin must be either:
+- An object with `install(app, options?)`
+- A function with the same signature
+
+**BAD:**
 ```ts
-import { inject } from 'vue'
-import type { InjectionKey, Plugin } from 'vue'
-
-export interface LabelFormatter {
-  format(value: string): string
+const notAPlugin = {
+  doSomething() {}
 }
 
-export const labelFormatterKey: InjectionKey<LabelFormatter> = Symbol('labelFormatter')
+app.use(notAPlugin)
+```
 
-export const labelFormatterPlugin: Plugin<[LabelFormatter]> = {
-  install(app, formatter) {
-    app.provide(labelFormatterKey, formatter)
-  },
+**GOOD:**
+```ts
+import type { App } from 'vue'
+
+interface PluginOptions {
+  prefix?: string
+  debug?: boolean
 }
 
-export function useLabelFormatter(): LabelFormatter {
-  const formatter = inject(labelFormatterKey)
-  if (!formatter) throw new Error('Label formatter was not provided')
-  return formatter
+const myPlugin = {
+  install(app: App, options: PluginOptions = {}) {
+    const { prefix = 'my', debug = false } = options
+
+    if (debug) {
+      console.log('Installing myPlugin with prefix:', prefix)
+    }
+
+    app.provide('myPlugin', { prefix })
+  }
+}
+
+app.use(myPlugin, { prefix: 'custom', debug: true })
+```
+
+**GOOD:**
+```ts
+import type { App } from 'vue'
+
+function simplePlugin(app: App, options?: { message: string }) {
+  app.config.globalProperties.$greet = () => options?.message ?? 'Hello!'
+}
+
+app.use(simplePlugin, { message: 'Welcome!' })
+```
+
+## Register Capabilities Explicitly in `install()`
+
+Inside `install()`, wire behavior through Vue application APIs:
+- `app.component()` for global components
+- `app.directive()` for global directives
+- `app.provide()` for injectable services and config
+- `app.config.globalProperties` for optional global helpers (sparingly)
+
+**BAD:**
+```ts
+const uselessPlugin = {
+  install(app, options) {
+    const service = createService(options)
+  }
 }
 ```
 
-Export keys from one module so providers and consumers share the same Symbol.
-Capture injected dependencies in a valid setup/app context rather than calling
-inject from arbitrary later promises. Keep required/optional dependency behavior
-explicit; do not hide missing wiring behind a silently manufactured singleton.
+**GOOD:**
+```ts
+const usefulPlugin = {
+  install(app, options) {
+    const service = createService(options)
+    app.provide(serviceKey, service)
+  }
+}
+```
 
-## Lifetime and security
+## Type Plugin Contracts
 
-Types, pure keys and plugin definitions may be module-scoped. Mutable user state
-and request-bound services must belong to the current app/request. Infrastructure
-handles are not hydrated state. Never expose server-only keys or credentials
-through a client plugin for convenience.
+Use Vue's `Plugin` type to keep install signatures and options type-safe.
 
-Global registration is not necessary for every component/helper. Prefer feature
-ownership unless the capability is genuinely app-wide. Follow Nuxt lifecycle for
-cleanup/reinitialization and test duplicate installation/HMR where relevant.
+```ts
+import type { App, Plugin } from 'vue'
 
-## Acceptance
+interface MyOptions {
+  apiKey: string
+}
 
-Test provided and missing capabilities, request isolation, client-only dependencies
-and plugin ordering. Use the existing `$api` boundary rather than copying an
-Axios example from a different stack.
+const myPlugin: Plugin<[MyOptions]> = {
+  install(app: App, options: MyOptions) {
+    app.provide(apiKeyKey, options.apiKey)
+  }
+}
+```
 
-## Primary sources
+## Use Symbol Injection Keys in Plugins
 
-- [Vue plugins](https://vuejs.org/guide/reusability/plugins.html)
-- [Typed injection](https://vuejs.org/guide/typescript/composition-api.html#typing-provide-inject)
-- [Nuxt plugins](https://nuxt.com/docs/4.x/directory-structure/app/plugins)
+String keys can collide (`'http'`, `'config'`, `'i18n'`). Use symbol keys with `InjectionKey<T>` so injections are unique and typed.
+
+**BAD:**
+```ts
+export default {
+  install(app) {
+    app.provide('http', axios)
+    app.provide('config', appConfig)
+  }
+}
+```
+
+**GOOD:**
+```ts
+import type { InjectionKey } from 'vue'
+import type { AxiosInstance } from 'axios'
+
+interface AppConfig {
+  apiUrl: string
+  timeout: number
+}
+
+export const httpKey: InjectionKey<AxiosInstance> = Symbol('http')
+export const configKey: InjectionKey<AppConfig> = Symbol('appConfig')
+
+export default {
+  install(app) {
+    app.provide(httpKey, axios)
+    app.provide(configKey, { apiUrl: '/api', timeout: 5000 })
+  }
+}
+```
+
+## Provide Required Injection Helpers
+
+Wrap required injections in composables that throw clear setup errors.
+
+```ts
+import { inject } from 'vue'
+import { authKey, type AuthService } from '@/injection-keys'
+
+export function useAuth(): AuthService {
+  const auth = inject(authKey)
+  if (!auth) {
+    throw new Error('Auth plugin not installed. Did you forget app.use(authPlugin)?')
+  }
+  return auth
+}
+```

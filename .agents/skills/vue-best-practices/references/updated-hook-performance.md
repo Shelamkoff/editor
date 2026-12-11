@@ -1,72 +1,187 @@
 ---
-title: "Target Effects Instead of Synchronizing on Every Render"
-impact: HIGH
-impactDescription: "Render-wide effects can create feedback loops and interfere with unrelated user interaction"
-type: best-practice
-tags: [vue3, lifecycle, watchers, effects, performance]
+title: Avoid Expensive Operations in Updated Hook
+impact: MEDIUM
+impactDescription: Heavy computations in updated hook cause performance bottlenecks and potential infinite loops
+type: capability
+tags: [vue3, vue2, lifecycle, updated, performance, optimization, reactivity]
 ---
 
-# Update hooks are not a general data pipeline
+# Avoid Expensive Operations in Updated Hook
 
-onUpdated runs after batched component DOM updates, not once for every individual
-reactive assignment. Do not fetch/save data or derive application state there.
-Updating rendered reactive state from that hook can create a feedback loop.
-Computed values own derivations; commands/mutations or targeted watchers own
-intentional external effects.
+**Impact: MEDIUM** - The `updated` hook runs after every reactive state change that causes a re-render. Placing expensive operations, API calls, or state mutations here can cause severe performance degradation, infinite loops, and dropped frames below the optimal 60fps threshold.
 
-## Choose the actual trigger
+Use `updated`/`onUpdated` sparingly for post-DOM-update operations that cannot be handled by watchers or computed properties. For most reactive data handling, prefer watchers (`watch`/`watchEffect`) which provide more control over what triggers the callback.
 
-Use an explicit event for user-initiated persistence. When autosave is required,
-watch the specific draft contract with owned debounce/cancellation/retry semantics,
-not every component render or the whole global store. Preserve ecom's repository
-and mutation boundary instead of a raw fetch in the component.
+## Task List
 
-For a DOM read that depends on one reactive input, a post-flush watcher can be
-more precise than onUpdated. Complete local example: focus a newly shown field
-only after the user explicitly opens it.
+- Never perform API calls in updated hook
+- Never mutate reactive state inside updated (causes infinite loops)
+- Use conditional checks to verify updates are relevant before acting
+- Prefer `watch` or `watchEffect` for reacting to specific data changes
+- Use throttling/debouncing if updated operations are expensive
+- Reserve updated for low-level DOM synchronization tasks
 
-```vue
-<script setup lang="ts">
-import { ref, useTemplateRef, watch } from 'vue'
-const editing = ref(false)
-const title = ref('')
-const field = useTemplateRef<HTMLInputElement>('title-field')
-
-watch(editing, (visible) => {
-  if (visible) field.value?.focus()
-}, { flush: 'post' })
-</script>
-
-<template>
-  <button type="button" :aria-expanded="editing" @click="editing = !editing">
-    Toggle title field
-  </button>
-  <label v-if="editing">
-    Title
-    <input ref="title-field" v-model="title" />
-  </label>
-</template>
+**BAD:**
+```javascript
+// BAD: API call in updated - fires on every re-render
+export default {
+  data() {
+    return { items: [], lastUpdate: null }
+  },
+  updated() {
+    // This runs after every single state change!
+    fetch('/api/sync', {
+      method: 'POST',
+      body: JSON.stringify(this.items)
+    })
+  }
+}
 ```
 
-The effect is not immediate during SSR and typing does not refocus the field.
-A production disclosure/dialog should also own focus restoration when closing
-from inside the panel; use the established component rather than copying a demo.
+```javascript
+// BAD: State mutation in updated - infinite loop
+export default {
+  data() {
+    return { renderCount: 0 }
+  },
+  updated() {
+    // This causes another update, which triggers updated again!
+    this.renderCount++ // Infinite loop
+  }
+}
+```
 
-## When onUpdated is justified
+```javascript
+// BAD: Heavy computation on every update
+export default {
+  updated() {
+    // Expensive operation runs on every keystroke, every state change
+    this.processedData = this.heavyComputation(this.rawData)
+    this.analytics = this.calculateMetrics(this.allData)
+  }
+}
+```
 
-An idempotent imperative widget sync or a current-attrs side effect may genuinely
-need the updated DOM. Guard actual changes, avoid reactive feedback and keep the
-operation small. Do not force autoscroll after every render while the user is
-reading older content. Disconnect widgets/timers/listeners on disposal and pause
-cached views as required. Do not add lodash/VueUse solely for this reference.
+**GOOD:**
+```javascript
+import debounce from 'lodash-es/debounce'
 
-## Acceptance
+// GOOD: Use watcher for specific data changes
+export default {
+  data() {
+    return { items: [] }
+  },
+  watch: {
+    // Only fires when items actually changes
+    items: {
+      handler(newItems) {
+        this.syncToServer(newItems)
+      },
+      deep: true
+    }
+  },
+  methods: {
+    syncToServer: debounce(function(items) {
+      fetch('/api/sync', {
+        method: 'POST',
+        body: JSON.stringify(items)
+      })
+    }, 500)
+  }
+}
+```
 
-Verify the effect runs only for its intended change, unrelated renders are inert,
-rapid updates do not race, and resources stop on disposal. Measure performance
-rather than promising a fixed frame rate.
+```vue
+<!-- GOOD: Composition API with targeted watchers -->
+<script setup>
+import { ref, watch, onUpdated } from 'vue'
+import { useDebounceFn } from '@vueuse/core'
 
-## Primary sources
+const items = ref([])
+const scrollContainer = ref(null)
 
-- [Vue onUpdated](https://vuejs.org/api/composition-api-lifecycle.html#onupdated)
-- [Watcher flush timing](https://vuejs.org/guide/essentials/watchers.html#callback-flush-timing)
+// Watch specific data - not all updates
+watch(items, (newItems) => {
+  syncToServer(newItems)
+}, { deep: true })
+
+const syncToServer = useDebounceFn((items) => {
+  fetch('/api/sync', { method: 'POST', body: JSON.stringify(items) })
+}, 500)
+
+// Only use onUpdated for DOM synchronization
+onUpdated(() => {
+  // Scroll to bottom only if content changed height
+  if (scrollContainer.value) {
+    scrollContainer.value.scrollTop = scrollContainer.value.scrollHeight
+  }
+})
+</script>
+```
+
+```javascript
+// GOOD: Conditional check in updated hook
+export default {
+  data() {
+    return {
+      content: '',
+      lastSyncedContent: ''
+    }
+  },
+  updated() {
+    // Only act if specific condition is met
+    if (this.content !== this.lastSyncedContent) {
+      this.syncContent()
+      this.lastSyncedContent = this.content
+    }
+  },
+  methods: {
+    syncContent: debounce(function() {
+      // Sync logic
+    }, 300)
+  }
+}
+```
+
+## Valid Use Cases for Updated Hook
+
+```javascript
+// GOOD: Low-level DOM synchronization
+export default {
+  updated() {
+    // Sync third-party library with Vue's DOM
+    this.thirdPartyWidget.refresh()
+
+    // Update scroll position after content change
+    this.$nextTick(() => {
+      this.maintainScrollPosition()
+    })
+  }
+}
+```
+
+## Prefer Computed Properties for Derived Data
+
+```javascript
+// BAD: Calculating derived data in updated
+export default {
+  data() {
+    return { numbers: [1, 2, 3, 4, 5] }
+  },
+  updated() {
+    this.sum = this.numbers.reduce((a, b) => a + b, 0) // Causes another update!
+  }
+}
+
+// GOOD: Use computed property instead
+export default {
+  data() {
+    return { numbers: [1, 2, 3, 4, 5] }
+  },
+  computed: {
+    sum() {
+      return this.numbers.reduce((a, b) => a + b, 0)
+    }
+  }
+}
+```

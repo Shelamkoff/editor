@@ -1,79 +1,238 @@
 ---
-title: Normalize Shareable URL State Without Duplicate Store Ownership
-impact: HIGH
-impactDescription: Ambiguous query values and two-way watcher loops corrupt filters and navigation history
+title: Use URL State for Shareable Filters Instead of Stores
+impact: MEDIUM
+impactDescription: Storing filter/search state only in stores loses state on refresh and prevents link sharing
 type: best-practice
-tags: [vue3, nuxt4, pinia, url, validation]
+tags: [vue3, state-management, url, router, filters, ux, vue-router]
 ---
 
-# URL-owned filters
+# Use URL State for Shareable Filters Instead of Stores
 
-Use the URL for public filters, sorting, pagination or views that should be
-shareable. Not every temporary value belongs there: keep private drafts, tokens,
-session data and sensitive searches out of URLs and browser history.
+**Impact: MEDIUM** - Storing ephemeral UI state like filters, search queries, pagination, and sorting only in Pinia or component state means users lose that state on page refresh and cannot share links to specific filtered views. This hurts user experience and SEO.
 
-Use Nuxt's useRoute (auto-import or #app), not the direct vue-router composable.
-Read middleware inputs from to/from. Derive accepted filters from the route;
-keep only an intentional editing/debounce draft locally rather than mirroring
-all fields into Pinia with competing bidirectional watchers.
+For state that represents a "view" of data, use URL query parameters instead of or alongside stores.
 
-## Validate query values
+## Task Checklist
 
-Query values are untrusted and may be absent, null or repeated arrays. Decide
-how each contract handles those cases. Never parse textual booleans with Boolean:
-Boolean('false') is true. Do not accept partial numeric strings with parseInt.
+- [ ] Identify ephemeral UI state: filters, search, sort, pagination, tab selection
+- [ ] Store such state in URL query parameters
+- [ ] Sync URL state with component/store state bidirectionally
+- [ ] Consider using VueUse's `useRouteQuery` for type-safe URL state
+- [ ] Keep URL state minimal and human-readable
 
-These pure helpers deliberately reject repeated/ambiguous values. The feature
-supplies its maximum page; this skill does not invent a product limit.
+## The Problem: Store-Only State
 
-```ts
-export function readFlag(value: unknown): boolean | undefined {
-  if (value === 'true' || value === '1') return true
-  if (value === 'false' || value === '0') return false
-  return undefined
-}
+```vue
+<script setup>
+import { ref } from 'vue'
+import { useProductStore } from '@/stores/products'
 
-export function readPage(value: unknown, maximum: number): number {
-  if (!Number.isSafeInteger(maximum) || maximum < 1) {
-    throw new RangeError('maximum must be a positive safe integer')
-  }
-  if (typeof value !== 'string' || !/^\d+$/.test(value)) return 1
-  const page = Number(value)
-  return Number.isSafeInteger(page) && page >= 1 && page <= maximum ? page : 1
-}
+const productStore = useProductStore()
+
+// Filter state in component/store only
+const selectedCategory = ref('all')
+const priceRange = ref([0, 1000])
+const sortBy = ref('newest')
+const searchQuery = ref('')
+
+// Problems with this approach:
+// 1. User refreshes page → filters reset to defaults
+// 2. User bookmarks page → bookmark doesn't include filter state
+// 3. User shares link → friend sees unfiltered view
+// 4. Back button doesn't restore previous filter state
+</script>
 ```
 
-Defaults, rejected values and canonical serialization are contract decisions.
-Arrays may be valid for multi-select filters; normalize them according to that
-specific schema rather than using the single-value helpers indiscriminately.
+## The Solution: URL-Based State
 
-## Update the URL deliberately
+```vue
+<script setup>
+import { computed, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 
-Preserve unrelated query parameters and the intended hash when applying a filter.
-Use replace for debounced edits where each keystroke should not create history;
-use push for deliberate view transitions when Back should undo them. Coalesce
-related changes into one navigation and compare normalized state before writing.
+const route = useRoute()
+const router = useRouter()
 
-A draft should resynchronize on successful Back/Forward/external navigation.
-Handle rejected/failed navigation without silently leaving the displayed filter
-and URL inconsistent. Avoid a pair of watchers that rewrites each other's state.
-Reset pagination when a filter change changes that feature's result set, according
-to the existing contract.
+// Read filter state FROM URL
+const selectedCategory = computed({
+  get: () => route.query.category || 'all',
+  set: (value) => updateQuery({ category: value === 'all' ? undefined : value })
+})
 
-Do not install VueUse just to reproduce a reference example. Existing helpers are
-usable only after checking their coercion semantics, Nuxt compatibility and the
-project's dependencies. URL filters do not automatically imply an SEO benefit:
-indexing/canonical URL policy is a separate concern.
+const sortBy = computed({
+  get: () => route.query.sort || 'newest',
+  set: (value) => updateQuery({ sort: value === 'newest' ? undefined : value })
+})
 
-## Verification
+const searchQuery = computed({
+  get: () => route.query.q || '',
+  set: (value) => updateQuery({ q: value || undefined })
+})
 
-Test absent/null/repeated values, false/0 flags, invalid/negative/out-of-range
-pages, preserving unrelated params, Back/Forward and no redirect/sync loop.
-The bundled Node test executes the pure helpers above; it is not a browser router
-or Nuxt integration test.
+const page = computed({
+  get: () => parseInt(route.query.page) || 1,
+  set: (value) => updateQuery({ page: value === 1 ? undefined : value })
+})
 
-## Primary sources
+// Helper to update URL without full navigation
+function updateQuery(newParams) {
+  router.push({
+    query: {
+      ...route.query,
+      ...newParams
+    }
+  })
+}
+</script>
 
-- [Nuxt useRoute](https://nuxt.com/docs/4.x/api/composables/use-route)
-- [Vue Router query types](https://router.vuejs.org/api/type-aliases/LocationQuery.html)
-- [Vue Router navigation](https://router.vuejs.org/guide/essentials/navigation.html)
+<template>
+  <div>
+    <input v-model="searchQuery" placeholder="Search...">
+
+    <select v-model="selectedCategory">
+      <option value="all">All Categories</option>
+      <option value="electronics">Electronics</option>
+      <option value="clothing">Clothing</option>
+    </select>
+
+    <select v-model="sortBy">
+      <option value="newest">Newest</option>
+      <option value="price-low">Price: Low to High</option>
+      <option value="price-high">Price: High to Low</option>
+    </select>
+
+    <!-- URL now looks like: /products?category=electronics&sort=price-low&q=phone -->
+    <!-- Users can bookmark, share, and refresh without losing state -->
+  </div>
+</template>
+```
+
+## Using VueUse for Cleaner Code
+
+VueUse provides `useRouteQuery` for type-safe URL state:
+
+```vue
+<script setup>
+import { useRouteQuery } from '@vueuse/router'
+
+// Automatically syncs with URL query parameters
+const category = useRouteQuery('category', 'all')
+const sort = useRouteQuery('sort', 'newest')
+const search = useRouteQuery('q', '')
+const page = useRouteQuery('page', 1, { transform: Number })
+const showOutOfStock = useRouteQuery('inStock', false, { transform: Boolean })
+
+// Arrays work too
+const selectedTags = useRouteQuery('tags', [], {
+  transform: (v) => Array.isArray(v) ? v : v ? [v] : []
+})
+</script>
+
+<template>
+  <input v-model="search" placeholder="Search...">
+  <select v-model="category">...</select>
+  <input type="checkbox" v-model="showOutOfStock"> Show out of stock
+</template>
+```
+
+## Hybrid Approach: URL + Store
+
+For complex state, sync URL with store:
+
+```javascript
+// stores/productFilters.js
+import { defineStore } from 'pinia'
+import { useRoute, useRouter } from 'vue-router'
+import { watch } from 'vue'
+
+export const useProductFiltersStore = defineStore('productFilters', () => {
+  const route = useRoute()
+  const router = useRouter()
+
+  // Local reactive state
+  const category = ref('all')
+  const sortBy = ref('newest')
+  const searchQuery = ref('')
+  const page = ref(1)
+
+  // Initialize from URL on store creation
+  function initFromUrl() {
+    category.value = route.query.category || 'all'
+    sortBy.value = route.query.sort || 'newest'
+    searchQuery.value = route.query.q || ''
+    page.value = parseInt(route.query.page) || 1
+  }
+
+  // Sync state changes TO URL
+  function syncToUrl() {
+    router.replace({
+      query: {
+        category: category.value !== 'all' ? category.value : undefined,
+        sort: sortBy.value !== 'newest' ? sortBy.value : undefined,
+        q: searchQuery.value || undefined,
+        page: page.value > 1 ? page.value : undefined
+      }
+    })
+  }
+
+  // Watch for URL changes (back/forward navigation)
+  watch(() => route.query, initFromUrl, { immediate: true })
+
+  // Watch for state changes and sync to URL
+  watch([category, sortBy, searchQuery, page], syncToUrl)
+
+  return {
+    category,
+    sortBy,
+    searchQuery,
+    page,
+    initFromUrl
+  }
+})
+```
+
+## What Goes in URL vs Store
+
+| State Type | URL | Store | Notes |
+|------------|-----|-------|-------|
+| Filters | Yes | Optional | Shareable, bookmarkable |
+| Search query | Yes | Optional | SEO benefit |
+| Pagination | Yes | Optional | Deep linking |
+| Sort order | Yes | Optional | User expectation |
+| Selected tab | Yes | Optional | Deep linking |
+| Modal open state | Maybe | Yes | Usually not shareable |
+| Form draft | No | Yes | Private, temporary |
+| User session | No | Yes | Security |
+| Shopping cart | No | Yes | Persistence needed |
+
+## Benefits of URL State
+
+1. **Shareable**: Users can share exact filtered views
+2. **Bookmarkable**: Save specific searches/filters
+3. **Browser history**: Back/forward works as expected
+4. **SEO**: Search engines can index filtered pages
+5. **Refresh-safe**: State survives page reload
+6. **Deep linking**: Direct links to specific states
+
+## Clean URL Best Practices
+
+```javascript
+// GOOD: Clean, readable URLs
+/products?category=electronics&sort=price&q=phone
+
+// AVOID: Overly complex URLs
+/products?filters=%7B%22category%22%3A%22electronics%22%7D
+```
+
+```javascript
+// Use defaults to keep URLs minimal
+const sort = useRouteQuery('sort', 'newest')
+
+// URL shows: /products (when using default sort)
+// URL shows: /products?sort=price-low (when changed)
+```
+
+## Reference
+- [VueUse - useRouteQuery](https://vueuse.org/router/useRouteQuery/)
+- [Vue Router - Query Parameters](https://router.vuejs.org/guide/essentials/passing-props.html#passing-props-to-route-components)
+- [Mastering Pinia - URL State](https://masteringpinia.com/blog/top-5-mistakes-to-avoid-when-using-pinia)

@@ -1,67 +1,125 @@
 ---
-title: "Transition Identity and Motion Policy"
-impact: HIGH
-impactDescription: "Vue 3 already distinguishes conditional branches; forced keys and sequential modes are deliberate choices"
+title: Transition Component Best Practices
+impact: MEDIUM
+impactDescription: Transition animates a single element or component; incorrect structure or keys prevent animations
 type: best-practice
-tags: [vue3, transition, keys, accessibility]
+tags: [vue3, transition, animation, performance, keys]
 ---
 
-# Animate a meaningful transition
+# Transition Component Best Practices
 
-Transition accepts a single element or a component rendering a single element.
-Use TransitionGroup for changing keyed lists. Do not add wrappers or animation
-when there is no UX requirement. Use Nuxt's page/layout transition integration
-for Nuxt navigation rather than replacing NuxtPage.
+**Impact: MEDIUM** - `<Transition>` animates entering/leaving of a single element or component. It is ideal for toggling UI states, swapping views, or animating one component at a time.
 
-## Keys distinguish identity, not every update
+## Task List
 
-Vue 3 generates distinct keys for v-if/v-else branches. Those branches do not
-need manual keys just because they share a tag. Explicit keys are useful when
-changing content within one node should replace it, as in this complete SFC:
+- Wrap a single element or component inside `<Transition>`
+- Provide a `key` when switching between same element types
+- Use `mode="out-in"` when you need sequential swaps
+- Prefer `transform` and `opacity` for smooth animations
 
+## Use Transition for a Single Root Element
+
+`<Transition>` only supports one direct child. Wrap multiple nodes in a single element or component.
+
+**BAD:**
 ```vue
-<script setup lang="ts">
-defineProps<{ status: string }>()
-</script>
-
 <template>
-  <Transition name="status" mode="out-in">
-    <span :key="status">{{ status }}</span>
+  <Transition name="fade">
+    <h3>Title</h3>
+    <p>Description</p>
   </Transition>
 </template>
-
-<style scoped>
-.status-enter-active,
-.status-leave-active { transition: opacity 120ms ease; }
-.status-enter-from,
-.status-leave-to { opacity: 0; }
-@media (prefers-reduced-motion: reduce) {
-  .status-enter-active,
-  .status-leave-active { transition: none; }
-}
-</style>
 ```
 
-The duration is illustrative; reuse project motion tokens. `out-in` intentionally
-waits for the previous node to leave. Simultaneous transitions are also valid;
-choose sequencing from layout/focus requirements. Use stable primitive identity
-keys, not component objects, random values or arbitrary route.fullPath strings.
+**GOOD:**
+```vue
+<template>
+  <Transition name="fade">
+    <div>
+      <h3>Title</h3>
+      <p>Description</p>
+    </div>
+  </Transition>
+</template>
+```
 
-## Completion and cancellation
+## Force Transitions Between Same Element Types
 
-Prefer CSS opacity/transform when they express the desired motion, but do not
-claim layout animation is always forbidden or GPU acceleration is guaranteed.
-For JS hooks with a done callback, handle completion, cancellation and teardown
-once. Do not rely on an uncancelled timer or a transitionend event that may never
-arrive under reduced motion. Preserve focus and persistent validation/error text.
+Vue reuses the same DOM element when the tag type does not change. Add `key` so Vue treats it as a new element and triggers enter/leave.
 
-## Acceptance
+**BAD:**
+```vue
+<template>
+  <Transition name="fade">
+    <p v-if="isActive">Active</p>
+    <p v-else>Inactive</p>
+  </Transition>
+</template>
+```
 
-Test rapid toggles, interruption, reduced motion and focus. In SSR, keep initial
-markup identical; a decorative key is not a hydration fix.
+**GOOD:**
+```vue
+<template>
+  <Transition name="fade" mode="out-in">
+    <p v-if="isActive" key="active">Active</p>
+    <p v-else key="inactive">Inactive</p>
+  </Transition>
+</template>
+```
 
-## Primary sources
+## Use `mode` to Avoid Overlap During Swaps
 
-- [Vue Transition](https://vuejs.org/guide/built-ins/transition.html)
-- [Vue 3 conditional keys](https://v3-migration.vuejs.org/breaking-changes/key-attribute.html)
-- [Nuxt transitions](https://nuxt.com/docs/4.x/getting-started/transitions)
+When swapping components or views, use `mode="out-in"` to prevent both from being visible at the same time.
+
+**BAD:**
+```vue
+<template>
+  <Transition name="fade">
+    <component :is="currentView" />
+  </Transition>
+</template>
+```
+
+**GOOD:**
+```vue
+<template>
+  <Transition name="fade" mode="out-in">
+    <component :is="currentView" :key="currentView" />
+  </Transition>
+</template>
+```
+
+## Animate `transform` and `opacity` for Performance
+
+Avoid layout-triggering properties such as `height`, `margin`, or `top`. Use `transform` and `opacity` for smooth, GPU-friendly transitions.
+
+**BAD:**
+```css
+.slide-enter-active,
+.slide-leave-active {
+  transition: height 0.3s ease;
+}
+
+.slide-enter-from,
+.slide-leave-to {
+  height: 0;
+}
+```
+
+**GOOD:**
+```css
+.slide-enter-active,
+.slide-leave-active {
+  transition: transform 0.3s ease, opacity 0.3s ease;
+}
+
+.slide-enter-from {
+  transform: translateX(-12px);
+  opacity: 0;
+}
+
+.slide-leave-to {
+  transform: translateX(12px);
+  opacity: 0;
+}
+```

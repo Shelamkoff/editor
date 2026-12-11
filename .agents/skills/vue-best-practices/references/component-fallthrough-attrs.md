@@ -1,72 +1,174 @@
 ---
-title: "Attribute Forwarding Without Stale Snapshots or Duplicate Events"
-impact: HIGH
-impactDescription: "Attrs are current but not a watched state source; forwarding must preserve the intended element and event contract"
+title: Component Fallthrough Attributes Best Practices
+impact: MEDIUM
+impactDescription: Incorrect $attrs access and reactivity assumptions can cause undefined values and watchers that never run
 type: best-practice
-tags: [vue3, attrs, events, typescript]
+tags: [vue3, attrs, fallthrough-attributes, composition-api, reactivity]
 ---
 
-# Fallthrough attributes
+# Component Fallthrough Attributes Best Practices
 
-Use ordinary attribute inheritance for a simple single-root component. When a
-wrapper or multiple roots need explicit routing, use `inheritAttrs: false` and
-forward `$attrs` to the intended element. Preserve class, style, accessibility
-attributes and applicable listeners, not only a hand-picked test attribute.
+**Impact: MEDIUM** - Fallthrough attributes are straightforward once you follow Vue's conventions: hyphenated names use bracket notation, listener keys are camelCase `onX`, and `useAttrs()` is current-but-not-reactive.
 
-## Current values are not a reactive source
+## Task List
 
-`useAttrs()` exposes current attributes, but Vue does not document it as a
-reactive source for observation. Do not depend on an implementation-specific
-tracking behavior in a computed getter or watcher.
-Do not cache `computed(() => attrs['aria-label'])` as a reactive contract or
-snapshot attrs once in setup and expect future updates.
+- Access hyphenated attribute names with bracket notation (for example `attrs['data-testid']`)
+- Access event listeners with camelCase `onX` keys (for example `attrs.onClick`)
+- Do not `watch()` values returned from `useAttrs()`; those watchers do not trigger on attr changes
+- Use `onUpdated()` for attr-driven side effects
+- Promote frequently observed attrs to props when reactive observation is required
 
-Bind `$attrs` directly in the template. Promote a value to a typed prop when
-reactive derivation/observation is required. `onUpdated` is an option for a
-necessary idempotent imperative effect, not a reason to create a mirrored state
-object or a render-feedback loop.
+## Access Attribute and Listener Keys Correctly
 
-Hyphenated keys use bracket notation. Listener keys include `onClick`; declared
-props and declared emitted-event listeners are consumed and are not fallthrough
-attributes.
+Hyphenated attribute names preserve their original casing in JavaScript, so dot notation does not work for keys that include `-`.
 
-## Forward an event once
+**BAD:**
+```vue
+<script setup>
+import { useAttrs } from 'vue'
 
-This complete SFC declares its click contract and forwards other attributes to
-the actual button. Declaring `click` prevents its listener from being forwarded
-again through `$attrs` when the component emits it.
+const attrs = useAttrs()
+
+console.log(attrs.data-testid)  // Syntax error
+console.log(attrs.dataTestid)   // undefined for data-testid
+console.log(attrs['on-click'])  // undefined
+console.log(attrs['@click'])    // undefined
+</script>
+```
+
+**GOOD:**
+```vue
+<script setup>
+import { useAttrs } from 'vue'
+
+const attrs = useAttrs()
+
+console.log(attrs['data-testid'])
+console.log(attrs['aria-label'])
+console.log(attrs['foo-bar'])
+
+console.log(attrs.onClick)
+console.log(attrs.onCustomEvent)
+console.log(attrs.onMouseEnter)
+</script>
+```
+
+### Naming Reference
+
+| Parent Usage | Access in `attrs` |
+|--------------|-------------------|
+| `class="foo"` | `attrs.class` |
+| `data-id="123"` | `attrs['data-id']` |
+| `aria-label="..."` | `attrs['aria-label']` |
+| `foo-bar="baz"` | `attrs['foo-bar']` |
+| `@click="fn"` | `attrs.onClick` |
+| `@custom-event="fn"` | `attrs.onCustomEvent` |
+| `@update:modelValue="fn"` | `attrs['onUpdate:modelValue']` |
+
+## `useAttrs()` Is Not Reactive
+
+`useAttrs()` always reflects the latest values, but it is intentionally not reactive for watcher tracking.
+
+**BAD:**
+```vue
+<script setup>
+import { watch, watchEffect, useAttrs } from 'vue'
+
+const attrs = useAttrs()
+
+watch(
+  () => attrs.someAttr,
+  (newValue) => {
+    console.log('Changed:', newValue) // Never runs on attr changes
+  }
+)
+
+watchEffect(() => {
+  console.log(attrs.class) // Runs on setup, not on attr updates
+})
+</script>
+```
+
+**GOOD:**
+```vue
+<script setup>
+import { onUpdated, useAttrs } from 'vue'
+
+const attrs = useAttrs()
+
+onUpdated(() => {
+  console.log('Latest attrs:', attrs)
+})
+</script>
+```
+
+**GOOD:**
+```vue
+<script setup>
+import { watch } from 'vue'
+
+const props = defineProps({
+  someAttr: String
+})
+
+watch(
+  () => props.someAttr,
+  (newValue) => {
+    console.log('Changed:', newValue)
+  }
+)
+</script>
+```
+
+## Common Patterns
+
+### Check for optional attrs safely
 
 ```vue
-<script setup lang="ts">
-defineOptions({ inheritAttrs: false })
-const emit = defineEmits<{ click: [event: MouseEvent] }>()
+<script setup>
+import { computed, useAttrs } from 'vue'
 
-function handleClick(event: MouseEvent): void {
-  emit('click', event)
+const attrs = useAttrs()
+
+const hasTestId = computed(() => 'data-testid' in attrs)
+const ariaLabel = computed(() => attrs['aria-label'] ?? 'Default label')
+</script>
+```
+
+### Forward listeners after internal logic
+
+```vue
+<script setup>
+import { useAttrs } from 'vue'
+
+defineOptions({ inheritAttrs: false })
+
+const attrs = useAttrs()
+
+function handleClick(event) {
+  console.log('Internal handling first')
+  attrs.onClick?.(event)
 }
 </script>
 
 <template>
-  <div class="button-wrapper">
-    <button v-bind="$attrs" type="button" @click="handleClick">
-      <slot />
-    </button>
-  </div>
+  <button @click="handleClick">
+    <slot />
+  </button>
 </template>
 ```
 
-This contract deliberately fixes `type="button"`. A component supporting submit
-buttons should instead declare and forward that option explicitly. Do not call
-`attrs.onClick` manually as an arbitrary function: the value is untyped and
-merged listeners can have more than one handler. Use Vue's forwarding or emits.
+## TypeScript Notes
 
-## Acceptance
+`useAttrs()` is typed as `Record<string, unknown>`, so cast individual keys when needed.
 
-Update/remove attrs after mount; verify the real button receives current values.
-Verify a parent click handler fires once, native disabled behavior is preserved,
-and accessible naming/focus remains intact. Test wrapper and multi-root cases.
+```vue
+<script setup lang="ts">
+import { useAttrs } from 'vue'
 
-## Primary sources
+const attrs = useAttrs()
 
-- [Vue fallthrough attributes](https://vuejs.org/guide/components/attrs.html)
-- [Declared events](https://vuejs.org/guide/components/events.html#declaring-emitted-events)
+const testId = attrs['data-testid'] as string | undefined
+const onClick = attrs.onClick as ((event: MouseEvent) => void) | undefined
+</script>
+```

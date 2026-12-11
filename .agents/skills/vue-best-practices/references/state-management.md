@@ -1,94 +1,135 @@
 ---
 title: State Management Strategy
 impact: HIGH
-impactDescription: Choosing the wrong shared-state boundary can cause SSR request leaks, duplicate server state, and brittle mutation flows
+impactDescription: Choosing the wrong store pattern can cause SSR request leaks, brittle mutation flows, and poor scaling
 type: best-practice
-tags: [vue3, nuxt4, state-management, pinia, composables, ssr]
+tags: [vue3, state-management, pinia, composables, ssr, vueuse]
 ---
 
 # State Management Strategy
 
-Keep state as local as possible, then promote it only when its lifetime or
-sharing requirements justify a broader boundary.
+**Impact: HIGH** - Use the lightest state solution that fits your app architecture. SPA-only apps can use lightweight global composables, while SSR/Nuxt apps should default to Pinia for request-safe isolation and predictable tooling.
 
-## Decision Order
+## Task List
 
-1. Component-local `ref()`/`reactive()` for local UI state.
-2. A feature composable for reusable behavior whose state remains instance-local.
-3. URL/query params for shareable navigation/filter state.
-4. Nuxt `useState()` for small SSR-safe shared state in a Nuxt application.
-5. Pinia for meaningful shared application/domain state, actions, DevTools or
-   plugin needs.
-6. Server-state/query cache for remote data; do not duplicate it in a client
-   store without a concrete reason.
+- Keep state local first, then promote to shared/global only when needed
+- Use singleton composables only in non-SSR applications
+- Expose global state as readonly and mutate through explicit actions
+- Prefer Pinia for SSR/Nuxt, large apps, and advanced debugging/plugin needs
+- Avoid exporting mutable module-level reactive state directly
 
-Nuxt is not opinionated about a single global state library. `useState()` and
-Pinia are both valid; choose by state semantics and existing project contracts.
+## Choose the Lightest Store Approach
 
-## SSR Safety
+- **Feature composable:** Default for reusable logic with local/feature-level state.
+- **Singleton composable or VueUse `createGlobalState`:** Small non-SSR apps needing shared app state.
+- **Pinia:** SSR/Nuxt apps, medium-to-large apps, and cases requiring DevTools, plugins, or action tracing.
 
-Never export a mutable Vue reactive singleton from module scope in SSR code.
+## Avoid Exporting Mutable Module State
 
-Bad:
+**BAD:**
+```ts
+// store/cart.ts
+import { reactive } from 'vue'
 
-    export const cart = reactive({
-      items: [],
-    })
+export const cart = reactive({
+  items: [] as Array<{ id: string; qty: number }>
+})
+```
 
-A server runtime can reuse that module across requests.
+**GOOD:**
+```ts
+// composables/useCartStore.ts
+import { reactive, readonly } from 'vue'
 
-For small Nuxt shared state:
+let _store: ReturnType<typeof createCartStore> | null = null
 
-    export function useCheckoutStep() {
-      return useState<number>('checkout-step', () => 1)
+function createCartStore() {
+  const state = reactive({
+    items: [] as Array<{ id: string; qty: number }>
+  })
+
+  function addItem(id: string, qty = 1) {
+    const existing = state.items.find((item) => item.id === id)
+    if (existing) {
+      existing.qty += qty
+      return
     }
+    state.items.push({ id, qty })
+  }
 
-For application/domain stores, use Pinia through the Nuxt integration.
+  return {
+    state: readonly(state),
+    addItem
+  }
+}
 
-## Nuxt useState()
+export function useCartStore() {
+  if (!_store) _store = createCartStore()
+  return _store
+}
+```
 
-`useState()` is SSR-aware and hydrates its serializable value to the client.
-Use it for small shared values when a store abstraction would add no meaningful
-behavior.
+## Do Not Use Runtime Singletons in SSR
 
-Values must be serializable. Avoid functions, symbols, class instances and
-server-only data unless the application deliberately defines serialization.
+Module singletons live for the runtime lifetime. In SSR this can leak state between requests.
 
-## Pinia
+**BAD:**
+```ts
+// shared singleton reused across requests
+const cartStore = useCartStore()
 
-Use Pinia when shared state has domain/application behavior or benefits from
-store tooling.
+export function useServerCart() {
+  return cartStore
+}
+```
 
-Examples:
+**GOOD:**
 
-- authenticated-account/session presentation state;
-- cart application state;
-- multi-step workflows shared across routes;
-- shared state with explicit actions and invariants.
+> `pinia` dependency required.
 
-In Nuxt use `@pinia/nuxt`; do not manually create a second Pinia instance.
+```ts
+// stores/cart.ts
+import { defineStore } from 'pinia'
 
-When setup stores are used, return all reactive state so SSR, DevTools and
-plugins can observe it. Apply the dedicated Pinia skill for store-specific work.
+export const useCartStore = defineStore('cart', {
+  state: () => ({
+    items: [] as Array<{ id: string; qty: number }>
+  }),
+  actions: {
+    addItem(id: string, qty = 1) {
+      const existing = this.items.find((item) => item.id === id)
+      if (existing) {
+        existing.qty += qty
+        return
+      }
+      this.items.push({ id, qty })
+    }
+  }
+})
+```
 
-## Server State Is Not Client State
+## Use `createGlobalState` for Small SPA Global State
 
-Remote resources cached by TanStack Query, `useFetch()`, or
-`useAsyncData()` should normally stay in their server-state cache.
+> `@vueuse/core` dependency required.
 
-Do not mirror query results into Pinia merely to make them globally accessible.
-That creates two sources of truth and invalidation complexity.
+If the app is non-SSR and already uses VueUse, `createGlobalState` removes singleton boilerplate.
 
-## URL State
+```ts
+import { createGlobalState } from '@vueuse/core'
+import { computed, ref } from 'vue'
 
-Filters, sorting, pagination and selected views that users should be able to
-bookmark/share belong in the URL where practical.
+export const useAuthState = createGlobalState(() => {
+  const token = ref<string | null>(null)
+  const isAuthenticated = computed(() => token.value !== null)
 
-Use the router skill for route-driven state.
+  function setToken(next: string | null) {
+    token.value = next
+  }
 
-## Official References
-
-- https://nuxt.com/docs/4.x/getting-started/state-management
-- https://nuxt.com/docs/4.x/api/composables/use-state
-- https://pinia.vuejs.org/ssr/nuxt.html
-- https://vuejs.org/guide/scaling-up/state-management.html
+  return {
+    token,
+    isAuthenticated,
+    setToken
+  }
+})
+```

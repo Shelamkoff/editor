@@ -1,64 +1,137 @@
 ---
-title: "KeepAlive Ownership, Eviction and Identity Changes"
+title: KeepAlive Component Best Practices
 impact: HIGH
-impactDescription: "Changing a child key creates a different cached instance rather than evicting the previous one"
+impactDescription: KeepAlive caches component instances; misuse causes stale data, memory growth, or unexpected lifecycle behavior
 type: best-practice
-tags: [vue3, nuxt4, keepalive, cache, lifecycle]
+tags: [vue3, keepalive, cache, performance, router, dynamic-components]
 ---
 
-# KeepAlive is an instance cache
+# KeepAlive Component Best Practices
 
-Use it when preserving a view's local state is part of the UX. It is not a
-server-data cache or a universal performance improvement. Use Nuxt page/KeepAlive
-configuration for Nuxt pages, not a second hand-built RouterView stack.
+**Impact: HIGH** - `<KeepAlive>` caches component instances instead of destroying them. Use it to preserve state across switches, but manage cache size and freshness explicitly to avoid memory growth or stale UI.
 
-## Cache size, names and keys
+## Task List
 
-Choose a bounded set of cached views or an appropriate `max`. Include/exclude
-matches component names; `<script setup>` SFCs infer a name from the filename in
-supported Vue versions. Set `defineOptions({ name: ... })` when an explicit name
-is needed, not as boilerplate in every component.
+- Use KeepAlive only where state preservation improves UX
+- Set a reasonable `max` to cap cache size
+- Declare component names for include/exclude matching
+- Use `onActivated`/`onDeactivated` for cache-aware logic
+- Decide how and when cached views refresh their data
+- Avoid caching memory-heavy or security-sensitive views
 
-Use a stable primitive key representing the actual view identity. Changing a
-child key creates another cache entry; it is **not eviction** of the old entry.
-Repeated generation counters or route.fullPath keys can retain many stale views.
-A max bound limits retention through LRU eviction, not immediate identity cleanup.
+## When to Use KeepAlive
 
-To discard an entire cache intentionally, replace/unmount the enclosing KeepAlive
-boundary through the owning application contract. Name-based include/exclude can
-prune matching caches, but is not a public per-key delete API. Do not mutate Vue's
-private cache internals. Distinguish all of this from invalidating server query data.
+Use KeepAlive when switching between views where state should persist (tabs, multi-step forms, dashboards). Avoid it when each visit should start fresh.
 
-## Lifecycle and resources
+**BAD:**
+```vue
+<template>
+  <!-- State resets on every switch -->
+  <component :is="currentTab" />
+</template>
+```
 
-Deactivation is not unmount. Watchers, timers and subscriptions need an explicit
-pause/resume policy where background activity is unwanted. `onActivated` runs on
-initial mount and reactivation; `onDeactivated` also runs on final unmount.
-Cleanup must be idempotent; avoid starting the same timer in both mounted and
-activated hooks. Unmount/disposal remains the final resource boundary.
+**GOOD:**
+```vue
+<template>
+  <!-- State preserved between switches -->
+  <KeepAlive>
+    <component :is="currentTab" />
+  </KeepAlive>
+</template>
+```
 
-Refreshing a view should use its established query owner and stale-data policy,
-not a competing fetch cache. Do not automatically refetch everything twice on
-mount plus activation.
+## When NOT to Use KeepAlive
 
-## Sensitive views and Nuxt
+- Search or filter pages where users expect fresh results
+- Memory-heavy components (maps, large tables, media players)
+- Sensitive flows where data must be cleared on exit
+- Components with heavy background activity you cannot pause
 
-Do not retain account A's drafts or DOM when switching to account B. Reset the
-relevant instance cache and owned state as part of the existing identity flow;
-clearing TanStack data alone does not remove component-local cached data.
-Prefer not caching sensitive workflows unless their lifecycle is explicitly owned.
+## Limit and Control the Cache
 
-For Nuxt use `definePageMeta`/NuxtPage keepalive configuration supported by the
-resolved Nuxt version. Limit key variation to the needed identity. A URL fragment
-is not sent to SSR, so fullPath is not a safe universal server/client key.
+Always cap cache size with `max` and restrict caching to specific components when possible.
 
-## Acceptance
+```vue
+<template>
+  <KeepAlive :max="5" include="Dashboard,Settings">
+    <component :is="currentView" />
+  </KeepAlive>
+</template>
+```
 
-Exercise activation/deactivation, final disposal, repeated identities, max
-eviction and auth changes. Verify both freshness and retained draft behavior.
+## Ensure Component Names Match include/exclude
 
-## Primary sources
+`include` and `exclude` match the component `name` option. Explicitly set names for reliable caching.
 
-- [Vue KeepAlive](https://vuejs.org/guide/built-ins/keep-alive.html)
-- [NuxtPage](https://nuxt.com/docs/4.x/api/components/nuxt-page)
-- [Nuxt page metadata](https://nuxt.com/docs/4.x/api/utils/define-page-meta)
+```vue
+<!-- TabA.vue -->
+<script setup>
+defineOptions({ name: 'TabA' })
+</script>
+```
+
+```vue
+<template>
+  <KeepAlive include="TabA,TabB">
+    <component :is="currentTab" />
+  </KeepAlive>
+</template>
+```
+
+## Cache Invalidation Strategies
+
+Vue 3 has no direct API to remove a specific cached instance. Use keys or dynamic include/exclude to force refreshes.
+
+```vue
+<script setup>
+import { ref, reactive } from 'vue'
+
+const currentView = ref('Dashboard')
+const viewKeys = reactive({ Dashboard: 0, Settings: 0 })
+
+function invalidateCache(view) {
+  viewKeys[view]++
+}
+</script>
+
+<template>
+  <KeepAlive>
+    <component :is="currentView" :key="`${currentView}-${viewKeys[currentView]}`" />
+  </KeepAlive>
+</template>
+```
+
+## Lifecycle Hooks for Cached Components
+
+Cached components are not destroyed on switch. Use activation hooks for refresh and cleanup.
+
+```vue
+<script setup>
+import { onActivated, onDeactivated } from 'vue'
+
+onActivated(() => {
+  refreshData()
+})
+
+onDeactivated(() => {
+  pauseTimers()
+})
+</script>
+```
+
+## Router Caching and Freshness
+
+Decide whether navigation should show cached state or a fresh view. A common pattern is to key by route when params change.
+
+```vue
+<template>
+  <router-view v-slot="{ Component, route }">
+    <KeepAlive>
+      <component :is="Component" :key="route.fullPath" />
+    </KeepAlive>
+  </router-view>
+</template>
+```
+
+If you want cache reuse but fresh data, refresh in `onActivated` and compare query/params before fetching.

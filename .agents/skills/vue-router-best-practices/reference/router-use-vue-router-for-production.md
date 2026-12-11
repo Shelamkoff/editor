@@ -1,49 +1,183 @@
 ---
-title: Preserve Framework-Owned Routing and Navigation Contracts
-impact: HIGH
-impactDescription: Parallel router bootstraps and copied auth examples bypass Nuxt integration and project behavior
+title: Use Vue Router Library for Production Applications
+impact: LOW
+impactDescription: Simple hash routing lacks essential features for production SPAs; Vue Router provides navigation guards, lazy loading, and proper history management
 type: best-practice
-tags: [vue3, vue-router, nuxt4, architecture]
+tags: [vue3, vue-router, spa, production, architecture]
 ---
 
-# Framework-owned routing
+# Use Vue Router Library for Production Applications
 
-A standalone Vue app can configure Vue Router directly. Nuxt already owns router
-creation, generated page routes, middleware and rendering integration. Do not add
-a second manual createRouter/createApp bootstrap in ecom.
+**Impact: LOW** - While you can implement basic routing with hash changes and dynamic components, the official Vue Router library should be used for any production single-page application. It provides essential features like navigation guards, nested routes, lazy loading, and proper browser history integration that are tedious and error-prone to implement manually.
 
-Use app/pages, definePageMeta and app/middleware. Use Nuxt's useRoute auto-import
-or #app implementation, not its vue-router namesake. In middleware use to/from;
-helpers called there must not implicitly read useRoute either.
+## Task Checklist
 
-Page metadata fragment for an existing ecom admin page:
+- [ ] Install Vue Router for production SPAs
+- [ ] Use simple routing only for learning or tiny prototypes
+- [ ] Leverage built-in features: guards, lazy loading, meta fields
+- [ ] Consider router-based state and data loading patterns
+
+## When Simple Routing is Acceptable
 
 ```vue
-<script setup lang="ts">
-definePageMeta({ middleware: ['admin'] })
+<!-- Only for: learning, prototypes, or micro-apps with 2-3 pages -->
+<script setup>
+import { ref, computed } from 'vue'
+import Home from './Home.vue'
+import About from './About.vue'
+
+const routes = { '/': Home, '/about': About }
+const currentPath = ref(window.location.hash.slice(1) || '/')
+
+window.addEventListener('hashchange', () => {
+  currentPath.value = window.location.hash.slice(1) || '/'
+})
+
+const currentView = computed(() => routes[currentPath.value])
 </script>
+
+<template>
+  <nav>
+    <a href="#/">Home</a>
+    <a href="#/about">About</a>
+  </nav>
+  <component :is="currentView" />
+</template>
 ```
 
-Compose the actual feature UI separately. For auth behavior inspect the existing
-`frontend-public/app/middleware/admin.ts` and account/session contracts. Do not
-invent `isAuthenticated` or collapse guest/authenticated/unresolved session states
-just to fit a short example. Return/await Nuxt navigation helpers when redirecting.
+## Why Vue Router for Production
 
-Router 5 integrates file-based routing capabilities while retaining much of the
-Router 4 core API. That is not a reason to enable a second route generator inside
-Nuxt. Check version-specific types/releases and Nuxt compatibility before adopting
-optional or experimental loader APIs.
+### Features You'd Have to Implement Manually
 
-Use the established Nuxt/TanStack data lifecycle for existing resources. Do not
-add a competing route loader/cache merely because a Router example offers one.
-Route-level lazy loading and SSR behavior should follow Nuxt page conventions.
+| Feature | Simple Routing | Vue Router |
+|---------|---------------|------------|
+| Navigation guards | Manual, error-prone | Built-in, composable |
+| Nested routes | Complex to implement | Native support |
+| Route params | Parse manually | Automatic extraction |
+| Lazy loading | DIY with dynamic imports | Built-in with code splitting |
+| History mode (clean URLs) | Requires server config + manual | Built-in |
+| Scroll behavior | Manual | Configurable |
+| Route transitions | DIY | Integrated with Transition |
+| Active link styling | Manual class toggling | `router-link-active` class |
+| Programmatic navigation | `location.hash = ...` | `router.push()`, `router.replace()` |
+| Route meta fields | N/A | Built-in |
 
-Client navigation policy is not API authorization. Test direct URL entry, SSR,
-hydration, same-route input changes and browser history, not only menu clicks.
+## Production Setup with Vue Router
 
-## Primary sources
+```javascript
+// router/index.js
+import { createRouter, createWebHistory } from 'vue-router'
 
-- [Router 5 migration](https://router.vuejs.org/guide/migration/v4-to-v5.html)
-- [Nuxt pages](https://nuxt.com/docs/4.x/directory-structure/app/pages)
-- [Nuxt middleware](https://nuxt.com/docs/4.x/directory-structure/app/middleware)
-- [Nuxt useRoute](https://nuxt.com/docs/4.x/api/composables/use-route)
+const routes = [
+  {
+    path: '/',
+    name: 'Home',
+    component: () => import('@/views/Home.vue'),  // Lazy loaded
+    meta: { requiresAuth: false }
+  },
+  {
+    path: '/dashboard',
+    name: 'Dashboard',
+    component: () => import('@/views/Dashboard.vue'),
+    meta: { requiresAuth: true },
+    children: [
+      {
+        path: 'settings',
+        name: 'Settings',
+        component: () => import('@/views/Settings.vue')
+      }
+    ]
+  },
+  {
+    path: '/users/:id',
+    name: 'UserProfile',
+    component: () => import('@/views/UserProfile.vue'),
+    props: true  // Pass params as props
+  },
+  {
+    path: '/:pathMatch(.*)*',
+    name: 'NotFound',
+    component: () => import('@/views/NotFound.vue')
+  }
+]
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes,
+  scrollBehavior(to, from, savedPosition) {
+    return savedPosition || { top: 0 }
+  }
+})
+
+// Global navigation guard
+router.beforeEach((to, from) => {
+  if (to.meta.requiresAuth && !isAuthenticated()) {
+    return { name: 'Login', query: { redirect: to.fullPath } }
+  }
+})
+
+export default router
+```
+
+```javascript
+// main.js
+import { createApp } from 'vue'
+import App from './App.vue'
+import router from './router'
+
+createApp(App)
+  .use(router)
+  .mount('#app')
+```
+
+```vue
+<!-- App.vue -->
+<template>
+  <nav>
+    <router-link to="/">Home</router-link>
+    <router-link to="/dashboard">Dashboard</router-link>
+  </nav>
+
+  <router-view v-slot="{ Component }">
+    <transition name="fade" mode="out-in">
+      <component :is="Component" />
+    </transition>
+  </router-view>
+</template>
+```
+
+## Modern Vue Router Features (2025+)
+
+```javascript
+// Data Loading API (Vue Router 4.2+)
+const routes = [
+  {
+    path: '/users/:id',
+    component: UserProfile,
+    // Load data at route level
+    loader: async (route) => {
+      return { user: await fetchUser(route.params.id) }
+    }
+  }
+]
+
+// View Transitions API integration
+const router = createRouter({
+  // Enable native browser view transitions
+  // Requires browser support (Chrome 111+)
+})
+```
+
+## Key Points
+
+1. **Use Vue Router for any app beyond a prototype** - The features are essential
+2. **Simple routing is for learning** - Understand the concepts, then use the library
+3. **Lazy loading is critical for bundle size** - Vue Router makes it trivial
+4. **Navigation guards prevent security issues** - Hard to get right manually
+5. **History mode requires Vue Router** - Clean URLs need proper handling
+6. **New features keep coming** - Data Loading API, View Transitions
+
+## Reference
+- [Vue.js Routing Guide](https://vuejs.org/guide/scaling-up/routing.html)
+- [Vue Router Documentation](https://router.vuejs.org/)
+- [Vue Router Getting Started](https://router.vuejs.org/guide/)

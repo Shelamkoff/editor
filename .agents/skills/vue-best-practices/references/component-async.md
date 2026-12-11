@@ -1,61 +1,97 @@
 ---
-title: "Async Components and Deliberate Hydration Strategy"
-impact: HIGH
-impactDescription: "Code splitting, hydration scheduling and fallback ownership are separate decisions"
+title: Async Component Best Practices
+impact: MEDIUM
+impactDescription: Poor async component strategy can delay interactivity in SSR apps and create loading UI flicker
 type: best-practice
-tags: [vue3, nuxt4, async-components, hydration]
+tags: [vue3, async-components, ssr, hydration, performance, ux]
 ---
 
-# Async components without accidental loading policy
+# Async Component Best Practices
 
-Use code splitting for a meaningful loading boundary. A synchronous component
-or ordinary defineAsyncComponent loader is not wrong merely because lazy hydration
-is available. Critical navigation, forms and immediately interactive controls
-may need hydration promptly.
+**Impact: MEDIUM** - Async components should reduce JavaScript cost without degrading perceived performance. Focus on hydration timing in SSR and stable loading UX.
 
-## Separate three decisions
+## Task List
 
-- A dynamic import determines a code-loading boundary.
-- Hydration strategies determine when server-rendered markup becomes interactive.
-- Suspense or component loading/error options determine fallback ownership.
+- Use lazy hydration strategies for non-critical SSR component trees
+- Import only the hydration helpers you actually use
+- Keep `loadingComponent` delay near the default `200ms` unless real UX data suggests otherwise
+- Configure `delay` and `timeout` together for predictable loading behavior
 
-Vue 3.5 offers hydration strategies such as visibility, idle and interaction.
-Choose a strategy for a measured non-critical subtree; it does not eliminate its
-SSR cost or guarantee that its chunk was never downloaded earlier. Import only
-helpers actually used. Check Nuxt's corresponding supported lazy-component APIs
-before adding manual integration.
+## Use Lazy Hydration Strategies in SSR
 
-## Loading, failure and retry
+In Vue 3.5+, async components can delay hydration until idle time, visibility, media query match, or user interaction.
 
-`delay` controls the loading component's appearance, while `timeout` can switch
-to an error component when configured. These options do not cancel a JavaScript
-module import. A controlling Suspense boundary owns fallback behavior unless the
-async component deliberately opts out with `suspensible: false`.
+**BAD:**
+```vue
+<script setup lang="ts">
+import { defineAsyncComponent } from 'vue'
 
-Do not prescribe 100/200/500 ms delays from an invented performance table. Match
-existing UX and network/error behavior. Bound any retry policy, handle cancellation
-and avoid retry loops for permanently unavailable chunks. Keep loading/error UI
-lightweight and accessible without moving keyboard focus unexpectedly.
+const AsyncComments = defineAsyncComponent({
+  loader: () => import('./Comments.vue')
+})
+</script>
+```
 
-## Nuxt and SSR
+**GOOD:**
+```vue
+<script setup lang="ts">
+import {
+  defineAsyncComponent,
+  hydrateOnVisible,
+  hydrateOnIdle
+} from 'vue'
 
-Preserve Nuxt page loading rather than using defineAsyncComponent as a route-table
-replacement. Client-only content and lazily hydrated SSR content are different
-contracts. Keep initial markup stable and provide a usable non-interactive state
-until hydration. User interaction must not be silently lost; test the chosen
-strategy with the installed version and actual controls.
+const AsyncComments = defineAsyncComponent({
+  loader: () => import('./Comments.vue'),
+  hydrate: hydrateOnVisible({ rootMargin: '100px' })
+})
 
-For optional browser libraries, use the established client boundary. Do not add
-an unapproved dependency or a global plugin solely to imitate an example.
+const AsyncFooter = defineAsyncComponent({
+  loader: () => import('./Footer.vue'),
+  hydrate: hydrateOnIdle(5000)
+})
+</script>
+```
 
-## Acceptance
+## Prevent Loading Spinner Flicker
 
-Check first load, chunk failure, retry, interaction before hydration, disposal
-before resolution and server/client parity. A parser check does not test these
-runtime behaviors.
+Avoid showing loading UI immediately for components that usually resolve quickly.
 
-## Primary sources
+**BAD:**
+```vue
+<script setup lang="ts">
+import { defineAsyncComponent } from 'vue'
+import LoadingSpinner from './LoadingSpinner.vue'
 
-- [Vue async components](https://vuejs.org/guide/components/async.html)
-- [Nuxt components and lazy hydration](https://nuxt.com/docs/4.x/directory-structure/app/components)
-- [Suspense](https://vuejs.org/guide/built-ins/suspense.html)
+const AsyncDashboard = defineAsyncComponent({
+  loader: () => import('./Dashboard.vue'),
+  loadingComponent: LoadingSpinner,
+  delay: 0
+})
+</script>
+```
+
+**GOOD:**
+```vue
+<script setup lang="ts">
+import { defineAsyncComponent } from 'vue'
+import LoadingSpinner from './LoadingSpinner.vue'
+import ErrorDisplay from './ErrorDisplay.vue'
+
+const AsyncDashboard = defineAsyncComponent({
+  loader: () => import('./Dashboard.vue'),
+  loadingComponent: LoadingSpinner,
+  errorComponent: ErrorDisplay,
+  delay: 200,
+  timeout: 30000
+})
+</script>
+```
+
+## Delay Guidelines
+
+| Scenario | Recommended Delay |
+|----------|-------------------|
+| Small component, fast network | `200ms` |
+| Known heavy component | `100ms` |
+| Background or non-critical UI | `300-500ms` |

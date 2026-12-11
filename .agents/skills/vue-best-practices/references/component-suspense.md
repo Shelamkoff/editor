@@ -1,65 +1,228 @@
 ---
-title: "Suspense Loading, Error and Nuxt Boundaries"
-impact: HIGH
-impactDescription: "Suspense does not catch errors or automatically track arbitrary later requests"
+title: Suspense Component Best Practices
+impact: MEDIUM
+impactDescription: Suspense coordinates async dependencies with fallback UI; misconfiguration leads to missing loading states or confusing UX
 type: best-practice
-tags: [vue3, nuxt4, suspense, async, errors]
+tags: [vue3, suspense, async-components, async-setup, loading, fallback, router, transition, keepalive]
 ---
 
-# Suspense coordinates render dependencies
+# Suspense Component Best Practices
 
-Vue documents Suspense as experimental. Nuxt uses it as part of NuxtPage; that is
-not an instruction to add another application-wide Suspense/RouterView hierarchy.
-Use the existing Nuxt loading and error contracts first.
+**Impact: MEDIUM** - `<Suspense>` coordinates async dependencies (async components or async setup) and renders a fallback while they resolve. Misconfiguration leads to missing loading states, empty renders, or subtle UX bugs.
 
-## What is tracked
+## Task List
 
-Async setup (including top-level await in script setup) and suspensible async
-components participate in a boundary. A later arbitrary Promise or a query refetch
-is not automatically a new Suspense dependency. Lazy route component imports are
-a separate Router mechanism; async content within the page can still participate.
+- Wrap default and fallback slot content in a single root node
+- Use `timeout` when you need the fallback to appear on reverts
+- Force root replacement with `:key` when you need Suspense to re-trigger
+- Add `suspensible` to nested Suspense boundaries (Vue 3.3+)
+- Use `@pending`, `@resolve`, and `@fallback` for programmatic loading state
+- Nest `RouterView` -> `Transition` -> `KeepAlive` -> `Suspense` in that order
+- Keep Suspense usage centralized and documented in production
 
-Default and fallback slots each need a single immediate root. Once resolved, a
-boundary re-enters pending on replacement of the default slot's root, not every
-nested data change. Do not force remounts with ever-changing keys just to display
-a loader; use the query/loading state when that is the real owner.
+## Single Root in Default and Fallback Slots
 
-## Fallback timing is not a network timeout
+Suspense tracks a single immediate child in both slots. Wrap multiple elements in a single element or component.
 
-On a pending replacement, `timeout` controls how long previous content can stay
-before fallback. It does not cancel the request or turn rejected dependencies
-into an error screen. Initial pending rendering and later replacement have
-different behavior. A fallback delay is a UX choice, not a universal number.
+**BAD:**
+```vue
+<template>
+  <Suspense>
+    <AsyncHeader />
+    <AsyncList />
 
-Suspense itself does not provide an error slot. Handle errors in the appropriate
-parent error boundary/onErrorCaptured or Nuxt error contract. Do not swallow a
-failure merely to make a boundary resolve, or display an endless loading state.
+    <template #fallback>
+      <LoadingSpinner />
+      <LoadingHint />
+    </template>
+  </Suspense>
+</template>
+```
 
-## Nested boundaries
+**GOOD:**
+```vue
+<template>
+  <Suspense>
+    <div>
+      <AsyncHeader />
+      <AsyncList />
+    </div>
 
-A nested boundary may intentionally manage its own fallback. With `suspensible`
-on the inner boundary (supported since Vue 3.3), the parent can coordinate it as
-an async dependency. Neither independent nor coordinated nesting is universally
-wrong. Choose the required loading ownership and test replacements.
+    <template #fallback>
+      <div>
+        <LoadingSpinner />
+        <LoadingHint />
+      </div>
+    </template>
+  </Suspense>
+</template>
+```
 
-Under a controlling Suspense boundary, an async component's own loading/error,
-delay and timeout options do not independently drive the fallback. Check the
-`suspensible: false` opt-out only when independent handling is intentional.
+## Fallback Timing on Reverts (`timeout`)
 
-## SSR and Nuxt
+When Suspense is already resolved and new async work starts, the previous content remains visible until the timeout elapses. Use `timeout="0"` for immediate fallback or a short delay to avoid flicker.
 
-Use NuxtPage rather than copying the standalone RouterView/Transition/KeepAlive/
-Suspense example into ecom. Await required query work with the established SSR
-pattern; do not await a query that remains disabled. Read
-[data and SSR contracts](../../vue3-app/references/data-and-ssr.md).
+**BAD:**
+```vue
+<template>
+  <Suspense>
+    <component :is="currentView" :key="viewKey" />
 
-## Acceptance
+    <template #fallback>
+      Loading...
+    </template>
+  </Suspense>
+</template>
+```
 
-Test initial pending, resolved replacement, nested loading, rejection and retry.
-Verify SSR completion, hydration and navigation cancellation, not just the
-presence of a fallback slot in the template.
+**GOOD:**
+```vue
+<template>
+  <Suspense :timeout="200">
+    <component :is="currentView" :key="viewKey" />
 
-## Primary sources
+    <template #fallback>
+      Loading...
+    </template>
+  </Suspense>
+</template>
+```
 
-- [Vue Suspense](https://vuejs.org/guide/built-ins/suspense.html)
-- [NuxtPage](https://nuxt.com/docs/4.x/api/components/nuxt-page)
+## Pending State Only Re-triggers on Root Replacement
+
+Once resolved, Suspense only re-enters pending when the root node of the default slot changes. If async work happens deeper in the tree, no fallback appears.
+
+**BAD:**
+```vue
+<template>
+  <Suspense>
+    <TabContainer>
+      <AsyncDashboard v-if="tab === 'dashboard'" />
+      <AsyncSettings v-else />
+    </TabContainer>
+
+    <template #fallback>
+      Loading...
+    </template>
+  </Suspense>
+</template>
+```
+
+**GOOD:**
+```vue
+<template>
+  <Suspense>
+    <component :is="tabs[tab]" :key="tab" />
+
+    <template #fallback>
+      Loading...
+    </template>
+  </Suspense>
+</template>
+```
+
+## Use `suspensible` for Nested Suspense (Vue 3.3+)
+
+Nested Suspense boundaries need `suspensible` on the inner boundary so the parent can coordinate loading state. Without it, inner async content may render empty nodes until resolved.
+
+**BAD:**
+```vue
+<template>
+  <Suspense>
+    <LayoutShell>
+      <Suspense>
+        <AsyncWidget />
+        <template #fallback>Loading widget...</template>
+      </Suspense>
+    </LayoutShell>
+
+    <template #fallback>Loading layout...</template>
+  </Suspense>
+</template>
+```
+
+**GOOD:**
+```vue
+<template>
+  <Suspense>
+    <LayoutShell>
+      <Suspense suspensible>
+        <AsyncWidget />
+        <template #fallback>Loading widget...</template>
+      </Suspense>
+    </LayoutShell>
+
+    <template #fallback>Loading layout...</template>
+  </Suspense>
+</template>
+```
+
+## Track Loading with Suspense Events
+
+Use `@pending`, `@resolve`, and `@fallback` for analytics, global loading indicators, or coordinating UI outside the Suspense boundary.
+
+```vue
+<script setup>
+import { ref } from 'vue'
+
+const isLoading = ref(false)
+
+const onPending = () => {
+  isLoading.value = true
+}
+
+const onResolve = () => {
+  isLoading.value = false
+}
+</script>
+
+<template>
+  <LoadingBar v-if="isLoading" />
+
+  <Suspense @pending="onPending" @resolve="onResolve">
+    <AsyncPage />
+    <template #fallback>
+      <PageSkeleton />
+    </template>
+  </Suspense>
+</template>
+```
+
+## Recommended Nesting with RouterView, Transition, KeepAlive
+
+When combining these components, the nesting order should be `RouterView` -> `Transition` -> `KeepAlive` -> `Suspense` so each wrapper works correctly.
+
+**BAD:**
+```vue
+<template>
+  <RouterView v-slot="{ Component }">
+    <Suspense>
+      <KeepAlive>
+        <Transition mode="out-in">
+          <component :is="Component" />
+        </Transition>
+      </KeepAlive>
+    </Suspense>
+  </RouterView>
+</template>
+```
+
+**GOOD:**
+```vue
+<template>
+  <RouterView v-slot="{ Component }">
+    <Transition mode="out-in">
+      <KeepAlive>
+        <Suspense>
+          <component :is="Component" />
+          <template #fallback>Loading...</template>
+        </Suspense>
+      </KeepAlive>
+    </Transition>
+  </RouterView>
+</template>
+```
+
+## Treat Suspense Cautiously in Production
+
+In production code, keep Suspense boundaries minimal, document where they are used, and have a fallback loading strategy if you ever need to replace or refactor them.

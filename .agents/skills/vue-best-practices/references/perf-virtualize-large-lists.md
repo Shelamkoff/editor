@@ -1,82 +1,187 @@
 ---
-title: "Reactive Virtualization with SSR and Accessibility Boundaries"
+title: Virtualize Large Lists to Avoid DOM Overload
 impact: HIGH
-impactDescription: "Snapshot option counts become stale after data changes; virtualization also changes the rendered content contract"
-type: best-practice
-tags: [vue3, nuxt4, virtualization, performance, reactivity]
+impactDescription: Rendering thousands of list items creates excessive DOM nodes, causing slow renders and high memory usage
+type: efficiency
+tags: [vue3, performance, virtual-list, large-data, dom, optimization]
 ---
 
-# Virtualize a demonstrated rendering bottleneck
+# Virtualize Large Lists to Avoid DOM Overload
 
-There is no universal 50/100-item threshold. Measure realistic content and devices,
-then compare virtualization with pagination, simpler rows and smaller payloads.
-Virtualization limits rendered items, not necessarily fetched data or its memory.
-A viewport must be bounded/observable; it need not have a hard-coded pixel height.
+**Impact: HIGH** - Rendering all items in a large list (hundreds or thousands) creates massive amounts of DOM nodes. Each node consumes memory, slows down initial render, and makes updates expensive. List virtualization only renders visible items, dramatically improving performance.
 
-Ecom already declares @tanstack/vue-virtual. Check its resolved version and existing
-integration rather than installing a competing scroller from a generic example.
+Use a virtualization library when dealing with lists that could exceed 50-100 items, especially if items have complex content.
 
-## Options must track their inputs
+## Task List
 
-`count: rows.value.length` evaluated once is a snapshot. Use computed options so
-collection/target changes update the virtualizer. Complete composable for an
-existing virtual-list host (call during setup):
+- Identify lists that render more than 50-100 items
+- Install a virtualization library (vue-virtual-scroller, @tanstack/vue-virtual)
+- Replace standard `v-for` with virtualized component
+- Ensure list items have consistent or estimable heights
+- Test with realistic data volumes during development
 
-```ts
-import { computed, toValue } from 'vue'
-import type { MaybeRefOrGetter } from 'vue'
-import { useVirtualizer } from '@tanstack/vue-virtual'
+## Recommended Libraries
 
-export interface Row {
-  readonly id: string
-}
+| Library | Best For | Notes |
+|---------|----------|-------|
+| `vue-virtual-scroller` | General use, easy setup | Most popular, good defaults |
+| `@tanstack/vue-virtual` | Complex layouts, headless | Framework-agnostic, flexible |
+| `vue-virtual-scroll-grid` | Grid layouts | 2D virtualization |
+| `vueuc/VVirtualList` | Naive UI projects | Part of Naive UI ecosystem |
 
-export function useVirtualRows(
-  rows: MaybeRefOrGetter<readonly Row[]>,
-  target: MaybeRefOrGetter<HTMLElement | null>,
-) {
-  return useVirtualizer(computed(() => {
-    const keys = toValue(rows).map(row => row.id)
-    const scrollElement = toValue(target)
-    return {
-      count: keys.length,
-      getScrollElement: () => scrollElement,
-      getItemKey: (index: number) => {
-        const key = keys[index]
-        if (key === undefined) throw new RangeError('Virtual row index is outside the collection')
-        return key
-      },
-      estimateSize: () => 80,
-      overscan: 5,
-    }
-  }))
-}
+**BAD:**
+```vue
+<script setup>
+import { ref, onMounted } from 'vue'
+import UserCard from './UserCard.vue'
+
+const users = ref([])
+
+onMounted(async () => {
+  // 10,000 DOM nodes created, browser struggles
+  users.value = await fetchAllUsers()
+})
+</script>
+
+<template>
+  <!-- BAD: Renders ALL 10,000 items immediately -->
+  <div class="user-list">
+    <UserCard
+      v-for="user in users"
+      :key="user.id"
+      :user="user"
+    />
+  </div>
+</template>
 ```
 
-The estimate/overscan are illustrative and must fit the host. Supply a ref/getter,
-not an already unwrapped array snapshot. IDs must be unique. Reading IDs inside computed also tracks same-length
-reordering for reactive arrays, rather than observing only length. A host also needs
-spacer/positioning and, for variable heights, the supported measurement API;
-this composable alone is not a complete visual list implementation.
+**GOOD:**
+```vue
+<script setup>
+import { ref, onMounted } from 'vue'
+import { RecycleScroller } from 'vue-virtual-scroller'
+import 'vue-virtual-scroller/dist/vue-virtual-scroller.css'
+import UserCard from './UserCard.vue'
 
-## Rendering is a product contract
+const users = ref([])
 
-A virtual window can omit offscreen content from SSR, search, print and assistive
-navigation. Preserve essential SEO content and a useful non-virtual/paginated path
-where required. Keep server/client initial ranges consistent or use a deliberate
-client-only progressive enhancement; do not hide an SSR regression with ClientOnly.
+onMounted(async () => {
+  // 10,000 items in memory, but only ~20 DOM nodes
+  users.value = await fetchAllUsers()
+})
+</script>
 
-Plan keyboard focus when rows are recycled/removed. Preserve list/table semantics
-and any relevant position/count information. Test resize and dynamic row heights.
+<template>
+  <!-- GOOD: Only renders ~20 visible items at a time -->
+  <RecycleScroller
+    class="user-list"
+    :items="users"
+    :item-size="80"
+    key-field="id"
+    v-slot="{ item }"
+  >
+    <UserCard :user="item" />
+  </RecycleScroller>
+</template>
 
-## Acceptance
+<style scoped>
+.user-list {
+  height: 600px; /* Container must have fixed height */
+}
+</style>
+```
 
-Check initial empty data followed by a fetch, append, shrink, reorder, target
-replacement, scrolling, hydration and focus. A constant row count in a demo does
-not verify a live catalogue. Avoid fabricated DOM-node counts or speedup guarantees.
+## Using @tanstack/vue-virtual
 
-## Primary sources
+```vue
+<script setup>
+import { ref } from 'vue'
+import { useVirtualizer } from '@tanstack/vue-virtual'
 
-- [TanStack Vue adapter](https://tanstack.com/virtual/latest/docs/framework/vue/vue-virtual)
-- [Reactive infinite-scroll example](https://tanstack.com/virtual/latest/docs/framework/vue/examples/infinite-scroll)
-- [Vue large-list guidance](https://vuejs.org/guide/best-practices/performance.html#virtualize-large-lists)
+const users = ref([/* 10,000 users */])
+const parentRef = ref(null)
+
+const rowVirtualizer = useVirtualizer({
+  count: users.value.length,
+  getScrollElement: () => parentRef.value,
+  estimateSize: () => 80,  // Estimated row height
+  overscan: 5  // Render 5 extra items above/below viewport
+})
+</script>
+
+<template>
+  <div ref="parentRef" class="list-container">
+    <div
+      :style="{
+        height: `${rowVirtualizer.getTotalSize()}px`,
+        position: 'relative'
+      }"
+    >
+      <div
+        v-for="virtualRow in rowVirtualizer.getVirtualItems()"
+        :key="virtualRow.key"
+        :style="{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          width: '100%',
+          height: `${virtualRow.size}px`,
+          transform: `translateY(${virtualRow.start}px)`
+        }"
+      >
+        <UserCard :user="users[virtualRow.index]" />
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.list-container {
+  height: 600px;
+  overflow: auto;
+}
+</style>
+```
+
+## Dynamic Heights with vue-virtual-scroller
+
+```vue
+<script setup>
+import { DynamicScroller, DynamicScrollerItem } from 'vue-virtual-scroller'
+</script>
+
+<template>
+  <!-- For variable height items, use DynamicScroller -->
+  <DynamicScroller
+    :items="messages"
+    :min-item-size="54"
+    key-field="id"
+  >
+    <template #default="{ item, index, active }">
+      <DynamicScrollerItem
+        :item="item"
+        :active="active"
+        :data-index="index"
+      >
+        <ChatMessage :message="item" />
+      </DynamicScrollerItem>
+    </template>
+  </DynamicScroller>
+</template>
+```
+
+## Performance Comparison
+
+| Approach | 100 Items | 1,000 Items | 10,000 Items |
+|----------|-----------|-------------|--------------|
+| Regular v-for | ~100 DOM nodes | ~1,000 DOM nodes | ~10,000 DOM nodes |
+| Virtualized | ~20 DOM nodes | ~20 DOM nodes | ~20 DOM nodes |
+| Initial render | Fast | Slow | Very slow / crashes |
+| Virtualized render | Fast | Fast | Fast |
+
+## When NOT to Virtualize
+
+- Lists under 50 items with simple content
+- Lists where all items must be accessible to screen readers simultaneously
+- Print layouts where all content must render
+- SEO-critical content that must be in initial HTML

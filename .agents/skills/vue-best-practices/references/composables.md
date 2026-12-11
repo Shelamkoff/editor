@@ -1,91 +1,257 @@
 ---
-title: Composables with Explicit Ownership and Cleanup
-impact: HIGH
-impactDescription: Browser access during SSR and cleanup against a changed target cause crashes and resource leaks
+title: Composable Organization Patterns
+impact: MEDIUM
+impactDescription: Well-structured composables improve maintainability, reusability, and update performance
 type: best-practice
-tags: [vue3, composables, ssr, cleanup, contracts]
+tags: [vue3, composables, composition-api, code-organization, api-design, readonly, utilities]
 ---
 
-# Composable organization
+# Composable Organization Patterns
 
-A composable owns a coherent reactive behavior, not every helper called by a
-component. Keep pure transformations as plain functions. Extract reusable or
-lifecycle-heavy behavior at meaningful seams, not by a fixed component-size quota.
-Use an options object when multiple optional parameters need names.
+**Impact: MEDIUM** - Treat composables as reusable, stateful building blocks and keep their code organized by feature concern. This keeps large components maintainable and prevents hard-to-debug mutation and API design issues.
 
-For value/ref/getter inputs also apply
-[create-adaptable-composable](../../create-adaptable-composable/SKILL.md).
-Do not redefine Vue utility types or treat a one-time toValue read as reactive.
+## Task List
 
-## Browser resources and changing targets
+- Decompose substantial workflows by responsibility, even when used once; keep simple local state in its component
+- Keep related state, actions, and lifecycle cleanup together
+- Expose consumer-facing state and actions; keep internal refs and helpers private
+- Use options objects for optional configuration, not to hide unrelated dependencies
+- Return readonly state when mutations must go through actions
+- Keep pure utility functions as plain utilities
 
-Call lifecycle-based composables synchronously from component setup. This complete
-example evaluates a browser target only after mount, reattaches on target changes,
-and removes the listener from the exact target on which it was installed.
+## Choose an Extraction Boundary
 
+Extract a composable when a substantial stateful responsibility can be understood and changed through a focused contract, even if it has one caller. Sharing source data does not mean loading, filtering, editing, and DOM interactions must have one implementation. Keep together the state, actions, and cleanup that maintain the responsibility's invariant.
+
+Reactive state alone does not justify extraction. A disclosure toggle can stay in its component. Conversely, a feature-wide name or a narrow return object does not make a large workflow cohesive. Review internal responsibilities as well as exported members.
+
+When an extraction needs most of the caller's refs or mutual callbacks, revise ownership first: move related state and behavior together, pass the capability actually needed, and put cross-capability sequencing in their common coordinator. Keep a unit together when splitting would fragment a shared invariant without hiding meaningful complexity.
+
+**Appropriate local state for a single disclosure:**
+```vue
+<script setup lang="ts">
+import { shallowRef } from 'vue'
+
+const expanded = shallowRef(false)
+</script>
+
+<template>
+  <button type="button" :aria-expanded="expanded" @click="expanded = !expanded">
+    Details
+  </button>
+  <p v-if="expanded">Additional information</p>
+</template>
+```
+
+## Extract a Stateful Responsibility, Not the Whole Component Script
+
+A substantial request lifecycle can have one consumer while still benefiting from its own implementation. The UI keeps its input and rendering; the request workflow owns cancellation and loading/error state. This example illustrates a boundary, not a requirement to extract every query or form field.
+
+**BAD:**
 ```ts
-import { onMounted, onScopeDispose, toValue, watch } from 'vue'
-import type { MaybeRefOrGetter, WatchStopHandle } from 'vue'
-
-export function useEventListener(
-  target: MaybeRefOrGetter<EventTarget | null | undefined>,
-  type: string,
-  listener: EventListener,
-  capture = false,
-): void {
-  let stop: WatchStopHandle | undefined
-
-  onMounted(() => {
-    stop = watch(() => toValue(target), (node, _old, onCleanup) => {
-      if (!node) return
-      node.addEventListener(type, listener, capture)
-      onCleanup(() => node.removeEventListener(type, listener, capture))
-    }, { immediate: true, flush: 'post' })
-  })
-  onScopeDispose(() => stop?.())
+// A different filename does not separate the page's responsibilities.
+export function useProductPage() {
+  // Loading, request cancellation, drafts, pointer handlers, and dialog focus
+  // are all implemented here and returned to the page as one controller.
 }
 ```
 
-Pass `() => window` rather than evaluating `window` during SSR setup. Null DOM
-refs are expected before mount and when conditional elements disappear. Never
-re-evaluate a changed target during cleanup: that may remove from the new target
-and leak the old listener. Use equivalent lifecycle ownership for observers,
-subscriptions and timers. For KeepAlive, decide whether deactivation should pause
-an effect; unmount cleanup alone does not define that policy.
+**GOOD:**
+```ts
+// useProductSearch.ts
+import { shallowRef, watch, type Ref } from 'vue'
 
-## Return contracts
+export interface Product { id: string; name: string }
+type SearchProducts = (query: string, signal: AbortSignal) => Promise<Product[]>
 
-Ordinary composables may expose readonly state and explicit mutation actions when
-they own it. Other composables intentionally return writable refs (for example a
-form field). Choose and document the contract; neither is universally mandatory.
+export function useProductSearch(query: Readonly<Ref<string>>, search: SearchProducts) {
+  const products = shallowRef<readonly Product[]>([])
+  const pending = shallowRef(false)
+  const error = shallowRef<string | null>(null)
 
-Pinia setup stores have different integration requirements: return their owned
-state as mutable refs/reactive objects, not readonly wrappers. Do not spread an
-ordinary composable's readonly facade into Pinia state mechanically. Do not
-return injected router/app objects as state, or serialize runtime resources.
+  watch(query, async (value, _previous, onCleanup) => {
+    const controller = new AbortController()
+    let current = true
+    onCleanup(() => { current = false; controller.abort() })
+    pending.value = true
+    error.value = null
+    try {
+      const result = await search(value, controller.signal)
+      if (current) products.value = result
+    } catch (cause) {
+      if (current) error.value = cause instanceof Error ? cause.message : String(cause)
+    } finally {
+      if (current) pending.value = false
+    }
+  }, { immediate: true })
 
-## Nuxt boundaries
+  return { products, pending, error }
+}
+```
 
-Use Nuxt head APIs for title/meta management rather than a competing document.title
-watcher. Keep Nuxt composable calls in valid context; dependency injection does not
-become safe merely by moving a call into an arbitrary function.
+```vue
+<!-- ProductSearch.vue -->
+<script setup lang="ts">
+import { shallowRef } from 'vue'
+import { searchProducts } from './product-api'
+import { useProductSearch } from './useProductSearch'
 
-Do not name a generic helper `useFetch` or `useAsyncData`; these names have Nuxt
-framework semantics. A repository/query composable should compose the established
-server-state owner, not add a manual onMounted fetch cache on top of it.
+const query = shallowRef('')
+const { products, pending, error } = useProductSearch(query, searchProducts)
+const emit = defineEmits<{ select: [id: string] }>()
+</script>
 
-Instance-local state can live inside the composable. Shared SSR state must use an
-app/request-safe owner; do not export mutable process-wide refs as a shortcut.
+<template>
+  <label>Search products <input v-model="query" /></label>
+  <p v-if="error" role="alert">{{ error }}</p>
+  <p v-if="pending" role="status">Loading…</p>
+  <ul>
+    <li v-for="product in products" :key="product.id">
+      <button type="button" @click="emit('select', product.id)">{{ product.name }}</button>
+    </li>
+  </ul>
+</template>
+```
 
-## Review and tests
+A larger feature can compose additional focused capabilities through their relevant inputs/actions. Keep sequencing that spans them in the caller; do not move their private refs back into a universal controller. A child component may call its own composables, so ancestors need not receive and forward all their state.
 
-Check value/ref/getter updates, null/changed targets, mount/disposal, stale async
-completion, errors and SSR import/setup without browser globals. Ensure a returned
-stop function actually stops its resources. Test observable effects, not private
-function names or incidental implementation order.
+## Keep Composable APIs Focused
 
-## Primary sources
+- Return the state and operations consumers need. Keep request handles, bookkeeping, and private helpers internal.
+- When composing composables, preserve meaningful capability boundaries rather than re-exporting every internal member. Grouping the same internals under nested objects changes naming, not ownership.
+- Create shared state once per intended scope and pass or provide that instance. Calling a stateful composable in each consumer usually creates separate state.
+- Keep DOM refs, focus, and pointer handling with their owning UI or composable. Share only the state or operations needed for coordination.
 
-- [Vue composables](https://vuejs.org/guide/reusability/composables.html)
-- [Vue effect scope](https://vuejs.org/api/reactivity-advanced.html#onscopedispose)
-- [Pinia setup stores](https://pinia.vuejs.org/core-concepts/#setup-stores)
+## Use Options Object Pattern for Composable Parameters
+
+**BAD:**
+```javascript
+export function useFetch(url, method, headers, timeout, retries, immediate) {
+  // hard to read and easy to misorder
+}
+
+useFetch('/api/users', 'GET', null, 5000, 3, true)
+```
+
+**GOOD:**
+```javascript
+export function useFetch(url, options = {}) {
+  const {
+    method = 'GET',
+    headers = {},
+    timeout = 30000,
+    retries = 0,
+    immediate = true
+  } = options
+
+  // implementation
+  return { method, headers, timeout, retries, immediate }
+}
+
+useFetch('/api/users', {
+  method: 'POST',
+  timeout: 5000,
+  retries: 3
+})
+```
+
+```typescript
+interface UseCounterOptions {
+  initial?: number
+  min?: number
+  max?: number
+  step?: number
+}
+
+export function useCounter(options: UseCounterOptions = {}) {
+  const { initial = 0, min = -Infinity, max = Infinity, step = 1 } = options
+  // implementation
+}
+```
+
+## Return Readonly State with Explicit Actions
+
+**BAD:**
+```javascript
+export function useCart() {
+  const items = ref([])
+  const total = computed(() => items.value.reduce((sum, item) => sum + item.price, 0))
+  return { items, total } // any consumer can mutate directly
+}
+
+const { items } = useCart()
+items.value.push({ id: 1, price: 10 })
+```
+
+**GOOD:**
+```javascript
+import { ref, computed, readonly } from 'vue'
+
+export function useCart() {
+  const _items = ref([])
+
+  const total = computed(() =>
+    _items.value.reduce((sum, item) => sum + item.price * item.quantity, 0)
+  )
+
+  function addItem(product, quantity = 1) {
+    const existing = _items.value.find(item => item.id === product.id)
+    if (existing) {
+      existing.quantity += quantity
+      return
+    }
+    _items.value.push({ ...product, quantity })
+  }
+
+  function removeItem(productId) {
+    _items.value = _items.value.filter(item => item.id !== productId)
+  }
+
+  return {
+    items: readonly(_items),
+    total,
+    addItem,
+    removeItem
+  }
+}
+```
+
+## Keep Utilities as Utilities
+
+**BAD:**
+```javascript
+export function useFormatters() {
+  const formatDate = (date) => new Intl.DateTimeFormat('en-US').format(date)
+  const formatCurrency = (amount) =>
+    new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(amount)
+  return { formatDate, formatCurrency }
+}
+
+const { formatDate } = useFormatters()
+```
+
+**GOOD:**
+```javascript
+// utils/formatters.js
+export function formatDate(date) {
+  return new Intl.DateTimeFormat('en-US').format(date)
+}
+
+export function formatCurrency(amount) {
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD'
+  }).format(amount)
+}
+```
+
+```javascript
+// composables/useInvoiceSummary.js
+import { computed } from 'vue'
+import { formatCurrency } from '@/utils/formatters'
+
+export function useInvoiceSummary(invoiceRef) {
+  const totalLabel = computed(() => formatCurrency(invoiceRef.value.total))
+  return { totalLabel }
+}
+```

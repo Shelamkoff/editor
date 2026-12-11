@@ -1,63 +1,193 @@
 ---
-title: "Preserve Store References and Bound Action Contracts"
+title: Use storeToRefs When Destructuring Pinia Stores
 impact: HIGH
-impactDescription: "Destructured primitive values are snapshots; object references also lose connection to later replacement"
-type: best-practice
-tags: [vue3, pinia, reactivity, actions, typescript]
+impactDescription: Destructuring Pinia stores directly breaks reactivity - state changes won't trigger UI updates
+type: gotcha
+tags: [vue3, pinia, state-management, reactivity, destructuring]
 ---
 
-# State/getters and actions are different contracts
+# Use storeToRefs When Destructuring Pinia Stores
 
-Use direct store.property access or storeToRefs for state/getters that must stay
-connected to the store. Plain destructuring of a primitive reads its current value.
-Destructuring an object may retain reactivity inside that object, but does not
-follow a later replacement of the store property. Do not simplify this into a
-claim that every destructured object instantly becomes non-reactive.
+**Impact: HIGH** - Pinia stores are wrapped with `reactive`, so destructuring them directly extracts non-reactive values. Changes to the store won't be reflected in your component, causing stale UI and confusing bugs.
 
-## A complete typed example
+This is one of the most common mistakes when using Pinia, especially for developers coming from Vuex or other state management libraries.
 
-The caller supplies the correct installed Pinia instance; this module does not
-create a process-wide store. In a component/Nuxt integration use the established
-request-aware resolution instead of inventing another Pinia.
+## Task Checklist
 
-```ts
-import { defineStore, storeToRefs } from 'pinia'
-import type { Pinia } from 'pinia'
-import { computed, ref } from 'vue'
+- [ ] Never destructure state or getters directly from a Pinia store
+- [ ] Use `storeToRefs()` to extract reactive state and getters
+- [ ] Destructure actions directly (they don't need reactivity)
+- [ ] Remember: `storeToRefs` is for state/getters, direct destructure is for actions
 
-const useCounterStore = defineStore('reference-example', () => {
-  const count = ref(0)
-  const doubled = computed(() => count.value * 2)
-  function increment(): void { count.value += 1 }
-  return { count, doubled, increment }
-})
+## The Problem: Direct Destructuring
 
-export function useCounterView(pinia: Pinia) {
-  const store = useCounterStore(pinia)
-  const { count, doubled } = storeToRefs(store)
-  const { increment } = store
-  return { count, doubled, increment }
-}
+```vue
+<script setup>
+import { useUserStore } from '@/stores/user'
+
+const userStore = useUserStore()
+
+// WRONG: Direct destructuring breaks reactivity
+const { name, email, isLoggedIn } = userStore
+
+// Later, when store updates...
+userStore.login({ name: 'John', email: 'john@example.com' })
+
+// name and email are still the OLD values!
+// UI won't update because these are no longer reactive
+console.log(name) // undefined (or initial value)
+</script>
+
+<template>
+  <!-- This won't update when store changes -->
+  <div>{{ name }}</div>
+</template>
 ```
 
-Refs use .value in script and unwrap where Vue's template rules apply. Getters
-may be readonly computed refs; storeToRefs does not grant permission to write a
-getter. It skips actions/non-reactive members, so obtain actions from the store.
+## The Solution: Use storeToRefs
 
-Pinia binds actions. A bare DOM event handler passes the event argument, whereas
-an explicit call can supply the intended business arguments. Use the
-[handler contract reference](store-method-binding-parentheses.md) for that distinction.
-Do not assume an async action has finished merely because it was called; await
-it before asserting a result that depends on its completion.
+```vue
+<script setup>
+import { storeToRefs } from 'pinia'
+import { useUserStore } from '@/stores/user'
 
-## Acceptance
+const userStore = useUserStore()
 
-Test primitive updates, root object replacement, computed getters, destructured
-actions and their arguments. Use a fresh Pinia per test and real actions where
-their logic is under test. Preserve ownership: a query-cache object is not made
-into a writable form draft by exposing it through another ref.
+// CORRECT: Use storeToRefs for state and getters
+const { name, email, isLoggedIn } = storeToRefs(userStore)
 
-## Primary sources
+// Actions can be destructured directly (they're just functions)
+const { login, logout } = userStore
 
-- [Pinia reactive stores and bound actions](https://pinia.vuejs.org/core-concepts/#destructuring-from-a-store)
-- [Vue reactive destructuring limitations](https://vuejs.org/guide/essentials/reactivity-fundamentals.html#limitations-of-reactive)
+// Now when the store updates...
+login({ name: 'John', email: 'john@example.com' })
+
+// name and email are reactive refs that update automatically
+console.log(name.value) // 'John'
+</script>
+
+<template>
+  <!-- This updates reactively -->
+  <div>{{ name }}</div>
+  <button @click="logout">Logout</button>
+</template>
+```
+
+## Understanding Why This Happens
+
+Pinia stores are reactive objects (like `reactive()`). When you destructure:
+
+```javascript
+const store = useCounterStore()
+// store is a reactive Proxy
+
+const { count } = store
+// count is now just a primitive number (0), not reactive
+// It's like doing: const count = 0
+
+// vs with storeToRefs
+const { count } = storeToRefs(store)
+// count is now a ref that stays connected to the store
+// It's like: const count = computed(() => store.count)
+```
+
+## Complete Pattern: State, Getters, and Actions
+
+```vue
+<script setup>
+import { storeToRefs } from 'pinia'
+import { useCartStore } from '@/stores/cart'
+
+const cartStore = useCartStore()
+
+// State and getters: USE storeToRefs
+const {
+  items,           // state
+  itemCount,       // getter
+  totalPrice,      // getter
+  isEmpty          // getter
+} = storeToRefs(cartStore)
+
+// Actions: destructure directly
+const {
+  addItem,
+  removeItem,
+  clearCart
+} = cartStore
+</script>
+
+<template>
+  <div v-if="isEmpty">Cart is empty</div>
+  <div v-else>
+    <p>{{ itemCount }} items - ${{ totalPrice }}</p>
+    <ul>
+      <li v-for="item in items" :key="item.id">
+        {{ item.name }}
+        <button @click="removeItem(item.id)">Remove</button>
+      </li>
+    </ul>
+    <button @click="clearCart">Clear All</button>
+  </div>
+</template>
+```
+
+## Alternative: Don't Destructure
+
+If you prefer, you can avoid destructuring entirely:
+
+```vue
+<script setup>
+import { useUserStore } from '@/stores/user'
+
+const userStore = useUserStore()
+// Use userStore.name, userStore.login(), etc. directly
+</script>
+
+<template>
+  <div>{{ userStore.name }}</div>
+  <button @click="userStore.logout()">Logout</button>
+</template>
+```
+
+This works fine but is more verbose for stores used frequently in the template.
+
+## Common Mistake: Mixing storeToRefs with Actions
+
+```vue
+<script setup>
+import { storeToRefs } from 'pinia'
+import { useUserStore } from '@/stores/user'
+
+const userStore = useUserStore()
+
+// WRONG: Don't include actions in storeToRefs
+// Actions are just functions and storeToRefs will skip them anyway
+const { name, login } = storeToRefs(userStore)
+// login is undefined! Actions aren't included in storeToRefs result
+
+// CORRECT: Separate state/getters from actions
+const { name } = storeToRefs(userStore)
+const { login } = userStore
+</script>
+```
+
+## TypeScript Tip
+
+With TypeScript, the types work correctly:
+
+```typescript
+import { storeToRefs } from 'pinia'
+import { useUserStore } from '@/stores/user'
+
+const userStore = useUserStore()
+
+// name is Ref<string>, email is Ref<string>
+const { name, email } = storeToRefs(userStore)
+
+// login is (credentials: Credentials) => Promise<void>
+const { login } = userStore
+```
+
+## Reference
+- [Pinia - Destructuring from a Store](https://pinia.vuejs.org/core-concepts/#destructuring-from-a-store)
+- [Pinia API - storeToRefs](https://pinia.vuejs.org/api/modules/pinia.html#storetorefs)

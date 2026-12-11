@@ -1,72 +1,227 @@
 ---
-title: Await Guard Decisions and Preserve Explicit Failure Semantics
-impact: HIGH
-impactDescription: Fire-and-forget guard checks and manufactured auth decisions produce incorrect navigation
+title: Async Navigation Guards Require Proper Promise Handling
+impact: MEDIUM
+impactDescription: Unawaited promises in guards cause navigation to complete before async checks finish, allowing unauthorized access or missing data
 type: gotcha
-tags: [vue3, vue-router, nuxt4, guards, promises]
+tags: [vue3, vue-router, navigation-guards, async, promises]
 ---
 
-# Async guards
+# Async Navigation Guards Require Proper Promise Handling
 
-A return-based async guard may fall through without an explicit success return.
-Implicit undefined is valid and continues navigation after awaited work finishes.
-Do not label that pattern as a missing-return bug.
+**Impact: MEDIUM** - Navigation guards that perform async operations (API calls, auth checks) must properly handle promises. If you don't await async operations or return the promise, navigation completes before your check finishes, potentially allowing unauthorized access or navigating with incomplete data.
 
-Complete standalone Vue Router example. The application must define a `login`
-route. The injected check resolves true/false only for a confirmed session and
-rejects when it cannot decide; the app's router error handler owns that failure.
-The function returns the guard-removal callback for lifecycle ownership.
+## Task Checklist
 
-```ts
-import type { Router } from 'vue-router'
+- [ ] Use async/await in navigation guards
+- [ ] Return the promise if not using async/await
+- [ ] Add loading states for long async operations
+- [ ] Implement timeouts for slow API calls
+- [ ] Handle errors to prevent navigation hanging
 
-export function installAuthGuard(
-  router: Router,
-  checkSession: () => Promise<boolean>,
-): () => void {
-  return router.beforeEach(async (to) => {
-    if (!to.meta.requiresAuth || to.name === 'login') return
-    const authenticated = await checkSession()
-    if (!authenticated) return { name: 'login' }
+## The Problem
+
+```javascript
+// WRONG: Not awaiting - navigation proceeds immediately
+router.beforeEach((to, from) => {
+  if (to.meta.requiresAuth) {
+    checkAuth()  // This returns a Promise but we're not waiting!
+    // Navigation continues before checkAuth completes
+  }
+})
+
+// WRONG: Async function but forgot return
+router.beforeEach(async (to, from) => {
+  if (to.meta.requiresAuth) {
+    const isValid = await checkAuth()
+    if (!isValid) {
+      // This redirect might happen after navigation already completed!
+      return '/login'
+    }
+  }
+  // Missing return - implicitly returns undefined, allowing navigation
+})
+```
+
+## Solution: Proper Async/Await Pattern
+
+```javascript
+// CORRECT: Async function with proper returns
+router.beforeEach(async (to, from) => {
+  if (to.meta.requiresAuth) {
+    try {
+      const isAuthenticated = await checkAuth()
+
+      if (!isAuthenticated) {
+        return { name: 'Login', query: { redirect: to.fullPath } }
+      }
+    } catch (error) {
+      console.error('Auth check failed:', error)
+      return { name: 'Error', params: { message: 'Authentication failed' } }
+    }
+  }
+  // Explicitly return nothing to proceed
+  return true
+})
+```
+
+## Solution: Promise-Based Pattern (Alternative)
+
+```javascript
+// CORRECT: Return promise explicitly
+router.beforeEach((to, from) => {
+  if (to.meta.requiresAuth) {
+    return checkAuth()
+      .then(isAuthenticated => {
+        if (!isAuthenticated) {
+          return { name: 'Login' }
+        }
+      })
+      .catch(error => {
+        console.error('Auth check failed:', error)
+        return { name: 'Error' }
+      })
+  }
+})
+```
+
+## Loading State During Async Guards
+
+```javascript
+// app/composables/useNavigationLoading.js
+import { ref } from 'vue'
+
+const isNavigating = ref(false)
+
+export function useNavigationLoading() {
+  return { isNavigating }
+}
+
+export function setupNavigationLoading(router) {
+  router.beforeEach(() => {
+    isNavigating.value = true
+  })
+
+  router.afterEach(() => {
+    isNavigating.value = false
+  })
+
+  router.onError(() => {
+    isNavigating.value = false
   })
 }
 ```
 
-Calling checkSession without returning/awaiting its promise is different: the
-guard can complete before the decision. Returning navigateTo/redirect results
-matters too. Unexpected thrown errors are handled by router navigation error
-handling; they do not inherently leave a guard unresolved forever.
+```vue
+<!-- App.vue -->
+<script setup>
+import { useNavigationLoading } from '@/composables/useNavigationLoading'
 
-## Nuxt/ecom integration
+const { isNavigating } = useNavigationLoading()
+</script>
 
-Do not install this standalone example as a competing global auth flow. Use the
-existing Nuxt middleware and session recovery contract. Middleware uses to/from,
-not useRoute, including inside helpers. Return/await navigateTo or abortNavigation
-when those determine the result. Use Nuxt loading APIs or request-scoped state,
-not module-global isNavigating refs shared between SSR requests.
+<template>
+  <LoadingBar v-if="isNavigating" />
+  <router-view />
+</template>
+```
 
-A timeout/network failure is neither authenticated nor confirmed logout. Preserve
-the existing policy for unresolved sessions, degraded shells and retryable errors.
-Never manufacture protected data or suppress backend authorization. Do not apply
-a generic allow-on-timeout rule to all protected navigation.
+## Timeout Pattern for Slow APIs
 
-## Cancellation and timeouts
+```javascript
+// CORRECT: Add timeout to prevent indefinite waiting
+function withTimeout(promise, ms = 5000) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('Request timeout')), ms)
+    )
+  ])
+}
 
-A Promise.race timeout does not cancel the underlying request. Prefer the approved
-transport's cancellation/timeout support. Clean up timeout handles and reject or
-ignore late work; parallel checks are appropriate only when actually independent.
+router.beforeEach(async (to, from) => {
+  if (to.meta.requiresAuth) {
+    try {
+      const isValid = await withTimeout(checkAuth(), 5000)
+      if (!isValid) {
+        return '/login'
+      }
+    } catch (error) {
+      if (error.message === 'Request timeout') {
+        // Let user through but show warning
+        console.warn('Auth check timed out')
+      } else {
+        return '/login'
+      }
+    }
+  }
+})
+```
 
-Prevent recovery/redirect loops, including the destination route. Validate any
-post-login return URL against the project's internal-destination policy.
+## Multiple Async Checks
 
-## Verify
+```javascript
+// CORRECT: Run independent checks in parallel
+router.beforeEach(async (to, from) => {
+  if (to.meta.requiresAuth && to.meta.requiresSubscription) {
+    try {
+      const [isAuthenticated, hasSubscription] = await Promise.all([
+        checkAuth(),
+        checkSubscription()
+      ])
 
-Test confirmed auth, confirmed guest, rejected/timed-out checks, implicit success,
-redirect convergence, same-route changes and disposal. Client guards control
-navigation only; each protected API still enforces authorization.
+      if (!isAuthenticated) {
+        return '/login'
+      }
 
-## Primary sources
+      if (!hasSubscription) {
+        return '/subscribe'
+      }
+    } catch (error) {
+      return '/error'
+    }
+  }
+})
+```
 
-- [Navigation guards](https://router.vuejs.org/guide/advanced/navigation-guards.html)
-- [Navigation failures](https://router.vuejs.org/guide/advanced/navigation-failures.html)
-- [Nuxt middleware](https://nuxt.com/docs/4.x/directory-structure/app/middleware)
+## Error Handling Best Practices
+
+```javascript
+router.beforeEach(async (to, from) => {
+  try {
+    // Your async logic here
+    await performChecks(to)
+  } catch (error) {
+    // Always handle errors to prevent navigation from hanging
+
+    if (error.response?.status === 401) {
+      return '/login'
+    }
+
+    if (error.response?.status === 403) {
+      return '/forbidden'
+    }
+
+    if (error.code === 'NETWORK_ERROR') {
+      // Offline - maybe allow navigation but show warning
+      return true
+    }
+
+    // Unknown error - redirect to error page
+    console.error('Navigation guard error:', error)
+    return { name: 'Error', state: { error: error.message } }
+  }
+})
+```
+
+## Key Points
+
+1. **Always await async operations** - Otherwise navigation proceeds immediately
+2. **Return values matter** - Return route to redirect, false to cancel, true/undefined to proceed
+3. **Handle all error cases** - Uncaught errors can hang navigation
+4. **Add timeouts** - Slow APIs shouldn't block navigation indefinitely
+5. **Show loading state** - Users need feedback during async checks
+6. **Parallelize independent checks** - Use Promise.all for better performance
+
+## Reference
+- [Vue Router Navigation Guards](https://router.vuejs.org/guide/advanced/navigation-guards.html)
+- [Vue Router Navigation Failures](https://router.vuejs.org/guide/advanced/navigation-failures.html)

@@ -1,41 +1,39 @@
 ---
 name: tdd
-description: Test-driven development using red-green-refactor. Use when the user asks to build features or fix bugs test-first, or to apply TDD to unit or integration tests.
+description: Test-driven development. Use when the user wants to build features or fix bugs test-first, mentions "red-green-refactor", or wants integration tests.
 ---
 
 # Test-Driven Development
 
-Use the red → green → refactor cycle to develop behavior through tests of the public contract. Follow the project's testing conventions and existing contracts when choosing test boundaries and tools.
+TDD is the red → green loop. This skill is the reference that makes that loop produce tests worth keeping: what a good test is, where tests go, the anti-patterns, and the rules of the loop. Every section applies on every cycle: consult them before and during the loop, not after.
 
-When exploring the codebase, read `CONTEXT.md` (if it exists) so test names and interface vocabulary match the project's domain language, and respect ADRs in the area you're touching.
+When exploring the codebase, read `GLOSSARY.md` (if it exists) so test names and interface vocabulary match the project's domain language, and respect ADRs in the area you're touching.
 
 ## What a good test is
 
-Tests verify behavior through public interfaces and observable effects. A test should survive changes to internal structure when the public contract stays the same. A good test reads like a specification: "user can checkout with valid cart" describes a capability rather than the calls used to implement it.
+Tests verify behavior through public interfaces, not implementation details. Code can change entirely; tests shouldn't. A good test reads like a specification: "user can checkout with valid cart" tells you exactly what capability exists, and it survives refactors because it doesn't care about internal structure.
 
 See [tests.md](tests.md) for examples and [mocking.md](mocking.md) for mocking guidelines.
 
 ## Seams: where tests go
 
-A **seam** is the public boundary you test at: the interface where you exercise behavior and observe its promised results or effects. It may be a function, class, service, or system boundary; it does not require a new interface type.
+A **seam** is the public boundary you test at: the interface where you observe behavior without reaching inside. Tests live at seams, never against internals.
 
-Choose the boundary from the task, existing contracts, and project tests. Reuse boundaries already agreed with the user. Proceed when the intended behavior and boundary are clear; ask only when unresolved ambiguity would materially change the contract, scope, or expected result.
+**Test only at pre-agreed seams.** Before writing any test, write down the seams under test and confirm them with the user. No test is written at an unconfirmed seam. You can't test everything, so agreeing the seams up front is how testing effort lands on the critical paths and complex logic instead of every edge case.
 
-For a new or changed contract, identify its inputs, outputs, observable effects, and failure behavior before writing assertions. Focus on meaningful risks and avoid inventing requirements to fill a test matrix.
+Ask: "What's the public interface, and which seams should we test?" Give each proposed seam a one-line note on what it catches and what it misses.
 
-Observe effects at the boundary that owns them. A persistence integration test may inspect committed database state; a payment test may verify one charge with the agreed amount. Avoid coupling those checks to incidental SQL, helper calls, or private state.
+When the shape of that interface is itself in question (how deep the module is, where the seam belongs, what the interface should expose), call the Skill tool with "codebase-design" for the vocabulary. It is the shared source of the module, interface, depth, seam, adapter, leverage and locality terms, and it is a reference to consult, not a session to run.
 
 ## Anti-patterns
 
-- **Implementation-coupled**: asserts private methods, incidental call order, or internal collaborators instead of the promised outcome. Interaction assertions are appropriate when the interaction itself is the contract.
-- **Tautological**: derives expected values by copying the implementation or accepting its current output without checking the specification. Use independently justified values or properties. A regression test must describe the intended behavior, not preserve the bug.
-- **Horizontal slicing**: writes a large batch of tests against a speculative implementation before running any of them. Keep a behavior checklist if useful, then implement one failing behavior at a time so each cycle informs the next.
+- **Implementation-coupled**: mocks internal collaborators, tests private methods, or verifies through a side channel (querying the database instead of using the interface). The tell: the test breaks when you refactor but behavior hasn't changed.
+- **Tautological**: the assertion recomputes the expected value the way the code does (`expect(add(a, b)).toBe(a + b)`, a snapshot derived by hand the same way, a constant asserted equal to itself), so it passes by construction and can never disagree with the code. Expected values must come from an independent source of truth: a known-good literal, a worked example, the spec.
+- **Mock drift**: a boundary mock returns, raises or writes something the real dependency never would, so the test passes against behaviour that doesn't exist. Take the mock's behaviour from an independent source of truth too: a recorded response, the dependency's docs or types, a contract test.
+- **Horizontal slicing**: writing all tests first, then all implementation. Bulk tests verify _imagined_ behavior: you test the _shape_ of things rather than user-facing behavior, the tests go insensitive to real changes, and you commit to test structure before understanding the implementation. Work in **vertical slices** instead: one test → one implementation → repeat, each test a **tracer bullet** that responds to what the last cycle taught you.
 
 ## Rules of the loop
 
-1. **Red.** Write a focused test for the next behavior and run it. Confirm it fails for the intended missing or incorrect behavior, not a broken fixture, missing dependency, or unrelated failure.
-2. **Green.** Implement only enough to satisfy that behavior and rerun the focused tests. Keep expectations tied to the contract; do not weaken them to accept a bug.
-3. **Refactor.** With tests green, improve the implementation or tests where useful while preserving the contract. Rerun the affected tests after changes. A cycle with nothing to simplify needs no forced refactor.
-4. **Repeat.** Add the next meaningful behavior. Before completion, run the relevant broader checks required by the project and the change's risk.
-
-If tests cannot run, report what prevented execution and which results remain unverified. Writing a test alone does not demonstrate the red or green step.
+- **Red before green.** Write the failing test first, then only enough code to pass it. Don't anticipate future tests or add speculative features.
+- **One slice at a time.** One seam, one test, one minimal implementation per cycle.
+- **Refactoring is not part of the loop.** It belongs to the review stage (see the `code-review` skill), not the red → green implementation cycle.

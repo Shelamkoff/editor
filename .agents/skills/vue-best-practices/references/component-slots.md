@@ -1,73 +1,216 @@
 ---
-title: "Typed Slot Contracts and Deliberate Fallbacks"
-impact: HIGH
-impactDescription: "A slot function being present does not prove that it renders meaningful content"
+title: Component Slots Best Practices
+impact: MEDIUM
+impactDescription: Poor slot API design causes empty DOM wrappers, weak TypeScript safety, brittle defaults, and unnecessary component overhead
 type: best-practice
-tags: [vue3, slots, typescript, contracts]
+tags: [vue3, slots, components, typescript, composables]
 ---
 
-# Slots are public component contracts
+# Component Slots Best Practices
 
-Choose slots when callers own presentation within a component. Choose a composable
-for reusable reactive logic; renderless components remain valid when a slot-based
-API is the useful boundary. Do not convert one into the other just for style.
+**Impact: MEDIUM** - Slots are a core component API surface in Vue. Structure them intentionally so templates stay predictable, typed, and performant.
 
-Both `v-slot:header` and `#header` are supported; prefer the project's spelling.
-Mark optional slots as optional and give useful fallback content where appropriate.
+## Task List
 
-## Typed scoped slots
+- Use shorthand syntax for named slots (`#` instead of `v-slot:`)
+- Render optional slot wrapper elements only when slot content exists (`$slots` checks)
+- Type scoped slot contracts with `defineSlots` in TypeScript components
+- Provide fallback content for optional slots
+- Prefer composables over renderless components for pure logic reuse
 
-Complete Vue 3.5 SFC:
+## Shorthand syntax for named slots
 
+**BAD:**
 ```vue
+<MyComponent>
+  <template v-slot:header> ... </template>
+</MyComponent>
+```
+
+**GOOD:**
+```vue
+<MyComponent>
+  <template #header> ... </template>
+</MyComponent>
+```
+
+## Conditionally Render Optional Slot Wrappers
+
+Use `$slots` checks when wrapper elements add spacing, borders, or layout constraints.
+
+**BAD:**
+```vue
+<!-- Card.vue -->
+<template>
+  <article class="card">
+    <header class="card-header">
+      <slot name="header" />
+    </header>
+
+    <section class="card-body">
+      <slot />
+    </section>
+
+    <footer class="card-footer">
+      <slot name="footer" />
+    </footer>
+  </article>
+</template>
+```
+
+**GOOD:**
+```vue
+<!-- Card.vue -->
+<template>
+  <article class="card">
+    <header v-if="$slots.header" class="card-header">
+      <slot name="header" />
+    </header>
+
+    <section v-if="$slots.default" class="card-body">
+      <slot />
+    </section>
+
+    <footer v-if="$slots.footer" class="card-footer">
+      <slot name="footer" />
+    </footer>
+  </article>
+</template>
+```
+
+## Type Scoped Slot Props with defineSlots
+
+In `<script setup lang="ts">`, use `defineSlots` so slot consumers get autocomplete and static checks.
+
+**BAD:**
+```vue
+<!-- ProductList.vue -->
 <script setup lang="ts">
 interface Product {
-  readonly id: string
-  readonly title: string
+  id: number
+  name: string
 }
 
-defineProps<{ products: readonly Product[] }>()
-defineSlots<{
-  default(props: { product: Product; index: number }): unknown
-  empty?(): unknown
-}>()
+defineProps<{ products: Product[] }>()
 </script>
 
 <template>
-  <ul v-if="products.length > 0">
+  <ul>
     <li v-for="(product, index) in products" :key="product.id">
       <slot :product="product" :index="index" />
     </li>
   </ul>
-  <p v-else>
-    <slot name="empty">No products</slot>
-  </p>
 </template>
 ```
 
-`defineSlots` provides slot-prop typing; the documented return type is not used
-for return-content validation. `unknown` avoids explicit `any` without pretending
-to validate the rendered result. Slot content must respect the surrounding HTML
-structure (the example's empty slot is inline content inside a paragraph).
+**GOOD:**
+```vue
+<!-- ProductList.vue -->
+<script setup lang="ts">
+interface Product {
+  id: number
+  name: string
+}
 
-## Presence is not non-empty content
+defineProps<{ products: Product[] }>()
 
-`$slots.header` checks whether a slot function was supplied. It does not prove
-that the function currently produces visible content: conditional content can
-render nothing/comments. Decide whether wrappers depend on the slot contract or
-an explicit visibility prop. Do not execute slot functions once in setup to cache
-presence/content; slots should be consumed in the render path.
+defineSlots<{
+  default(props: { product: Product; index: number }): any
+  empty(): any
+}>()
+</script>
 
-Keep fallback rendering deliberate: omitting a wrapper with `v-if="$slots.header"`
-also removes fallback content inside that wrapper. Avoid incidental empty spacing,
-but do not build a generic VNode inspector for a simple header contract.
+<template>
+  <ul v-if="products.length">
+    <li v-for="(product, index) in products" :key="product.id">
+      <slot :product="product" :index="index" />
+    </li>
+  </ul>
+  <slot v-else name="empty" />
+</template>
+```
 
-## Acceptance
+## Provide Slot Fallback Content
 
-Test omitted/optional slots, conditionally empty slots, prop updates in scoped
-slots and default fallbacks. Preserve semantic HTML and caller-owned accessibility.
+Fallback content makes components resilient when parents omit optional slots.
 
-## Primary sources
+**BAD:**
+```vue
+<!-- SubmitButton.vue -->
+<template>
+  <button type="submit" class="btn-primary">
+    <slot />
+  </button>
+</template>
+```
 
-- [Vue slots](https://vuejs.org/guide/components/slots.html)
-- [defineSlots](https://vuejs.org/api/sfc-script-setup.html#defineslots)
+**GOOD:**
+```vue
+<!-- SubmitButton.vue -->
+<template>
+  <button type="submit" class="btn-primary">
+    <slot>Submit</slot>
+  </button>
+</template>
+```
+
+## Prefer Composables for Pure Logic Reuse
+
+Renderless components are still useful for slot-driven composition, but composables are usually cleaner for logic-only reuse.
+
+**BAD:**
+```vue
+<!-- MouseTracker.vue -->
+<script setup lang="ts">
+import { ref, onMounted, onUnmounted } from 'vue'
+
+const x = ref(0)
+const y = ref(0)
+
+function onMove(event: MouseEvent) {
+  x.value = event.pageX
+  y.value = event.pageY
+}
+
+onMounted(() => window.addEventListener('mousemove', onMove))
+onUnmounted(() => window.removeEventListener('mousemove', onMove))
+</script>
+
+<template>
+  <slot :x="x" :y="y" />
+</template>
+```
+
+**GOOD:**
+```ts
+// composables/useMouse.ts
+import { ref, onMounted, onUnmounted } from 'vue'
+
+export function useMouse() {
+  const x = ref(0)
+  const y = ref(0)
+
+  function onMove(event: MouseEvent) {
+    x.value = event.pageX
+    y.value = event.pageY
+  }
+
+  onMounted(() => window.addEventListener('mousemove', onMove))
+  onUnmounted(() => window.removeEventListener('mousemove', onMove))
+
+  return { x, y }
+}
+```
+
+```vue
+<!-- MousePosition.vue -->
+<script setup lang="ts">
+import { useMouse } from '@/composables/useMouse'
+
+const { x, y } = useMouse()
+</script>
+
+<template>
+  <p>{{ x }}, {{ y }}</p>
+</template>
+```

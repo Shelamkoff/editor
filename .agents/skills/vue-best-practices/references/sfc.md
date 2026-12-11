@@ -1,78 +1,310 @@
 ---
-title: SFC Structure and Safe Template Boundaries
-impact: HIGH
-impactDescription: Copyable examples must preserve TypeScript, SSR and HTML trust boundaries
+title: Single-File Component Structure, Styling, and Template Patterns
+impact: MEDIUM
+impactDescription: Consistent SFC structure and styling choices improve maintainability, tooling support, and render performance
 type: best-practice
-tags: [vue3, sfc, typescript, styles, security]
+tags: [vue3, sfc, scoped-css, styles, build-tools, performance, template, v-html, v-for, computed, v-if, v-show]
 ---
 
-# SFC structure
+# Single-File Component Structure, Styling, and Template Patterns
 
-Use the project's script, template, style order. TypeScript syntax requires
-`<script setup lang="ts">`, not a JavaScript script block. Colocate component
-presentation by default while keeping reusable behavior at meaningful boundaries.
-Do not create an empty style block for a component with no custom CSS.
+**Impact: MEDIUM** - Using SFCs with consistent structure and performant styling keeps components easier to maintain and avoids unnecessary render overhead.
 
-Self-contained component with escaped text and scoped styling:
+## Task List
+
+- Use `.vue` SFCs instead of separate `.js`/`.ts` and `.css` files for components
+- Colocate template, script, and styles in the same SFC by default
+- Use PascalCase for component names in templates and filenames
+- Prefer component-scoped styles
+- Prefer class selectors (not element selectors) in scoped CSS for performance
+- Access DOM / component refs with `useTemplateRef()` in Vue 3.5+
+- Use camelCase keys in `:style` bindings for consistency and IDE support
+- Use `v-for` and `v-if` correctly
+- Never use `v-html` with untrusted/user-provided content
+- Choose `v-if` vs `v-show` based on toggle frequency and initial render cost
+
+## Colocate template, script, and styles
+
+**BAD:**
+```
+components/
+├── UserCard.vue
+├── UserCard.js
+└── UserCard.css
+```
+
+**GOOD:**
+```vue
+<!-- components/UserCard.vue -->
+<script setup>
+import { computed } from 'vue'
+
+const props = defineProps({
+  user: { type: Object, required: true }
+})
+
+const displayName = computed(() =>
+  `${props.user.firstName} ${props.user.lastName}`
+)
+</script>
+
+<template>
+  <div class="user-card">
+    <h3 class="name">{{ displayName }}</h3>
+  </div>
+</template>
+
+<style scoped>
+.user-card {
+  padding: 1rem;
+}
+
+.name {
+  margin: 0;
+}
+</style>
+```
+
+## Use PascalCase for component names
+
+**BAD:**
+```vue
+<script setup>
+import userProfile from './user-profile.vue'
+</script>
+
+<template>
+  <user-profile :user="currentUser" />
+</template>
+```
+
+**GOOD:**
+```vue
+<script setup>
+import UserProfile from './UserProfile.vue'
+</script>
+
+<template>
+  <UserProfile :user="currentUser" />
+</template>
+```
+
+## Best practices for `<style>` block in SFCs
+
+### Prefer component-scoped styles
+
+- Use `<style scoped>` for styles that belong to a component.
+- Keep **global CSS** in a dedicated file (e.g. `src/assets/main.css`) for resets, typography, tokens, etc.
+- Use `:deep()` sparingly (edge cases only).
+
+**BAD:**
+
+```vue
+<style>
+/* ❌ leaks everywhere */
+button { border-radius: 999px; }
+</style>
+```
+
+**GOOD:**
+
+```vue
+<style scoped>
+.button { border-radius: 999px; }
+</style>
+```
+
+**GOOD:**
+
+```css
+/* src/assets/main.css */
+/* ✅ resets, tokens, typography, app-wide rules */
+:root { --radius: 999px; }
+```
+
+### Use class selectors in scoped CSS
+
+**BAD:**
+```vue
+<template>
+  <article>
+    <h1>{{ title }}</h1>
+    <p>{{ subtitle }}</p>
+  </article>
+</template>
+
+<style scoped>
+article { max-width: 800px; }
+h1 { font-size: 2rem; }
+p { line-height: 1.6; }
+</style>
+```
+
+**GOOD:**
+```vue
+<template>
+  <article class="article">
+    <h1 class="article-title">{{ title }}</h1>
+    <p class="article-subtitle">{{ subtitle }}</p>
+  </article>
+</template>
+
+<style scoped>
+.article { max-width: 800px; }
+.article-title { font-size: 2rem; }
+.article-subtitle { line-height: 1.6; }
+</style>
+```
+
+## Access DOM / component refs with `useTemplateRef()`
+
+For Vue 3.5+: use `useTemplateRef()` to access template refs.
+
+```vue
+<script setup lang="ts">
+import { onMounted, useTemplateRef } from 'vue'
+
+const inputRef = useTemplateRef<HTMLInputElement>('input')
+
+onMounted(() => {
+  inputRef.value?.focus()
+})
+</script>
+
+<template>
+  <input ref="input" />
+</template>
+```
+
+## Use camelCase in `:style` bindings
+
+**BAD:**
+```vue
+<template>
+  <div :style="{ 'font-size': fontSize + 'px', 'background-color': bg }">
+    Content
+  </div>
+</template>
+```
+
+**GOOD:**
+```vue
+<template>
+  <div :style="{ fontSize: fontSize + 'px', backgroundColor: bg }">
+    Content
+  </div>
+</template>
+```
+
+## Use `v-for` and `v-if` correctly
+
+### Always provide a stable `:key`
+
+- Prefer primitive keys (`string | number`).
+- Avoid using objects as keys.
+
+**GOOD:**
+
+```vue
+<li v-for="item in items" :key="item.id">
+  <input v-model="item.text" />
+</li>
+```
+
+### Avoid `v-if` and `v-for` on the same element
+
+It leads to unclear intent and unnecessary work.
+([Reference](https://vuejs.org/guide/essentials/list.html#v-for-with-v-if))
+
+**To filter items**
+**BAD:**
+
+```vue
+<li v-for="user in users" v-if="user.active" :key="user.id">
+  {{ user.name }}
+</li>
+```
+
+**GOOD:**
 
 ```vue
 <script setup lang="ts">
 import { computed } from 'vue'
 
-const props = defineProps<{ firstName: string; lastName: string }>()
-const displayName = computed(() => `${props.firstName} ${props.lastName}`.trim())
+const activeUsers = computed(() => users.value.filter(u => u.active))
 </script>
 
 <template>
-  <article class="user-card">
-    <h2 class="user-card__name">{{ displayName }}</h2>
-  </article>
+  <li v-for="user in activeUsers" :key="user.id">
+    {{ user.name }}
+  </li>
 </template>
-
-<style scoped>
-.user-card__name { margin: 0; }
-</style>
 ```
 
-Both a props object and Vue 3.5 reactive destructure are valid. Preserve project
-naming and shared/theme styles rather than imposing new tokens. Component-local
-styles normally stay scoped; intentional globals belong in the established
-style boundary. Use :deep sparingly. Class selectors help keep styling explicit.
+**To conditionally show/hide the entire list**
+**GOOD:**
 
-## Templates
+```vue
+<ul v-if="shouldShowUsers">
+  <li v-for="user in users" :key="user.id">
+    {{ user.name }}
+  </li>
+</ul>
+```
 
-Use stable primitive keys for stateful lists. Do not combine v-if and v-for on
-the same element when the condition needs the loop variable: v-if has precedence.
-Filter with computed or conditionally render the containing list.
+## Never render untrusted HTML with `v-html`
 
-Choose v-if/v-show by lifecycle, initial cost and toggle behavior. v-show keeps
-the subtree mounted; neither directive authorizes a server operation. A hidden
-admin control does not protect its API.
+**BAD:**
+```vue
+<template>
+  <!-- DANGEROUS: untrusted input can inject scripts -->
+  <article v-html="userProvidedContent"></article>
+</template>
+```
 
-Use useTemplateRef in Vue 3.5 for template refs and account for null before mount
-or after conditional removal. Guard browser APIs at client lifecycle boundaries.
-Avoid arbitrary autofocus that disrupts keyboard users unless required by the UX.
+**GOOD:**
+```vue
+<script setup>
+import { computed } from 'vue'
+import DOMPurify from 'dompurify'
 
-## HTML and external libraries
+const props = defineProps<{
+  trustedHtml?: string
+  plainText: string
+}>()
 
-Prefer escaped interpolation for text. Never compile untrusted Vue templates.
-Only use v-html after an established trust/sanitization boundary. Do not invent
-a regex sanitizer or assume calling a library makes every URL/template safe.
+const safeHtml = computed(() => DOMPurify.sanitize(props.trustedHtml ?? ''))
+</script>
 
-Before using a sanitizer, verify it is installed, correctly initialized for both
-server and client, and appropriate to the rendering context. Do not copy a
-browser-only DOMPurify import into SSR without its supported server integration.
-Do not add a dependency without project approval. Preserve existing safe rendering
-and theme/content contracts.
+<template>
+  <!-- Preferred: escaped interpolation -->
+  <p>{{ props.plainText }}</p>
 
-## Verification
+  <!-- Only for trusted/sanitized HTML -->
+  <article v-html="safeHtml"></article>
+</template>
+```
 
-Run Vue/Nuxt typecheck and relevant component/SSR tests for actual component code.
-A TypeScript parser cannot validate SFC compilation, DOM behavior or sanitization.
+## Choose `v-if` vs `v-show` by toggle behavior
 
-## Primary sources
+**BAD:**
+```vue
+<template>
+  <!-- Frequent toggles with v-if cause repeated mount/unmount -->
+  <ComplexPanel v-if="isPanelOpen" />
 
-- [SFC script setup](https://vuejs.org/api/sfc-script-setup.html)
-- [List rendering](https://vuejs.org/guide/essentials/list.html)
-- [Scoped CSS](https://vuejs.org/api/sfc-css-features.html)
-- [Vue security](https://vuejs.org/guide/best-practices/security.html)
+  <!-- Rarely shown content with v-show pays initial render cost -->
+  <AdminPanel v-show="isAdmin" />
+</template>
+```
+
+**GOOD:**
+```vue
+<template>
+  <!-- Frequent toggles: keep in DOM, toggle display -->
+  <ComplexPanel v-show="isPanelOpen" />
+
+  <!-- Rare condition: lazy render only when true -->
+  <AdminPanel v-if="isAdmin" />
+</template>
+```

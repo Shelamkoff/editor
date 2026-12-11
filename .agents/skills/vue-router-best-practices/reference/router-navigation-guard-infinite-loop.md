@@ -1,57 +1,187 @@
 ---
-title: "Convergent Redirects Instead of URL-controlled Counters"
+title: Navigation Guard Infinite Redirect Loops
 impact: HIGH
-impactDescription: "A counter in the query string neither proves convergence nor safely terminates a redirect cycle"
-type: best-practice
-tags: [vue-router, nuxt4, redirects, auth, state]
+impactDescription: Misconfigured navigation guards can trap users in infinite redirect loops, crashing the browser or making the app unusable
+type: gotcha
+tags: [vue3, vue-router, navigation-guards, redirect, debugging]
 ---
 
-# Make redirect decisions converge
+# Navigation Guard Infinite Redirect Loops
 
-A guard redirect starts another navigation. The destination must reach a stable
-allow/error/cancel result under the same policy. Excluding a self-redirect is
-necessary in simple cases, but does not prevent a cycle across two or more routes.
+**Impact: HIGH** - A common mistake in navigation guards is creating conditions that cause infinite redirects. Vue Router will detect this and show a warning, but in production, it can crash the browser or create a broken user experience.
 
-Do not use a query-string _redirectCount as the safety mechanism. Query values
-are untrusted strings/arrays, string addition can concatenate, and redirecting
-to an error route with the same counter/policy can continue the cycle. Fix the
-state transition and terminal route, not just a numeric threshold.
+## Task Checklist
 
-## Review the whole policy
+- [ ] Always check if already on target route before redirecting
+- [ ] Test guard logic with all possible navigation scenarios
+- [ ] Add route meta to control which routes need protection
+- [ ] Use Vue Router devtools to debug redirect chains
 
-Use the established session state: confirmed guest, confirmed authenticated or
-unresolved. A transport failure is neither proof of a guest nor proof of access.
-Preserve ecom's recovery/offline behavior; do not translate all failures into a
-login redirect. Keep login/recovery/error endpoints from re-entering their own
-unauthorized handling indefinitely.
+## The Problem
 
-For each redirect, identify the condition that differs at the target. Public
-terminal error/recovery screens must be reachable under the intended policy.
-Test guest-only redirects together with protected-route redirects, onboarding
-requirements and role restrictions. Do not copy a generic public-route name list
-that does not match Nuxt's real route contract.
+```javascript
+// WRONG: Infinite loop - always redirects to login, even when on login!
+router.beforeEach((to, from) => {
+  if (!isAuthenticated()) {
+    return '/login'  // Redirects to /login, which triggers guard again...
+  }
+})
 
-## Navigation and return URLs
+// WRONG: Circular redirect between two routes
+router.beforeEach((to, from) => {
+  if (to.path === '/dashboard' && !hasProfile()) {
+    return '/profile'
+  }
+  if (to.path === '/profile' && !isVerified()) {
+    return '/dashboard'  // Back to dashboard, which goes to profile...
+  }
+})
+```
 
-Return/await navigation results. Use Nuxt navigateTo/abortNavigation semantics
-in Nuxt middleware and raw Router return results only in Router guards.
-Validate a supplied return destination against allowed internal routes before
-using it; a startsWith('/') check alone does not exclude protocol-relative URLs.
-Do not copy secrets or unfiltered query parameters into redirect logs/analytics.
+**Error you'll see:**
+```
+[Vue Router warn]: Detected an infinite redirection in a navigation guard when going from "/" to "/login". Aborting to avoid a Stack Overflow.
+```
 
-If unexpected state needs to terminate navigation, use the application's error
-or cancellation contract without recursively navigating to the same failed
-condition. A dev-mode Router warning is not the application's recovery strategy.
+## Solution 1: Exclude Target Route
 
-## Acceptance
+```javascript
+// CORRECT: Don't redirect if already going to login
+router.beforeEach((to, from) => {
+  if (!isAuthenticated() && to.path !== '/login') {
+    return '/login'
+  }
+})
 
-Exercise direct SSR entry, hydration, guest/auth/unresolved states, expired sessions,
-Back/Forward, login as the current target, multi-route cycles and invalid return
-URLs. Include concurrent session recovery and failed navigation. Assert a bounded
-observable outcome, not merely that a counter increased.
+// CORRECT: Use route name for cleaner check
+router.beforeEach((to, from) => {
+  const publicPages = ['Login', 'Register', 'ForgotPassword']
 
-## Primary sources
+  if (!isAuthenticated() && !publicPages.includes(to.name)) {
+    return { name: 'Login' }
+  }
+})
+```
 
-- [Vue Router redirects from guards](https://router.vuejs.org/guide/advanced/navigation-guards.html)
-- [Nuxt middleware](https://nuxt.com/docs/4.x/directory-structure/app/middleware)
-- [Nuxt navigateTo](https://nuxt.com/docs/4.x/api/utils/navigate-to)
+## Solution 2: Use Route Meta Fields
+
+```javascript
+// router.js
+const routes = [
+  {
+    path: '/login',
+    name: 'Login',
+    component: Login,
+    meta: { requiresAuth: false }
+  },
+  {
+    path: '/dashboard',
+    name: 'Dashboard',
+    component: Dashboard,
+    meta: { requiresAuth: true }
+  },
+  {
+    path: '/public',
+    name: 'PublicPage',
+    component: PublicPage,
+    meta: { requiresAuth: false }
+  }
+]
+
+// Guard checks meta field
+router.beforeEach((to, from) => {
+  // Only redirect if route requires auth
+  if (to.meta.requiresAuth && !isAuthenticated()) {
+    return { name: 'Login', query: { redirect: to.fullPath } }
+  }
+})
+```
+
+## Solution 3: Handle Redirect Chains Carefully
+
+```javascript
+// CORRECT: Break potential circular redirects
+router.beforeEach((to, from) => {
+  // Prevent redirect loops by tracking redirect depth
+  const redirectCount = to.query._redirectCount || 0
+
+  if (redirectCount > 3) {
+    console.error('Too many redirects, stopping at:', to.path)
+    return '/error'  // Escape hatch
+  }
+
+  if (needsRedirect(to)) {
+    return {
+      path: getRedirectTarget(to),
+      query: { ...to.query, _redirectCount: redirectCount + 1 }
+    }
+  }
+})
+```
+
+## Solution 4: Centralized Redirect Logic
+
+```javascript
+// guards/auth.js
+export function createAuthGuard(router) {
+  const publicRoutes = new Set(['Login', 'Register', 'ForgotPassword', 'ResetPassword'])
+  const guestOnlyRoutes = new Set(['Login', 'Register'])
+
+  router.beforeEach((to, from) => {
+    const isPublic = publicRoutes.has(to.name)
+    const isGuestOnly = guestOnlyRoutes.has(to.name)
+    const isLoggedIn = isAuthenticated()
+
+    // Not logged in, trying to access protected route
+    if (!isLoggedIn && !isPublic) {
+      return { name: 'Login', query: { redirect: to.fullPath } }
+    }
+
+    // Logged in, trying to access guest-only route (like login page)
+    if (isLoggedIn && isGuestOnly) {
+      return { name: 'Dashboard' }
+    }
+
+    // All other cases: proceed
+  })
+}
+```
+
+## Debugging Redirect Loops
+
+```javascript
+// Add logging to understand the redirect chain
+router.beforeEach((to, from) => {
+  console.log(`Navigation: ${from.path} -> ${to.path}`)
+  console.log('Auth state:', isAuthenticated())
+  console.log('Route meta:', to.meta)
+
+  // Your guard logic here
+})
+
+// Or use afterEach for confirmed navigations
+router.afterEach((to, from) => {
+  console.log(`Navigated: ${from.path} -> ${to.path}`)
+})
+```
+
+## Common Redirect Loop Patterns
+
+| Pattern | Problem | Fix |
+|---------|---------|-----|
+| Auth check without exclusion | Login redirects to login | Exclude `/login` from check |
+| Role-based with circular deps | Admin -> User -> Admin | Use single source of truth for role requirements |
+| Onboarding flow | Step 1 -> Step 2 -> Step 1 | Track completion state properly |
+| Redirect query handling | Reading redirect creates new redirect | Process redirect only once |
+
+## Key Points
+
+1. **Always exclude the target route** - Never redirect to a route that would trigger the same redirect
+2. **Use route meta fields** - Cleaner than path string comparisons
+3. **Test edge cases** - Direct URL access, refresh, back button
+4. **Add logging during development** - Helps trace redirect chains
+5. **Have an escape hatch** - Error page or max redirect count
+
+## Reference
+- [Vue Router Navigation Guards](https://router.vuejs.org/guide/advanced/navigation-guards.html)
+- [Vue Router Route Meta Fields](https://router.vuejs.org/guide/advanced/meta.html)
