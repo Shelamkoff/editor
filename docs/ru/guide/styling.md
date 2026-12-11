@@ -13,8 +13,8 @@ Rector v2 рассматривает стили как ресурсы с явн�
 Несколько редакторов в одном документе используют одну ссылку на URL. Она удаляется только после уничтожения последнего владельца.
 
 ```js
-import { createEditor } from '@shelamkoff/rector'
-import { createParagraphPlugin } from '@shelamkoff/rector/plugins/paragraph'
+import { createEditor } from '@shelamkoff/rector-core'
+import { createParagraphPlugin } from '@shelamkoff/rector-plugin-paragraph'
 
 const editor = createEditor({
   holder,
@@ -25,9 +25,12 @@ const editor = createEditor({
 
 ## Ручной режим стилей
 
-Используйте `injectStyles: false` уровня редактора, если CSS собирает host:
+Если приложение собирает CSS, задайте `injectStyles: false` у редактора и подключите стили редактора и выбранных плагинов.
 
 ```js
+import '@shelamkoff/rector-core/styles.css'
+import '@shelamkoff/rector-plugin-paragraph/styles.css'
+
 const editor = createEditor({
   holder,
   plugins: [createParagraphPlugin({ injectStyles: false })],
@@ -37,7 +40,7 @@ const editor = createEditor({
 
 В ручном режиме Rector не подключает ни core, ни definition styles. Нужные файлы импортирует host. Встроенная фабрика, поддерживающая собственный `injectStyles`, может дополнительно убрать свой URL из definition.
 
-Для внешнего плагина оглавления со стандартным оптимизатором Vite в режиме разработки задайте `injectStyles: false` у редактора и рендерера. Импортируйте `@shelamkoff/rector/styles.css` и `@shelamkoff/rector-toc-plugin/styles.css` в приложении. [Автоматическое подключение и примеры CSP](https://github.com/Shelamkoff/rector-toc-plugin#vite-styles)
+При ручном подключении добавьте `@shelamkoff/rector-toc-plugin/styles.css` к стилям редактора. Для просмотра задайте `injectStyles: false` у рендерера и импортируйте `@shelamkoff/rector-renderer/styles.css` и стили каждого зарегистрированного рендерера, включая `@shelamkoff/rector-renderer-toc/styles.css` для оглавления. [Плагин оглавления](https://github.com/Shelamkoff/rector-toc-plugin#readme) · [Рендерер оглавления](https://github.com/Shelamkoff/rector-renderer-toc#readme)
 
 ## Встроенный HTML-контент
 
@@ -99,7 +102,7 @@ export function createCalloutPlugin() {
 
 По умолчанию редактор использует `theme: 'graphite'` и добавляет к корню класс `.oe-theme-graphite`. Другие встроенные палитры можно выбрать через `theme: 'light'` или `theme: 'dark'`. Приложение может передать своё имя темы и оформить класс `.oe-theme-<name>`.
 
-Файл `@shelamkoff/rector/styles/editor.css` включает палитры редактора. Палитру `Graphite` можно подключить отдельно через `@shelamkoff/rector/styles/themes/graphite.css`, если приложение собирает базовый CSS самостоятельно.
+Файл `@shelamkoff/rector-core/styles.css` включает палитры редактора. Палитру `Graphite` можно подключить отдельно через `@shelamkoff/rector-core/styles/themes/graphite.css`, если приложение собирает базовый CSS самостоятельно.
 
 CSS расширения должен использовать переменные `--oe-*`, а не дублировать цвета темы.
 
@@ -107,7 +110,7 @@ CSS расширения должен использовать переменн�
 
 Владение стилями editor и renderer независимо. `EditorRenderer` подключает URL `styles` зарегистрированных block/inline renderers, пока его собственный `injectStyles` не отключён. Уничтожение renderer или owner освобождает ссылки.
 
-Тема рендерера по умолчанию — `dark`. Чтобы использовать палитру редактора, задайте `theme: 'graphite'`. В ручном режиме файл `@shelamkoff/rector/styles/renderer.css` включает базовые стили и палитру `Graphite`.
+Тема рендерера по умолчанию — `dark`. Чтобы использовать палитру редактора, задайте `theme: 'graphite'`. В ручном режиме файл `@shelamkoff/rector-renderer/styles.css` включает базовые стили и палитру `Graphite`.
 
 ## Безопасность CSS
 

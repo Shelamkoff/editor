@@ -25,7 +25,7 @@ interface IEditor {
 }
 ```
 
-`save()` returns a detached canonical document. `render()` replaces the document through the same current-format schema boundary used at creation. `clear()` creates one empty default block. `undo()` and `redo()` are interaction commands and are unavailable while the editor is read-only.
+`save()` returns a detached canonical document. `render()` replaces the document through the same current-format schema boundary used at creation. `clear()` creates one empty default block. `undo()` and `redo()` throw while the editor is read-only.
 
 ## Blocks API
 
@@ -96,4 +96,4 @@ Reads, writes and new subscriptions through retained editor and block handles re
 
 The host owns `holder`; Rector owns the nodes placed inside it while the editor is live. Do not persist references to projected block nodes across render, conversion, undo/redo, read-only transitions or document replacement.
 
-For advanced TypeScript contracts use `@shelamkoff/rector/types`.
+For advanced TypeScript contracts use `@shelamkoff/rector-core/types`.

@@ -11,12 +11,12 @@ Single- or multiple-choice poll with local results or an application-provided li
 ## Install and register
 
 ```bash
-npm install @shelamkoff/rector
+npm install @shelamkoff/rector-core @shelamkoff/rector-plugin-poll
 ```
 
 ```js
-import { createEditor } from '@shelamkoff/rector'
-import { createPollPlugin } from '@shelamkoff/rector/plugins/poll'
+import { createEditor } from '@shelamkoff/rector-core'
+import { createPollPlugin } from '@shelamkoff/rector-plugin-poll'
 
 const editor = createEditor({
   holder: document.querySelector('#editor'),
@@ -24,7 +24,7 @@ const editor = createEditor({
 })
 ```
 
-The registered block type is `poll`. Its factory is also exported by the complete `@shelamkoff/rector/plugins` preset and can be loaded through `@shelamkoff/rector/plugins/async`.
+The registered block type is `poll`.
 
 ## Data
 
@@ -108,10 +108,10 @@ Do not remove the editor holder without first calling `editor.destroy()`.
 
 ## Document output
 
-Use the matching renderer from `@shelamkoff/rector/renderer/renderers/poll`. The VitePress guide documents configuration, commands and history, extension contracts, the current document format, styling, security, and lifecycle in a sequential form.
+Use the matching renderer from `@shelamkoff/rector-renderer-poll`. The VitePress guide documents configuration, commands and history, extension contracts, the current document format, styling, security, and lifecycle in a sequential form.
 
 ## Runtime updates and configuration ownership
 
-The factory captures `dataSource.load`, `vote` and optional `subscribe` once, including prototype or non-enumerable accessors. Each captured method keeps its original receiver; service state remains application-owned and mutable. Later method replacement does not change the definition. The async plugin loader captures these methods before importing the plugin.
+The factory captures `dataSource.load`, `vote`, and the optional `subscribe` once, including prototype or non-enumerable accessors. Each method retains its original receiver and can read live service state. An existing definition continues to call the captured methods.
 
 Live results, selection for voting, loading and localized service errors update runtime controls without replacing the authored question and option fields. Live results keep a pending choice available for submission or retry. Local, backward and cross-block text ranges therefore remain available for the next edit or conversion. These remote updates do not enter author JSON or Undo history. A configured remote source requires a non-empty `pollId` for submission; missing identity reports an error instead of recording a local vote. Voting without a configured source remains one undoable author-data change.

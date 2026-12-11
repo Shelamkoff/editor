@@ -39,10 +39,10 @@ You can also insert the block from the toolbox and configure it in the block set
 
 Use the saved result of `editor.save()` as `documentData`. Create a separate source for each rendered article. Use the same `anchorPrefix` for registering the TOC renderer and mounting the document. Choose a different prefix for each independent article on a page. Heading anchors use block IDs and survive title changes.
 
-Install the rendering packages for the viewer.
+Install the rendering packages for the viewer. `EditorRenderer` registers Paragraph by default.
 
 ```bash
-npm install @shelamkoff/rector-renderer @shelamkoff/rector-renderer-heading @shelamkoff/rector-renderer-toc
+npm install @shelamkoff/rector-renderer @shelamkoff/rector-renderer-heading @shelamkoff/rector-renderer-paragraph @shelamkoff/rector-renderer-toc
 ```
 
 ```js
@@ -61,4 +61,11 @@ renderTocDocument(renderer, documentData, document.querySelector('#article'), {
 })
 ```
 
-Call `renderer.destroy()` and `publicationSource.destroy()` when removing the article. Set `injectStyles: false` on Rector and TOC when your application imports styles via the bundler. Import both `@shelamkoff/rector-renderer/styles.css` and `@shelamkoff/rector-renderer-toc/styles.css`. [Plugin reference](https://github.com/Shelamkoff/rector-toc-plugin#readme)
+Call `renderer.destroy()` and `publicationSource.destroy()` when removing the article. For bundler-managed styles, set `injectStyles: false` on the renderer and add these imports. [TOC renderer](https://github.com/Shelamkoff/rector-renderer-toc#readme)
+
+```js
+import '@shelamkoff/rector-renderer/styles.css'
+import '@shelamkoff/rector-renderer-paragraph/styles.css'
+import '@shelamkoff/rector-renderer-heading/styles.css'
+import '@shelamkoff/rector-renderer-toc/styles.css'
+```

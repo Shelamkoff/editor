@@ -5,6 +5,13 @@ Rector has two separate inline extension models: formatting tools modify a selec
 ## Inline tool contract
 
 ```ts
+import type {
+  InlineMutationContext,
+  InlineSelection,
+  InlineSelectionPort,
+  InlineToolActionContext,
+} from '@shelamkoff/rector-model/inline-tools/types.js'
+
 interface InlineTool {
   readonly type: string
   readonly title?: string
@@ -37,14 +44,23 @@ Core calls `bindSelectionPort(port)` when mounting a tool and `bindSelectionPort
 
 Formatting tools do not own separate persisted payloads. One selection may span multiple registered rich-text fields in one or more blocks; a tool is eligible only when every touched block allows it. The DOM edit crosses one protected transaction boundary and is normalized back into every affected block. Registered `plain-text` fields and auxiliary native controls are never partially formatted. Alignment is model-first: `setTextAlign()` changes only block `tunes.textAlign`, never wrapper CSS or plugin `data.align`.
 
-The built-in preset exposes `bold`, `italic`, `strikethrough`, `link`, `code`, `marker`, `bgcolor`, `fontSize`, `script`, `align`, `caseTransform`, and `clearFormatting`.
+The `createDefaultInlineTools()` preset in `@shelamkoff/rector-inline-tools` provides `bold`, `italic`, `strikethrough`, `link`, `code`, `marker`, `bgcolor`, `fontSize`, `script`, `align`, `caseTransform`, and `clearFormatting`.
 
 ## Inline plugin definition
 
 ```ts
-interface InlinePluginDefinition<Data> {
+import type {
+  InlineFreshInsertion,
+  InlinePluginRuntime,
+  InlinePluginRuntimeContext,
+  InlineWidgetEditCapability,
+  InlineWidgetPasteCapability,
+  InlineWidgetSchema,
+} from '@shelamkoff/rector-model/plugin-kit/types'
+
+interface InlinePluginDefinition<Data extends object = object> {
   readonly type: string
-  readonly label: { key: string, fallback: string }
+  readonly label: Readonly<{ key: string, fallback: string }>
   readonly icon: string
   readonly styles?: readonly string[]
   readonly trigger?: string
@@ -52,7 +68,10 @@ interface InlinePluginDefinition<Data> {
   toText?(data: Readonly<Data>): string
   readonly paste?: InlineWidgetPasteCapability<Data>
   readonly editing?: InlineWidgetEditCapability<Data>
-  readonly insertion?: { createInitial(): InlineFreshInsertion<Data> }
+  readonly insertion?: Readonly<{
+    createInitial(): InlineFreshInsertion<Data>
+    trailingText?: string
+  }>
   setup(context: InlinePluginRuntimeContext): InlinePluginRuntime<Data>
 }
 ```
@@ -120,8 +139,9 @@ Optionally, `editing.reconcileNative({ inputType, beforeText, text }, data)` opt
 ## Example registration
 
 ```js
-import { createColorSwatchPlugin } from '@shelamkoff/rector/inline-plugins/color'
-import { createMentionPlugin } from '@shelamkoff/rector/inline-plugins/mention'
+import { createEditor } from '@shelamkoff/rector-core'
+import { createColorSwatchPlugin } from '@shelamkoff/rector-plugin-color'
+import { createMentionPlugin } from '@shelamkoff/rector-plugin-mention'
 
 const editor = createEditor({
   holder,
@@ -133,7 +153,17 @@ const editor = createEditor({
 })
 ```
 
-For read-only output, register separate `InlineWidgetRenderer` definitions with `EditorRenderer.inlineRenderers`. The editor runtime is never reused as a renderer persistence API.
+For read-only output, pass the matching `InlineWidgetRenderer` definitions in the renderer's `inlineRenderers` option.
+
+```js
+import { EditorRenderer } from '@shelamkoff/rector-renderer'
+import { createColorSwatchRenderer } from '@shelamkoff/rector-renderer-color'
+import { createMentionRenderer } from '@shelamkoff/rector-renderer-mention'
+
+const renderer = new EditorRenderer({
+  inlineRenderers: [createColorSwatchRenderer(), createMentionRenderer()],
+})
+```
 
 ## Ownership and security
 

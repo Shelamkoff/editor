@@ -8,16 +8,16 @@ editLink: false
 
 Renderer for the `paragraph` block. It converts persisted block data into renderer-owned DOM.
 
-The `@shelamkoff/rector/renderer` entry contains the synchronous built-in preset, so `@shelamkoff/carousel` and `@shelamkoff/expose` must be installed before importing it. Passing `blockTypes: []` prevents default renderer construction but does not change ESM module resolution.
-
 ## Usage
 
-```js
-import { EditorRenderer } from '@shelamkoff/rector/renderer'
-import { createParagraphRenderer } from '@shelamkoff/rector/renderer/renderers/paragraph'
+```bash
+npm install @shelamkoff/rector-renderer
+```
 
-const renderer = new EditorRenderer({ classPrefix: 'article', blockTypes: [] })
-renderer.registerRenderer(createParagraphRenderer('article', {}))
+```js
+import { EditorRenderer } from '@shelamkoff/rector-renderer'
+
+const renderer = new EditorRenderer({ classPrefix: 'article' })
 const rendererStyles = renderer.injectStyles()
 renderer.renderTo(documentData, document.querySelector('#article'))
 
@@ -25,6 +25,8 @@ renderer.renderTo(documentData, document.querySelector('#article'))
 renderer.destroy()
 rendererStyles.destroy()
 ```
+
+`EditorRenderer` registers the paragraph renderer by default. To create it directly, add `@shelamkoff/rector-renderer-paragraph` as a dependency and import `createParagraphRenderer` from it.
 
 ## Typical data
 

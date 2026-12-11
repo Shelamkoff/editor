@@ -11,12 +11,12 @@ Mixed image, video, and sanitized HTML slides with ordering controls and respons
 ## Install and register
 
 ```bash
-npm install @shelamkoff/rector
+npm install @shelamkoff/rector-core @shelamkoff/rector-plugin-carousel
 ```
 
 ```js
-import { createEditor } from '@shelamkoff/rector'
-import { createCarouselPlugin } from '@shelamkoff/rector/plugins/carousel'
+import { createEditor } from '@shelamkoff/rector-core'
+import { createCarouselPlugin } from '@shelamkoff/rector-plugin-carousel'
 
 const editor = createEditor({
   holder: document.querySelector('#editor'),
@@ -24,7 +24,7 @@ const editor = createEditor({
 })
 ```
 
-The registered block type is `carousel`. Its factory is also exported by the complete `@shelamkoff/rector/plugins` preset and can be loaded through `@shelamkoff/rector/plugins/async`.
+The registered block type is `carousel`.
 
 ## Data
 
@@ -127,15 +127,15 @@ Choose either `autoplay: true` or `plugins.autoScroll` for a carousel.
 Continuous scrolling stops at the end in a finite layout and wraps when the
 carousel loops.
 
-Every slide requires a stable `id` and a `type` of `image`, `video`, or `html`. Media sources pass the shared URL policy; HTML is sanitized. Without `uploadFile`, images become data URLs and videos use temporary object URLs, so persistent video documents require an uploader. The document renderer requires `@shelamkoff/carousel`.
+Every slide requires a stable `id` and a `type` of `image`, `video`, or `html`. Media sources pass the shared URL policy; HTML is sanitized. Without `uploadFile`, images become data URLs and videos use temporary object URLs, so persistent video documents require an uploader. The renderer package declares `@shelamkoff/carousel` as a dependency.
 
 ## Configuration
 
 Every built-in block plugin accepts two style ownership options: `injectStyles?: boolean` defaults to `true`; set it to `false` when the host bundles that plugin's CSS. `css?: string` adds one host-provided stylesheet URL after the plugin default, or acts as the replacement URL when default injection is disabled.
 
 When automatic styles are disabled, include
-`@shelamkoff/rector/styles/plugins/carousel.css` for authoring and
-`@shelamkoff/rector/styles/renderers/carousel.css` for playback preview and
+`@shelamkoff/rector-plugin-carousel/styles.css` for authoring and
+`@shelamkoff/rector-renderer-carousel/styles.css` for playback preview and
 publication. The renderer stylesheet includes the Carousel dependency styles.
 
 For automatic styles in Vite development, add `@shelamkoff/carousel` to
@@ -219,4 +219,4 @@ Do not remove the editor holder without first calling `editor.destroy()`.
 
 ## Document output
 
-Use the matching renderer from `@shelamkoff/rector/renderer/renderers/carousel`. The VitePress guide documents configuration, commands and history, extension contracts, the current document format, styling, security, and lifecycle in a sequential form.
+Use the matching renderer from `@shelamkoff/rector-renderer-carousel`. The VitePress guide documents configuration, commands and history, extension contracts, the current document format, styling, security, and lifecycle in a sequential form.

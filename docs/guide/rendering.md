@@ -2,14 +2,14 @@
 
 `EditorRenderer` converts saved Rector documents into DOM without mounting editing controls, history, selection, or toolbars. Use it for article pages, previews, exports, and any view that only needs the document result.
 
-Follow the v2 installation steps in [Getting started](/guide/getting-started#install).
-
-The synchronous entry imports the full built-in renderer preset and its `Carousel`, `Expose`, and `Masonry` dependencies. `blockTypes` selects which renderer instances to construct from that preset.
+Use `@shelamkoff/rector-renderer` for read-only pages. It registers the paragraph renderer by default. Add the renderer packages for any other block types your documents contain.
 
 ## Basic usage
 
+This example renders a document containing paragraphs.
+
 ```js
-import { EditorRenderer } from '@shelamkoff/rector/renderer'
+import { EditorRenderer } from '@shelamkoff/rector-renderer'
 
 const renderer = new EditorRenderer({ theme: 'dark' })
 renderer.renderTo(documentData, document.querySelector('#article'))
@@ -23,19 +23,19 @@ The renderer accepts the current document returned by `editor.save()` directly. 
 ## Configuration
 
 ```ts
+import type { DocumentValidationIssue } from '@shelamkoff/rector-model/types'
+import type { InlineWidgetRenderer, LocaleValue } from '@shelamkoff/rector-renderer/types'
+
 interface RendererConfig {
   injectStyles?: boolean
   contentStyles?: readonly string[]
   classPrefix?: string
   throwOnUnknown?: boolean
   theme?: 'dark' | 'light' | 'graphite'
-  onValidationError?: (issue: { readonly blockId?: string; readonly type: string; readonly reason: 'unsupported-document-version' | 'unsupported-data-version' | 'invalid-input' | 'invalid-data' }) => void | Promise<void>
+  onValidationError?: (
+    issue: DocumentValidationIssue & { readonly type: string }
+  ) => void | Promise<void>
   locale?: Record<string, LocaleValue>
-  blockTypes?: BlockType[]
-  blockConfigs?: {
-    poll?: PollRendererConfig
-    [type: string]: unknown
-  }
   inlineRenderers?: InlineWidgetRenderer[]
 }
 ```
@@ -49,8 +49,6 @@ interface RendererConfig {
 | `theme` | `dark` | choose `graphite` to match the editor, or select `light` or `dark` |
 | `onValidationError` | none | receive an immutable, content-free `{ blockId?, type, reason }` notice for invalid registered block data |
 | `locale` | built-in English | flat `renderer.*` message dictionary |
-| `blockTypes` | all built-ins | construct only selected built-in renderers |
-| `blockConfigs` | none | runtime configuration keyed by built-in block type |
 | `inlineRenderers` | none | read-only inline widget projections validated through the same widget schemas as the editor |
 
 `InlineWidgetRenderer.schema` is the same versioned inline-widget schema used by the editor definition. The renderer decodes and validates the canonical payload through that schema before calling `InlineWidgetRenderer.render()`; unknown, malformed, or unsupported widget data is never activated as markup.
@@ -63,42 +61,41 @@ The default fails explicitly when a renderer is missing. Set `throwOnUnknown: fa
 
 Before any registered renderer runs, Rector validates the current block envelope and exact `dataVersion`, then decodes the block through that renderer definition's schema. Malformed data or a version mismatch calls the content-free `onValidationError` observer and throws `InvalidBlockDataError`; it is never converted into an inert known block. `onValidationError` may return a Promise; synchronous throws and rejected Promises are isolated from rendering and do not change rejection. Custom renderers must provide an exact-version schema, so replacing a built-in renderer cannot bypass validation.
 
-`blockConfigs.poll` accepts the same `dataSource`, `compareRevisions`, `onError`, and `maxVoters` runtime options as the Poll editor plugin. `onError` may return a Promise; callback failures are isolated from renderer state. `compareRevisions(next, current)` must return a positive value only when `next` is newer; without it, unequal opaque revisions follow arrival order. The renderer loads and subscribes to current results without changing the supplied document. Call `destroy()` to abort requests and unsubscribe.
+Pass `dataSource`, `compareRevisions`, `onError`, and `maxVoters` as options in the third argument to `createPollRenderer(classPrefix, locale, options)` from `@shelamkoff/rector-renderer-poll`. `onError` may return a Promise; callback failures are isolated from renderer state. `compareRevisions(next, current)` must return a positive value only when `next` is newer; without it, unequal opaque revisions follow arrival order. The renderer loads and subscribes to current results without changing the supplied document. Call `destroy()` to abort requests and unsubscribe.
 
 ## TypeScript contracts
 
-Import runtime values from `@shelamkoff/rector/renderer`. Document and built-in data contracts are shared by editing and rendering through `@shelamkoff/rector/types`; renderer-specific contracts have their own type-only entry:
+Import runtime values from `@shelamkoff/rector-renderer`, shared document types from `@shelamkoff/rector-model/types`, and renderer contracts from `@shelamkoff/rector-renderer/types`.
 
 ```ts
-import { EditorRenderer } from '@shelamkoff/rector/renderer'
+import { EditorRenderer } from '@shelamkoff/rector-renderer'
 import type {
   EditorOutputData,
   EditorBlockData,
   EditorInlineWidget,
-  ParagraphBlock,
-} from '@shelamkoff/rector/types'
+} from '@shelamkoff/rector-model/types'
+import type { ParagraphBlock } from '@shelamkoff/rector-model/shared/blockDataTypes.js'
 import type {
   BlockRenderer,
   BlockRendererDefinition,
   RendererConfig,
   InlineWidgetRenderer,
-} from '@shelamkoff/rector/renderer/types'
+} from '@shelamkoff/rector-renderer/types'
 ```
 
-The shared type entry exports the canonical document envelope `EditorOutputData`, generic block `EditorBlockData`, and inline record `EditorInlineWidget`. It also exports `Block`, `BlockType`, and the payload/item types and named block aliases for all 21 built-ins, including `ParagraphBlock`, `ImageBlock`, `PollBlock`, `GalleryData`, `CarouselData`, and `PersonData`. The neutral data types introduce no runtime editor dependency.
+The model's type entry exports the document envelope `EditorOutputData`, generic block `EditorBlockData`, and inline record `EditorInlineWidget`. Named block types such as `ParagraphBlock`, `ImageBlock`, and `PollBlock` are available from `@shelamkoff/rector-model/shared/blockDataTypes.js`. Editor applications can also import the block types from `@shelamkoff/rector-core/types`.
 
 `editor.save()` returns `EditorOutputData`, which can be passed directly to `renderer.render()` or `renderer.renderTo()`. Use a named block alias for a known built-in payload or `EditorBlockData<'callout', CalloutData>` for an application-defined type. `EditorOutputData<ParagraphBlock>` can describe a document restricted to paragraphs; the generic default also supports custom block types.
 
-The renderer type entry exports `BlockRenderer`, schema-bound `BlockRendererDefinition`, `InlineParser`, `RendererContext`, `InlineWidgetRenderer`, and `RendererConfig`. Poll callbacks and renderer options remain here as `PollDataSource` and `PollRendererConfig`; canonical initial/result data (`PollData`, `PollResults`, `PollVoter`) comes from the shared type entry.
+The renderer type entry exports `BlockRenderer`, schema-bound `BlockRendererDefinition`, `InlineParser`, `RendererContext`, `InlineWidgetRenderer`, and `RendererConfig`. Import `PollDataSource` and `PollRendererConfig` from `@shelamkoff/rector-renderer-poll/types`. The data types `PollData`, `PollResults`, and `PollVoter` are available from `@shelamkoff/rector-model/shared/blockDataTypes.js`.
 
 When updating existing imports, use the canonical names below. These former aliases are removed from the current API:
 
-| Former type | Current type in `@shelamkoff/rector/types` |
+| Former type | Current type in `@shelamkoff/rector-model/types` |
 | --- | --- |
 | `EditorDocument`, renderer `OutputData` | `EditorOutputData` |
 | renderer `OutputBlockData<T, D>` | `EditorBlockData<T, D>` |
 | renderer `InlineWidget<T, D>` | `EditorInlineWidget<T, D>` |
-| renderer built-in types such as `ParagraphBlock` | Same name in the shared type entry |
 
 ## Rendering methods
 
@@ -135,7 +132,19 @@ Use a string or finite number for `revision`, and change it whenever `data`, `tu
 
 ## Registering renderers
 
-Built-in renderers are registered by default. A custom registration must bind rendering to a canonical schema:
+Import the package for a block type and pass the result of its factory to `registerRenderer()`. This example adds headings to the default paragraph support.
+
+```js
+import { EditorRenderer } from '@shelamkoff/rector-renderer'
+import { createHeaderRenderer } from '@shelamkoff/rector-renderer-heading'
+
+const locale = {}
+const renderer = new EditorRenderer({ locale })
+renderer.registerRenderer(createHeaderRenderer(renderer.getClassPrefix(), locale))
+renderer.renderTo(documentData, container)
+```
+
+Supply the canonical block schema when registering a custom renderer.
 
 ```js
 renderer.registerRenderer({
@@ -159,20 +168,21 @@ A block renderer must return a **fresh `HTMLElement` in `context.ownerDocument`*
 
 ## Loading only used block types
 
-For a smaller initial graph, create plugins and renderers from a document or explicit type list through asynchronous entry points.
+Use a dynamic import to load an installed renderer package only when the document contains that block type. Register the renderer before calling `renderTo()`.
 
 ```js
-import { createBlockPluginsAsync, loadBlockPluginDefinition } from '@shelamkoff/rector/plugins/async'
-import { createDefaultRenderersAsync } from '@shelamkoff/rector/renderer/renderers/async'
+import { EditorRenderer } from '@shelamkoff/rector-renderer'
 
-const plugins = await createBlockPluginsAsync(documentData)
-if (!plugins.some(plugin => plugin.type === 'paragraph')) {
-  plugins.unshift(await loadBlockPluginDefinition('paragraph'))
+const locale = {}
+const renderer = new EditorRenderer({ locale })
+
+if (documentData.blocks.some(block => block.type === 'heading')) {
+  const { createHeaderRenderer } = await import('@shelamkoff/rector-renderer-heading')
+  renderer.registerRenderer(createHeaderRenderer(renderer.getClassPrefix(), locale))
 }
-const renderers = await createDefaultRenderersAsync('oe', {}, documentData)
-```
 
-The Paragraph definition supplies an editable default for an empty document or a document containing only non-text blocks. With a document input, the helpers select built-in types. Register any custom extensions separately. With an explicit list of types, an unknown name rejects the request.
+renderer.renderTo(documentData, container)
+```
 
 ## Inline formatting and widgets
 
@@ -187,17 +197,18 @@ HTML-bearing block fields are traversed by `BlockDataSchema.mapRichText()`. Rect
 With the default `injectStyles: true`, the first render automatically acquires the deduplicated base and registered-renderer stylesheet URLs. Destroying the last owned result or calling a full `renderer.destroy()` releases that automatic owner. `getStyleUrls()` exposes the URLs, and `injectStyles()` remains available for explicit preloading; it returns an independent release handle.
 
 ```js
-import '@shelamkoff/rector/styles/renderer.css'
-import '@shelamkoff/rector/renderer/renderers/gallery/styles.css'
+import { EditorRenderer } from '@shelamkoff/rector-renderer'
+import { createGalleryRenderer } from '@shelamkoff/rector-renderer-gallery'
+import '@shelamkoff/rector-renderer/styles.css'
+import '@shelamkoff/rector-renderer-gallery/styles.css'
 
-const renderer = new EditorRenderer({
-  blockTypes: ['gallery'],
-  injectStyles: false,
-})
-renderer.renderTo(documentData, container)
+const locale = {}
+const renderer = new EditorRenderer({ injectStyles: false, locale })
+renderer.registerRenderer(createGalleryRenderer(renderer.getClassPrefix(), locale))
+renderer.renderTo(galleryDocument, container)
 ```
 
-Do not import editor UI CSS for output-only content. Bundler-managed mode uses `@shelamkoff/rector/styles/renderer.css` plus each selected `renderer/renderers/<type>/styles.css` subpath. The all-in-one `@shelamkoff/rector/styles.css` is also available when bundle size is not a concern.
+With `injectStyles: false`, import the base renderer styles and each renderer's `styles.css`. Include `@shelamkoff/rector-renderer-paragraph/styles.css` when rendering paragraphs.
 
 ## Cleanup
 

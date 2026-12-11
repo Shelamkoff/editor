@@ -8,15 +8,17 @@ editLink: false
 
 Renderer for the `spoiler` block. It converts persisted block data into renderer-owned DOM.
 
-The `@shelamkoff/rector/renderer` entry contains the synchronous built-in preset, so `@shelamkoff/carousel` and `@shelamkoff/expose` must be installed before importing it. Passing `blockTypes: []` prevents default renderer construction but does not change ESM module resolution.
-
 ## Usage
 
-```js
-import { EditorRenderer } from '@shelamkoff/rector/renderer'
-import { createSpoilerRenderer } from '@shelamkoff/rector/renderer/renderers/spoiler'
+```bash
+npm install @shelamkoff/rector-renderer @shelamkoff/rector-renderer-spoiler
+```
 
-const renderer = new EditorRenderer({ classPrefix: 'article', blockTypes: [] })
+```js
+import { EditorRenderer } from '@shelamkoff/rector-renderer'
+import { createSpoilerRenderer } from '@shelamkoff/rector-renderer-spoiler'
+
+const renderer = new EditorRenderer({ classPrefix: 'article' })
 renderer.registerRenderer(createSpoilerRenderer('article', {}))
 const rendererStyles = renderer.injectStyles()
 renderer.renderTo(documentData, document.querySelector('#article'))

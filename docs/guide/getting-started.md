@@ -6,11 +6,11 @@ This page builds the smallest complete integration. The following chapters expla
 
 ## Requirements
 
-- current stable Chrome or Chromium for the release-tested editing runtime;
-- Node.js `^20.19.0 || >=22.12.0` for installation and build tooling;
-- an application that can import CSS and ESM packages.
+- Current stable Chrome or Chromium
+- Node.js `^20.19.0 || >=22.12.0` for installation and build tooling
+- An application that can import CSS and ESM packages
 
-Rector depends on native `contenteditable`, Selection/Range, clipboard, focus, keyboard, and composition behavior. The automated release gate currently verifies those semantics in Chrome/Chromium. Firefox and WebKit/Safari may work, but they are not part of the supported browser contract until equivalent native engine gates are added.
+Rector relies on native `contenteditable`, Selection/Range, clipboard, focus, keyboard, and composition behavior. Core CI runs Node.js tests, checks TypeScript declarations, and verifies the installed package archives. The TOC integration suite exercises editor mounting, heading edits, Undo/Redo, and TOC navigation in Chromium. [Core workflow](https://github.com/Shelamkoff/editor/blob/master/.github/workflows/verify.yml) · [TOC integration run](https://github.com/Shelamkoff/rector-toc-plugin/actions/runs/48834549226/job/150157629738)
 
 ## Install
 

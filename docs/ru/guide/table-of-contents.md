@@ -39,10 +39,10 @@ editor.blocks.insert({ type: 'toc' })
 
 Передайте сохранённый результат `editor.save()` как `documentData`. Создайте отдельный источник для каждой отображаемой статьи. Используйте один `anchorPrefix` при регистрации рендерера оглавления и при выводе документа. Если на странице несколько независимых статей, задайте каждой свой префикс. Якоря привязаны к идентификаторам блоков и сохраняются при переименовании заголовков.
 
-Установите пакеты для просмотра.
+Установите пакеты для просмотра. `EditorRenderer` сам регистрирует рендерер абзаца.
 
 ```bash
-npm install @shelamkoff/rector-renderer @shelamkoff/rector-renderer-heading @shelamkoff/rector-renderer-toc
+npm install @shelamkoff/rector-renderer @shelamkoff/rector-renderer-heading @shelamkoff/rector-renderer-paragraph @shelamkoff/rector-renderer-toc
 ```
 
 ```js
@@ -61,4 +61,11 @@ renderTocDocument(renderer, documentData, document.querySelector('#article'), {
 })
 ```
 
-При удалении статьи вызовите `renderer.destroy()` и `publicationSource.destroy()`. Если приложение подключает стили через сборщик, задайте `injectStyles: false` для Rector и плагина оглавления. Импортируйте `@shelamkoff/rector-renderer/styles.css` и `@shelamkoff/rector-renderer-toc/styles.css`. [Документация плагина](https://github.com/Shelamkoff/rector-toc-plugin#readme)
+При удалении статьи вызовите `renderer.destroy()` и `publicationSource.destroy()`. Если приложение подключает стили через сборщик, задайте `injectStyles: false` у рендерера и добавьте эти импорты. [Рендерер оглавления](https://github.com/Shelamkoff/rector-renderer-toc#readme)
+
+```js
+import '@shelamkoff/rector-renderer/styles.css'
+import '@shelamkoff/rector-renderer-paragraph/styles.css'
+import '@shelamkoff/rector-renderer-heading/styles.css'
+import '@shelamkoff/rector-renderer-toc/styles.css'
+```

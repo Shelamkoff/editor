@@ -225,7 +225,7 @@ The editor registers platform-aware keyboard shortcuts inside its root:
 | Undo | `Mod+Z` |
 | Redo | `Mod+Shift+Z` or `Mod+Y` |
 
-`Mod` means Command on macOS and Control on Windows or Linux. Application controls use the same public history through `editor.undo()` and `editor.redo()`. Both return `false` when no step is available or the editor is read-only. Use `editor.canUndo`, `editor.canRedo`, and the `history:changed` event to maintain disabled button state; do not reach into the internal undo manager.
+`Mod` means Command on macOS and Control on Windows or Linux. Application controls use the same public history through `editor.undo()` and `editor.redo()`. In an editable editor both return `false` when there is no corresponding history step. In read-only mode either call throws. Use `editor.canUndo`, `editor.canRedo`, and the `history:changed` event to disable unavailable history controls.
 
 Native undo remains available in ordinary `input` and `textarea` controls owned by a plugin. Editor history takes precedence only when focus belongs to editable document content or editor UI.
 

@@ -11,12 +11,12 @@ Heading levels 2-6 with alignment, inline formatting, inline widgets, paste hand
 ## Install and register
 
 ```bash
-npm install @shelamkoff/rector
+npm install @shelamkoff/rector-core @shelamkoff/rector-plugin-heading
 ```
 
 ```js
-import { createEditor } from '@shelamkoff/rector'
-import { createHeadingPlugin } from '@shelamkoff/rector/plugins/heading'
+import { createEditor } from '@shelamkoff/rector-core'
+import { createHeadingPlugin } from '@shelamkoff/rector-plugin-heading'
 
 const editor = createEditor({
   holder: document.querySelector('#editor'),
@@ -24,7 +24,7 @@ const editor = createEditor({
 })
 ```
 
-The registered block type is `heading`. Its factory is also exported by the complete `@shelamkoff/rector/plugins` preset and can be loaded through `@shelamkoff/rector/plugins/async`.
+The registered block type is `heading`.
 
 The same subpath exports `HEADING_LEVELS`, a read-only array of `{ level, key, icon }` entries for H2-H6. `key` is a plugin-local localization key and `icon` is trusted built-in SVG markup. Use the array when an application-level heading control must expose exactly the levels supported by the plugin; do not mutate its entries.
 
@@ -59,4 +59,4 @@ Do not remove the editor holder without first calling `editor.destroy()`.
 
 ## Document output
 
-Use the matching renderer from `@shelamkoff/rector/renderer/renderers/heading`. The VitePress guide documents configuration, commands and history, extension contracts, the current document format, styling, security, and lifecycle in a sequential form.
+Use the matching renderer from `@shelamkoff/rector-renderer-heading`. The VitePress guide documents configuration, commands and history, extension contracts, the current document format, styling, security, and lifecycle in a sequential form.

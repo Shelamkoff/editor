@@ -11,13 +11,13 @@ Persistent, atomic color sample embedded in a text block. It displays a dot and 
 ## Install and register
 
 ```bash
-npm install @shelamkoff/rector @shelamkoff/color-picker
+npm install @shelamkoff/rector-core @shelamkoff/rector-plugin-paragraph @shelamkoff/rector-plugin-color
 ```
 
 ```js
-import { createEditor } from '@shelamkoff/rector'
-import { createParagraphPlugin } from '@shelamkoff/rector/plugins/paragraph'
-import { createColorSwatchPlugin } from '@shelamkoff/rector/inline-plugins/color'
+import { createEditor } from '@shelamkoff/rector-core'
+import { createParagraphPlugin } from '@shelamkoff/rector-plugin-paragraph'
+import { createColorSwatchPlugin } from '@shelamkoff/rector-plugin-color'
 
 const editor = createEditor({
   holder: document.querySelector('#editor'),
@@ -61,10 +61,25 @@ In read-only mode the widget remains visible but does not open the picker. `edit
 
 ## Styles
 
-The plugin declares the color-picker stylesheet to Rector's shared style registry. With the default `injectStyles: true`, no CSS import is needed. In bundler-managed mode, set `injectStyles: false` on `createEditor()` and import `@shelamkoff/rector/inline-plugins/color/styles.css`. The widget root uses `.oe-ip.oe-ip--color`; its dot and label use `.oe-ip__dot` and `.oe-ip__label`. Scope host overrides under the editor or renderer container.
+The plugin declares the color-picker stylesheet to Rector's shared style registry. With the default `injectStyles: true`, no CSS import is needed. When bundling CSS, set `injectStyles: false` on `createEditor()` and import the core and registered block styles along with `@shelamkoff/rector-plugin-color/styles.css`. The widget root uses `.oe-ip.oe-ip--color`; its dot and label use `.oe-ip__dot` and `.oe-ip__label`. Scope host overrides under the editor or renderer container.
 
 ## Document output
 
-For document output, pass `createColorSwatchRenderer()` in the `inlineRenderers` array passed to `new EditorRenderer()`. The read-only renderer validates the saved payload through the same color widget schema and never mounts the picker.
+```bash
+npm install @shelamkoff/rector-renderer @shelamkoff/rector-renderer-color
+```
+
+```js
+import { EditorRenderer } from '@shelamkoff/rector-renderer'
+import { createColorSwatchRenderer } from '@shelamkoff/rector-renderer-color'
+
+const renderer = new EditorRenderer({
+  inlineRenderers: [createColorSwatchRenderer()],
+})
+```
+
+The read-only renderer validates the saved payload through the same color widget schema and never mounts the picker.
+
+When bundling CSS, include `@shelamkoff/rector-renderer-color/styles.css` with the [renderer styles](/reference/editor/renderers/).
 
 The sequential VitePress guide explains the complete inline-plugin contract, placeholder storage, security rules, command boundary, and cleanup requirements.

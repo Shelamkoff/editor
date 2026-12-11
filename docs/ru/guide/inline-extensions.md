@@ -5,6 +5,13 @@
 ## Контракт inline tool
 
 ```ts
+import type {
+  InlineMutationContext,
+  InlineSelection,
+  InlineSelectionPort,
+  InlineToolActionContext,
+} from '@shelamkoff/rector-model/inline-tools/types.js'
+
 interface InlineTool {
   readonly type: string
   readonly title?: string
@@ -37,14 +44,23 @@ interface InlineTool {
 
 Инструмент форматирования не хранит отдельные данные. Выделение может охватывать несколько зарегистрированных полей форматированного текста одного или нескольких блоков; инструмент доступен только при разрешении каждого затронутого блока. Изменение DOM проходит одной защищённой транзакцией и нормализуется во все затронутые блоки. Поля `plain-text` и вспомогательные поля ввода не форматируются частично. `setTextAlign()` изменяет только `tunes.textAlign` выбранных блоков, не записывая CSS или `data.align` в данные плагина.
 
-Встроенный набор предоставляет `bold`, `italic`, `strikethrough`, `link`, `code`, `marker`, `bgcolor`, `fontSize`, `script`, `align`, `caseTransform` и `clearFormatting`.
+Фабрика `createDefaultInlineTools()` из `@shelamkoff/rector-inline-tools` предоставляет `bold`, `italic`, `strikethrough`, `link`, `code`, `marker`, `bgcolor`, `fontSize`, `script`, `align`, `caseTransform` и `clearFormatting`.
 
 ## Definition inline plugin
 
 ```ts
-interface InlinePluginDefinition<Data> {
+import type {
+  InlineFreshInsertion,
+  InlinePluginRuntime,
+  InlinePluginRuntimeContext,
+  InlineWidgetEditCapability,
+  InlineWidgetPasteCapability,
+  InlineWidgetSchema,
+} from '@shelamkoff/rector-model/plugin-kit/types'
+
+interface InlinePluginDefinition<Data extends object = object> {
   readonly type: string
-  readonly label: { key: string, fallback: string }
+  readonly label: Readonly<{ key: string, fallback: string }>
   readonly icon: string
   readonly styles?: readonly string[]
   readonly trigger?: string
@@ -52,7 +68,10 @@ interface InlinePluginDefinition<Data> {
   toText?(data: Readonly<Data>): string
   readonly paste?: InlineWidgetPasteCapability<Data>
   readonly editing?: InlineWidgetEditCapability<Data>
-  readonly insertion?: { createInitial(): InlineFreshInsertion<Data> }
+  readonly insertion?: Readonly<{
+    createInitial(): InlineFreshInsertion<Data>
+    trailingText?: string
+  }>
   setup(context: InlinePluginRuntimeContext): InlinePluginRuntime<Data>
 }
 ```
@@ -120,8 +139,9 @@ Definition может объявить `trigger` длиной в один Unicod
 ## Пример регистрации
 
 ```js
-import { createColorSwatchPlugin } from '@shelamkoff/rector/inline-plugins/color'
-import { createMentionPlugin } from '@shelamkoff/rector/inline-plugins/mention'
+import { createEditor } from '@shelamkoff/rector-core'
+import { createColorSwatchPlugin } from '@shelamkoff/rector-plugin-color'
+import { createMentionPlugin } from '@shelamkoff/rector-plugin-mention'
 
 const editor = createEditor({
   holder,
@@ -133,7 +153,17 @@ const editor = createEditor({
 })
 ```
 
-Для read-only вывода регистрируйте отдельные `InlineWidgetRenderer` через `EditorRenderer.inlineRenderers`. Runtime редактора не используется как renderer persistence API.
+Для отображения документа передайте соответствующие определения `InlineWidgetRenderer` в параметре `inlineRenderers`.
+
+```js
+import { EditorRenderer } from '@shelamkoff/rector-renderer'
+import { createColorSwatchRenderer } from '@shelamkoff/rector-renderer-color'
+import { createMentionRenderer } from '@shelamkoff/rector-renderer-mention'
+
+const renderer = new EditorRenderer({
+  inlineRenderers: [createColorSwatchRenderer(), createMentionRenderer()],
+})
+```
 
 ## Владение и безопасность
 

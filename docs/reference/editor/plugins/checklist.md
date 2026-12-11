@@ -11,12 +11,12 @@ Checklist with independently checked rich-text items.
 ## Install and register
 
 ```bash
-npm install @shelamkoff/rector
+npm install @shelamkoff/rector-core @shelamkoff/rector-plugin-checklist
 ```
 
 ```js
-import { createEditor } from '@shelamkoff/rector'
-import { createChecklistPlugin } from '@shelamkoff/rector/plugins/checklist'
+import { createEditor } from '@shelamkoff/rector-core'
+import { createChecklistPlugin } from '@shelamkoff/rector-plugin-checklist'
 
 const editor = createEditor({
   holder: document.querySelector('#editor'),
@@ -24,7 +24,7 @@ const editor = createEditor({
 })
 ```
 
-The registered block type is `checklist`. Its factory is also exported by the complete `@shelamkoff/rector/plugins` preset and can be loaded through `@shelamkoff/rector/plugins/async`.
+The registered block type is `checklist`.
 
 ## Data
 
@@ -64,4 +64,4 @@ Do not remove the editor holder without first calling `editor.destroy()`.
 
 ## Document output
 
-Use the matching renderer from `@shelamkoff/rector/renderer/renderers/checklist`. The VitePress guide documents configuration, commands and history, extension contracts, the current document format, styling, security, and lifecycle in a sequential form.
+Use the matching renderer from `@shelamkoff/rector-renderer-checklist`. The VitePress guide documents configuration, commands and history, extension contracts, the current document format, styling, security, and lifecycle in a sequential form.

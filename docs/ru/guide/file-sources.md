@@ -23,9 +23,9 @@ Rector не предполагает наличие сервера, опреде
 Следующий адаптер относится к приложению. `openMediaLibrary()` может показать любое модальное окно, обратиться к любому API и вернуть выбор пользователя. Rector отвечает только за контракт обработчика и изменение документа.
 
 ```js
-import { createImagePlugin } from '@shelamkoff/rector/plugins/image'
-import { createGalleryPlugin } from '@shelamkoff/rector/plugins/gallery'
-import { createCarouselPlugin } from '@shelamkoff/rector/plugins/carousel'
+import { createImagePlugin } from '@shelamkoff/rector-plugin-image'
+import { createGalleryPlugin } from '@shelamkoff/rector-plugin-gallery'
+import { createCarouselPlugin } from '@shelamkoff/rector-plugin-carousel'
 
 const mediaLibraryAction = {
   label: 'Медиатека',
@@ -92,6 +92,8 @@ const carousel = createCarouselPlugin({
 ## Загрузка файлов с устройства
 
 ```js
+import { createImagePlugin } from '@shelamkoff/rector-plugin-image'
+
 const image = createImagePlugin({
   async uploadFile(file, { signal }) {
     const body = new FormData()
@@ -117,6 +119,8 @@ const image = createImagePlugin({
 ### Карусель
 
 ```js
+import { createCarouselPlugin } from '@shelamkoff/rector-plugin-carousel'
+
 createCarouselPlugin({
   uploadFile: persistCarouselFile,
   actions: [{
@@ -136,7 +140,7 @@ createCarouselPlugin({
 ### Прикреплённые файлы
 
 ```js
-import { createAttachesPlugin } from '@shelamkoff/rector/plugins/attaches'
+import { createAttachesPlugin } from '@shelamkoff/rector-plugin-attaches'
 
 createAttachesPlugin({
   uploadFile: persistDownload,
@@ -159,7 +163,7 @@ createAttachesPlugin({
 
 ### Обложка видео
 
-`Embed` использует `uploadFile` и `actions` только для обложки. Само видео выбирается по поддерживаемому адресу YouTube или Vimeo.
+Задайте `uploadFile` и `actions` для обложки через `createEmbedPlugin()` из `@shelamkoff/rector-plugin-embed`. Само видео выбирается по поддерживаемому адресу YouTube или Vimeo.
 
 ## Отмена, история и проверка
 

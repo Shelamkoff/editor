@@ -11,12 +11,12 @@ Raw HTML authoring block.
 ## Install and register
 
 ```bash
-npm install @shelamkoff/rector
+npm install @shelamkoff/rector-core @shelamkoff/rector-plugin-raw
 ```
 
 ```js
-import { createEditor } from '@shelamkoff/rector'
-import { createRawPlugin } from '@shelamkoff/rector/plugins/raw'
+import { createEditor } from '@shelamkoff/rector-core'
+import { createRawPlugin } from '@shelamkoff/rector-plugin-raw'
 
 const editor = createEditor({
   holder: document.querySelector('#editor'),
@@ -24,7 +24,7 @@ const editor = createEditor({
 })
 ```
 
-The registered block type is `raw`. Its factory is also exported by the complete `@shelamkoff/rector/plugins` preset and can be loaded through `@shelamkoff/rector/plugins/async`.
+The registered block type is `raw`.
 
 ## Data
 
@@ -60,4 +60,4 @@ Do not remove the editor holder without first calling `editor.destroy()`.
 
 ## Document output
 
-Use the matching renderer from `@shelamkoff/rector/renderer/renderers/raw`. The VitePress guide documents configuration, commands and history, extension contracts, the current document format, styling, security, and lifecycle in a sequential form.
+Use the matching renderer from `@shelamkoff/rector-renderer-raw`. The VitePress guide documents configuration, commands and history, extension contracts, the current document format, styling, security, and lifecycle in a sequential form.

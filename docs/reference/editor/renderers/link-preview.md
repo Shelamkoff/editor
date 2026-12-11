@@ -8,15 +8,17 @@ editLink: false
 
 Renderer for the `linkPreview` block. It converts persisted block data into renderer-owned DOM.
 
-The `@shelamkoff/rector/renderer` entry contains the synchronous built-in preset, so `@shelamkoff/carousel` and `@shelamkoff/expose` must be installed before importing it. Passing `blockTypes: []` prevents default renderer construction but does not change ESM module resolution.
-
 ## Usage
 
-```js
-import { EditorRenderer } from '@shelamkoff/rector/renderer'
-import { createLinkPreviewRenderer } from '@shelamkoff/rector/renderer/renderers/link-preview'
+```bash
+npm install @shelamkoff/rector-renderer @shelamkoff/rector-renderer-link-preview
+```
 
-const renderer = new EditorRenderer({ classPrefix: 'article', blockTypes: [] })
+```js
+import { EditorRenderer } from '@shelamkoff/rector-renderer'
+import { createLinkPreviewRenderer } from '@shelamkoff/rector-renderer-link-preview'
+
+const renderer = new EditorRenderer({ classPrefix: 'article' })
 renderer.registerRenderer(createLinkPreviewRenderer('article', {}))
 const rendererStyles = renderer.injectStyles()
 renderer.renderTo(documentData, document.querySelector('#article'))

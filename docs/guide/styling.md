@@ -13,8 +13,8 @@ With the default `injectStyles: true`, `createEditor()` acquires:
 Two editors in the same document share one link per URL. The link is removed only after the last owner is destroyed.
 
 ```js
-import { createEditor } from '@shelamkoff/rector'
-import { createParagraphPlugin } from '@shelamkoff/rector/plugins/paragraph'
+import { createEditor } from '@shelamkoff/rector-core'
+import { createParagraphPlugin } from '@shelamkoff/rector-plugin-paragraph'
 
 const editor = createEditor({
   holder,
@@ -25,9 +25,12 @@ const editor = createEditor({
 
 ## Manual style mode
 
-Set editor-level `injectStyles: false` when the host bundles CSS itself:
+For example, set editor-level `injectStyles: false` and import the editor and Paragraph styles when bundling your own CSS.
 
 ```js
+import '@shelamkoff/rector-core/styles.css'
+import '@shelamkoff/rector-plugin-paragraph/styles.css'
+
 const editor = createEditor({
   holder,
   plugins: [createParagraphPlugin({ injectStyles: false })],
@@ -37,7 +40,7 @@ const editor = createEditor({
 
 In manual mode Rector acquires neither core nor definition styles. Import the required files in the host bundle. Built-in factories that expose their own `injectStyles` option can suppress their definition-specific URL as well.
 
-With Vite's default development optimizer and the external TOC plugin, set `injectStyles: false` on both the editor and renderer. Import `@shelamkoff/rector/styles.css` and `@shelamkoff/rector-toc-plugin/styles.css` in the application. [Automatic injection and CSP examples](https://github.com/Shelamkoff/rector-toc-plugin#vite-styles)
+For manual styles with TOC, import `@shelamkoff/rector-toc-plugin/styles.css` alongside the editor styles. In a viewer, set `injectStyles: false` on the renderer and import `@shelamkoff/rector-renderer/styles.css` and the styles of each registered renderer, including `@shelamkoff/rector-renderer-toc/styles.css` for TOC. [TOC plugin](https://github.com/Shelamkoff/rector-toc-plugin#readme) · [TOC renderer](https://github.com/Shelamkoff/rector-renderer-toc#readme)
 
 ## Embedded HTML content
 
@@ -99,7 +102,7 @@ Do not persist or query a block DOM node as application state. Public host code 
 
 The editor defaults to `theme: 'graphite'` and adds `.oe-theme-graphite` to its root. Choose `theme: 'light'` or `theme: 'dark'` to apply the other built-in palettes. An application can supply its own theme name and style the resulting `.oe-theme-<name>` class.
 
-`@shelamkoff/rector/styles/editor.css` bundles the editor palettes. The Graphite palette is also available on its own at `@shelamkoff/rector/styles/themes/graphite.css` for integrations that assemble their own base CSS.
+`@shelamkoff/rector-core/styles.css` bundles the editor palettes. The Graphite palette is also available on its own at `@shelamkoff/rector-core/styles/themes/graphite.css` for integrations that assemble their own base CSS.
 
 Extension CSS should consume the `--oe-*` variables instead of duplicating theme colors.
 
@@ -107,7 +110,7 @@ Extension CSS should consume the `--oe-*` variables instead of duplicating theme
 
 Editor and renderer style ownership are independent. `EditorRenderer` acquires the `styles` URLs of registered block and inline renderers unless its own `injectStyles` is disabled. Destroy the renderer or rendered owner to release those references.
 
-The renderer defaults to `dark`. Set `theme: 'graphite'` to match the editor palette. With automatic styles disabled, `@shelamkoff/rector/styles/renderer.css` provides the base and Graphite styles.
+The renderer defaults to `dark`. Set `theme: 'graphite'` to match the editor palette. With automatic styles disabled, `@shelamkoff/rector-renderer/styles.css` provides the base and Graphite styles.
 
 ## CSS safety
 

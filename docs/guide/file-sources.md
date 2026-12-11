@@ -23,9 +23,9 @@ Rector does not assume a backend, storage provider, or media-library UI. A file-
 The following adapter is application code. `openMediaLibrary()` may show any modal, query any API, and return the user's selection. Rector only owns the callback contract and the resulting document mutation.
 
 ```js
-import { createImagePlugin } from '@shelamkoff/rector/plugins/image'
-import { createGalleryPlugin } from '@shelamkoff/rector/plugins/gallery'
-import { createCarouselPlugin } from '@shelamkoff/rector/plugins/carousel'
+import { createImagePlugin } from '@shelamkoff/rector-plugin-image'
+import { createGalleryPlugin } from '@shelamkoff/rector-plugin-gallery'
+import { createCarouselPlugin } from '@shelamkoff/rector-plugin-carousel'
 
 const mediaLibraryAction = {
   label: 'Media library',
@@ -92,6 +92,8 @@ An action icon is optional. When supplied, pass markup from the same trusted ico
 ## Uploading device files
 
 ```js
+import { createImagePlugin } from '@shelamkoff/rector-plugin-image'
+
 const image = createImagePlugin({
   async uploadFile(file, { signal }) {
     const body = new FormData()
@@ -117,6 +119,8 @@ Without `uploadFile`, `Image` and `Gallery` use data URLs, while `CarouselBlock`
 ### Carousel
 
 ```js
+import { createCarouselPlugin } from '@shelamkoff/rector-plugin-carousel'
+
 createCarouselPlugin({
   uploadFile: persistCarouselFile,
   actions: [{
@@ -136,7 +140,7 @@ Each carousel slide requires a stable, unique `id`. Rector sanitizes media URLs 
 ### Attachments
 
 ```js
-import { createAttachesPlugin } from '@shelamkoff/rector/plugins/attaches'
+import { createAttachesPlugin } from '@shelamkoff/rector-plugin-attaches'
 
 createAttachesPlugin({
   uploadFile: persistDownload,
@@ -159,7 +163,7 @@ createAttachesPlugin({
 
 ### Embed cover
 
-`Embed` uses `uploadFile` and `actions` only for the video cover. The video itself is selected by a supported YouTube or Vimeo URL.
+Configure `uploadFile` and `actions` for the video cover through `createEmbedPlugin()` from `@shelamkoff/rector-plugin-embed`. The video itself is selected by a supported YouTube or Vimeo URL.
 
 ## Cancellation, history, and validation
 

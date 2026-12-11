@@ -4,7 +4,20 @@
 
 ## Public shape
 
+Import `EditorConfig` from `@shelamkoff/rector-core/types`.
+
 ```ts
+import type {
+  BlockPluginDefinition,
+  DiagnosticThresholds,
+  EditorDiagnostic,
+  EditorOutputData,
+  EditorValidationIssue,
+  IEditor,
+  InlinePluginDefinition,
+  InlineTool,
+} from '@shelamkoff/rector-core/types'
+
 interface EditorConfig {
   holder: HTMLElement
   plugins: readonly BlockPluginDefinition[]
@@ -77,9 +90,9 @@ interface EditorConfig {
 Register factory results, not mutable class instances:
 
 ```js
-import { createEditor } from '@shelamkoff/rector'
-import { createParagraphPlugin } from '@shelamkoff/rector/plugins/paragraph'
-import { createQuotePlugin } from '@shelamkoff/rector/plugins/quote'
+import { createEditor } from '@shelamkoff/rector-core'
+import { createParagraphPlugin } from '@shelamkoff/rector-plugin-paragraph'
+import { createQuotePlugin } from '@shelamkoff/rector-plugin-quote'
 
 const editor = createEditor({
   holder,
@@ -95,15 +108,17 @@ A definition may be reused by multiple editor instances. Per-editor state belong
 
 ## Inline-tool preset
 
-Core does not statically install the complete inline-tool set. Import `createDefaultInlineTools` from `@shelamkoff/rector/preset` and pass the result through `inlineTools` when the standard preset is wanted. Individual tools remain available from their dedicated subpath exports.
+`inlineTools` defaults to an empty list. To add the standard tools, call `createDefaultInlineTools()` from `@shelamkoff/rector-inline-tools` and pass its result as `inlineTools`. You can also import individual factories such as `createBoldTool` from `@shelamkoff/rector-inline-tools/bold`.
 
 The preset accepts a translation port separately from the editor's locale. Use the same dictionary for both so tooltips and action panels follow the selected language:
 
 ```js
-import ru from '@shelamkoff/rector/locale/ru'
-import { createDefaultInlineTools } from '@shelamkoff/rector/preset'
+import ru from '@shelamkoff/rector-core/locale/ru'
+import { createDefaultInlineTools } from '@shelamkoff/rector-inline-tools'
 
-const inlineTools = createDefaultInlineTools({ i18n: { t: key => ru[key] ?? key } })
+/** @type {Record<string, string | undefined>} */
+const messages = ru
+const inlineTools = createDefaultInlineTools({ i18n: { t: key => messages[key] ?? key } })
 // Pass { locale: ru, inlineTools } to createEditor with your other options.
 ```
 

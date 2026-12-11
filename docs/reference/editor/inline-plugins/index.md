@@ -12,19 +12,24 @@ Inline plugins store structured data inside text without turning it into opaque 
 
 | Plugin | Package entry | Purpose |
 | --- | --- | --- |
-| [Color](/reference/editor/inline-plugins/color) | `@shelamkoff/rector/inline-plugins/color` | Persisted color sample with an editable value |
-| [Mention](/reference/editor/inline-plugins/mention) | `@shelamkoff/rector/inline-plugins/mention` | Searchable entity mention with host-provided data |
+| [Color](/reference/editor/inline-plugins/color) | `@shelamkoff/rector-plugin-color` | Persisted color sample with an editable value |
+| [Mention](/reference/editor/inline-plugins/mention) | `@shelamkoff/rector-plugin-mention` | Searchable entity mention with host-provided data |
 
 ## Register in the editor
 
+```bash
+npm install @shelamkoff/rector-core @shelamkoff/rector-plugin-paragraph @shelamkoff/rector-plugin-color @shelamkoff/rector-plugin-mention
+```
+
 ```js
-import { createEditor } from '@shelamkoff/rector'
-import { createColorSwatchPlugin } from '@shelamkoff/rector/inline-plugins/color'
-import { createMentionPlugin } from '@shelamkoff/rector/inline-plugins/mention'
+import { createEditor } from '@shelamkoff/rector-core'
+import { createParagraphPlugin } from '@shelamkoff/rector-plugin-paragraph'
+import { createColorSwatchPlugin } from '@shelamkoff/rector-plugin-color'
+import { createMentionPlugin } from '@shelamkoff/rector-plugin-mention'
 
 const editor = createEditor({
   holder,
-  plugins,
+  plugins: [createParagraphPlugin()],
   inlinePlugins: [
     createColorSwatchPlugin(),
     createMentionPlugin({

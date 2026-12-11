@@ -47,7 +47,7 @@ Rector никогда не устанавливает политику по ум
 В этом примере функция принимает текстовый файл размером до 1 МиБ и запрашивает вставку обычного текста. При `replacement.kind: 'text'` редактор экранирует текст для целевого поля форматированного текста.
 
 ```js
-/** @type {import('@shelamkoff/rector/types').PasteCapability<{text: string}>} */
+/** @type {import('@shelamkoff/rector-model/plugin-kit/types').PasteCapability<{text: string}>} */
 const textFilePaste = {
   accepts(input) {
     return input.kind === 'file' && input.file.type === 'text/plain'
@@ -102,7 +102,7 @@ try {
 ```js
 /**
  * @param {(element: HTMLElement, signal: AbortSignal) => () => void} watch
- * @returns {import('@shelamkoff/rector/types').BlockPluginDefinition<{label: string}>['setup']}
+ * @returns {import('@shelamkoff/rector-model/plugin-kit/types').BlockPluginDefinition<{label: string}>['setup']}
  */
 function createLiveBlockSetup(watch) {
   return () => ({
@@ -147,7 +147,7 @@ function createLiveBlockSetup(watch) {
 
 ```js
 /**
- * @param {import('@shelamkoff/rector/types').BlockInstanceContext<{label: string, note: string}>} context
+ * @param {import('@shelamkoff/rector-model/plugin-kit/types').BlockInstanceContext<{label: string, note: string}>} context
  * @param {(signal: AbortSignal) => Promise<string>} loadLabel
  * @returns {Promise<boolean>}
  */

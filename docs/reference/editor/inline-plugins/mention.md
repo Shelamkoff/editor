@@ -10,10 +10,14 @@ Trigger-driven entity search with keyboard navigation, cursor pagination, custom
 
 ## Register in the editor
 
+```bash
+npm install @shelamkoff/rector-core @shelamkoff/rector-plugin-paragraph @shelamkoff/rector-plugin-mention
+```
+
 ```js
-import { createEditor } from '@shelamkoff/rector'
-import { createParagraphPlugin } from '@shelamkoff/rector/plugins/paragraph'
-import { createMentionPlugin } from '@shelamkoff/rector/inline-plugins/mention'
+import { createEditor } from '@shelamkoff/rector-core'
+import { createParagraphPlugin } from '@shelamkoff/rector-plugin-paragraph'
+import { createMentionPlugin } from '@shelamkoff/rector-plugin-mention'
 
 const mention = createMentionPlugin({
   async searchFunction(query, nextPageUrl, { signal }) {
@@ -102,12 +106,27 @@ An input method editor (IME) composition belongs to the mention where it began. 
 
 A fresh commit or replacement of an existing mention is one undo/redo step. Search text, active-row movement, loading state, and opening or closing the popup are transient UI state and do not create commands.
 
-The plugin owns one popup, its document/window listeners, debounce timer, and request controller. Its `styles` declaration is owned centrally by the editor, and `editor.destroy()` releases all runtime resources and automatic style references. In bundler-managed mode, import `@shelamkoff/rector/inline-plugins/mention/styles.css` and create the editor with `injectStyles: false`. Register the mention type once per editor. A definition can be reused across editors; each editor owns a separate runtime.
+The plugin owns one popup, its document/window listeners, debounce timer, and request controller. Its `styles` declaration is owned centrally by the editor, and `editor.destroy()` releases all runtime resources and automatic style references. When bundling CSS, set `injectStyles: false` on `createEditor()` and import the core and registered block styles along with `@shelamkoff/rector-plugin-mention/styles.css`. Register the mention type once per editor. A definition can be reused across editors; each editor owns a separate runtime.
 
 Use `.oe-ip--mention` for saved pills and `.oe-mention-dropdown` plus its child classes for the suggestion UI. `avatar` URLs pass the shared media URL policy, and built-in rows assign names/details through text-safe DOM operations.
 
 ## Document output
 
-Pass `createMentionRenderer()` in the `inlineRenderers` array passed to `new EditorRenderer()`. It is a read-only projection that validates saved mention payloads through the same schema as the editor and does not include search, popup code, or editor listeners. If the editor uses a non-default trigger, pass that same character to the renderer factory, for example `createMentionRenderer('#')`. The trigger is presentation configuration and is not repeated in every saved widget.
+```bash
+npm install @shelamkoff/rector-renderer @shelamkoff/rector-renderer-mention
+```
+
+```js
+import { EditorRenderer } from '@shelamkoff/rector-renderer'
+import { createMentionRenderer } from '@shelamkoff/rector-renderer-mention'
+
+const renderer = new EditorRenderer({
+  inlineRenderers: [createMentionRenderer()],
+})
+```
+
+The renderer validates saved mentions against the same schema as the editor. The plugin owns search, popups, and editor event listeners. Pass the configured trigger to the renderer factory, for example `createMentionRenderer('#')`. The trigger comes from presentation configuration.
+
+When bundling CSS, include `@shelamkoff/rector-renderer-mention/styles.css` with the [renderer styles](/reference/editor/renderers/).
 
 The sequential VitePress guide documents the complete inline-widget contract, storage format, history boundaries, custom plugin creation, security, and cleanup.

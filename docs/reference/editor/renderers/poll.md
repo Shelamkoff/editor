@@ -8,15 +8,17 @@ editLink: false
 
 Renderer for the `poll` block. It converts persisted block data into renderer-owned DOM.
 
-The `@shelamkoff/rector/renderer` entry contains the synchronous built-in preset, so `@shelamkoff/carousel` and `@shelamkoff/expose` must be installed before importing it. Passing `blockTypes: []` prevents default renderer construction but does not change ESM module resolution.
-
 ## Usage
 
-```js
-import { EditorRenderer } from '@shelamkoff/rector/renderer'
-import { createPollRenderer } from '@shelamkoff/rector/renderer/renderers/poll'
+```bash
+npm install @shelamkoff/rector-renderer @shelamkoff/rector-renderer-poll
+```
 
-const renderer = new EditorRenderer({ classPrefix: 'article', blockTypes: [] })
+```js
+import { EditorRenderer } from '@shelamkoff/rector-renderer'
+import { createPollRenderer } from '@shelamkoff/rector-renderer-poll'
+
+const renderer = new EditorRenderer({ classPrefix: 'article' })
 renderer.registerRenderer(createPollRenderer('article', {}, {
   dataSource: {
     load: ({ pollId, signal }) => api.getPollResults(pollId, { signal }),
@@ -79,4 +81,4 @@ When styles are declared, the explicit `EditorRenderer.injectStyles()` call show
 
 The VitePress guide documents renderer ownership, inline widget reconstruction, styles, cleanup, and security boundaries.
 
-The direct factory, synchronous presets and asynchronous loader capture configuration and source methods once before construction or import. Prototype and non-enumerable service methods retain their original receiver. The caller's service state stays mutable, while later method replacement does not change the renderer. This ownership rule also applies when registering a definition directly through `registerRenderer()`.
+The `createPollRenderer()` factory captures its configuration and source methods once. Prototype and non-enumerable service methods retain their original receiver and can read live service state. After registration through `registerRenderer()`, the renderer continues to call the captured methods.

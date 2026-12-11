@@ -11,12 +11,12 @@ Link preview card with seven visual templates and optional application-provided 
 ## Install and register
 
 ```bash
-npm install @shelamkoff/rector
+npm install @shelamkoff/rector-core @shelamkoff/rector-plugin-link-preview
 ```
 
 ```js
-import { createEditor } from '@shelamkoff/rector'
-import { createLinkPreviewPlugin } from '@shelamkoff/rector/plugins/link-preview'
+import { createEditor } from '@shelamkoff/rector-core'
+import { createLinkPreviewPlugin } from '@shelamkoff/rector-plugin-link-preview'
 
 const editor = createEditor({
   holder: document.querySelector('#editor'),
@@ -24,7 +24,7 @@ const editor = createEditor({
 })
 ```
 
-The registered block type is `linkPreview`. Its factory is also exported by the complete `@shelamkoff/rector/plugins` preset and can be loaded through `@shelamkoff/rector/plugins/async`.
+The registered block type is `linkPreview`.
 
 ## Data
 
@@ -75,6 +75,6 @@ Do not remove the editor holder without first calling `editor.destroy()`.
 
 ## Document output
 
-Use the matching renderer from `@shelamkoff/rector/renderer/renderers/link-preview`. The VitePress guide documents configuration, commands and history, extension contracts, the current document format, styling, security, and lifecycle in a sequential form.
+Use the matching renderer from `@shelamkoff/rector-renderer-link-preview`. The VitePress guide documents configuration, commands and history, extension contracts, the current document format, styling, security, and lifecycle in a sequential form.
 
 Automatic metadata enrichment does not restart when Undo, Redo, or a failed command reconstructs a checkpoint. Restored URL controls remain editable; explicitly submitting a URL can start a new request. Custom plugins can use the creation-time `context.restoring` flag to avoid repeating automatic document changes during history reconstruction.

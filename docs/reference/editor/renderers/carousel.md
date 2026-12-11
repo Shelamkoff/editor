@@ -9,15 +9,17 @@ editLink: false
 Renderer for the `carousel` block. It converts persisted block data into renderer-owned DOM.
 The Carousel renderer uses `@shelamkoff/carousel` 2 and its `carouselStylesUrl` export.
 
-The `@shelamkoff/rector/renderer` entry contains the synchronous built-in preset, so `@shelamkoff/carousel` and `@shelamkoff/expose` must be installed before importing it. Passing `blockTypes: []` prevents default renderer construction but does not change ESM module resolution.
-
 ## Usage
 
-```js
-import { EditorRenderer } from '@shelamkoff/rector/renderer'
-import { createCarouselRenderer } from '@shelamkoff/rector/renderer/renderers/carousel'
+```bash
+npm install @shelamkoff/rector-renderer @shelamkoff/rector-renderer-carousel
+```
 
-const renderer = new EditorRenderer({ classPrefix: 'article', blockTypes: [] })
+```js
+import { EditorRenderer } from '@shelamkoff/rector-renderer'
+import { createCarouselRenderer } from '@shelamkoff/rector-renderer-carousel'
+
+const renderer = new EditorRenderer({ classPrefix: 'article' })
 renderer.registerRenderer(createCarouselRenderer('article', {}))
 const rendererStyles = renderer.injectStyles()
 renderer.renderTo(documentData, document.querySelector('#article'))
@@ -65,8 +67,15 @@ Use `options.runtimePreset` in saved data to select a name registered by your
 application. The following example applies the `feature-story` preset when
 that name is saved in the block.
 
+Install `@shelamkoff/carousel` for this example, which imports its `createFocusEffect` factory.
+
+```bash
+npm install @shelamkoff/carousel
+```
+
 ```js
-import { EditorRenderer } from '@shelamkoff/rector/renderer'
+import { EditorRenderer } from '@shelamkoff/rector-renderer'
+import { createCarouselRenderer } from '@shelamkoff/rector-renderer-carousel'
 import { createFocusEffect } from '@shelamkoff/carousel'
 
 const runtimePresets = {
@@ -74,10 +83,8 @@ const runtimePresets = {
     plugins: [createFocusEffect({ scale: 0.9, opacity: 0.7 })],
   }),
 }
-const renderer = new EditorRenderer({
-  blockTypes: ['carousel'],
-  blockConfigs: { carousel: { runtimePresets } },
-})
+const renderer = new EditorRenderer({ classPrefix: 'article' })
+renderer.registerRenderer(createCarouselRenderer('article', {}, { runtimePresets }))
 renderer.renderTo(documentData, document.querySelector('#article'))
 renderer.destroy()
 ```
@@ -101,7 +108,7 @@ assumes their lifecycle. See the upstream contract for runtime factories.
 
 Image and video sources use the media URL policy. HTML slides use the raw HTML
 sanitizer and a scriptless content frame. Supply their CSS text through
-`EditorRenderer({ contentStyles: ['body { font: 20px sans-serif; }'] })`.
+`new EditorRenderer({ contentStyles: ['body { font: 20px sans-serif; }'] })`.
 The output owns the Carousel, subscriptions and embedded HTML. It releases
 them in `destroy()` and declares both the renderer stylesheet and the
 Carousel stylesheet.

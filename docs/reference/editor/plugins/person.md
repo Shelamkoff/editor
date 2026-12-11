@@ -11,12 +11,12 @@ One or more profile cards with cropped avatars, biography, role, and social link
 ## Install and register
 
 ```bash
-npm install @shelamkoff/rector @shelamkoff/cropper
+npm install @shelamkoff/rector-core @shelamkoff/rector-plugin-person
 ```
 
 ```js
-import { createEditor } from '@shelamkoff/rector'
-import { createPersonPlugin } from '@shelamkoff/rector/plugins/person'
+import { createEditor } from '@shelamkoff/rector-core'
+import { createPersonPlugin } from '@shelamkoff/rector-plugin-person'
 
 const editor = createEditor({
   holder: document.querySelector('#editor'),
@@ -24,7 +24,7 @@ const editor = createEditor({
 })
 ```
 
-The registered block type is `person`. Its factory is also exported by the complete `@shelamkoff/rector/plugins` preset and can be loaded through `@shelamkoff/rector/plugins/async`.
+The registered block type is `person`.
 
 ## Data
 
@@ -89,4 +89,4 @@ Do not remove the editor holder without first calling `editor.destroy()`.
 
 ## Document output
 
-Use the matching renderer from `@shelamkoff/rector/renderer/renderers/person`. The VitePress guide documents configuration, commands and history, extension contracts, the current document format, styling, security, and lifecycle in a sequential form.
+Use the matching renderer from `@shelamkoff/rector-renderer-person`. The VitePress guide documents configuration, commands and history, extension contracts, the current document format, styling, security, and lifecycle in a sequential form.

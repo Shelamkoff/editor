@@ -11,12 +11,12 @@ Quotation text with an optional caption.
 ## Install and register
 
 ```bash
-npm install @shelamkoff/rector
+npm install @shelamkoff/rector-core @shelamkoff/rector-plugin-quote
 ```
 
 ```js
-import { createEditor } from '@shelamkoff/rector'
-import { createQuotePlugin } from '@shelamkoff/rector/plugins/quote'
+import { createEditor } from '@shelamkoff/rector-core'
+import { createQuotePlugin } from '@shelamkoff/rector-plugin-quote'
 
 const editor = createEditor({
   holder: document.querySelector('#editor'),
@@ -24,7 +24,7 @@ const editor = createEditor({
 })
 ```
 
-The registered block type is `quote`. Its factory is also exported by the complete `@shelamkoff/rector/plugins` preset and can be loaded through `@shelamkoff/rector/plugins/async`.
+The registered block type is `quote`.
 
 ## Data
 
@@ -57,4 +57,4 @@ Do not remove the editor holder without first calling `editor.destroy()`.
 
 ## Document output
 
-Use the matching renderer from `@shelamkoff/rector/renderer/renderers/quote`. The VitePress guide documents configuration, commands and history, extension contracts, the current document format, styling, security, and lifecycle in a sequential form.
+Use the matching renderer from `@shelamkoff/rector-renderer-quote`. The VitePress guide documents configuration, commands and history, extension contracts, the current document format, styling, security, and lifecycle in a sequential form.

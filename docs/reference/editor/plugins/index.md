@@ -6,7 +6,7 @@ editLink: false
 
 # Block plugins
 
-The package ships 21 editable block plugins. Import a single plugin from `@shelamkoff/rector/plugins/<path>`, the complete synchronous preset from `@shelamkoff/rector/plugins`, or a document-driven subset from `@shelamkoff/rector/plugins/async`.
+Each block plugin has its own package. Pass the definitions for the blocks you need in the `plugins` array when calling `createEditor()`.
 
 | Plugin | Block type | Purpose |
 | --- | --- | --- |
@@ -32,29 +32,39 @@ The package ships 21 editable block plugins. Import a single plugin from `@shela
 | [Poll](/reference/editor/plugins/poll) | `poll` | Single- or multiple-choice poll with local results or an application-provided live data source. |
 | [Person](/reference/editor/plugins/person) | `person` | One or more profile cards with cropped avatars, biography, role, and social links. |
 
-Live, nested tables of contents are available through an external `toc` block and its matching renderer. [Rector TOC integration](https://github.com/Shelamkoff/rector-toc-plugin#readme)
+For automatically updated tables of contents with nested headings, use the `toc` block from `@shelamkoff/rector-toc-plugin` with `@shelamkoff/rector-renderer-toc`. [Rector TOC integration](https://github.com/Shelamkoff/rector-toc-plugin#readme)
 
-## Loading only document types
+## Loading plugins by document type
 
-```js
-import { createBlockPluginsAsync } from '@shelamkoff/rector/plugins/async'
+This example configures an editor for paragraphs and images. It loads the image package when the document contains an image block.
 
-const plugins = await createBlockPluginsAsync(documentData, {
-  image: { uploadFile },
-  gallery: { uploadFile },
-})
+```bash
+npm install @shelamkoff/rector-core @shelamkoff/rector-plugin-paragraph @shelamkoff/rector-plugin-image
 ```
 
-The async loader deduplicates imports and preserves the first-occurrence order from the supplied type list or document. When no source is supplied, it uses the built-in catalog order. A document selects its built-in types, and an explicit list rejects unknown names. Register custom plugins separately. Before mounting the editor, include its default block plugin even when the document contains no block of that type.
+```js
+import { createEditor } from '@shelamkoff/rector-core'
+import { createParagraphPlugin } from '@shelamkoff/rector-plugin-paragraph'
+
+const plugins = [createParagraphPlugin()]
+
+if (documentData.blocks.some(block => block.type === 'image')) {
+  const { createImagePlugin } = await import('@shelamkoff/rector-plugin-image')
+  plugins.push(createImagePlugin({ uploadFile }))
+}
+
+const editor = createEditor({ holder, data: documentData, plugins })
+```
+
+Load the plugins for all other block types in the document before calling `createEditor()`. The editor defaults to `paragraph` when that plugin is registered and falls back to the first plugin in the list. Set `defaultBlock` to a registered type to choose the default explicitly.
 
 ## Configuration ownership
 
 Factories capture their own enumerable configuration properties once and ignore inherited options. Accessor-backed values are validated and used from that capture. Built-in source `actions` and Person `socialResolvers` are copied into owned immutable arrays and records; the caller objects stay mutable. Changing those original lists or records does not change an existing definition. Used record members are captured once, including prototype or non-enumerable accessors. Function callbacks keep their captured implementation and original receiver; RegExp values retain identity, and callbacks may still read live application state.
 
-Poll source methods `load`, `vote` and optional `subscribe` follow the same ownership rule: capture once with the original receiver, preserve live service state, and capture before an asynchronous import.
+The Poll factory captures `load`, `vote`, and the optional `subscribe` methods once. They retain their original receiver and can read live service state.
 
-
-Async plugin loading captures these values before awaiting a dynamic import. A definition can be reused across editors; each editor owns separate runtime resources, operation signals, document data and history.
+A definition can be reused across editors. Each editor owns separate runtime resources, operation signals, document data, and history.
 
 ## Authoring
 
