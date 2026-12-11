@@ -14,7 +14,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Shelamkoff/editor.git",
+    "url": "git+https://github.com/Shelamkoff/rector-distribution.git",
     "directory": "packages/renderer"
   },
   "publishConfig": {
