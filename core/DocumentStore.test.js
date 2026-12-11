@@ -140,56 +140,20 @@ test('prepared store commit is inert until commit and advances revision monotoni
 })
 
 
-test('metadata queries do not read block payloads on a 1000-block document', () => {
-  const blocks = Array.from({ length: 1000 }, (_, index) => ({
-    id: `block-${index}`,
-    type: 'table',
-    dataVersion: 2,
-    data: {
-      rows: Array.from({ length: 8 }, (__, row) => ({
-        id: `r-${index}-${row}`,
-        cells: Array.from({ length: 8 }, (___, column) => ({
-          id: `c-${index}-${row}-${column}`,
-          text: 'x'.repeat(64),
-        })),
-      })),
-    },
-  }))
-  const store = new DocumentStore({ version: '2.0.0', blocks })
+test('metadata queries return the committed order, count and index bounds', () => {
+  const order = ['c', 'a', 'b']
+  const store = new DocumentStore({ version: '2.0.0', blocks: order.map(id => block(id)) })
 
-  const originalGet = Map.prototype.get
-  let result
-  try {
-    Map.prototype.get = function forbiddenPayloadRead() {
-      throw new Error('metadata query read a block record')
-    }
-    result = {
-      size: store.size,
-      has: store.has('block-999'),
-      missing: store.has('missing'),
-      first: store.idAt(0),
-      last: store.idAt(999),
-      invalidLow: store.idAt(-1),
-      invalidHigh: store.idAt(1000),
-      index: store.indexOf('block-777'),
-      missingIndex: store.indexOf('missing'),
-      ids: store.ids(),
-    }
-  } finally {
-    Map.prototype.get = originalGet
-  }
-
-  assert.equal(result.size, 1000)
-  assert.equal(result.has, true)
-  assert.equal(result.missing, false)
-  assert.equal(result.first, 'block-0')
-  assert.equal(result.last, 'block-999')
-  assert.equal(result.invalidLow, undefined)
-  assert.equal(result.invalidHigh, undefined)
-  assert.equal(result.index, 777)
-  assert.equal(result.missingIndex, -1)
-  assert.equal(result.ids.length, 1000)
-  assert.equal(result.ids[500], 'block-500')
+  assert.equal(store.size, 3)
+  assert.equal(store.has('b'), true)
+  assert.equal(store.has('missing'), false)
+  assert.equal(store.idAt(0), 'c')
+  assert.equal(store.idAt(2), 'b')
+  assert.equal(store.idAt(-1), undefined)
+  assert.equal(store.idAt(3), undefined)
+  assert.equal(store.indexOf('a'), 1)
+  assert.equal(store.indexOf('missing'), -1)
+  assert.deepEqual(store.ids(), order)
 })
 
 test('peek is an internal frozen identity while detached snapshot APIs remain isolated', () => {

@@ -233,17 +233,37 @@ for (const payload of payloads) {
   })
 }
 
-test('ordinary successful mode changes keep their current instances and do not author history', () => {
+test('mode recovery and a read-only round trip preserve existing undo and redo', () => {
   const h = fixture()
+  const before = [
+    { id: 'a', type: 'custom', dataVersion: 1, data: { text: 'a' } },
+    { id: 'b', type: 'custom', dataVersion: 1, data: { text: 'b' } },
+  ]
+  const accepted = [{ ...before[0], data: { text: 'Accepted' } }, before[1]]
   try {
-    const originals = h.controls.map(control => control.element)
+    h.runtime.update('a', () => ({ data: { text: 'Accepted' } }), 'host')
+    assert.deepEqual(h.runtime.save().blocks, accepted)
+
+    h.flags.rollbacks.set('a', null)
+    h.flags.armed = true
+    assert.equal(thrown(() => h.runtime.setReadOnly(true)), h.flags.forward)
+    assert.deepEqual(h.modes(), [false, false])
+    assert.deepEqual(h.runtime.save().blocks, accepted)
+    assert.equal(h.runtime.undo(), true)
+    assert.deepEqual(h.runtime.save().blocks, before)
+
+    h.flags.armed = false
+    const owners = h.controls.filter(control => !control.destroyed)
     h.runtime.setReadOnly(true)
     h.runtime.setReadOnly(true)
     assert.deepEqual(h.modes(), [true, true])
     h.runtime.setReadOnly(false)
     assert.deepEqual(h.modes(), [false, false])
-    assert.deepEqual(h.controls.map(control => control.element), originals)
-    assert.deepEqual(h.commits, [])
-    assert.ok(h.controls.every(control => !control.context.signal.aborted && control.destroyed === 0))
+    assert.deepEqual(h.controls.filter(control => !control.destroyed), owners)
+    assert.ok(owners.every(control => !control.context.signal.aborted))
+
+    assert.equal(h.runtime.redo(), true)
+    assert.deepEqual(h.runtime.save().blocks, accepted)
+    assert.deepEqual(h.commits.map(event => event.action), ['commit', 'undo', 'redo'])
   } finally { h.runtime.destroy() }
 })

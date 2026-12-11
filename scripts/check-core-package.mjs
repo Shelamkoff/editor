@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -54,6 +54,10 @@ try {
     '',
   ].join('\n'))
   run('runtime.mjs', [], consumer)
+
+  const modelTest = 'model-document.mjs'
+  await copyFile(join(root, 'tests/package', modelTest), join(consumer, modelTest))
+  run(modelTest, [], consumer)
 
   await writeFile(join(consumer, 'types.ts'), [
     "import { createEditor } from '@shelamkoff/rector-core'",

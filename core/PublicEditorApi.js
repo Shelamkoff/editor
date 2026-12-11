@@ -239,7 +239,9 @@ export class EditorHandle {
 
   insertInlinePlugin(type, data) {
     this.#assertLive()
-    return this.#inlineCommands?.insert?.(type, data) ?? false
+    if (!this.#inlineCommands?.insert || this.#runtime.readOnly || this.#runtime.health === 'failed') return false
+    this.#runtime.assertCommandAuthority('interaction')
+    return this.#inlineCommands.insert(type, data) ?? false
   }
 
   on(type, listener) {

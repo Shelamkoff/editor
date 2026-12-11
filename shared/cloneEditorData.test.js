@@ -11,11 +11,12 @@ test('cloneEditorData isolates nested block data before hydration', () => {
   }
 
   const owned = cloneEditorData(source)
-  const hydrated = checklistDataSchema.mapRichText(owned, text => text.toUpperCase())
-
-  assert.equal(hydrated.items[0].text, 'BEFORE')
-  assert.equal(owned.items[0].text, 'before')
+  owned.items[0].text = 'local edit'
   assert.equal(source.items[0].text, 'before')
+
+  const hydrated = checklistDataSchema.mapRichText(owned, text => text.toUpperCase())
+  assert.equal(hydrated.items[0].text, 'LOCAL EDIT')
+  assert.equal(owned.items[0].text, 'local edit')
 })
 
 test('cloneEditorData rejects values that change meaning in JSON', () => {

@@ -35,4 +35,4 @@ jobs:
           EDITOR_TEST_NATIVE_INSERTION: ${{ matrix.node == '24' }}
       - name: Verify editor history and lifecycle in Chromium
         if: matrix.node == '24'
-        run: node --test tests/browser/history-budget.mjs tests/browser/editor-lifecycle.mjs
+        run: node --test tests/browser/history-budget.mjs tests/browser/editor-lifecycle.mjs tests/browser/validation-reentry.mjs

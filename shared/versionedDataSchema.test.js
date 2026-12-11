@@ -85,21 +85,23 @@ test('versioned data schema rejects removed compatibility options', () => {
 
 test('versioned data schema isolates decode input and normalized output from caller-owned values', () => {
   const source = { nested: { value: 'before' } }
+  let normalized
   const schema = createVersionedDataSchema({
     currentVersion: 1,
     createDefault: () => ({ nested: { value: '' } }),
     normalize(input) {
-      input.nested.value = String(input.nested.value)
+      input.nested.value = input.nested.value.toUpperCase()
+      normalized = input
       return input
     },
   })
 
   const decoded = schema.decode({ dataVersion: 1, data: source })
   assert.deepEqual(source, { nested: { value: 'before' } })
-  assert.deepEqual(decoded.data, { nested: { value: 'before' } })
+  assert.deepEqual(decoded.data, { nested: { value: 'BEFORE' } })
 
   decoded.data.nested.value = 'consumer mutation'
-  assert.deepEqual(source, { nested: { value: 'before' } })
+  assert.deepEqual(normalized, { nested: { value: 'BEFORE' } })
 })
 
 test('versioned data schema rejects non-JSON defaults, inputs and normalized outputs', () => {
@@ -119,6 +121,13 @@ test('versioned data schema rejects non-JSON defaults, inputs and normalized out
     () => schema.decode({ dataVersion: 1, data: { value: Number.POSITIVE_INFINITY } }),
     /finite JSON number/,
   )
+
+  const invalidOutput = createVersionedDataSchema({
+    currentVersion: 1,
+    createDefault: () => ({}),
+    normalize: () => ({ value: undefined }),
+  })
+  assert.throws(() => invalidOutput.encode({ value: 'valid' }), /non-JSON undefined value/)
 })
 
 test('versioned data schema snapshots accessor-backed options and serialized envelope members once', () => {
@@ -322,8 +331,14 @@ test('a frozen lookalike or proxy cannot borrow factory schema ownership', () =>
   const result = schema.encode(source)
   result.data.text = 'modified'
   assert.equal(source.text, 'initial')
-  const factory = createSchema()
-  const proxy = new Proxy(factory, {})
+  const proxy = new Proxy({
+    ...createSchema(),
+    encode: data => ({ dataVersion: 2, data }),
+  }, {})
   const wrapped = snapshotDataSchema(proxy, 'proxy', { validateDefault: false })
-  assert.deepEqual(wrapped.encode({ text: ' body ' }), { dataVersion: 2, data: { text: 'body' } })
+  const proxyInput = { text: 'original' }
+  const encoded = wrapped.encode(proxyInput)
+  assert.deepEqual(encoded, { dataVersion: 2, data: { text: 'original' } })
+  encoded.data.text = 'consumer mutation'
+  assert.equal(proxyInput.text, 'original')
 })
