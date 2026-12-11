@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { getEventListeners } from 'node:events'
 import { setImmediate as settle } from 'node:timers/promises'
 import { createPollRenderer } from './index.js'
 import { createRendererAsync, createDefaultRenderersAsync } from '../async.js'
@@ -50,6 +51,7 @@ function ownerDocument() {
       if (parent) { parent.children[parent.children.indexOf(this)] = next; next.parentNode = parent }
     },
     addEventListener(name, callback) { this.listeners.set(name, callback) },
+    removeEventListener(name, callback) { if (this.listeners.get(name) === callback) this.listeners.delete(name) },
   })
   return doc
 }
@@ -82,11 +84,14 @@ test('retained Poll option and submit controls stay inert after destruction', ()
   const f = mounted({})
   const marker = f.element.children[0].children[0].children[0]
   const submit = f.find('test-poll__submit')
-  assert.ok(marker.listeners.has('click')); assert.ok(submit.listeners.has('click'))
+  const oldMarkerClick = marker.listeners.get('click'), oldSubmitClick = submit.listeners.get('click')
+  assert.equal(typeof oldMarkerClick, 'function'); assert.equal(typeof oldSubmitClick, 'function')
   f.renderer.destroy(f.element)
   f.element.replaceChildren()
-  marker.listeners.get('click')()
-  submit.listeners.get('click')()
+  assert.equal(marker.listeners.has('click'), false); assert.equal(submit.listeners.has('click'), false)
+  // Even a callback retained outside the DOM must have lost its authority.
+  oldMarkerClick()
+  oldSubmitClick()
   assert.deepEqual(f.element.children, [])
 })
 
@@ -96,10 +101,12 @@ test('retained remote Poll submit does not report errors after destruction', () 
     dataSource: { async load() { return emptyResults() }, async vote() { return emptyResults() } },
     onError() { errors++ },
   })
-  const submit = f.find('test-poll__submit')
+  const submit = f.find('test-poll__submit'), oldClick = submit.listeners.get('click')
+  assert.equal(typeof oldClick, 'function')
   f.renderer.destroy(f.element)
   f.element.replaceChildren()
-  submit.listeners.get('click')()
+  assert.equal(submit.listeners.has('click'), false)
+  oldClick()
   assert.equal(errors, 0)
   assert.deepEqual(f.element.children, [])
 })
@@ -246,10 +253,12 @@ test('a replaced renderer Poll ballot cannot change selection or vote', async t 
   await settle()
   const oldMarker = poll.element.querySelectorAll('.test-poll__marker')[1]
   const oldSubmit = poll.find('test-poll__submit')
+  const oldMarkerClick = oldMarker.listeners.get('click'), oldSubmitClick = oldSubmit.listeners.get('click')
 
   publish({ ...revisionResult('2', 1, 3), currentUserVote: ['yes'] })
-  oldMarker.listeners.get('click')()
-  oldSubmit.listeners.get('click')()
+  assert.equal(oldMarker.listeners.has('click'), false); assert.equal(oldSubmit.listeners.has('click'), false)
+  oldMarkerClick()
+  oldSubmitClick()
   assert.deepEqual(votes, [])
   assert.deepEqual(poll.element.querySelectorAll('.test-poll__marker').map(option => option.getAttribute('aria-pressed')), ['true', 'false'])
 
@@ -1573,3 +1582,87 @@ test('renderer Poll does not send a vote if pre-submit inline rendering destroys
   } finally { renderer.destroy(output) }
   assert.equal(releases, 1)
 })
+
+function subscriptionDocument() {
+  const document = ownerDocument(), targets = new Map()
+  const create = document.createElement
+  document.createElement = tag => {
+    const node = create(tag)
+    if (tag === 'button') {
+      const target = new EventTarget()
+      targets.set(node, target)
+      node.addEventListener = target.addEventListener.bind(target)
+      node.removeEventListener = target.removeEventListener.bind(target)
+    }
+    return node
+  }
+  return {
+    document, targets,
+    listeners: node => getEventListeners(targets.get(node), 'click'),
+    click: node => targets.get(node).dispatchEvent(new Event('click')),
+  }
+}
+
+test('rebuilding and destroying Poll releases only its owned click subscriptions', () => {
+  const f = subscriptionDocument()
+  const renderer = createPollRenderer('test', {})
+  const render = () => renderer.render(block, value => ({ textContent: value }), { ownerDocument: f.document })
+  const first = render(), sibling = render()
+  const buttons = output => [...output.querySelectorAll('.test-poll__marker'), output.querySelector('.test-poll__submit')]
+  const selected = output => output.querySelectorAll('.test-poll__marker').map(node => node.getAttribute('aria-pressed'))
+  const old = buttons(first), siblingControls = buttons(sibling)
+  const outside = () => {}
+  for (const control of old) f.targets.get(control).addEventListener('click', outside)
+  const siblingSubscriptions = siblingControls.map(f.listeners)
+  try {
+    assert.ok(old.every(node => f.listeners(node).length > 1))
+    f.click(old[1])
+    assert.deepEqual(selected(first), ['false', 'true'])
+    for (const node of old) assert.deepEqual(f.listeners(node), [outside])
+    assert.deepEqual(siblingControls.map(f.listeners), siblingSubscriptions)
+    const current = buttons(first)
+    assert.ok(current.every(node => f.listeners(node).length > 0))
+    assert.ok(current.every(node => !old.includes(node)))
+    renderer.destroy(first)
+    renderer.destroy(first)
+    for (const node of current) assert.deepEqual(f.listeners(node), [])
+    for (const node of old) assert.deepEqual(f.listeners(node), [outside])
+    f.click(old[0])
+    f.click(current[0])
+    assert.deepEqual(selected(first), ['false', 'true'])
+    f.click(siblingControls[1])
+    assert.deepEqual(selected(sibling), ['false', 'true'])
+  } finally { renderer.destroy(first); renderer.destroy(sibling) }
+})
+
+for (const failureStage of ['inline', 'registration']) {
+  test(`failed Poll build (${failureStage}) releases subscriptions on all provisional controls`, () => {
+    const f = subscriptionDocument(), failure = new Error('provisional build failed')
+    const renderer = createPollRenderer('test', {})
+    const parse = value => ({ textContent: value })
+    const live = renderer.render(block, parse, { ownerDocument: f.document })
+    const liveButtons = [...f.targets.keys()], liveSubscriptions = liveButtons.map(f.listeners)
+    const create = f.document.createElement
+    let provisionalCount = 0
+    f.document.createElement = tag => {
+      const node = create(tag)
+      if (tag === 'button' && ++provisionalCount === 2 && failureStage === 'registration') {
+        const add = node.addEventListener
+        node.addEventListener = (...args) => { add(...args); throw failure }
+      }
+      return node
+    }
+    try {
+      assert.throws(() => renderer.render(block, value => {
+        if (failureStage === 'inline' && value === 'No') throw failure
+        return parse(value)
+      }, { ownerDocument: f.document }), error => error === failure)
+      const provisional = [...f.targets.keys()].filter(node => !liveButtons.includes(node))
+      assert.equal(provisional.length, 2)
+      for (const node of provisional) assert.deepEqual(f.listeners(node), [])
+      assert.deepEqual(liveButtons.map(f.listeners), liveSubscriptions)
+      f.click(live.querySelectorAll('.test-poll__marker')[1])
+      assert.deepEqual(live.querySelectorAll('.test-poll__marker').map(node => node.getAttribute('aria-pressed')), ['false', 'true'])
+    } finally { renderer.destroy(live) }
+  })
+}

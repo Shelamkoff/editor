@@ -43,6 +43,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
    *   loadVersion: number,
    *   voteVersion: number,
    *   buildVersion: number,
+   *   controlDisposers: Array<() => void>,
    *   controller: AbortController | null,
    *   unsubscribe: (() => void) | null,
    *   parseInline: import('../../types').InlineParser,
@@ -135,11 +136,52 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
     }
   }
 
+  /** @param {Array<() => void>} disposers */
+  function releaseControls(disposers) {
+    for (const dispose of disposers.splice(0)) dispose()
+  }
+
   /** @param {HTMLElement} wrapper @param {any} state @param {string | null} [focusedKey] */
   function buildView(wrapper, state, focusedKey) {
     if (states.get(wrapper) !== state) return
     const buildVersion = ++state.buildVersion
     const isCurrent = () => states.get(wrapper) === state && state.buildVersion === buildVersion
+    const previous = state.controlDisposers
+    /** @type {Array<() => void>} */
+    const disposers = []
+    state.controlDisposers = disposers
+    releaseControls(previous)
+    if (!isCurrent()) return
+
+    /** @param {HTMLButtonElement} element @param {string | null} key @param {() => void} listener */
+    const bindControl = (element, key, listener) => {
+      controlOwners.set(element, { wrapper, key })
+      const dispose = () => {
+        controlOwners.delete(element)
+        element.removeEventListener('click', listener)
+      }
+      disposers.push(dispose)
+      try { element.addEventListener('click', listener) }
+      finally { if (!isCurrent()) dispose() }
+      return isCurrent()
+    }
+
+    try { return projectView(wrapper, state, focusedKey, isCurrent, bindControl) }
+    catch (error) {
+      // Only this failed projection is retired, never a reentrant successor.
+      releaseControls(disposers)
+      throw error
+    }
+  }
+
+  /**
+   * @param {HTMLElement} wrapper
+   * @param {any} state
+   * @param {string | null | undefined} focusedKey
+   * @param {() => boolean} isCurrent
+   * @param {(element: HTMLButtonElement, key: string | null, listener: () => void) => boolean} bindControl
+   */
+  function projectView(wrapper, state, focusedKey, isCurrent, bindControl) {
     wrapper.replaceChildren()
     if (!isCurrent()) return
     const contentStyleScope = wrapper.getAttribute(CONTENT_STYLE_OWNER)
@@ -167,14 +209,13 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
       row.className = classes('__option')
       const marker = state.ownerDocument.createElement('button')
       marker.type = 'button'
-      controlOwners.set(marker, { wrapper, key: option.id })
       if (focusedKey === option.id) nextControl = marker
       marker.className = `${classes('__marker')} ${classes(`__marker--${state.data.type}`)}`
       const selected = state.selected.has(option.id)
       marker.setAttribute('aria-pressed', String(selected))
       if (selected) marker.className += ` ${classes('__marker--selected')}`
       marker.disabled = state.submitting
-      marker.addEventListener('click', () => {
+      if (!bindControl(marker, option.id, () => {
         if (!isCurrent() || state.submitting) return
         if (state.data.type === 'single') state.selected = new Set([option.id])
         else if (state.selected.has(option.id)) state.selected.delete(option.id)
@@ -182,7 +223,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
         const confirmed = state.results.currentUserVote ?? []
         state.selectionPending = state.selected.size !== confirmed.length || confirmed.some(id => !state.selected.has(id))
         build(wrapper, state)
-      })
+      })) return
       row.appendChild(marker)
 
       const content = state.ownerDocument.createElement('div')
@@ -269,7 +310,6 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
 
     const submit = state.ownerDocument.createElement('button')
     submit.type = 'button'
-    controlOwners.set(submit, { wrapper, key: null })
     submit.className = classes('__submit')
     const unavailable = state.loading || state.submitting || state.selected.size === 0
     // Keep an owned submit control focusable when its availability changes.
@@ -278,7 +318,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
     const submitText = state.submitting ? t('submitting', 'Submitting…') : t('vote', 'Vote')
     if (!isCurrent()) return
     submit.textContent = submitText
-    submit.addEventListener('click', () => { if (!unavailable && isCurrent()) vote(wrapper, state) })
+    if (!bindControl(submit, null, () => { if (!unavailable && isCurrent()) vote(wrapper, state) })) return
     wrapper.appendChild(submit)
     return focusedKey === null ? submit : nextControl
   }
@@ -423,6 +463,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
     state.connectionVersion++
     state.loadVersion++
     state.voteVersion++
+    releaseControls(state.controlDisposers)
     const controller = state.controller
     const unsubscribe = state.unsubscribe
     state.controller = null
@@ -455,6 +496,7 @@ export function createPollRenderer(classPrefix, locale, config = {}) {
         loadVersion: 0,
         voteVersion: 0,
         buildVersion: 0,
+        controlDisposers: [],
         controller: null,
         unsubscribe: null,
         parseInline,
