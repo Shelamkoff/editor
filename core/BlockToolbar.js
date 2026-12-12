@@ -207,11 +207,16 @@ export class BlockToolbar {
     document.defaultView?.addEventListener('resize', this.#viewportChange)
     const ResizeObserverCtor = document.defaultView?.ResizeObserver
     if (ResizeObserverCtor) {
-      this.#resizeObserver = new ResizeObserverCtor(() => this.#schedulePositionFrame())
+      this.#resizeObserver = new ResizeObserverCtor(entries => {
+        if (this.#toolbar.style.display !== 'none' || entries.some(entry => entry.target === root)) {
+          this.#schedulePositionFrame()
+        }
+      })
       this.#resizeObserver.observe(root)
       // Deferred custom controls can resize the menu without resizing its root.
       this.#resizeObserver.observe(this.#settings)
     }
+    this.refresh()
   }
 
   get dragHandle() {
@@ -237,13 +242,20 @@ export class BlockToolbar {
   }
 
   refresh() {
-    if (this.#destroyed || this.#runtime.readOnly || this.#toolbar.style.display === 'none') return
+    if (this.#destroyed || this.#runtime.readOnly) return
+    const rootRect = this.#root.getBoundingClientRect()
+    const viewportWidth = this.#root.ownerDocument.defaultView?.innerWidth ?? Infinity
+    const rightLimit = rootRect.right - viewportWidth + 8
+    const blockInset = this.#root.classList.contains('oe-editor--mobile') ? 0 : Math.max(0, rightLimit + 52)
+    // The part of the toolbar that cannot fit outside the editor has its own lane.
+    this.#root.style.setProperty('--oe-block-toolbar-inset-right', blockInset + 'px')
+    if (this.#toolbar.style.display === 'none') return
     const block = this.#currentId ? this.#view.element(this.#currentId) : null
     if (!block) {
       this.hide()
       return
     }
-    this.#position(block)
+    this.#position(block, rootRect, rightLimit)
     if (this.#toolbox.style.display !== 'none') this.#positionPopup(this.#toolbox)
     if (this.#settings.style.display !== 'none') this.#positionPopup(this.#settings)
     // Geometry includes the projection's visual transform until its animation ends.
@@ -255,8 +267,7 @@ export class BlockToolbar {
   }
 
   #schedulePositionFrame() {
-    if (this.#destroyed || this.#runtime.readOnly || this.#toolbar.style.display === 'none'
-      || this.#positionFrame !== null) return
+    if (this.#destroyed || this.#runtime.readOnly || this.#positionFrame !== null) return
     const view = this.#root.ownerDocument.defaultView
     if (!view) return
     // Positioning can change an observed menu's dimensions. Apply layout
@@ -278,10 +289,12 @@ export class BlockToolbar {
   setReadOnly(value) {
     if (this.#destroyed) return
     if (value) {
+      this.#root.style.removeProperty('--oe-block-toolbar-inset-right')
       this.hide()
       return
     }
     if (this.#currentId) this.showFor(this.#currentId)
+    else this.refresh()
   }
 
   hide() {
@@ -347,6 +360,7 @@ export class BlockToolbar {
     this.#destroyed = true
     this.#cancelPositionFrame()
     this.#resizeObserver?.disconnect()
+    this.#root.style.removeProperty('--oe-block-toolbar-inset-right')
     this.#root.ownerDocument.removeEventListener('mousedown', this.#documentMouseDown, true)
     this.#root.ownerDocument.removeEventListener('mouseup', this.#documentMouseUp, true)
     this.#root.ownerDocument.removeEventListener('focusout', this.#documentFocusOut)
@@ -1008,20 +1022,18 @@ export class BlockToolbar {
     this.#backdrop.setAttribute('aria-hidden', String(!open))
   }
 
-  #position(block) {
+  #position(block, rootRect, rightLimit) {
     if (this.#root.classList.contains('oe-editor--mobile')) {
       if (this.#toolbar.parentElement !== block) block.append(this.#toolbar)
       for (const property of ['position', 'top', 'bottom', 'left', 'right']) this.#toolbar.style[property] = ''
       return
     }
     if (this.#toolbar.parentElement !== this.#root) this.#root.append(this.#toolbar)
-    const rootRect = this.#root.getBoundingClientRect()
     const blockRect = block.getBoundingClientRect()
     this.#toolbar.style.position = 'absolute'
     this.#toolbar.style.top = `${Math.max(0, blockRect.top - rootRect.top)}px`
     this.#toolbar.style.left = 'auto'
-    const viewportWidth = this.#root.ownerDocument.defaultView?.innerWidth ?? Infinity
-    this.#toolbar.style.right = `${Math.max(rootRect.right - blockRect.right - 52, rootRect.right - viewportWidth + 8)}px`
+    this.#toolbar.style.right = Math.max(rootRect.right - blockRect.right - 52, rightLimit) + 'px'
   }
 
   #positionPopup(popup) {

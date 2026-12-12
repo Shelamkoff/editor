@@ -12,7 +12,11 @@ class FakeElement {
     this.listeners = new Map()
     this.attributes = new Map()
     this.dataset = {}
-    this.style = { display: '' }
+    this.style = {
+      display: '',
+      setProperty(name, value) { this[name] = String(value) },
+      removeProperty(name) { delete this[name] },
+    }
     this.className = ''
     this.classList = {
       add() {}, remove() {}, toggle() {}, contains() { return false },
@@ -315,7 +319,7 @@ function resizeFixture() {
   })
   let top = 60
   h.block.getBoundingClientRect = () => ({ top, bottom: top + 30, left: 0, right: 500, width: 500, height: 30 })
-  return { ...h, frames, notify: () => notify(), move: value => { top = value },
+  return { ...h, frames, notify: () => notify([{ target: h.settings }]), move: value => { top = value },
     get disconnected() { return disconnected },
     flush() { for (const [id, callback] of [...frames]) { frames.delete(id); callback(0) } },
   }

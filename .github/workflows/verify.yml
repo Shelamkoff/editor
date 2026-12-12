@@ -46,5 +46,6 @@ jobs:
           tests/browser/keyboard-focus.mjs
           tests/browser/stale-slash.mjs
           tests/browser/touch-drag.mjs
+          tests/browser/toolbar-viewport-gutter.mjs
           tests/browser/ready-observers.mjs
           tests/browser/selection-inline-reference.mjs
