@@ -13,6 +13,7 @@
   --oe-border-hover: #484848;
   --oe-text-1: #f0f0f0;
   --oe-text-2: #c5c5c5;
+  --oe-text-muted: #aeaeae;
   --oe-text-3: #a0a0a0;
   --oe-accent: #2b549b;
   --oe-accent-alpha: #222f46;
@@ -22,6 +23,7 @@
   --oe-field-border: #808080;
   --oe-field-border-hover: #969696;
   --oe-field-disabled-bg: #292929;
+  --oe-field-caret: #ffffff;
   --oe-accent-hover: #3564ae;
   --oe-warning-icon: #e6c064;
   --oe-warning-bg: #382d1e;
@@ -36,6 +38,9 @@
   --oe-danger-light: #ffadb0;
   --oe-danger-alpha: #3b2424;
   --oe-text-on-accent: #fff;
+  --oe-dialog-border: var(--oe-border-hover);
+  --oe-overlay: color-mix(in srgb, var(--oe-bg) 78%, transparent);
+  --oe-overlay-dark: var(--oe-overlay);
   --oe-code-inline-bg: var(--oe-surface-elevated);
   --oe-code-inline-text: var(--oe-accent-text);
 
@@ -47,9 +52,13 @@
   color-scheme: dark;
   --er-bg: #191919;
   --er-surface: #1f1f1f;
+  --er-preview-bg: var(--er-surface);
+  --er-surface-raised: #303030;
   --er-surface-hover: #343434;
   --er-border: #383838;
   --er-border-hover: #484848;
+  --er-dialog-border: 1px solid var(--er-border-hover);
+  --er-overlay: color-mix(in srgb, var(--er-bg) 78%, transparent);
   --er-text-1: #f0f0f0;
   --er-text-2: #c5c5c5;
   --er-text-3: #a0a0a0;
@@ -64,7 +73,7 @@
   --er-code-bar-bg: #272727;
   --er-code-copy-color: var(--er-text-2);
   --er-code-success: #4dc58a;
-  --er-code-inline-bg: #303030;
+  --er-code-inline-bg: var(--er-surface-raised);
   --er-code-inline-text: var(--er-accent-text);
   --er-quote-bg: #222f46;
   --er-quote-border: #314264;
@@ -75,7 +84,7 @@
   --er-embed-placeholder: var(--er-surface);
   --er-embed-placeholder-icon: var(--er-text-3);
 
-  background-color: var(--er-bg);
+  background-color: var(--er-preview-bg);
   accent-color: var(--er-accent);
 }
 
