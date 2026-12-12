@@ -327,7 +327,7 @@
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
-  border-radius: var(--oe-radius) var(--oe-radius) 0 0;
+  border-radius: var(--oe-dialog-radius, var(--oe-radius)) var(--oe-dialog-radius, var(--oe-radius)) 0 0;
   box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.5);
   z-index: 10001;
   transform: translateY(100%);
@@ -424,7 +424,7 @@
   list-style: none;
   background: var(--oe-toolbar-bg);
   border: 1px solid var(--oe-toolbar-border);
-  border-radius: var(--oe-radius);
+  border-radius: var(--oe-popup-radius, var(--oe-radius));
   box-shadow: var(--oe-toolbar-shadow);
   outline: none;
 }
@@ -498,7 +498,7 @@
   z-index: 20;
   background: var(--oe-toolbar-bg);
   border: 1px solid var(--oe-toolbar-border);
-  border-radius: var(--oe-radius);
+  border-radius: var(--oe-popup-radius, var(--oe-radius));
   box-shadow: var(--oe-toolbar-shadow);
   overflow: visible;
   box-sizing: border-box;
@@ -626,7 +626,7 @@
   font-family: var(--oe-font), sans-serif;
   color: var(--oe-text-2);
   white-space: nowrap;
-  border-radius: var(--oe-radius-sm);
+  border-radius: var(--oe-control-radius);
   transition: color var(--oe-transition), background var(--oe-transition);
 }
 
@@ -660,7 +660,7 @@
   width: 160px;
   background: var(--oe-toolbar-bg);
   border: 1px solid var(--oe-toolbar-border);
-  border-radius: var(--oe-radius);
+  border-radius: var(--oe-popup-radius, var(--oe-radius));
   box-shadow: var(--oe-toolbar-shadow);
   z-index: 30;
   overflow: hidden;
@@ -997,7 +997,7 @@
   padding: 4px;
   background: var(--oe-toolbar-bg);
   border: 1px solid var(--oe-toolbar-border);
-  border-radius: var(--oe-radius);
+  border-radius: var(--oe-popup-radius, var(--oe-radius));
   box-shadow: var(--oe-toolbar-shadow);
   z-index: 1;
 }
@@ -1014,7 +1014,7 @@
   list-style: none;
   background: var(--oe-toolbar-bg);
   border: 1px solid var(--oe-toolbar-border);
-  border-radius: var(--oe-radius);
+  border-radius: var(--oe-popup-radius, var(--oe-radius));
   box-shadow: var(--oe-toolbar-shadow);
   z-index: 1;
   max-height: 224px;
@@ -1141,7 +1141,7 @@
   list-style: none;
   background: var(--oe-toolbar-bg);
   border: 1px solid var(--oe-toolbar-border);
-  border-radius: var(--oe-radius);
+  border-radius: var(--oe-popup-radius, var(--oe-radius));
   box-shadow: var(--oe-toolbar-shadow);
   outline: none;
 }
@@ -1270,7 +1270,7 @@
   list-style: none;
   background: var(--oe-toolbar-bg);
   border: 1px solid var(--oe-toolbar-border);
-  border-radius: var(--oe-radius);
+  border-radius: var(--oe-popup-radius, var(--oe-radius));
   box-shadow: var(--oe-toolbar-shadow);
 }
 

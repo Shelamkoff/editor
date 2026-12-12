@@ -354,13 +354,20 @@ watch(editorTheme, (theme, previousTheme) => {
 }
 
 .ld-editor {
-  padding: 24px 60px 24px 24px;
+  padding: var(--cy-space-6) 60px var(--cy-space-6) var(--cy-space-6);
   min-height: 280px;
 }
 
 .ld-preview {
-  padding: 24px;
+  padding: var(--cy-space-6);
   min-height: 280px;
+}
+
+@media (width < 768px) {
+  .ld-editor,
+  .ld-preview {
+    padding: var(--cy-space-4);
+  }
 }
 
 </style>

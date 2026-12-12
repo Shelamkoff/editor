@@ -35,12 +35,24 @@ async function observe() {
     const [graphite, light] = mounts.map(({ holder }) => {
       const editor = holder.querySelector('.oe-editor')
       const backdrop = holder.querySelector('.oe-offcanvas-backdrop')
+      const style = getComputedStyle(editor)
       return {
-        canvas: getComputedStyle(editor).backgroundColor,
+        canvas: style.backgroundColor,
+        controls: {
+          standard: style.getPropertyValue('--oe-control-height').trim(),
+          compact: style.getPropertyValue('--oe-control-height-compact').trim(),
+          radius: style.getPropertyValue('--oe-control-radius').trim(),
+        },
         backdrop: pixel(getComputedStyle(backdrop).backgroundColor),
       }
     })
-    result.textContent = JSON.stringify({ graphite, light, paletteBackdrop: pixel('rgb(25 25 25 / 78%)') })
+    const preview = document.createElement('article')
+    preview.className = 'editor-content editor-content--graphite'
+    document.body.append(preview)
+    result.textContent = JSON.stringify({
+      graphite, light, paletteBackdrop: pixel('rgb(25 25 25 / 78%)'),
+      previewBackground: getComputedStyle(preview).backgroundColor,
+    })
   } finally {
     for (const { editor } of mounts) editor.destroy()
   }

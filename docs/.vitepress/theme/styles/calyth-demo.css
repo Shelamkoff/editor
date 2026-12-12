@@ -71,7 +71,7 @@
 }
 
 .VPLocalSearchBox.calyth-demo-surface {
-  --vp-local-search-bg: var(--cy-color-bg-surface);
+  --vp-local-search-bg: var(--cy-dialog-background);
   --vp-local-search-result-bg: transparent;
   --vp-local-search-result-selected-bg: var(--cy-color-bg-selected);
   --vp-local-search-highlight-bg: var(--cy-color-bg-control);
@@ -79,18 +79,19 @@
 }
 
 .VPLocalSearchBox.calyth-demo-surface .backdrop {
-  background: color-mix(in srgb, var(--cy-color-bg-backdrop) 83%, transparent);
+  background: color-mix(in srgb, var(--cy-dialog-backdrop) 78%, transparent);
   backdrop-filter: none;
 }
 
 .VPLocalSearchBox.calyth-demo-surface .shell {
-  width: min(32rem, calc(100% - 32px));
-  max-height: min(78dvh, 670px);
+  width: min(var(--cy-dialog-width), calc(100% - 2 * var(--cy-space-4)));
+  max-height: min(78dvh, var(--cy-dialog-max-height));
   margin: min(15vh, 135px) auto auto;
   padding: 0;
   gap: 0;
   overflow: hidden;
-  border-radius: var(--cy-radius-control);
+  border: var(--cy-control-border-width) solid var(--cy-dialog-border);
+  border-radius: var(--cy-radius-card);
 }
 
 .VPLocalSearchBox.calyth-demo-surface .search-bar {
@@ -98,7 +99,7 @@
   padding: 0 var(--cy-space-3);
   background: transparent;
   border: 0;
-  border-bottom: 1px solid var(--cy-color-border-subtle);
+  border-bottom: var(--cy-control-border-width) solid var(--cy-dialog-divider);
   border-radius: 0 !important;
   gap: var(--cy-space-2);
   min-height: var(--cy-control-height-sm);
@@ -122,6 +123,7 @@
   min-width: var(--cy-control-height-sm);
   min-height: var(--cy-control-height-sm);
   padding: 0;
+  border-radius: var(--cy-radius-control);
   background: transparent;
 }
 
@@ -144,7 +146,7 @@
 }
 
 .VPLocalSearchBox.calyth-demo-surface :is(.results, .search-keyboard-shortcuts) {
-  background: var(--cy-color-bg-surface);
+  background: var(--cy-dialog-background);
 }
 
 .VPLocalSearchBox.calyth-demo-surface .result {
