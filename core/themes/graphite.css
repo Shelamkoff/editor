@@ -1,6 +1,14 @@
-/* Color roles from Palm UI Graphite (palmui/tokens, tokens/themes/graphite.json). */
+/* Palm UI Graphite palette and geometry (tokens/themes/graphite.json and tokens/foundation.json). */
 .oe-editor.oe-theme-graphite {
   color-scheme: dark;
+  --oe-control-height: 44px;
+  --oe-control-height-compact: 36px;
+  --oe-control-icon-size: var(--oe-control-height-compact);
+  --oe-control-textarea-height: 112px;
+  --oe-control-radius: 9px;
+  --oe-popup-radius: 9px;
+  --oe-dialog-radius: 18px;
+  --oe-dialog-close-size: var(--oe-control-height);
   --oe-bg: #191919;
   --oe-card: #1f1f1f;
   --oe-card-hover: #272727;
@@ -48,16 +56,31 @@
   accent-color: var(--oe-accent);
 }
 
+.oe-editor.oe-theme-graphite :where(.oe-source-editor, .oe-image__dropdown-panel, .oe-settings-drawer) {
+  --oe-control-height: var(--oe-control-height-compact);
+  --oe-control-textarea-height: 96px;
+}
+
+.oe-editor.oe-theme-graphite .oe-color-dropdown :is(.oe-color-hex, .oe-color-format) {
+  font-size: var(--oe-control-font-size);
+}
+
+.oe-editor.oe-theme-graphite .oe-color-dropdown .oe-color-btn {
+  border-radius: var(--oe-control-radius);
+}
+
 .editor-content.editor-content--graphite {
   color-scheme: dark;
   --er-bg: #191919;
   --er-surface: #1f1f1f;
-  --er-preview-bg: var(--er-surface);
   --er-surface-raised: #303030;
   --er-surface-hover: #343434;
   --er-border: #383838;
   --er-border-hover: #484848;
   --er-dialog-border: 1px solid var(--er-border-hover);
+  --er-dialog-radius: 18px;
+  --er-dialog-close-size: 44px;
+  --er-control-radius: 9px;
   --er-overlay: color-mix(in srgb, var(--er-bg) 78%, transparent);
   --er-text-1: #f0f0f0;
   --er-text-2: #c5c5c5;
@@ -84,7 +107,6 @@
   --er-embed-placeholder: var(--er-surface);
   --er-embed-placeholder-icon: var(--er-text-3);
 
-  background-color: var(--er-preview-bg);
   accent-color: var(--er-accent);
 }
 
