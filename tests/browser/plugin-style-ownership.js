@@ -1,3 +1,5 @@
+import { createBgColorTool } from '../../inline-tools/colorPicker.js'
+import { colorPickerStylesUrl } from '@shelamkoff/color-picker'
 import * as plugins from '../../plugins/index.js'
 import { EditorRenderer } from '../../renderer/index.js'
 import { test, make, blockElement, editorRoot, equal, run } from './regressions/harness.js'
@@ -36,7 +38,8 @@ test('Graphite is the editor default and shares its stylesheet with an opted-in 
     equal(getComputedStyle(root).backgroundColor, 'rgb(25, 25, 25)')
     equal(getComputedStyle(root).color, 'rgb(240, 240, 240)')
     equal(getComputedStyle(root).colorScheme, 'dark')
-    equal(getComputedStyle(output).backgroundColor, 'rgb(25, 25, 25)')
+    equal(getComputedStyle(output).getPropertyValue('--er-bg').trim(), '#191919')
+    equal(getComputedStyle(output).backgroundColor, 'rgba(0, 0, 0, 0)', 'Preview must preserve its host background')
     equal(getComputedStyle(output).color, 'rgb(240, 240, 240)')
     equal(getComputedStyle(output).getPropertyValue('--er-surface-hover').trim(), '#343434')
     equal((await settledStyle(root.querySelector('.oe-checklist__checkbox'))).borderColor, 'rgb(140, 140, 140)')
@@ -68,7 +71,28 @@ test('Graphite uses its foreground accent for media controls', async () => {
   button.focus()
   const style = await settledStyle(button)
   equal(style.color, 'rgb(155, 188, 255)')
-  equal(style.outlineColor, 'rgb(109, 154, 251)')
+  equal(style.getPropertyValue('--oe-border-focus').trim(), '#aeaeae')
+  equal(style.outlineColor, 'rgb(174, 174, 174)')
+  equal(style.outlineStyle, 'solid')
+})
+
+test('Background tool owns its picker stylesheet across editors without a swatch plugin', async () => {
+  const withTool = injectStyles => make(undefined, { injectStyles, inlineTools: [createBgColorTool('Color')] })
+  const manual = withTool(false)
+  const count = () => links(colorPickerStylesUrl).length
+  try {
+    equal(count(), 0, 'Manual style mode acquired the color picker stylesheet')
+    const first = withTool(true)
+    const second = withTool(true)
+    try {
+      await waitForStyles(document)
+      equal(count(), 1, 'Expected one stylesheet for two background tools')
+      equal(getComputedStyle(editorRoot(first).querySelector('.oe-color-dropdown')).position, 'absolute')
+      first.destroy()
+      equal(count(), 1, 'Destroying the first editor removed the second editor’s styles')
+    } finally { first.destroy(); second.destroy() }
+    equal(count(), 0, 'The last background tool left its stylesheet mounted')
+  } finally { manual.destroy() }
 })
 
 for (const [name, factory] of Object.entries(plugins)) {

@@ -258,6 +258,38 @@ for (const cross of [false, true]) {
   }
 }
 
+test('native font size selector closes on the second click and retains author selection', async () => {
+  const editor = make([para('a', 'Alpha tail')], {
+    injectStyles: true,
+    inlineTools: createDefaultInlineTools({ types: ['fontSize'] }),
+  })
+  const before = editor.save().blocks
+  const root = editorRoot(editor)
+  const field = editableField(editor, 'a')
+  const trigger = root.querySelector('button[data-tool="fontSize"]')
+  const panel = root.querySelector('.oe-font-size-dropdown')
+  await clickNative(field)
+  select(field, 1, 4)
+  await clickNative(trigger)
+  assert(panel.getBoundingClientRect().height > 0, 'First click did not open the font size dropdown')
+  equal(document.activeElement, panel.querySelector('input'), 'The size input did not receive focus')
+
+  await clickNative(trigger)
+  equal(panel.getBoundingClientRect().height, 0, 'Second click left the font size dropdown visible')
+  equal(document.activeElement, field, 'Closing did not return focus to the author')
+  equal(window.getSelection().toString(), 'lph', 'Closing lost the selected text')
+  equal(editor.save().blocks, before, 'Closing changed the document')
+  equal(editor.canUndo, false, 'Closing added an undo step')
+
+  await clickNative(trigger)
+  const size = [...panel.querySelectorAll('button')].find(button => button.textContent.trim() === '18px')
+  await clickNative(size)
+  equal(editor.save().blocks[0].data.text, 'A<span style="font-size: 18px;">lph</span>a tail')
+  editor.undo()
+  equal(editor.save().blocks, before)
+  equal(editor.canUndo, false, 'Applying contained more than one undo step')
+})
+
 test('native action panel closure revokes retained mutation before the next selection event', async () => {
   let calls = 0
   const tool = { ...createDefaultInlineTools({ types: ['bold'] })[0], renderActions(ctx) {
@@ -1938,6 +1970,15 @@ test('canonical save and replay distinguish literal inline IDs from owned occurr
   }
 })
 
+
+test('replacing one widget with text cannot create a duplicate of another widget', () => {
+  const one = { type: 'mention', dataVersion: 1, data: { id: '1', name: 'One' } }
+  const other = { type: 'mention', dataVersion: 1, data: { id: '2', name: 'Two' } }
+  const inline = { one, other }
+  const expected = 'A <span class="oe-inline-literal">{{other}}</span> B {{other}}'
+  equal(replaceRichTextReference('A {{one}} B {{other}}', inline, 'one', '{{other}}', document), expected)
+  equal(replaceRichTextReference('A {{oth{{one}}er}} B {{other}}', inline, 'one', '', document), expected)
+})
 
 test('canonical literal inline markers remain plain text through transforms and read-only rendering', () => {
   const ref='{{inline-1}}'

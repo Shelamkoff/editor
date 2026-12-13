@@ -136,7 +136,7 @@ const heroLogoUrl = withBase('/logo.svg')
 </script>
 
 <template>
-  <div class="home-page">
+  <main class="home-page">
     <section class="hero" aria-labelledby="home-title">
       <div class="hero__container sec__container">
         <h1 id="home-title" class="hero__title">
@@ -213,18 +213,19 @@ const heroLogoUrl = withBase('/logo.svg')
         </div>
       </div>
     </section>
+  </main>
 
-    <footer class="home-footer">
-      <div class="sec__container home-footer__content">
-        <small>{{ texts.footerText }}</small>
-        <small>© 2026 Shelamkoff</small>
-      </div>
-    </footer>
-  </div>
+  <footer class="home-footer">
+    <div class="sec__container home-footer__content">
+      <small>{{ texts.footerText }}</small>
+      <small>© 2026 Shelamkoff</small>
+    </div>
+  </footer>
 </template>
 
 <style scoped>
-.home-page {
+.home-page,
+.home-footer {
   color: var(--cy-color-text-primary);
   font-family: var(--cy-font-family-sans);
 }

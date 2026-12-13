@@ -56,16 +56,21 @@ export function createGalleryRenderer(classPrefix, locale) {
       // Resolve the canonical rich field once through its owning parser so
       // entities, literal tokens and registered inline widgets have the same
       // readable meaning on visible and overflow images.
-      const images = block.data.images.map(image => ({
-        ...image,
-        caption: image.caption ? parseInline(image.caption).textContent || '' : '',
-      }))
+      const images = block.data.images.map(image => {
+        const caption = image.caption ? parseInline(image.caption) : null
+        // textContent omits line breaks and would join words across lines.
+        for (const br of caption?.querySelectorAll?.('br') ?? []) br.replaceWith(' ')
+        return { ...image, caption: caption?.textContent || '' }
+      })
       const ownerDocument = context.ownerDocument
       const layout = block.data.layout
 
       const container = ownerDocument.createElement('div')
       /** @type {Set<{ destroy(): void }>} */
       const instances = new Set()
+      const Controller = ownerDocument.defaultView?.AbortController ?? AbortController
+      const interaction = new Controller()
+      instances.add({ destroy: () => interaction.abort() })
       activeInstances.set(container, instances)
       container.className = `${classPrefix}-gallery`
 
@@ -98,7 +103,7 @@ export function createGalleryRenderer(classPrefix, locale) {
         }
 
         visibleImages.forEach((image, i) => {
-          const item = createItem(image, classPrefix, openLabel, ownerDocument)
+          const item = createItem(image, classPrefix, openLabel, ownerDocument, interaction.signal)
           const img = item.querySelector('img')
           if (img) {
             let settled = false
@@ -135,7 +140,7 @@ export function createGalleryRenderer(classPrefix, locale) {
         masonryItems = []
 
         images.forEach((image) => {
-          const item = createItem(image, classPrefix, openLabel, ownerDocument)
+          const item = createItem(image, classPrefix, openLabel, ownerDocument, interaction.signal)
           const img = item.querySelector('img')
           if (img) img.loading = 'eager'
           masonryItems?.push(item)
@@ -146,7 +151,7 @@ export function createGalleryRenderer(classPrefix, locale) {
         container.classList.add(`eg--${layout}`)
 
         visibleImages.forEach((image, i) => {
-          const item = createItem(image, classPrefix, openLabel, ownerDocument)
+          const item = createItem(image, classPrefix, openLabel, ownerDocument, interaction.signal)
           if (overflowCount > 0 && i === visibleImages.length - 1) {
             item.appendChild(createOverflow(overflowCount, classPrefix, ownerDocument))
           }
@@ -173,27 +178,32 @@ export function createGalleryRenderer(classPrefix, locale) {
         if (idx === -1) return
 
         const viewerClass = createDerivedRendererClassName(container, classPrefix, 'gallery')
-        const closeLabel = localeText(locale, 'renderer.gallery.close', 'Close gallery')
+        const labels = {
+          open: openLabel,
+          viewer: localeText(locale, 'renderer.gallery.label', 'Image gallery'),
+          close: localeText(locale, 'renderer.gallery.close', 'Close gallery'),
+          previous: localeText(locale, 'renderer.gallery.previous', 'Previous image'),
+          next: localeText(locale, 'renderer.gallery.next', 'Next image'),
+          'zoom-in': localeText(locale, 'renderer.gallery.zoomIn', 'Zoom in'),
+          'zoom-out': localeText(locale, 'renderer.gallery.zoomOut', 'Zoom out'),
+          fullscreen: localeText(locale, 'renderer.gallery.fullscreen', 'Fullscreen'),
+          autoplay: localeText(locale, 'renderer.gallery.autoplay', 'Autoplay'),
+          'rotate-cw': localeText(locale, 'renderer.gallery.rotateClockwise', 'Rotate clockwise'),
+          'rotate-ccw': localeText(locale, 'renderer.gallery.rotateCounterclockwise', 'Rotate counterclockwise'),
+          'flip-h': localeText(locale, 'renderer.gallery.flipHorizontal', 'Flip horizontally'),
+          'flip-v': localeText(locale, 'renderer.gallery.flipVertical', 'Flip vertically'),
+          download: localeText(locale, 'renderer.gallery.download', 'Download image'),
+        }
 
         // Expose creates the overlay in its module's document and expects
         // ordinary HTML strings for toolbar icons. Use a dialog in the
         // output document for a foreign realm or enforcing Trusted Types.
         if (ownerDocument !== globalThis.document || requiresTrustedHtml(ownerDocument)) {
+          /** @type {ReturnType<typeof openOwnedGalleryDialog> | null} */
           let fallback = null
           fallback = openOwnedGalleryDialog(
             container, images, idx, viewerClass,
-            {
-              close: closeLabel,
-              previous: localeText(locale, 'renderer.gallery.previous', 'Previous image'),
-              next: localeText(locale, 'renderer.gallery.next', 'Next image'),
-              zoomIn: localeText(locale, 'renderer.gallery.zoomIn', 'Zoom in'),
-              zoomOut: localeText(locale, 'renderer.gallery.zoomOut', 'Zoom out'),
-              fullscreen: localeText(locale, 'renderer.gallery.fullscreen', 'Fullscreen'),
-              autoplay: localeText(locale, 'renderer.gallery.autoplay', 'Autoplay'),
-              rotate: localeText(locale, 'renderer.gallery.rotate', 'Rotate image'),
-              flip: localeText(locale, 'renderer.gallery.flip', 'Flip image'),
-              download: localeText(locale, 'renderer.gallery.download', 'Download image'),
-            },
+            labels,
             () => { if (fallback) instances.delete(fallback) },
             options,
           )
@@ -230,12 +240,23 @@ export function createGalleryRenderer(classPrefix, locale) {
             context.on('open', () => {
               const overlay = context.getOverlay()
               if (!overlay) return
-              overlay.classList.add(viewerClass('__expose'))
+              overlay.classList.add(...viewerClass('__expose').split(' '))
+              overlay.setAttribute('aria-label', labels.viewer)
               copyThemeProperties(container, overlay, viewerThemeProperties)
               const close = overlay.querySelector('.expose__toolbar-btn[aria-label="Close"]')
-              close?.classList.add(viewerClass('__expose-close'))
-              close?.setAttribute('aria-label', closeLabel)
-              close?.setAttribute('title', closeLabel)
+              close?.classList.add(...viewerClass('__expose-close').split(' '))
+              close?.setAttribute('aria-label', labels.close)
+              close?.setAttribute('title', labels.close)
+              overlay.querySelector('.expose__nav--prev')?.setAttribute('aria-label', labels.previous)
+              overlay.querySelector('.expose__nav--next')?.setAttribute('aria-label', labels.next)
+              overlay.querySelectorAll('.expose__thumb').forEach((thumb, index) => {
+                thumb.setAttribute('aria-label', thumbnailLabel(labels.open, index, images[index]?.caption))
+              })
+              for (const [name, label] of Object.entries(labels)) {
+                const control = overlay.querySelector(`.expose__toolbar-btn[data-name="${name}"]`)
+                control?.setAttribute('aria-label', label)
+                control?.setAttribute('title', label)
+              }
             })
           },
         })
@@ -262,7 +283,7 @@ export function createGalleryRenderer(classPrefix, locale) {
           expose.destroy()
           instances.delete(expose)
         })
-      })
+      }, { signal: interaction.signal })
 
       return container
     },
@@ -287,6 +308,11 @@ export function createGalleryRenderer(classPrefix, locale) {
   }
 }
 
+/** @param {string} open @param {number} index @param {string} [caption] */
+function thumbnailLabel(open, index, caption) {
+  return `${open} ${index + 1}${caption ? ': ' + caption : ''}`
+}
+
 /**
  * Open the gallery entirely inside its owning document when Expose's ambient
  * document or plain HTML sinks are incompatible with that document.
@@ -304,7 +330,7 @@ function openOwnedGalleryDialog(owner, images, startIndex, className, labels, on
   const dialog = ownerDocument.createElement('dialog')
   copyThemeProperties(owner, dialog, viewerThemeProperties)
   dialog.className = className('__lightbox')
-  dialog.setAttribute('aria-label', labels.close)
+  dialog.setAttribute('aria-label', labels.viewer)
   const surface = ownerDocument.createElement('div')
   surface.className = className('__lightbox-surface')
 
@@ -340,12 +366,15 @@ function openOwnedGalleryDialog(owner, images, startIndex, className, labels, on
   thumbnails.className = className('__lightbox-thumbnails')
   const view = ownerDocument.defaultView
   const interval = options.autoplayInterval ?? 0
+  /** @type {ReturnType<typeof globalThis.setTimeout> | null} */
   let timer = null
   let index = Math.max(0, Math.min(startIndex, images.length - 1))
   let destroyed = false
   let scale = 1
   let playing = Number.isFinite(interval) && interval > 0
+  /** @type {Map<number, {rotation: number, horizontal: boolean, vertical: boolean}>} */
   const transforms = new Map()
+  /** @param {string} name @param {string} text @param {() => void} action */
   const addControl = (name, text, action) => {
     const button = ownerDocument.createElement('button')
     button.type = 'button'; button.dataset.galleryControl = name
@@ -361,8 +390,8 @@ function openOwnedGalleryDialog(owner, images, startIndex, className, labels, on
     image.style.maxHeight = scale === 1 ? '' : 'none'
   }
   if (options.zoom !== false) {
-    addControl('zoom-in', labels.zoomIn, () => { scale = Math.min(4, scale + .5); transform() })
-    addControl('zoom-out', labels.zoomOut, () => { scale = Math.max(1, scale - .5); transform() })
+    addControl('zoom-in', labels['zoom-in'], () => { scale = Math.min(4, scale + .5); transform() })
+    addControl('zoom-out', labels['zoom-out'], () => { scale = Math.max(1, scale - .5); transform() })
   }
   if (options.fullscreen !== false) addControl('fullscreen', labels.fullscreen, async () => {
     if (destroyed) return
@@ -377,11 +406,11 @@ function openOwnedGalleryDialog(owner, images, startIndex, className, labels, on
     } catch { /* A host/browser denial leaves the owned viewer usable. */ }
   })
   const autoplay = playing ? addControl('autoplay', labels.autoplay, () => {
-    playing = !playing; autoplay.setAttribute('aria-pressed', String(playing)); schedule()
+    playing = !playing; autoplay?.setAttribute('aria-pressed', String(playing)); schedule()
   }) : null
   autoplay?.setAttribute('aria-pressed', 'true')
   for (const name of ['rotate-cw', 'rotate-ccw', 'flip-h', 'flip-v']) {
-    addControl(name, name.startsWith('rotate') ? labels.rotate : labels.flip, () => {
+    addControl(name, labels[name], () => {
       const state = transforms.get(index) ?? { rotation: 0, horizontal: false, vertical: false }
       if (name === 'rotate-cw') state.rotation += 90
       else if (name === 'rotate-ccw') state.rotation -= 90
@@ -396,7 +425,7 @@ function openOwnedGalleryDialog(owner, images, startIndex, className, labels, on
   if (options.thumbnails && images.length > 1) images.forEach((item, itemIndex) => {
     const button = ownerDocument.createElement('button')
     button.type = 'button'; button.className = className('__lightbox-thumb')
-    button.setAttribute('aria-label', item.caption || String(itemIndex + 1))
+    button.setAttribute('aria-label', thumbnailLabel(labels.open, itemIndex, item.caption))
     const thumbnail = ownerDocument.createElement('img')
     setSafeUrlAttribute(thumbnail, 'src', item.url, 'media'); thumbnail.alt = item.caption || ''
     button.appendChild(thumbnail)
@@ -418,6 +447,7 @@ function openOwnedGalleryDialog(owner, images, startIndex, className, labels, on
     for (const [itemIndex, button] of [...thumbnails.children].entries()) button.setAttribute('aria-current', String(itemIndex === index))
     transform()
   }
+  /** @param {number} delta */
   const move = (delta) => {
     if (destroyed || images.length <= 1) return
     const next = options.loop === false ? Math.max(0, Math.min(images.length - 1, index + delta))
@@ -437,6 +467,7 @@ function openOwnedGalleryDialog(owner, images, startIndex, className, labels, on
       move(1)
     }, interval)
   }
+  /** @param {KeyboardEvent} event */
   const onKeydown = (event) => {
     if (event.key === 'ArrowLeft') { event.preventDefault(); move(-1) }
     else if (event.key === 'ArrowRight') { event.preventDefault(); move(1) }
@@ -457,6 +488,7 @@ function openOwnedGalleryDialog(owner, images, startIndex, className, labels, on
   close.addEventListener('click', destroy, { signal: lifetime.signal })
   prev.addEventListener('click', () => move(-1), { signal: lifetime.signal })
   next.addEventListener('click', () => move(1), { signal: lifetime.signal })
+  dialog.addEventListener('close', destroy, { signal: lifetime.signal })
   dialog.addEventListener('cancel', (event) => { event.preventDefault(); destroy() }, { signal: lifetime.signal })
   dialog.addEventListener('click', (event) => { if (event.target === dialog) destroy() }, { signal: lifetime.signal })
   try {
@@ -478,9 +510,10 @@ function openOwnedGalleryDialog(owner, images, startIndex, className, labels, on
  * @param {string} classPrefix
  * @param {string} openLabel
  * @param {Document} ownerDocument
+ * @param {AbortSignal} signal
  * @returns {HTMLElement}
  */
-function createItem(image, classPrefix, openLabel, ownerDocument) {
+function createItem(image, classPrefix, openLabel, ownerDocument, signal) {
   const caption = image.caption || ''
   const figure = ownerDocument.createElement('figure')
   figure.className = `${classPrefix}-gallery__item`
@@ -491,7 +524,7 @@ function createItem(image, classPrefix, openLabel, ownerDocument) {
     if (event.key !== 'Enter' && event.key !== ' ') return
     event.preventDefault()
     figure.click()
-  })
+  }, { signal })
 
   const img = ownerDocument.createElement('img')
   img.className = `${classPrefix}-gallery__image`

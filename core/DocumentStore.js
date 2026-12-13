@@ -102,6 +102,7 @@ export class DocumentDraft {
   #changes = []
   #orderShared = false
   #producerRecords = null
+  #convertedAt = null
 
   #ensureOwnOrder() {
     if (!this.#orderShared) return
@@ -174,6 +175,22 @@ export class DocumentDraft {
     return this.#changes.map(change => cloneEditorData(change))
   }
 
+  /** Nested edits may change the same block, but cannot replace its owner. */
+  captureTargetCheck(id) {
+    const start = this.#changes.length
+    return () => {
+      // Selecting a different toolbox variant may keep the same block type.
+      if ((this.#convertedAt?.get(id) ?? 0) > start) return false
+      for (let index = start; index < this.#changes.length; index++) {
+        const change = this.#changes[index]
+        if (change.kind === 'document.replace'
+          || (change.kind === 'block.remove' && change.block.id === id)
+          || (change.kind === 'block.update' && change.id === id && change.before.type !== change.after.type)) return false
+      }
+      return true
+    }
+  }
+
   /** Private publication snapshot, separate from mutable journal reads. */
   captureJournal(owner, token) {
     if (owner !== this.#owner || token !== privateCommitToken) throw new TypeError('Draft owner mismatch')
@@ -240,7 +257,7 @@ export class DocumentDraft {
     return block.id
   }
 
-  update(id, input, { authored = false } = {}) {
+  update(id, input, { authored = false, converted = false } = {}) {
     const current = this.#blocks.get(id)
     if (!current) throw new Error(`Unknown block id: ${id}`)
     let next = ownBlock(input)
@@ -267,6 +284,7 @@ export class DocumentDraft {
       before: current,
       after: next,
     })
+    if (converted) (this.#convertedAt ??= new Map()).set(id, this.#changes.length)
   }
 
   remove(id) {

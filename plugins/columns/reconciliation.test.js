@@ -14,10 +14,23 @@ class FakeElement {
     this.style = {}
     this.className = ''
     this.contentEditable = 'inherit'
+    this.attributes = new Map()
     this.innerHTML = ''
     this.textContent = ''
     this.moveCount = 0
     this.classList = { toggle() {} }
+  }
+
+  // Trusted button markup only needs the SVG root in this fixture.
+  get innerHTML() { return this.html }
+  set innerHTML(value) {
+    this.html = String(value)
+    for (const child of [...this.children]) child.remove()
+    if (this.html.startsWith('<svg ')) this.appendChild(this.ownerDocument.createElement('svg'))
+  }
+
+  querySelector(tag) {
+    return this.children.find(child => child.tagName === tag.toUpperCase()) ?? null
   }
 
   appendChild(child) {
@@ -51,7 +64,7 @@ class FakeElement {
   }
 
   addEventListener() {}
-  setAttribute() {}
+  setAttribute(name, value) { this.attributes.set(name, String(value)) }
   focus() {}
 }
 

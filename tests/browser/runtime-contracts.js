@@ -1,5 +1,6 @@
 import { createSyntheticClipboardEvent } from './clipboard-event-fixture.mjs'
 import './regressions/committed-event-ownership.js'
+import './regressions/heading-variant-ownership.js'
 import './regressions/code-lazy-highlight-ownership.js'
 import './regressions/dom-selection-capture.js'
 import { DocumentRuntime } from '../../core/DocumentRuntime.js'
@@ -2681,6 +2682,61 @@ test('native custom-element popup adoption must not steal another DOM owner', ()
     editorRoot.remove()
     otherOwner.remove()
   }
+})
+
+test('a settings panel contains the rejection of a non-synchronous data producer', () => {
+  const paragraph = createParagraphPlugin()
+  let thrown
+  const plugin = {
+    ...paragraph,
+    capabilities: {
+      ...paragraph.capabilities,
+      settings: {
+        kind: 'panel',
+        render(context) {
+          const panel = context.ownerDocument.createElement('div')
+          const button = (label, action) => {
+            const control = context.ownerDocument.createElement('button')
+            control.type = 'button'
+            control.textContent = label
+            control.addEventListener('click', action)
+            return control
+          }
+          panel.append(
+            button('Try asynchronous update', () => {
+              try {
+                context.updateData(async () => { throw new Error('Rejected settings update') })
+              } catch (error) {
+                thrown = error instanceof TypeError
+              }
+            }),
+            button('Save settings update', () => context.updateData(() => ({ text: 'Updated by settings panel' }))),
+          )
+          return panel
+        },
+      },
+    },
+  }
+  const editor = make([para('a', 'Original')], { plugins: [plugin] })
+  check(editor.blocks.focus('a', { fieldKey: 'text', offset: 'start' }))
+  const before = editor.save().blocks
+  const click = label => {
+    const button = [...editorRoot(editor).querySelectorAll('button')]
+      .find(control => (control.getAttribute('aria-label') ?? control.textContent) === label)
+    check(button, 'Missing button: ' + label)
+    button.click()
+  }
+
+  click('Block settings')
+  click('Try asynchronous update')
+  equal(thrown, true)
+  equal(editor.save().blocks, before)
+  equal(editor.canUndo, false)
+
+  click('Save settings update')
+  equal(editor.save().blocks[0].data, { text: 'Updated by settings panel' })
+  equal(editor.undo(), true)
+  equal(editor.save().blocks, before)
 })
 
 await run()

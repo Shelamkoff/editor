@@ -93,13 +93,14 @@ for (const fixture of pluginParityFixtures) {
   }
 }
 
-for (const backwards of [false, true]) {
-  test('native Image replacement retains unselected inline widgets and restores selected widgets on Undo / ' + (backwards ? 'backward' : 'forward'), async () => {
+for (const backwards of [false, true]) for (const selectedWidget of [false, true]) {
+  const scenario = selectedWidget ? 'rejects loss of a selected widget' : 'retains unselected widgets through Undo and Redo'
+  test('native Image replacement ' + scenario + ' / ' + (backwards ? 'backward' : 'forward'), async () => {
+    const inline = { kept: { type: 'color', dataVersion: 1, data: { value: '#00ff00' } } }
+    if (selectedWidget) inline.chosen = { type: 'color', dataVersion: 1, data: { value: '#ff0000' } }
     const editor = make([
-      para('a', '{{kept}}Alpha{{chosen}}', { inline: {
-        kept: { type: 'color', dataVersion: 1, data: { value: '#00ff00' } },
-        chosen: { type: 'color', dataVersion: 1, data: { value: '#ff0000' } },
-      } }), para('middle', 'Middle'), para('b', 'Bravo'),
+      para('a', selectedWidget ? '{{kept}}Alpha{{chosen}}' : '{{kept}}Alpha', { inline }),
+      para('middle', 'Middle'), para('b', 'Bravo'),
     ], { injectStyles: true, locale: ru, plugins: [createParagraphPlugin(), blockPlugins.createImagePlugin()], inlinePlugins: [createColorSwatchPlugin()] })
     const before = editor.save().blocks
     await dragAcross(editor, editableField(editor, 'a'), 3, editableField(editor, 'b'), 3, backwards)
@@ -110,6 +111,12 @@ for (const backwards of [false, true]) {
     await clickNative(menu.querySelector('[data-plugin-type="image"]'))
     await pause(260)
     const after = editor.save().blocks
+    if (selectedWidget) {
+      equal(after, before, 'Image conversion discarded a selected widget')
+      equal(editor.canUndo, false)
+      equal(editor.canRedo, false)
+      return
+    }
     equal(after.map(block => block.type), ['paragraph', 'image', 'paragraph'])
     equal(after[0].data.text, '{{kept}}Al')
     equal(after[0].inline, { kept: before[0].inline.kept })

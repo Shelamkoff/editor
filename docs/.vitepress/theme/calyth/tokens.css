@@ -131,7 +131,7 @@
   --cy-color-accent-on: #ffffff;
   --cy-color-accent-soft: #222f46;
   --cy-color-accent-text: #9bbcff;
-  --cy-color-focus: #6d9afb;
+  --cy-color-focus: #aeaeae;
   --cy-color-selection-track: var(--cy-color-bg-control);
   --cy-color-selection-mark: var(--cy-color-text-primary);
   --cy-color-selection-active-fill: var(--cy-color-accent-default);
@@ -481,7 +481,7 @@
   --cy-color-accent-on: var(--cy-color-palette-white);
   --cy-color-accent-soft: #eaeaec;
   --cy-color-accent-text: var(--cy-color-text-primary);
-  --cy-color-focus: #52525b;
+  --cy-color-focus: #565656;
   --cy-color-selection-track: var(--cy-color-bg-surface);
   --cy-color-selection-mark: var(--cy-color-text-muted);
   --cy-color-selection-active-fill: var(--cy-color-accent-default);

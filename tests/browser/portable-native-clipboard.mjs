@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { assertClipboardEvent, assertRectorHtmlCarrier, assertRectorRichTextExport, assertStandardHtmlOnly } from './native-clipboard-contract.mjs'
-import { probeNativeClipboardTransport } from './native-clipboard-environment.mjs'
+import { probeClipboardControls, probeNativeClipboardTransport } from './native-clipboard-environment.mjs'
 
 const sourceText = '<b>Alpha</b> Bravo'
 const visibleSource = 'Alpha Bravo'
@@ -180,7 +180,11 @@ const cases = [
 export async function runPortableNativeClipboard(browser, origin) {
   let transport
   try { transport = await probeNativeClipboardTransport(browser, origin) }
-  catch (error) { transport = { verified: false, customMime: 'unknown', error: error?.stack || String(error) } }
+  catch (error) {
+    transport = { verified: false, customMime: 'unknown', error: error?.stack || String(error) }
+    try { transport.controls = await probeClipboardControls(browser, origin) }
+    catch (controlError) { transport.controlError = controlError?.stack || String(controlError) }
+  }
   console.log('Independent native clipboard transport: ' + JSON.stringify(transport))
   const results = []
   for (const [name, run] of cases) {

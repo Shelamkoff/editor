@@ -384,3 +384,20 @@ for (const retire of ['cancel', 'next projection']) {
     assert.deepEqual(container.children, [first, last])
   })
 }
+
+test('removing non-adjacent blocks in reverse order collapses their original slots', () => {
+  const document = realm()
+  const container = new FakeElement(document)
+  const [a, b, c, d, e] = [20, 30, 40, 50, 60].map(height =>
+    container.appendChild(new FakeElement(document, 0, height)))
+  const animator = new ProjectionAnimator({ removeMs: 40 })
+  animator.enable()
+  const snapshots = [animator.captureRemoval(d, 3), animator.captureRemoval(b, 1)]
+  d.remove()
+  b.remove()
+  animator.animateRemovals(container, snapshots)
+  assert.deepEqual(container.children.map(element => element.inert ? element.style.height : element.height),
+    [20, '30px', 40, '50px', 60])
+  animator.destroy()
+  assert.deepEqual(container.children, [a, c, e])
+})

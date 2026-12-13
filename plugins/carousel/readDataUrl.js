@@ -12,6 +12,7 @@ export function readDataUrl(file, signal, ownerDocument) {
     const Reader = ownerDocument.defaultView?.FileReader ?? FileReader
     const reader = new Reader()
     let settled = false
+    /** @param {unknown} error */
     const finish = (error, value = '') => {
       if (settled) return
       settled = true

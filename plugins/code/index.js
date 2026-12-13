@@ -1,18 +1,19 @@
 // @ts-check
-import { READ_ONLY_INTERACTIVE_ATTRIBUTE, setSanitizedHtml } from '../../plugin-kit/index.js'
+import { setSanitizedHtml } from '../../plugin-kit/index.js'
 import { setTrustedHtml } from '../../shared/sanitize/sanitizeHtml.js'
-import { codeDataSchema } from '../../shared/blockSchemas/code.js'
+import { CODE_DEFAULT_FONT_SIZE, CODE_FONT_SIZES, codeDataSchema } from '../../shared/blockSchemas/code.js'
+import { ICON_DOWN } from '../../shared/editorIcons.js'
 import { getHighlightRuntime, loadHighlightRuntime } from '../../shared/highlightRuntime.js'
 import { dedentTextarea } from '../shared/dedentTextarea.js'
 import { indentTextarea } from '../shared/indentTextarea.js'
 import { createLanguageMenu } from './languageMenu.js'
-import { createCopyFeedback } from '../../shared/copyFeedback.js'
+
+/** @import { BlockPluginRuntime, BlockPluginRuntimeContext, ConversionCapability, ConversionPayload, HtmlImportCapability, PasteCapability } from '../../plugin-kit/types.js' */
+/** @import { CodeData } from '../../shared/blockDataTypes.js' */
+/** @import { HighlightRuntime } from '../../shared/highlightRuntime.js' */
 
 const editorStyles = new URL('./code.css', import.meta.url).href
 const ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 8l-4 4l4 4"/><path d="M17 8l4 4l-4 4"/><path d="M14 4l-4 16"/></svg>'
-const COPY_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>'
-const CHECK_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>'
-const EDIT_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L9 17l-4 1 1-4z"/></svg>'
 
 // Keep Code's text-Paste recognition aligned with v1; normal prose must not
 // be claimed by overly broad language prefixes. HTML <pre>/<code> roots are
@@ -121,6 +122,10 @@ const CODE_PASTE_PATTERNS = Object.freeze([
   /^\s*proxy_pass\s+https?:\/\//m,
 ])
 
+/**
+ * @param {ConversionPayload} payload
+ * @param {Document} [ownerDocument]
+ */
 function selectedPayloadText(payload,ownerDocument){
   if((payload?.kind!=='plain-text'&&payload?.kind!=='rich-text')||typeof payload.data?.text!=='string')throw new TypeError('Code can only join textual payloads')
   if(payload.kind==='plain-text')return payload.data.text
@@ -131,6 +136,13 @@ function selectedPayloadText(payload,ownerDocument){
   return template.content.textContent??''
 }
 
+/**
+ * @param {HTMLElement} element
+ * @param {string} code
+ * @param {string} language
+ * @param {HighlightRuntime | null} runtime
+ * @param {() => boolean} isCurrent
+ */
 function highlight(element, code, language, runtime, isCurrent) {
   const className = language === 'auto' ? '' : 'language-' + language
   try {
@@ -172,7 +184,7 @@ function highlight(element, code, language, runtime, isCurrent) {
 /**
  * Create an immutable Code block definition with optional syntax-highlighting runtime and stylesheet configuration.
  * @param {{hljs?: import('../../shared/highlightRuntime').HighlightRuntime, injectStyles?: boolean, css?: string}} [config]
- * @returns {import('../../plugin-kit/types').BlockPluginDefinition<{code:string,language:string}>}
+ * @returns {import('../../plugin-kit/types').BlockPluginDefinition<{code:string,language:string,fontSize?:number}>}
  */
 export function createCodePlugin(config = {}) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw new TypeError('Code configuration must be an object')
@@ -181,9 +193,10 @@ export function createCodePlugin(config = {}) {
   if (snapshot.injectStyles !== false) styles.push(editorStyles)
   if (snapshot.css) styles.push(snapshot.css)
 
+  /** @typedef {CodeData & { language: string }} CodeBlockData */
   const capabilities = Object.freeze({
-    empty: Object.freeze({ isEmpty: data => data.code.trim().length === 0 }),
-    conversion: Object.freeze({
+    empty: Object.freeze({ isEmpty: (/** @type {Readonly<CodeBlockData>} */ data) => data.code.trim().length === 0 }),
+    conversion: Object.freeze(/** @satisfies {ConversionCapability<CodeBlockData>} */ ({
       selectionMode:'single',
       joinSelection(payloads,context){
         return {kind:'plain-text',data:{text:payloads.map(payload=>selectedPayloadText(payload,context.ownerDocument)).join('\n')}}
@@ -193,8 +206,8 @@ export function createCodePlugin(config = {}) {
       import(payload,context) {
         return { code: selectedPayloadText(payload,context?.ownerDocument), language: 'auto' }
       },
-    }),
-    htmlImport: Object.freeze({
+    })),
+    htmlImport: Object.freeze(/** @satisfies {HtmlImportCapability<CodeBlockData>} */ ({
       matchesRoot(element) {
         return element.tagName === 'PRE' || element.tagName === 'CODE'
       },
@@ -203,8 +216,8 @@ export function createCodePlugin(config = {}) {
         // of a nested <code> element. Selecting only <code> silently drops text.
         return { code: (element.textContent ?? '').replace(/\n+$/, '\n'), language: 'auto' }
       },
-    }),
-    paste: Object.freeze({
+    })),
+    paste: Object.freeze(/** @satisfies {PasteCapability<CodeBlockData>} */ ({
       accepts(input) {
         return input.kind === 'text' && CODE_PASTE_PATTERNS.some(pattern => pattern.test(input.text))
       },
@@ -213,7 +226,7 @@ export function createCodePlugin(config = {}) {
           ? { kind: /** @type {'block'} */ ('block'), data: { code: input.text, language: 'auto' } }
           : null
       },
-    }),
+    })),
   })
 
   return Object.freeze({
@@ -223,17 +236,27 @@ export function createCodePlugin(config = {}) {
     styles: Object.freeze(styles),
     schema: codeDataSchema,
     capabilities,
+    /**
+     * @param {BlockPluginRuntimeContext} runtimeContext
+     * @returns {BlockPluginRuntime<CodeBlockData>}
+     */
     setup(runtimeContext) {
       let destroyed = false
       let runtime = snapshot.hljs ?? getHighlightRuntime()
+      /** @type {Set<() => void>} */
       const refreshers = new Set()
-      if (!runtime) {
+      let loading = false
+      // Setup runs for every registered plugin, even in documents without code.
+      const ensureRuntime = () => {
+        if (runtime || loading || runtimeContext.signal.aborted) return
+        loading = true
         void loadHighlightRuntime().then(loaded => {
           if (destroyed || runtimeContext.signal.aborted) return
           runtime = loaded
           for (const refresh of refreshers) refresh()
         }).catch(error => {
-          if (!runtimeContext.signal.aborted) console.warn('[Code] Failed to load highlight runtime', error)
+          loading = false
+          if (!destroyed && !runtimeContext.signal.aborted) console.warn('[Code] Failed to load highlight runtime', error)
         })
       }
       return {
@@ -249,16 +272,23 @@ export function createCodePlugin(config = {}) {
           const language = createLanguageMenu(context, (key, fallback) => runtimeContext.t(key, fallback), value => {
             if (!readOnly && !dead) context.updateData(current => ({ ...current, language: value }))
           })
-          const copy = document.createElement('button')
-          copy.type = 'button'
-          copy.className = 'oe-code-btn oe-code-btn--copy'
-          copy.setAttribute(READ_ONLY_INTERACTIVE_ATTRIBUTE, '')
-          copy.setAttribute('aria-label', runtimeContext.t('copy', 'Copy'))
-          setTrustedHtml(copy, COPY_ICON)
-          const edit = document.createElement('button')
-          edit.type = 'button'
-          edit.className = 'oe-code-btn oe-code-btn--edit'
-          bar.append(language.element, copy, edit)
+          const sizeField = document.createElement('div')
+          sizeField.className = 'oe-code-size-field'
+          const size = document.createElement('select')
+          size.className = 'oe-code-select oe-code-size-select'
+          size.setAttribute('aria-label', runtimeContext.t('fontSize', 'Font size'))
+          for (const value of CODE_FONT_SIZES) {
+            const option = document.createElement('option')
+            option.value = String(value)
+            option.textContent = value + ' px'
+            size.appendChild(option)
+          }
+          const sizeChevron = document.createElement('span')
+          sizeChevron.className = 'oe-code-select__chevron'
+          sizeChevron.setAttribute('aria-hidden', 'true')
+          setTrustedHtml(sizeChevron, ICON_DOWN)
+          sizeField.append(size, sizeChevron)
+          bar.append(language.element, language.label, sizeField)
 
           const editor = document.createElement('div')
           editor.className = 'oe-code-editor'
@@ -269,30 +299,19 @@ export function createCodePlugin(config = {}) {
           const textarea = document.createElement('textarea')
           textarea.className = 'oe-code-textarea'
           textarea.setAttribute('data-oe-document-input', '')
+          textarea.setAttribute('aria-label', runtimeContext.t('title', 'Code'))
           textarea.placeholder = runtimeContext.t('placeholder', '// Write code...')
           textarea.spellcheck = false
           editor.append(pre, textarea)
-          wrapper.append(bar, editor)
+          const frame = document.createElement('div')
+          frame.className = 'oe-code-frame'
+          frame.append(bar, editor)
+          wrapper.append(frame)
 
           let data = { ...initial }
           let readOnly = context.isReadOnly()
           let editMode = !readOnly && !initial.code.trim()
           let dead = false
-          const timerHost = document.defaultView ?? globalThis
-          const ownsCopyButton = () => !destroyed && !dead && !context.signal.aborted
-            && copy.parentNode === bar && bar.parentNode === wrapper
-          const canUpdateCopyFeedback = () => {
-            if (!ownsCopyButton()) return false
-            // Reuse the core's original block-owner admission for a late
-            // presentation; local parent checks alone cannot prove its root.
-            try { context.getData() } catch { return false }
-            return ownsCopyButton()
-          }
-          const copyFeedback = createCopyFeedback(timerHost, canUpdateCopyFeedback, active => {
-            setTrustedHtml(copy, active ? CHECK_ICON : COPY_ICON)
-            if (ownsCopyButton()) copy.classList.toggle('oe-code-btn--copied', active)
-          }, 1800)
-          context.signal.addEventListener('abort', copyFeedback.destroy, { once: true })
           let highlightRevision = 0
           const refresh = () => {
             if (dead || context.signal.aborted) return false
@@ -311,7 +330,7 @@ export function createCodePlugin(config = {}) {
           }
           const ownsHighlightView = () => !dead && !context.signal.aborted
             && codeElement.parentNode === pre && pre.parentNode === editor
-            && textarea.parentNode === editor && editor.parentNode === wrapper
+            && textarea.parentNode === editor && editor.parentNode === frame && frame.parentNode === wrapper
           const refreshAfterLoad = () => {
             if (!ownsHighlightView()) return
             // Admit the late loader before it invokes the provider too.
@@ -326,48 +345,38 @@ export function createCodePlugin(config = {}) {
             pre.style.pointerEvents = editMode && !readOnly ? 'none' : ''
             textarea.tabIndex = editMode && !readOnly ? 0 : -1
             textarea.setAttribute('aria-hidden', String(!(editMode && !readOnly)))
-            edit.hidden = readOnly
-            edit.disabled = readOnly
-            edit.title = editMode && !readOnly ? runtimeContext.t('done', 'Done') : runtimeContext.t('edit', 'Edit')
-            edit.setAttribute('aria-label', edit.title)
-            setTrustedHtml(edit, editMode && !readOnly ? CHECK_ICON : EDIT_ICON)
-            language.setEditable(editMode && !readOnly)
+            pre.tabIndex = editMode || readOnly ? -1 : 0
+            language.setEditable(!readOnly)
+            sizeField.hidden = readOnly
+            size.disabled = readOnly
             textarea.readOnly = readOnly
           }
+          /** @param {Readonly<CodeBlockData>} next */
           const project = next => {
             data = { ...next }
             if (textarea.value !== next.code) textarea.value = next.code
             language.update(next.language)
+            const fontSize = next.fontSize ?? CODE_DEFAULT_FONT_SIZE
+            size.value = String(fontSize)
+            wrapper.style.setProperty('--oe-code-font-size', fontSize + 'px')
             if (refresh()) mode()
           }
+          ensureRuntime()
           refreshers.add(refreshAfterLoad)
           project(data)
 
-          edit.addEventListener('click', () => {
-            if (readOnly || dead) return
-            editMode = !editMode
-            mode()
-            if (editMode) textarea.focus()
-          }, { signal: context.signal })
-          pre.addEventListener('click', () => {
-            if (readOnly || dead) return
+          const startEditing = () => {
+            if (readOnly || dead || editMode && document.activeElement === textarea) return
             editMode = true
             mode()
-            textarea.focus()
-          }, { signal: context.signal })
-          copy.addEventListener('click', async () => {
-            if (!ownsCopyButton()) return
-            try {
-              const source = context.getData().code
-              if (!source || !ownsCopyButton()) return
-              const clipboard = document.defaultView?.navigator?.clipboard
-              const write = clipboard?.writeText
-              if (typeof write !== 'function' || !canUpdateCopyFeedback()) return
-              await Reflect.apply(write, clipboard, [source])
-              copyFeedback.show()
-            } catch {
-              // Unavailable or failed clipboard operations leave feedback unchanged.
-            }
+            textarea.focus({ preventScroll: true })
+          }
+          pre.addEventListener('click', startEditing, { signal: context.signal })
+          pre.addEventListener('focus', startEditing, { signal: context.signal })
+          size.addEventListener('change', () => {
+            const value = Number(size.value)
+            if (readOnly || dead || !CODE_FONT_SIZES.includes(value)) return
+            context.updateData(current => ({ ...current, fontSize: value }))
           }, { signal: context.signal })
           textarea.addEventListener('input', refresh, { signal: context.signal })
           textarea.addEventListener('scroll', () => {
@@ -397,7 +406,7 @@ export function createCodePlugin(config = {}) {
 
           return {
             element: wrapper,
-            read: () => ({ code: textarea.value, language: data.language }),
+            read: () => ({ ...data, code: textarea.value }),
             update(next) { if (!dead) project(next) },
             editableFields: () => Object.freeze([Object.freeze({ key: 'code', element: textarea, mode: /** @type {'plain-text'} */ ('plain-text') })]),
             setReadOnly(value) { readOnly = value; if (value) editMode = false; mode() },
@@ -407,8 +416,6 @@ export function createCodePlugin(config = {}) {
               dead = true
               try { language.destroy() } finally {
                 refreshers.delete(refreshAfterLoad)
-                context.signal.removeEventListener('abort', copyFeedback.destroy)
-                copyFeedback.destroy()
               }
             },
           }

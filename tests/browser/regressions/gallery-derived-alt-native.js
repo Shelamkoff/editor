@@ -1,6 +1,49 @@
+import { createGalleryPlugin } from '../../../plugins/gallery/index.js'
+import { EditorRenderer } from '../../../renderer/index.js'
 import { createGalleryAltFixture } from './gallery-derived-alt-fixture.js'
-import { test, assert, equal } from './harness.js'
+import { test, assert, equal, make, blockElement, pause } from './harness.js'
 import { clickNative, printable, dispatchKey } from '../native-input-helpers.js'
+
+for (const source of ['library', 'upload']) test(`Gallery ${source} keeps provider alternative text literal and preserves explicit rich captions`, async () => {
+  const url = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+  const alternative = 'Signed print <blue edition> & notes'
+  const asset = { url, alt: alternative }
+  const plugin = createGalleryPlugin(source === 'library' ? {
+    actions: [{ label: 'Library', handler: async () => [asset, { url, caption: '<i>Keep emphasis</i>', alt: 'Unused alternative' }] }],
+  } : { uploadFile: async () => asset })
+  const editor = make([{ id: 'a', type: 'gallery', dataVersion: 2, data: plugin.schema.createDefault() }], {
+    plugins: [plugin], defaultBlock: 'gallery',
+  })
+  const before = editor.save().blocks
+  const wrapper = blockElement(editor, 'a').querySelector('.oe-gallery')
+  if (source === 'library') {
+    const library = [...wrapper.querySelectorAll('button')].find(button => button.textContent.trim() === 'Library')
+    assert(library, 'The public library action must be available')
+    await clickNative(library)
+  } else {
+    const transfer = new DataTransfer()
+    transfer.items.add(new File(['image'], 'source.png', { type: 'image/png' }))
+    wrapper.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))
+  }
+  const deadline = Date.now() + 3000
+  while (!editor.save().blocks[0].data.images.length && Date.now() < deadline) await pause(5)
+  const saved = editor.save()
+  const captions = ['Signed print &lt;blue edition&gt; &amp; notes']
+  const labels = [alternative]
+  if (source === 'library') { captions.push('<i>Keep emphasis</i>'); labels.push('Keep emphasis') }
+  equal(saved.blocks[0].data.images.map(image => image.caption), captions)
+  equal([...wrapper.querySelectorAll('img')].map(image => image.alt), labels)
+  const renderer = new EditorRenderer({ blockTypes: ['gallery'], injectStyles: false })
+  try {
+    const preview = renderer.render(saved)
+    equal([...preview.querySelectorAll('img')].map(image => image.alt), labels)
+    editor.undo()
+    equal(editor.save().blocks, before)
+    assert(!editor.canUndo && editor.canRedo)
+    editor.redo()
+    equal(editor.save().blocks, saved.blocks)
+  } finally { renderer.destroy() }
+})
 
 for (const index of [0, 1]) test(`Gallery derived alt native ${index === 0 ? 'grid' : 'overflow'} caption input and exact one keyboard Undo/Redo`, async () => {
   const h = await createGalleryAltFixture({ widgetIndex: null })

@@ -1,4 +1,5 @@
 import { EditorRenderer } from '../../renderer/index.js'
+import { createMentionRenderer } from '../../inline-plugins/mention/index.js'
 import { paragraphDataSchema } from '../../shared/blockSchemas/paragraph.js'
 import { setHighlightRuntime } from '../../shared/highlightRuntime.js'
 import { CONTENT_STYLE_OWNER } from '../../shared/contentClassStyles.js'
@@ -109,5 +110,46 @@ for (const action of ['target', 'all', 'document', 'block', 'replace', 'extract'
     }
   })
 }
+
+test('Multiline inline code distinguishes a literal placeholder from an adjacent mention', () => {
+  const renderer = new EditorRenderer({ blockTypes: ['paragraph'], injectStyles: false,
+    inlineRenderers: [createMentionRenderer()] })
+  try {
+    const output = renderer.renderBlock({
+      id: 'text', type: 'paragraph', dataVersion: 2,
+      data: { text: '<code>Names:\n<span class="oe-inline-literal">{{person}}</span> {{person}}</code>' },
+      inline: { person: { type: 'mention', dataVersion: 1, data: { id: 'ada', name: 'Ada' } } },
+    })
+    equal(output.querySelector('code').textContent, 'Names:\n{{person}} @Ada')
+    equal(output.querySelectorAll('[data-inline-plugin="mention"]').length, 1)
+  } finally { renderer.destroy() }
+})
+
+test('Loaded highlighting cannot split an inline reference whose id is a language keyword', async () => {
+  const renderer = new EditorRenderer({ blockTypes: ['paragraph'], injectStyles: false,
+    inlineRenderers: [createMentionRenderer()] })
+  try {
+    const sample = '<code lang="javascript">const ready = true;\nready;</code>'
+    const warmup = renderer.renderBlock({
+      id: 'plain', type: 'paragraph', dataVersion: 2, data: { text: sample },
+    })
+    const deadline = Date.now() + 5000
+    while (!warmup.querySelector('code .hljs-keyword') && Date.now() < deadline) await pause(10)
+    assert(warmup.querySelector('code .hljs-keyword'), 'The highlighter must be ready')
+
+    const output = renderer.renderBlock({
+      id: 'text', type: 'paragraph', dataVersion: 2,
+      data: { text: '<code lang="javascript">const name = {{true}};\nname;</code>' + sample },
+      inline: { true: { type: 'mention', dataVersion: 1, data: { id: 'ada', name: 'Ada' } } },
+    })
+    const [rich, plain] = output.querySelectorAll('code')
+    equal(rich.textContent, 'const name = @Ada;\nname;')
+    equal(rich.querySelector('.hljs-keyword')?.textContent, 'const', 'Code beside the mention lost highlighting')
+    assert(plain.querySelector('.hljs-keyword'), 'Plain sibling lost highlighting')
+  } finally {
+    renderer.destroy()
+    setHighlightRuntime(null)
+  }
+})
 
 await run()

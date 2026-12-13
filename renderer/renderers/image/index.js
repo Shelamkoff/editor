@@ -1,4 +1,5 @@
 // @ts-check
+import { mediaLabel } from '../../../shared/mediaLabel.js'
 import { imageDataSchema } from '../../../shared/blockSchemas/image.js'
 import { setSafeUrlAttribute } from '../../../shared/sanitize/sanitizeUrl.js'
 import { registerBundledRendererStyle } from '../../bundledStyles.js'
@@ -75,7 +76,7 @@ export function createImageRenderer(classPrefix, _locale) {
         figcaption.className = `${classPrefix}-image__caption`
         figcaption.appendChild(parseInline(caption))
       }
-      img.alt = figcaption?.textContent?.trim() || ''
+      img.alt = figcaption ? mediaLabel(figcaption).trim() : ''
 
       if (file.width) img.width = file.width
       if (file.height) img.height = file.height

@@ -1,6 +1,8 @@
+import { createSvgIcon } from '../../shared/editorIcons.js'
 import { isRichTextEmpty } from '../../shared/richTextEmpty.js'
 import { copyThemeProperties } from '../../shared/editorDom.js'
 // @ts-check
+import { mediaLabel } from '../../shared/mediaLabel.js'
 import { snapshotConfigRecords } from '../shared/configRecords.js'
 import { setSanitizedHtml } from '../../plugin-kit/index.js'
 import { setTrustedHtml } from '../../shared/sanitize/sanitizeHtml.js'
@@ -16,7 +18,11 @@ import { isSupportedImageFile, triggerFileInput } from '../shared/fileInput.js'
 import { resolveSocialIcon, SOCIAL_ICONS } from './socialResolver.js'
 
 const editorStyles=new URL('./person.css',import.meta.url).href
+const ADD_ICON = createSvgIcon('<path d="M12 5v14M5 12h14"/>', 14)
+const CROP_CANCEL_ICON = createSvgIcon('<path d="m6 6 12 12M6 18 18 6"/>', 14)
+const CROP_APPLY_ICON = createSvgIcon('<path d="m5 12 4 4L19 6"/>', 14)
 const cropperThemeProperties = [
+  '--oe-transition', '--oe-danger', '--oe-danger-light', '--oe-danger-alpha', '--oe-success', '--oe-success-alpha',
   '--oe-overlay-dark', '--oe-surface-elevated', '--oe-surface-2', '--oe-border',
   '--oe-text-1', '--oe-text-2', '--oe-accent', '--oe-accent-hover', '--oe-row-hover', '--oe-focus-ring',
   '--oe-control-height', '--oe-control-height-compact', '--oe-control-radius', '--oe-control-font-size', '--oe-control-line-height',
@@ -160,7 +166,7 @@ export function createPersonPlugin(config={}){
           const updateActiveLabel=()=>{
             const source=activeNameView,target=activeTabView
             if(!ownsNameView(source)||!ownsTabView(target))return
-            const text=source.name.textContent?.trim()||fallbackName(data.persons.findIndex(person=>person.id===source.personId))
+            const text=mediaLabel(source.name).trim()||fallbackName(data.persons.findIndex(person=>person.id===source.personId))
             if(ownsNameView(source)&&ownsTabView(target))target.label.textContent=text
           }
 
@@ -205,9 +211,10 @@ export function createPersonPlugin(config={}){
             retainControlFocus(wrapper,()=>context.updateData(current=>producer(cloneData(current))))
           }
 
-          const retireAvatarRequests=(people=[])=>{
+          const retireAvatarRequests=(people=[],previous=[])=>{
             if(!avatarRequests.size)return
-            const remaining=new Set(people.map(person=>person.id))
+            const avatars=new Map(previous.map(person=>[person.id,person.avatar]))
+            const remaining=new Set(people.filter(person=>person.avatar===avatars.get(person.id)).map(person=>person.id))
             const retired=[]
             for(const [id,request] of avatarRequests){
               if(remaining.has(id))continue
@@ -283,7 +290,19 @@ export function createPersonPlugin(config={}){
                         confirmText:runtimeContext.t('cropConfirm','Apply'),
                         cancelText:runtimeContext.t('cropCancel','Cancel'),
                       })
-                      dialog.element.classList.add('oe-person-cropper')
+                      dialog.element.classList.add('oe-person-cropper','oe-plugin-surface')
+                      for(const control of dialog.element.querySelectorAll('button.oe-cropper-toolbar__btn')){
+                        control.classList.add('oe-plugin-action','oe-action-btn--icon')
+                      }
+                      for(const [selector,icon] of [['.oe-cropper-btn--cancel',CROP_CANCEL_ICON],['.oe-cropper-btn--confirm',CROP_APPLY_ICON]]){
+                        const control=dialog.element.querySelector(selector)
+                        if(!control)continue
+                        const label=control.textContent
+                        control.classList.add('oe-plugin-action')
+                        setTrustedHtml(control,icon)
+                        control.querySelector('svg')?.setAttribute('aria-hidden','true')
+                        control.append(' ',label)
+                      }
                       copyThemeProperties(wrapper,dialog.element,cropperThemeProperties)
                       cropperDialog=dialog
                       cropperTask=task
@@ -315,9 +334,12 @@ export function createPersonPlugin(config={}){
                       url=String(await readAvatar(blob,task.signal))
                     }
                     if(!url||!ownsAvatarTask(personId,request,task))return
-                    retainControlFocus(wrapper,()=>task.commit(current=>({
-                      persons:current.persons.map(person=>person.id===personId?{...person,avatar:url}:person),
-                    })))
+                    retainControlFocus(wrapper,()=>task.commit(current=>{
+                      // The accepted avatar change will retire its picker.
+                      // Leave the committing task free to finish normally.
+                      request.task=null
+                      return {persons:current.persons.map(person=>person.id===personId?{...person,avatar:url}:person)}
+                    }))
                   }catch{
                     // Cancelled/failed avatar work leaves canonical data unchanged.
                   }finally{
@@ -436,8 +458,9 @@ export function createPersonPlugin(config={}){
             if(!readOnly){
               const add=document.createElement('button')
               add.type='button'
-              add.className='oe-person__tab oe-person__tab--add oe-person__tab-add'
-              add.textContent='+'
+              add.className='oe-person__tab-add oe-plugin-action oe-action-btn--icon'
+              setTrustedHtml(add,ADD_ICON)
+              add.querySelector('svg')?.setAttribute('aria-hidden','true')
               add.setAttribute('aria-label',runtimeContext.t('addPerson','Add person'))
               add.addEventListener('click',()=>{
                 if(context.isReadOnly())return
@@ -468,6 +491,7 @@ export function createPersonPlugin(config={}){
             input.readOnly=readOnly
             input.setAttribute('data-oe-document-input','value')
             input.addEventListener('keydown',event=>{
+              if(event.isComposing||event.keyCode===229)return
               if(event.key==='Enter'){
                 event.preventDefault()
                 event.stopPropagation()
@@ -554,8 +578,10 @@ export function createPersonPlugin(config={}){
             if(!readOnly){
               const addLink=document.createElement('button')
               addLink.type='button'
-              addLink.className='oe-person__link-add'
-              addLink.textContent=runtimeContext.t('addLink','Add link')
+              addLink.className='oe-person__link-add oe-plugin-action'
+              setTrustedHtml(addLink,ADD_ICON)
+              addLink.querySelector('svg')?.setAttribute('aria-hidden','true')
+              addLink.append(' ',runtimeContext.t('addLink','Add link'))
               addLink.addEventListener('click',()=>{
                 if(context.isReadOnly())return
                 const id=context.createId('link')
@@ -606,7 +632,7 @@ export function createPersonPlugin(config={}){
                 &&JSON.stringify(nextActive.links)===JSON.stringify(previousActive.links)){
                 renderTabs()
               }else render()
-              retireAvatarRequests(data.persons)
+              retireAvatarRequests(data.persons,previous.persons)
             },
             editableFields(){
               const person=activePerson()

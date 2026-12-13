@@ -8,7 +8,17 @@ function fixture() {
   let nextId = 0
   let beforeSchedule, beforeFrameAppend, afterFrameRemove
   const elements = []
+  function remove() {
+    const parent = this.parentNode
+    if (!parent) return
+    parent.childNodes.splice(parent.childNodes.indexOf(this), 1)
+    this.parentNode = null
+    if (this.tagName === 'iframe') afterFrameRemove?.(this)
+  }
   const document = {
+    createTextNode(value) {
+      return { nodeType: 3, ownerDocument: document, parentNode: null, textContent: String(value), remove }
+    },
     defaultView: {
       requestAnimationFrame(callback) {
         callbacks.push(callback)
@@ -21,25 +31,31 @@ function fixture() {
     },
     createElement(tagName) {
       const element = Object.assign(new EventTarget(), {
-        tagName, style: {}, attributes: new Map(), children: [], parentNode: null,
+        nodeType: 1, tagName, style: {}, attributes: new Map(), childNodes: [], parentNode: null, remove,
         classList: { toggle() {} },
         setAttribute(name, value) { this.attributes.set(name, String(value)) },
+        querySelector(tag) { return this.children.find(node => node.tagName === tag) ?? null },
         append(...nodes) {
-          for (const node of nodes) {
+          for (const value of nodes) {
+            const node = typeof value === 'string' ? document.createTextNode(value) : value
             if (node.tagName === 'iframe') beforeFrameAppend?.(node)
             if (node.parentNode) node.remove()
             node.parentNode = this
-            this.children.push(node)
+            this.childNodes.push(node)
           }
         },
-        remove() {
-          const parent = this.parentNode
-          if (!parent) return
-          parent.children.splice(parent.children.indexOf(this), 1)
-          this.parentNode = null
-          if (this.tagName === 'iframe') afterFrameRemove?.(this)
-        },
         focus() {}, scrollHeight: 73, ownerDocument: document,
+      })
+      Object.defineProperties(element, {
+        children: { get() { return this.childNodes.filter(node => node.nodeType === 1) } },
+        innerHTML: {
+          get() { return this.html ?? '' },
+          set(value) {
+            this.html = String(value)
+            for (const node of [...this.childNodes]) node.remove()
+            if (this.html.startsWith('<svg ')) this.append(document.createElement('svg'))
+          },
+        },
       })
       elements.push(element)
       return element
@@ -52,7 +68,7 @@ function fixture() {
   })
   const textarea = instance.editableFields()[0].element
   const preview = elements.find(node => node.className === 'oe-raw__preview')
-  const toggle = elements.find(node => node.className === 'oe-raw__toggle')
+  const toggle = elements.find(node => node.className?.split(' ').includes('oe-raw__toggle'))
   return {
     instance, runtime, controller, pending, cancelled, callbacks, textarea, preview, toggle,
     frames: () => elements.filter(node => node.tagName === 'iframe'),

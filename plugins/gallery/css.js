@@ -45,10 +45,10 @@ export const CSS = {
   actionBtnActive: 'oe-gallery__action-btn--active',
   actionsSep: 'oe-gallery__actions-sep',
 
-  // Layout selector dropdown
-  dropdown: 'oe-gallery__dropdown',
-  dropdownOpen: 'oe-gallery__dropdown--open',
-  dropdownPanel: 'oe-gallery__dropdown-panel',
+  settingsTrigger: 'oe-gallery__settings-trigger',
+  settingsDrawer: 'oe-gallery__settings-drawer',
+
+  // Layout selector inside the settings drawer
   layoutGrid: 'oe-gallery__layout-grid',
   layoutBtn: 'oe-gallery__layout-btn',
   layoutBtnActive: 'oe-gallery__layout-btn--active',

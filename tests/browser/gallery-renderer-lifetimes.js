@@ -114,5 +114,29 @@ export async function runGalleryRendererLifetimeTests(sandbox) {
     renderer.destroy()
     host.remove()
   }
+  const frame = document.createElement('iframe')
+  sandbox.append(frame)
+  const viewerRenderer = new EditorRenderer({ blockTypes: ['gallery'], injectStyles: false })
+  try {
+    const owner = frame.contentDocument
+    const target = owner.createElement('section')
+    owner.body.append(target)
+    viewerRenderer.renderTo(documentData(' viewer'), target)
+    const opener = target.querySelector('[role="button"]')
+    opener.click()
+    const dialog = owner.querySelector('dialog[open]')
+    const closed = new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }))
+    dialog.close()
+    await closed
+    const key = new frame.contentWindow.KeyboardEvent('keydown', {
+      key: 'ArrowRight', bubbles: true, cancelable: true,
+    })
+    opener.dispatchEvent(key)
+    check('Native Gallery close releases the viewer and returns arrow keys to the page',
+      [dialog.isConnected, key.defaultPrevented], [false, false])
+  } finally {
+    viewerRenderer.destroy()
+    frame.remove()
+  }
   return results
 }

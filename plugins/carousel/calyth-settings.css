@@ -32,7 +32,7 @@
   --cy-motion-duration-normal: 180ms;
   --cy-motion-duration-emphasis: 450ms;
   --cy-motion-easing-standard: cubic-bezier(0.2, 0.75, 0.3, 1);
-  --cy-drawer-width: 28rem;
+  --cy-drawer-width: 24rem;
   --cy-color-text-primary: var(--oe-text-1);
   --cy-color-text-secondary: var(--oe-text-2);
   --cy-color-text-muted: var(--oe-text-3);
@@ -40,7 +40,7 @@
   --cy-color-accent-text: var(--oe-accent-text, var(--oe-accent));
   --cy-color-focus: var(--oe-focus-ring, var(--oe-border-focus));
   --cy-color-feedback-danger: var(--oe-danger);
-  --cy-drawer-background: var(--oe-surface-elevated);
+  --cy-drawer-background: var(--oe-card);
   --cy-drawer-foreground: var(--cy-color-text-primary);
   --cy-drawer-muted: var(--cy-color-text-secondary);
   --cy-drawer-border: var(--oe-border-hover);
@@ -48,11 +48,14 @@
   --cy-drawer-backdrop: var(--oe-overlay);
   --cy-field-background: var(--oe-input-bg);
   --cy-field-foreground: var(--cy-color-text-primary);
-  --cy-field-border: var(--cy-color-border-control);
-  --cy-field-hover: var(--oe-field-border-hover);
+  --cy-field-border: transparent;
+  --cy-field-hover: transparent;
   --cy-field-focus: var(--cy-color-focus);
+  --cy-field-appearance-focus: transparent;
+  --cy-field-appearance-background-hover: var(--oe-input-bg-hover);
+  --cy-field-appearance-background-focus: var(--oe-input-bg-focus, var(--oe-input-bg-hover));
   --cy-field-invalid: var(--cy-color-feedback-danger);
-  --cy-field-placeholder: var(--oe-text-3);
+  --cy-field-placeholder: var(--oe-field-placeholder, var(--oe-text-2));
   --cy-field-disabled: var(--oe-field-disabled-bg);
   --cy-field-caret: var(--cy-field-foreground);
   --cy-button-primary-background: var(--oe-accent);
@@ -217,9 +220,9 @@
   background: var(--cy-field-appearance-background-hover, var(--cy-field-appearance-background, var(--cy-field-background)));
 }
 
-:where(.oe-settings-drawer) .locus-input:focus,
-:where(.oe-settings-drawer) .locus-select:focus,
-:where(.oe-settings-drawer) .locus-textarea:focus {
+.oe-settings-drawer .locus-input:focus,
+.oe-settings-drawer .locus-select:focus,
+.oe-settings-drawer .locus-textarea:focus {
   border-color: var(--cy-field-appearance-focus, var(--cy-field-focus));
   outline: none;
   box-shadow: none;
@@ -234,9 +237,9 @@
   background: var(--cy-field-appearance-disabled-background, var(--cy-field-disabled));
 }
 
-:where(.oe-settings-drawer) .locus-input:is([aria-invalid="true"], [aria-invalid="grammar"], [aria-invalid="spelling"]),
-:where(.oe-settings-drawer) .locus-select:is([aria-invalid="true"], [aria-invalid="grammar"], [aria-invalid="spelling"]),
-:where(.oe-settings-drawer) .locus-textarea:is([aria-invalid="true"], [aria-invalid="grammar"], [aria-invalid="spelling"]) {
+.oe-settings-drawer .locus-input:is([aria-invalid="true"], [aria-invalid="grammar"], [aria-invalid="spelling"]),
+.oe-settings-drawer .locus-select:is([aria-invalid="true"], [aria-invalid="grammar"], [aria-invalid="spelling"]),
+.oe-settings-drawer .locus-textarea:is([aria-invalid="true"], [aria-invalid="grammar"], [aria-invalid="spelling"]) {
   border-color: var(--cy-field-invalid);
 }
 
@@ -378,13 +381,14 @@
   justify-content: space-between;
   gap: var(--cy-space-4);
   align-items: center;
-  padding: var(--cy-space-4) var(--cy-space-5);
+  padding: 0.75rem 1rem;
   border-bottom: var(--cy-control-border-width) solid var(--cy-drawer-divider);
 }
 
 :where(.oe-settings-drawer) .locus-dialog__title {
   margin: 0;
-  font-size: var(--cy-font-size-lg);
+  font-size: 1rem;
+  line-height: 1.25;
   font-weight: var(--cy-font-weight-semibold);
   overflow-wrap: anywhere;
 }
@@ -392,7 +396,7 @@
 :where(.oe-settings-drawer) .locus-dialog__body {
   flex: 1;
   min-block-size: 0;
-  padding: var(--cy-space-5);
+  padding: 1rem;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -407,14 +411,14 @@
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  margin: calc(var(--cy-space-2) * -1);
+  margin: 0;
   background: transparent;
   border: 0;
   border-radius: var(--cy-radius-control);
   color: var(--cy-color-text-muted);
   cursor: pointer;
-  min-inline-size: var(--oe-control-height);
-  min-block-size: var(--oe-control-height);
+  min-inline-size: var(--oe-control-height-compact);
+  min-block-size: var(--oe-control-height-compact);
   padding: var(--cy-space-2);
   transition: color var(--oe-transition);
 }
@@ -478,12 +482,6 @@
   :where(.oe-settings-drawer).locus-dialog--drawer > .locus-dialog__panel {
     border-color: CanvasText;
   }
-}
-
-/* Fields show keyboard focus on their boundary inside the scrollable drawer. */
-.oe-settings-drawer.locus-dialog--drawer :is(.locus-input, .locus-select, .locus-textarea):focus-visible {
-  outline: 2px solid var(--cy-field-focus);
-  outline-offset: -2px;
 }
 
 @media (forced-colors: active) {

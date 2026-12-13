@@ -23,12 +23,13 @@ const markupControlNames = new Set(['arrows', 'dots', 'thumbnails'])
 export function createCarouselRenderer(classPrefix, locale, config) {
   const runtimePresets = snapshotCarouselRendererConfig(config)?.runtimePresets
   const p = `${classPrefix}-carousel-block`
-  /** @type {WeakMap<HTMLElement, {
+  /** @typedef {{
    *   carousel: Carousel | null,
    *   staticSlides: Set<import('@shelamkoff/carousel').SlideContentInstance>,
    *   ownerDocument: Document,
    *   contentStyleScopeId?: string,
-   * }>} */
+   * }} CarouselResources */
+  /** @type {WeakMap<HTMLElement, CarouselResources>} */
   const instances = new WeakMap()
   /** @param {string} key @param {string} fallback */
   const t = (key, fallback) => localeText(locale, `renderer.carousel.${key}`, fallback)
@@ -62,6 +63,7 @@ export function createCarouselRenderer(classPrefix, locale, config) {
       const { ownerDocument, contentStyleScopeId } = context
       const { slides: records, options } = block.data
       const root = ownerDocument.createElement('div')
+      /** @type {CarouselResources} */
       const resources = { carousel: null, staticSlides: new Set(), ownerDocument, contentStyleScopeId }
       instances.set(root, resources)
       root.className = p

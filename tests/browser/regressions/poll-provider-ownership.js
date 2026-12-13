@@ -9,6 +9,7 @@ export const results = (revision, first = 5, second = 5) => ({
 export async function pollProviderFixture({ deferLoad = false, observeError = () => {} } = {}) {
   const subscriptions = [], errors = [], transactions = [], contexts = [], loads = [], votes = []
   const definition = createPollPlugin({
+    allowVoting: true,
     injectStyles: false,
     compareRevisions: (next, current) => Number(next) - Number(current),
     onError: error => { errors.push(error); return observeError(error) },
@@ -133,7 +134,7 @@ for (const adopted of ['wrapper', 'shell']) {
       await pause()
       equal(h.wrapper.innerHTML, beforeHtml, 'Provider callback changed a foreign owner\'s DOM')
       equal([...h.wrapper.childNodes], children, 'Provider callback replaced foreign child identities')
-      assert(target.parentNode === foreign && label.parentNode?.parentNode?.parentNode === h.wrapper)
+      assert(target.parentNode === foreign && label.closest('.oe-poll') === h.wrapper)
       equal(h.editor.save().blocks, before)
       equal({ events: h.transactions.length, undo: h.editor.canUndo, redo: h.editor.canRedo }, { events: 0, undo: false, redo: false })
       equal(h.errors.length, 1, 'Owner loss should be reported once without another repaint')

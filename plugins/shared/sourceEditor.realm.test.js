@@ -35,7 +35,24 @@ function makeNode(ownerDocument, tag) {
     hidden: false,
     value: '',
     textContent: '',
-    append(...nodes) { for (const node of nodes) this.appendChild(node) },
+    // Source actions replace the previous icon, then append their label as text.
+    set innerHTML(html) {
+      for (const child of this.children) child.remove()
+      this.children.length = 0
+      if (/^\s*<svg\b/i.test(html)) this.appendChild(makeNode(ownerDocument, 'svg'))
+    },
+    querySelector(tag) {
+      return this.children.find(child => child.tagName === tag.toUpperCase()) ?? null
+    },
+    append(...nodes) {
+      for (const node of nodes) {
+        if (typeof node === 'string') {
+          const text = makeNode(ownerDocument, '#text')
+          text.textContent = node
+          this.appendChild(text)
+        } else this.appendChild(node)
+      }
+    },
     appendChild(node) { this.children.push(node); node.parentNode = this; return node },
     addEventListener() {},
     removeEventListener() {},

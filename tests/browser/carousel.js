@@ -124,6 +124,7 @@ async function verifySiblingTeardown() {
   }] })
   const pollResults = { total: 0, options: [{ id: 'yes', votes: 0 }, { id: 'no', votes: 0 }] }
   const poll = createPollPlugin({
+    allowVoting: true,
     dataSource: {
       async load() { return pollResults },
       async vote() { voteCalls++; return pollResults },
@@ -807,7 +808,15 @@ async function run() {
     actions: [{
       label: 'Library',
       async handler() {
-        return [{ id: 'empty-library', type: 'image', src: pixel, alt: 'Library' }]
+        let captured = false
+        return [{
+          get id() {
+            if (captured) throw new Error('Slide identity was already supplied')
+            captured = true
+            return 'empty-library'
+          },
+          type: 'image', src: pixel, alt: 'Library',
+        }]
       },
     }],
   })
@@ -817,6 +826,7 @@ async function run() {
   emptyLibrary.click()
   await tick()
   assert(emptyCommits === 1 && empty.editor.save().blocks[0].data.slides.length === 1, 'empty source did not create one canonical transaction')
+  assert(empty.editor.save().blocks[0].data.slides[0].id === 'empty-library', 'source slide identity was lost')
   empty.editor.destroy()
   empty.holder.remove()
 

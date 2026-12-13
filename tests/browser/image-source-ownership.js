@@ -1,3 +1,4 @@
+import { EditorRenderer } from '../../renderer/index.js'
 import { createImagePlugin } from '../../plugins/image/index.js'
 import { createColorSwatchPlugin } from '../../inline-plugins/color.js'
 import { test, assert, equal, make, editorHolder, pause, run } from './regressions/harness.js'
@@ -142,5 +143,31 @@ for (const source of ['action', 'upload']) for (const populated of [false, true]
     h.checkCaller()
   })
 }
+
+
+for (const source of ['action', 'upload']) test(`Image ${source} keeps provider alternative text literal in the saved caption and preview`, async () => {
+  const h = fixture(source, false)
+  const before = h.editor.save().blocks
+  const alternative = 'Signed print <blue edition> & notes'
+  const pending = await h.start()
+  pending.resolve({ url: chosen, alt: alternative })
+  const deadline = Date.now() + 3000
+  while (!h.editor.save().blocks[0].data.file.url && Date.now() < deadline) await pause(5)
+  const saved = h.editor.save()
+  equal(saved.blocks[0].data.caption, 'Signed print &lt;blue edition&gt; &amp; notes')
+  equal(h.wrapper().querySelector('img')?.alt, alternative)
+  const renderer = new EditorRenderer({ blockTypes: ['image'], injectStyles: false })
+  try {
+    const preview = renderer.render(saved)
+    equal(preview.querySelector('img')?.alt, alternative)
+    equal(preview.querySelector('figcaption')?.textContent, alternative)
+    equal(h.transactions.length, 1)
+    await h.history('undo')
+    equal(h.editor.save().blocks, before)
+    assert(!h.editor.canUndo && h.editor.canRedo)
+    await h.history('redo')
+    equal(h.editor.save().blocks, saved.blocks)
+  } finally { renderer.destroy() }
+})
 
 await run()

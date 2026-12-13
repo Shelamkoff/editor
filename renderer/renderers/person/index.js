@@ -1,5 +1,6 @@
 import { setTrustedHtml } from '../../../shared/sanitize/sanitizeHtml.js'
 // @ts-check
+import { mediaLabel } from '../../../shared/mediaLabel.js'
 import { personDataSchema } from '../../../shared/blockSchemas/person.js'
 import { Carousel, createSwipe, carouselStylesUrl } from '@shelamkoff/carousel'
 import { setSafeUrlAttribute } from '../../../shared/sanitize/sanitizeUrl.js'
@@ -237,7 +238,7 @@ function renderCard(person, parseInline, p, t, ownerDocument) {
         const img = ownerDocument.createElement('img')
         img.className = `${p}__avatar-img`
         setSafeUrlAttribute(img, 'src', avatar, 'media')
-        img.alt = parsedName?.textContent ?? ''
+        img.alt = parsedName ? mediaLabel(parsedName) : ''
         img.loading = 'lazy'
         avatarWrap.appendChild(img)
         card.appendChild(avatarWrap)

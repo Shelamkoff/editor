@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createGalleryPlugin } from './index.js'
+import { InstanceScope } from '../../core/InstanceScope.js'
 
 // Fake owner document with native-style signal-scoped DOM listeners. Only
 // public plugin instance/capability behavior is asserted.
@@ -60,14 +61,26 @@ class Node {
     if (typeof child === 'string') child = this.ownerDocument.createTextNode(child)
     child.remove()
     child.parentNode = this
-    child.isConnected = this.isConnected
+    child.setConnected(this.isConnected)
     this.children.push(child)
     return child
+  }
+  insertBefore(child, reference) {
+    if (!reference) return this.appendChild(child)
+    child.remove()
+    child.parentNode = this
+    child.setConnected(this.isConnected)
+    this.children.splice(this.children.indexOf(reference), 0, child)
+    return child
+  }
+  setConnected(value) {
+    this.isConnected = value
+    for (const child of this.children) child.setConnected(value)
   }
   replaceChildren(...children) {
     for (const child of this.children) {
       child.parentNode = null
-      child.isConnected = false
+      child.setConnected(false)
     }
     this.children = []
     this._text = ''
@@ -81,7 +94,7 @@ class Node {
       if (index >= 0) siblings.splice(index, 1)
       this.parentNode = null
     }
-    this.isConnected = false
+    this.setConnected(false)
   }
   addEventListener(type, callback, options = {}) {
     if (options.signal?.aborted) return
@@ -93,10 +106,13 @@ class Node {
       if (index >= 0) listeners.splice(index, 1)
     }, { once: true })
   }
-  fire(type) {
-    const event = { type, target: this, preventDefault() {}, stopPropagation() {} }
+  fire(type, details = {}) {
+    const event = { type, target: this, defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true }, stopPropagation() {}, ...details }
     for (const listener of [...(this.listeners.get(type) ?? [])]) listener(event)
+    return event
   }
+  blur() { if (this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = null }
   insertAdjacentHTML() { /* Trusted icons do not affect panel lifecycle. */ }
   setAttribute(name, value) { this.attributes.set(name, String(value)) }
   getAttribute(name) { return this.attributes.get(name) ?? null }
@@ -126,7 +142,7 @@ class Node {
   getClientRects() { return this.isConnected ? [this.getBoundingClientRect()] : [] }
   closest() { return null }
 }
-function setup() {
+function setup(config = {}) {
   const doc = Object.assign(new EventTarget(), {
     defaultView: { AbortController, innerWidth: 1024, innerHeight: 768,
       addEventListener() {}, removeEventListener() {}, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
@@ -141,7 +157,7 @@ function setup() {
       return node
     },
   })
-  const definition = createGalleryPlugin({ injectStyles: false })
+  const definition = createGalleryPlugin({ injectStyles: false, ...config })
   let canonical = {
     ...definition.schema.createDefault(),
     images: [
@@ -167,6 +183,15 @@ function setup() {
       instance?.update(canonical)
     },
   }
+  const scope = new InstanceScope({ generation: 1 })
+  scope.configure({ signal: owner.signal })
+  const authority = scope.createAuthority({
+    prepareValue: read => read(),
+    readData: context.getData,
+    updateData: context.updateData,
+    createId: context.createId,
+  })
+  context.beginTask = authority.beginTask
   const runtime = definition.setup({ t: (_key, fallback) => fallback })
   instance = runtime.create(canonical, context)
   const form = () => instance.element.querySelector('.oe-gallery__style-form')
@@ -175,13 +200,33 @@ function setup() {
     ?.children.find(child => child.tagName === 'INPUT')
   return {
     definition, doc, owner, instance, form, gapInput,
-    button: () => instance.element.querySelector('.oe-gallery__dropdown')?.firstElementChild,
-    dropdownPanel: () => instance.element.querySelector('.oe-gallery__dropdown-panel'),
+    button: () => instance.element.querySelector('.oe-gallery__settings-trigger'),
+    content: () => instance.element.querySelector('.oe-settings-drawer__content'),
+    dismiss: () => instance.element.querySelector('.oe-settings-drawer__close').fire('click'),
     model: () => canonical, changes,
     external(next) { canonical = structuredClone(next); instance.update(canonical) },
     destroy() { instance.destroy(); owner.abort(); runtime.destroy() },
   }
 }
+
+test('Gallery stops reading library entries when a URL closes the editor', async () => {
+  const reads = []
+  const h = setup({ actions: [{ label: 'Library', async handler() {
+    return [
+      { url: '/first.png', get alt() { reads.push('first alt'); return 'First' } },
+      { get url() { reads.push('url'); h.destroy(); return '/second.png' },
+        get alt() { reads.push('alt'); return 'First' } },
+      { get url() { reads.push('next'); return '/next.png' } },
+    ]
+  } }] })
+  const click = label => h.instance.element.querySelectorAll('button')
+    .find(button => button.textContent === label).fire('click')
+  click('Add')
+  click('Library')
+  await Promise.resolve()
+  assert.deepEqual(reads, ['first alt', 'url'])
+  assert.deepEqual(h.changes, [])
+})
 
 async function waitForGap(h, root = h.form) {
   const deadline = Date.now() + 1500
@@ -193,25 +238,44 @@ async function waitForGap(h, root = h.form) {
   }
 }
 
-test('lazy Gallery inline settings show a loading shell and discard pending work on close', async () => {
+test('lazy Gallery drawer shows a loading shell and discard pending work on close', async () => {
   const h = setup()
   try {
     assert.ok(!h.form(), 'Gallery mounted settings during image projection')
     const button = h.button()
     button.fire('click')
-    const retired = h.dropdownPanel().firstElementChild
+    const retired = h.content().firstElementChild
     assert.equal(button.getAttribute('aria-expanded'), 'true')
     assert.equal(retired.getAttribute('aria-busy'), 'true')
     assert.equal(h.gapInput(retired), undefined)
-    button.fire('click')
+    h.dismiss()
     assert.equal(button.getAttribute('aria-expanded'), 'false')
     assert.equal(retired.isConnected, false)
     h.external({ ...h.model(), styles: { gap: '12px' } })
     button.fire('click')
-    assert.notEqual(h.dropdownPanel().firstElementChild, retired)
+    assert.notEqual(h.content().firstElementChild, retired)
     assert.equal((await waitForGap(h)).value, '12px')
     assert.equal(h.gapInput(retired), undefined)
     assert.equal(h.changes.length, 0)
+  } finally { h.destroy() }
+})
+
+test('Gallery keeps settings open while Escape cancels text composition', async () => {
+  const h = setup()
+  try {
+    const trigger = h.button()
+    trigger.fire('click')
+    const gap = await waitForGap(h)
+    const dialog = h.instance.element.querySelector('.oe-settings-drawer__dialog')
+    gap.focus()
+    for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
+      const event = dialog.fire('keydown', { key: 'Escape', target: gap, ...composition })
+      assert.equal(event.defaultPrevented, false)
+      assert.equal(trigger.getAttribute('aria-expanded'), 'true')
+      assert.ok(h.doc.activeElement === gap)
+    }
+    dialog.fire('keydown', { key: 'Escape', target: gap })
+    assert.equal(trigger.getAttribute('aria-expanded'), 'false')
   } finally { h.destroy() }
 })
 
@@ -222,7 +286,7 @@ test('empty Gallery has its own lazy settings trigger', async () => {
     assert.ok(h.button(), 'Empty Gallery has no plugin settings trigger')
     assert.ok(!h.form())
     h.button().fire('click')
-    const current = h.dropdownPanel().firstElementChild
+    const current = h.content().firstElementChild
     assert.equal(current.getAttribute('aria-busy'), 'true')
     assert.equal((await waitForGap(h)).value, '8px')
     assert.equal(current.getAttribute('aria-busy'), null)
@@ -257,7 +321,7 @@ test('retired Gallery style input is inert after a full block projection', async
   } finally { h.destroy() }
 })
 
-test('Gallery dropdown revokes the input it replaced during its own refresh', async () => {
+test('Gallery drawer revokes the input it replaced during its own refresh', async () => {
   const h = setup()
   try {
     h.button().fire('click')
@@ -267,7 +331,7 @@ test('Gallery dropdown revokes the input it replaced during its own refresh', as
     oldGap.fire('change')
     assert.equal(h.model().styles.gap, '12px')
     assert.equal(h.changes.length, 1)
-    h.button().fire('click')
+    assert.equal(h.button().getAttribute('aria-expanded'), 'true')
     const updatedGap = await waitForGap(h)
     assert.notEqual(updatedGap, oldGap)
     assert.equal(updatedGap.value, '12px')
@@ -294,6 +358,21 @@ test('Gallery settings listeners are revoked with the block owner', async () => 
   oldGap.fire('change')
   assert.equal(h.model().styles.gap, originalGap)
   assert.equal(h.changes.length, 0)
+})
+
+test('Gallery keeps the caption focused while the IME handles Enter and Backspace', () => {
+  const h = setup()
+  try {
+    const caption = h.instance.element.querySelector('.oe-gallery__slot-caption')
+    caption.focus()
+    for (const key of ['Enter', 'Backspace']) {
+      assert.equal(caption.fire('keydown', { key, isComposing: true }).defaultPrevented, false)
+      assert.equal(caption.fire('keydown', { key, keyCode: 229 }).defaultPrevented, false)
+      assert.ok(h.doc.activeElement === caption)
+    }
+    assert.equal(caption.fire('keydown', { key: 'Enter' }).defaultPrevented, true)
+    assert.ok(h.doc.activeElement === h.instance.element)
+  } finally { h.destroy() }
 })
 
 test('Gallery retains declared caption hosts when history changes their canonical text', () => {

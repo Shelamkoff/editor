@@ -8,7 +8,7 @@ const nativeInput=(method,params)=>method==='Input.dispatchMouseEvent'?window.__
 for(const spec of pollAuthorLocalCases)test('Poll author/local/'+spec.id,async()=>{const r=await runPollAuthorLocalCase({spec,nativeInput});(window.__pollAuthorLocalResults??=[]).push(r);assert(!r.error,r.error);equal(r.completedPhases,r.planned);equal(r.diagnostics,[]);equal(r.unsupported,[]);for(const o of r.observations)equal(o.actual,o.expected,o.phase+'/'+o.property)})
 
 for (const route of ['block', 'tunes']) test(`Poll Sort orders visible option labels through ${route}`, async () => {
-  const definition = createPollPlugin()
+  const definition = createPollPlugin({ allowVoting: true })
   let actionRead
   const settings = definition.capabilities.settings
   const plugin = route === 'block' ? definition : {
@@ -60,7 +60,7 @@ for (const route of ['block', 'tunes']) test(`Poll Sort orders visible option la
 })
 
 test('Poll option markers name their visible labels and blank editor fields show placeholders', async () => {
-  const definition = createPollPlugin()
+  const definition = createPollPlugin({ allowVoting: true })
   const editor = make([{
     id: 'a', type: 'poll', dataVersion: 1,
     data: { ...definition.schema.createDefault(), question: 'Choose one', options: [

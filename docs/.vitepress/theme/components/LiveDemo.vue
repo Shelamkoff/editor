@@ -21,6 +21,7 @@ const previewEl = useTemplateRef<HTMLElement>('previewEl')
 const savedDocument = shallowRef<EditorOutputData | null>(null)
 const editorReady = shallowRef(false)
 const previewMode = shallowRef(false)
+const previewLoading = shallowRef(false)
 const errorMessage = shallowRef('')
 const tabs = computed(() => [
   { value: 'editor', label: isRussian.value ? 'Редактор' : 'Editor', icon: IconEdit },
@@ -35,11 +36,13 @@ const selectedTab = computed({
 
 type DemoEditor = ReturnType<typeof import('../../../../core/index.js').createEditor>
 type Preview = { destroy(): void }
+type MountPreview = (holder: HTMLElement, data: EditorOutputData) => Preview
 
 let editor: DemoEditor | null = null
 let editorSource: TocSource | null = null
 let detachControls: (() => void) | null = null
-let mountPreview: ((holder: HTMLElement, data: EditorOutputData) => Preview) | null = null
+let loadPreview: (() => Promise<MountPreview>) | null = null
+let mountPreview: MountPreview | null = null
 let preview: Preview | null = null
 let previewRequest = 0
 const previewAnchorPrefix = `rector-demo-${props.lang}-`
@@ -77,7 +80,6 @@ async function initEditor() {
     { createMentionPlugin, createMentionRenderer },
     { createDefaultInlineTools },
     localeModule,
-    { EditorRenderer },
     { createTocSource, createTocPlugin, createTocRenderer, renderTocDocument, tocAnchorId },
   ] = await Promise.all([
     import('../../../../core/index.js'),
@@ -108,7 +110,6 @@ async function initEditor() {
     props.lang === 'ru'
       ? import('../../../../locale/ru.js')
       : import('../../../../locale/en.js'),
-    import('../../../../renderer/index.js'),
     import('@shelamkoff/rector-toc-plugin'),
   ])
   if (editorEl.value !== holder || !holder.isConnected) return
@@ -137,7 +138,14 @@ async function initEditor() {
   })
 
   const inlinePlugins = [createColorSwatchPlugin(), mention]
-  const createRendererInlinePlugins = () => [createColorSwatchRenderer(), createMentionRenderer()]
+  const createRendererInlinePlugins = () => [
+    createColorSwatchRenderer(isRussian.value ? {
+      copy: 'Скопировать цвет',
+      copied: 'Цвет скопирован',
+      copyFailed: 'Не удалось скопировать цвет',
+    } : undefined),
+    createMentionRenderer(),
+  ]
   const source = createTocSource({ inlinePlugins })
   editorSource = source
   editor = createEditor({
@@ -156,7 +164,7 @@ async function initEditor() {
       createLinkPreviewPlugin({ injectStyles: false }), createTogglePlugin({ injectStyles: false }),
       createColumnsPlugin({ injectStyles: false }), createSpoilerPlugin({ injectStyles: false }),
       createDelimiterPlugin({ injectStyles: false }), createTablePlugin({ injectStyles: false }),
-      createTocPlugin({ source, injectStyles: false }),
+      createTocPlugin({ source, anchorPrefix: previewAnchorPrefix, injectStyles: false }),
     ],
     inlinePlugins,
     inlineTools: createDefaultInlineTools({ i18n: { t: (key: string) => {
@@ -174,25 +182,28 @@ async function initEditor() {
   savedDocument.value = editor.save()
   editorReady.value = true
 
-  mountPreview = (container, data) => {
-    const renderer = new EditorRenderer({
-      theme: editorTheme.value,
-      throwOnUnknown: false,
-      locale: localeDict,
-      inlineRenderers: createRendererInlinePlugins(),
-    })
-    const source = createTocSource({ inlinePlugins })
-    const destroy = () => {
-      try { renderer.destroy() }
-      finally { source.destroy() }
-    }
-    try {
-      renderer.registerRenderer(createTocRenderer({ source, anchorPrefix: previewAnchorPrefix, injectStyles: false }))
-      renderTocDocument(renderer, data, container, { source, anchorPrefix: previewAnchorPrefix })
-      return { destroy }
-    } catch (error) {
-      destroy()
-      throw error
+  loadPreview = async () => {
+    const { EditorRenderer } = await import('../../../../renderer/index.js')
+    return (container, data) => {
+      const renderer = new EditorRenderer({
+        theme: editorTheme.value,
+        throwOnUnknown: false,
+        locale: localeDict,
+        inlineRenderers: createRendererInlinePlugins(),
+      })
+      const source = createTocSource({ inlinePlugins })
+      const destroy = () => {
+        try { renderer.destroy() }
+        finally { source.destroy() }
+      }
+      try {
+        renderer.registerRenderer(createTocRenderer({ source, anchorPrefix: previewAnchorPrefix, injectStyles: false }))
+        renderTocDocument(renderer, data, container, { source, anchorPrefix: previewAnchorPrefix })
+        return { destroy }
+      } catch (error) {
+        destroy()
+        throw error
+      }
     }
   }
 
@@ -213,23 +224,33 @@ function closePreview() {
   previous?.destroy()
 }
 
-function renderPreview() {
+async function renderPreview(request: number) {
   const holder = previewEl.value
-  if (!editor || !mountPreview || !holder) return
+  if (!editor || !loadPreview || !holder) return
   try {
     errorMessage.value = ''
+    if (!mountPreview) {
+      previewLoading.value = true
+      const mount = await loadPreview()
+      if (request !== previewRequest) return
+      mountPreview = mount
+    }
     closePreview()
     preview = mountPreview(holder, editor.save())
   } catch (error) {
+    if (request !== previewRequest) return
     console.error('[Rector docs] Live demo preview failed', error)
     previewMode.value = false
     errorMessage.value = props.lang === 'ru' ? 'Не удалось открыть превью.' : 'Preview could not be opened.'
+  } finally {
+    if (request === previewRequest) previewLoading.value = false
   }
 }
 
 async function setViewMode(mode: 'editor' | 'preview') {
   const request = ++previewRequest
   if (mode === 'editor') {
+    previewLoading.value = false
     previewMode.value = false
     closePreview()
     if (location.hash.startsWith(`#${previewAnchorPrefix}`)) {
@@ -240,7 +261,7 @@ async function setViewMode(mode: 'editor' | 'preview') {
   if (!editor) return
   previewMode.value = true
   await nextTick()
-  if (request === previewRequest) renderPreview()
+  if (request === previewRequest) await renderPreview(request)
 }
 
 function disposeDemo() {
@@ -252,6 +273,7 @@ function disposeDemo() {
   editor = null
   editorSource = null
   detachControls = null
+  loadPreview = null
   mountPreview = null
   try { closePreview() } finally {
     try { previousControls?.() } finally {
@@ -277,7 +299,7 @@ onBeforeUnmount(disposeDemo)
 watch(editorTheme, (theme, previousTheme) => {
   const root = editorEl.value?.querySelector('.oe-editor')
   root?.classList.replace(`oe-theme-${previousTheme}`, `oe-theme-${theme}`)
-  if (preview) renderPreview()
+  if (preview) void renderPreview(previewRequest)
 })
 </script>
 
@@ -296,7 +318,8 @@ watch(editorTheme, (theme, previousTheme) => {
       :animate-content="false"
     >
       <div class="ld-editor vp-raw" ref="editorEl" v-show="!previewMode"></div>
-      <div class="ld-preview vp-raw" ref="previewEl" v-show="previewMode"></div>
+      <p v-if="previewLoading" role="status">{{ isRussian ? 'Загрузка превью…' : 'Loading preview…' }}</p>
+      <div class="ld-preview vp-raw" ref="previewEl" v-show="previewMode" :aria-busy="previewLoading"></div>
     </CalythTabs>
 
     <DemoJson :document="savedDocument" :lang="lang" />
@@ -391,6 +414,10 @@ watch(editorTheme, (theme, previousTheme) => {
 .ld-editor {
   padding: 24px 60px 24px 24px;
   min-height: 280px;
+}
+
+.ld-preview :deep(.editor-content) {
+  background-color: var(--er-bg);
 }
 
 .ld-preview {

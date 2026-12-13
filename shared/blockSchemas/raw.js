@@ -1,6 +1,7 @@
 // @ts-check
 import { createVersionedDataSchema } from '../versionedDataSchema.js'
 
+/** @type {ReturnType<typeof createVersionedDataSchema<import('../blockDataTypes.js').RawData>>} */
 export const rawDataSchema = createVersionedDataSchema({
   currentVersion: 1,
   createDefault: () => ({ html: '' }),

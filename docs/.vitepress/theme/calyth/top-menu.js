@@ -250,7 +250,29 @@ export function mountCalythTopMenu(host, initialOptions) {
       });
     }
   }
-  listen(document, 'pointerdown', event => { if (!host.contains(event.target)) closeMenus(); });
+  let focusedGroup = null;
+  const closeOutside = event => {
+    closeMenus(menus.find(menu => menu.contains(event.target)));
+    focusedGroup = host.contains(event.target)
+      ? event.target.closest?.('.locus-top-menu__actions, .locus-top-menu__mobile')
+      : null;
+  };
+  // The container query can hide a focused link before the resize callback runs.
+  const layout = new ResizeObserver(() => {
+    const mobile = host.querySelector('.locus-top-menu__mobile');
+    if (!mobile) return;
+    const compact = mobile.getClientRects().length > 0;
+    for (const menu of menus) {
+      if (menu.open && (menu === mobile) !== compact) menu.open = false;
+    }
+    if (!focusedGroup || focusedGroup.getClientRects().length) return;
+    focusedGroup = null;
+    const trigger = compact ? mobile.querySelector('summary') : host.querySelector('.locus-top-menu__actions summary, .locus-top-menu__actions a');
+    trigger?.focus({ preventScroll: true });
+  });
+  layout.observe(host);
+  listen(document, 'pointerdown', closeOutside);
+  listen(document, 'focusin', closeOutside);
   listen(document, 'keydown', event => {
     if (event.key === 'Escape' && !dialog?.open) {
       const expanded = menus.find(menu => menu.open);
@@ -274,6 +296,7 @@ export function mountCalythTopMenu(host, initialOptions) {
       if (wasDestroyed) return;
       wasDestroyed = true;
       if (dialog?.open) dialog.close();
+      layout.disconnect();
       owner.abort();
       host.replaceChildren();
       host.classList.remove('locus-top-menu');

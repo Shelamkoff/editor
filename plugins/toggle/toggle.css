@@ -1,5 +1,5 @@
 .oe-toggle {
-  border: 1px solid var(--oe-border, #2e2e35);
+  background: var(--oe-card);
   border-radius: 0.5rem;
   overflow: hidden;
 }
@@ -24,22 +24,22 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 1.25rem;
-  height: 1.25rem;
-  margin-top: 0.125rem;
+  width: 1.5rem;
+  height: 1.5rem;
   color: var(--oe-text-3, #6e6e78);
-  transition: transform 0.2s ease, color 0.15s;
+  transition: transform 0.2s ease, background-color 0.15s, color 0.15s;
   cursor: pointer;
-  border-radius: 3px;
+  border-radius: 4px;
 }
 
 .oe-toggle__chevron:focus-visible {
-  outline: 2px solid var(--oe-accent, #4357b4);
+  outline: 2px solid var(--oe-focus-ring, #aeaeae);
   outline-offset: 2px;
 }
 
 .oe-toggle__chevron:hover {
-  color: var(--oe-accent, #4357b4);
+  color: var(--oe-accent-text, var(--oe-accent, #4357b4));
+  background-color: var(--oe-surface-hover);
 }
 
 .oe-toggle--open .oe-toggle__chevron {
@@ -49,16 +49,16 @@
 .oe-toggle__title {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
   font-weight: 600;
   font-size: 0.9375rem;
   outline: none;
-  line-height: 1.4;
+  line-height: 1.5;
 }
 
 .oe-toggle__title:empty::before {
   content: attr(data-placeholder);
   color: var(--oe-text-3, #6e6e78);
-  opacity: 0.5;
   pointer-events: none;
 }
 
@@ -66,17 +66,12 @@
 
 .oe-toggle__body {
   display: none;
-  padding: 0 0.75rem 0.75rem 2.375rem;
+  overflow-wrap: anywhere;
+  padding: 0 0.75rem 0.75rem 2.625rem;
   font-size: 0.875rem;
   color: var(--oe-text-2, #9898a0);
   outline: none;
   line-height: 1.6;
-  border-top: 1px solid var(--oe-border, #2e2e35);
-  margin: 0 0.75rem;
-  padding-top: 0.625rem;
-  padding-left: 0;
-  margin-left: 2.375rem;
-  margin-right: 0;
 }
 
 .oe-toggle--open .oe-toggle__body {
@@ -86,16 +81,15 @@
 .oe-toggle__body:empty::before {
   content: attr(data-placeholder);
   color: var(--oe-text-3, #6e6e78);
-  opacity: 0.35;
   pointer-events: none;
 }
 
 /* ── Light theme ──────────────────────────────────────────────────────────── */
 
 .oe-theme-light .oe-toggle {
-  border-color: var(--oe-border, #e0e0e0);
+  background: var(--oe-surface, #fafafa);
 }
 
-.oe-theme-light .oe-toggle__body {
-  border-top-color: var(--oe-border, #e0e0e0);
+@media (forced-colors: active) {
+  .oe-toggle { border: 1px solid CanvasText; }
 }

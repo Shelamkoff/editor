@@ -34,6 +34,21 @@ test('Escape cancels the color widget preview, releases its popup, and returns k
   assert(!document.querySelector('.oe-ip-popup'))
 })
 
+test('Focus transfer to a window dismisses the swatch without changing the document', () => {
+  const editor = make([colorWidgetBlock('#123456')], { inlinePlugins: [createColorSwatchPlugin()] })
+  try {
+    const before = editor.save().blocks
+    const holder = editorHolder(editor)
+    blockElement(editor, 'a').querySelector('[data-inline-plugin="color"]').click()
+    const field = holder.querySelector('.oe-ip-popup .oe-color-hex')
+    assert(field, 'The color picker must open before focus moves')
+    field.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: window }))
+    assert(!holder.querySelector('.oe-ip-popup'), 'Focus left the document but the popup stayed open')
+    equal(editor.save().blocks, before)
+    equal(editor.canUndo, false)
+  } finally { editor.destroy() }
+})
+
 for (const action of ['delete-block', 'destroy-editor']) test('Open color popup cleans up after ' + action + ' without accessing a revoked widget', async () => {
   const editor = make([{ id: 'a', type: 'paragraph', dataVersion: 2, data: { text: 'Alpha {{w_color}}' }, inline: { w_color: { type: 'color', dataVersion: 1, data: { value: '#123456' } } } }], { inlinePlugins: [createColorSwatchPlugin()], injectStyles: true })
   const errors = [], originalError = console.error
@@ -145,7 +160,12 @@ test('Open color widget popup follows its source while the document scrolls', as
     window.scrollBy(0, 60); await pause(80)
     const current = { anchor: swatch.getBoundingClientRect(), popup: popup.getBoundingClientRect() }
     assert(previous.anchor.top - current.anchor.top >= 50, 'Scroll fixture did not move its source')
-    assert(Math.abs((current.popup.top - current.anchor.bottom) - (previous.popup.top - previous.anchor.bottom)) < 1, 'Popup stayed at its old position while the source moved')
+    // The available space may move the picker from above the swatch to below it.
+    for (const { popup, anchor } of [previous, current]) {
+      const gap = Math.max(anchor.top - popup.bottom, popup.top - anchor.bottom)
+      assert(Math.abs(gap - 4) < 1, 'Popup lost its gap to the moving swatch: ' + gap)
+      assert(popup.top >= 8 && popup.bottom <= innerHeight - 8, 'Popup escaped the viewport on scroll')
+    }
     await window.__testInput('Viewport.set', { width: 320, height: 390 }); await pause(80)
     const resized = popup.getBoundingClientRect()
     assert(resized.left >= 8 && resized.right <= innerWidth - 8 && resized.top >= 8 && resized.bottom <= innerHeight - 8, 'Resizing retained the old popup bounds')

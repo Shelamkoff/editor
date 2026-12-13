@@ -267,7 +267,7 @@ test('merge rejects a source moved before its target in the current draft',()=>{
   runtime.destroy()
 })
 
-test('toolbox choice uses staged emptiness/order and rejects a stale named anchor',()=>{
+test('toolbox choice uses the staged block order and rejects a stale named anchor',()=>{
   const runtime=new DocumentRuntime({registry:registry([paragraphDefinition()]),data:{version:'2.0.0',blocks:[block('a',{text:''}),block('b')]}})
   let inserted
   runtime.interact('edit then toolbox',()=>{
@@ -1419,19 +1419,25 @@ test('empty capability requires synchronous boolean eligibility without history 
   }
 })
 
-test('toolbox must reject an asynchronous empty-block decision before inserting a block',()=>{
-  const definition=paragraphDefinition()
-  definition.capabilities.empty.isEmpty=()=>Promise.resolve(true)
-  const runtime=new DocumentRuntime({
-    registry:registry([definition]),
-    data:{version:'2.0.0',blocks:[block('a',{text:''})]},
+test('toolbox adds another paragraph after an empty one in a single undoable edit', () => {
+  const runtime = new DocumentRuntime({
+    registry: registry([paragraphDefinition()]),
+    data: { version: '2.0.0', blocks: [block('a', { text: '' }), block('b')] },
   })
-  assert.throws(()=>runtime.insertToolboxBlock('a',{type:'paragraph'}),/synchronous/,
-    'toolbox silently treated an uncompleted empty decision as false')
-  assert.deepEqual(runtime.ids(),['a'])
-  assert.equal(runtime.get('a').data.text,'')
-  assert.equal(runtime.canUndo,false)
-  runtime.destroy()
+  try {
+    const before = runtime.save().blocks
+    const id = runtime.insertToolboxBlock('a', { type: 'paragraph' })
+    assert.ok(!before.some(block => block.id === id), 'The paragraph must have a new ID')
+    const after = runtime.save().blocks
+    assert.deepEqual(after, [before[0], block(id, { text: '' }), before[1]])
+    runtime.undo()
+    assert.deepEqual(runtime.save().blocks, before)
+    assert.equal(runtime.canUndo, false)
+    runtime.redo()
+    assert.deepEqual(runtime.save().blocks, after)
+  } finally {
+    runtime.destroy()
+  }
 })
 
 

@@ -225,6 +225,25 @@ test('LinkPreview preserves an unfinished URL and its original debounce across t
   } finally { h.destroy() }
 })
 
+test('LinkPreview keeps the latest saved URL while typing a partial replacement before the preview refreshes', () => {
+  const h = mount()
+  try {
+    h.input.focus()
+    h.input.value = 'https://next.example/story'
+    h.input.dispatch('input')
+    h.nativeCommit(h.instance.read())
+    assert.equal(h.model().url, 'https://next.example/story')
+    assert.equal(h.model().title, '')
+
+    h.input.value = 'https://'
+    h.input.dispatch('input')
+    assert.deepEqual(h.instance.read(), h.model(), 'a partial edit resurrected the previous card')
+    h.flushTimers()
+    assert.equal(h.input.value, 'https://')
+    assert.equal(h.instance.element.querySelector('.oe-lp__card').getAttribute('href'), h.model().url)
+  } finally { h.destroy() }
+})
+
 test('LinkPreview preserves a native-committed URL when later metadata is updated', () => {
   const h = mount()
   try {
@@ -651,6 +670,26 @@ test('LinkPreview native change without Enter still submits once and completes i
   } finally { h.destroy() }
 })
 
+test('LinkPreview keeps the accepted address pending when the template changes during blur', async () => {
+  const h = mount({ fetchMeta: async () => ({ title: 'Published article' }) })
+  try {
+    h.input.focus()
+    h.input.value = 'https://next.example/article'
+    h.input.dispatch('input')
+    h.nativeCommit(h.instance.read())
+    h.ownerDocument.activeElement = null
+    h.input.dispatch('change')
+    h.external({ ...h.model(), template: 'compact' })
+    await settle()
+    h.flushTimers()
+    await settle()
+
+    assert.equal(h.model().url, 'https://next.example/article')
+    assert.equal(h.model().template, 'compact')
+    assert.equal(h.model().title, 'Published article')
+  } finally { h.destroy() }
+})
+
 test('LinkPreview mode round trip revokes a queued native change', async () => {
   const requests = []
   const h = mount({ fetchMeta: url => {
@@ -905,5 +944,16 @@ test('LinkPreview preserves host metadata edited during provider capture before 
     assert.deepEqual(h.model(), { ...before, title: 'New host title',
       description: 'New host description', image: '/fetched.png' })
     assert.deepEqual(h.taskCommitOptions(), [{ mergeWithPreviousField: 'url' }])
+  } finally { h.destroy() }
+})
+
+test('LinkPreview keeps the saved publication name when a refresh only updates the title', async () => {
+  const h = mount({ fetchMeta: async () => ({ title: 'Updated article' }) }, { domain: 'Source publication' })
+  try {
+    const saved = structuredClone(h.model())
+    h.input.focus()
+    h.input.dispatch('keydown', { key: 'Enter' })
+    await settle()
+    assert.deepEqual(h.model(), { ...saved, title: 'Updated article' })
   } finally { h.destroy() }
 })

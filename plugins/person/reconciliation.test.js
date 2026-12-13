@@ -40,7 +40,14 @@ class FakeElement {
     this.children.push(child)
     return child
   }
-  append(...children) { for (const child of children) this.appendChild(child) }
+  append(...children) {
+    for (const child of children) {
+      if (typeof child === 'string') {
+        this.appendChild({ nodeType: 3, ownerDocument: this.ownerDocument,
+          textContent: child, remove: FakeElement.prototype.remove })
+      } else this.appendChild(child)
+    }
+  }
   replaceChildren(...children) {
     if (this.ownerDocument.activeElement && this.contains(this.ownerDocument.activeElement)
       && this.ownerDocument.activeElement !== this) {
@@ -424,6 +431,20 @@ test('Person exposes external rich changes to core without replacing the field h
 })
 
 
+test('Person accepts IME confirmation in the link field without handling it as ordinary Enter', () => {
+  const initial = input()
+  initial.persons[0].links.push({ id: 'site', type: 'website', url: 'https://example.com' })
+  const { instance } = mount(initial)
+  try {
+    const url = instance.editableFields().find(field => field.key === 'person:a:link:site:url').element
+    url.focus()
+    const enter = extra => url.dispatch('keydown', { key: 'Enter', ...extra }).defaultPrevented
+    assert.equal(enter({ isComposing: true }), false)
+    assert.equal(enter({ keyCode: 229 }), false)
+    assert.equal(enter({}), true)
+  } finally { instance.destroy() }
+})
+
 test('Person keeps a natively edited link URL when a different person changes', () => {
   const initial = input()
   initial.persons[0].links.push({
@@ -647,3 +668,22 @@ for (const retirement of ['read-only round trip', 'destruction']) {
     } finally { h.destroy() }
   })
 }
+
+test('Person keeps a newer avatar for the same profile when an earlier upload finishes', async () => {
+  const h = mountAvatars()
+  try {
+    h.choose('a', 'old')
+    const replacement = { persons: [{ ...person('a'), avatar: '/host.png' }, person('b')] }
+    h.external(replacement)
+    h.requests[0].resolve({ url: '/obsolete.png' })
+    await settle()
+    assert.deepEqual(h.model(), replacement)
+    assert.equal(h.requests[0].signal.aborted, true)
+
+    h.choose('a', 'fresh')
+    h.requests[1].resolve({ url: '/fresh.png' })
+    await settle()
+    assert.equal(h.model().persons[0].avatar, '/fresh.png')
+    assert.equal(h.requests[1].signal.aborted, false)
+  } finally { h.destroy() }
+})

@@ -9,10 +9,10 @@ const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcS
 // The final entity pair must be decoded once, and widget text stays literal.
 const captions = [
   'Literal &lt;b&gt;name&lt;/b&gt; &amp; {{literal}} &amp;lt;twice&amp;gt;',
-  '<b>Alpha</b> <i>{{mention}}</i> <mark>{{swatch}}</mark> tail',
+  '<b>Alpha</b> <i>{{mention}}</i> <mark>{{swatch}}</mark> tail<br><b>second line</b>',
   '',
 ]
-const labels = ['Literal <b>name</b> & {{literal}} &lt;twice&gt;', 'Alpha @Ada <&> #123456 tail', '']
+const labels = ['Literal <b>name</b> & {{literal}} &lt;twice&gt;', 'Alpha @Ada <&> #123456 tail second line', '']
 const inline = {
   mention: { type: 'mention', dataVersion: 1, data: { id: 'ada', name: 'Ada <&>' } },
   swatch: { type: 'color', dataVersion: 1, data: { value: '#123456' } },

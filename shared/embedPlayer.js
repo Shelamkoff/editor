@@ -21,7 +21,7 @@ const IFRAME_SANDBOX = 'allow-scripts allow-same-origin allow-presentation allow
 /**
  * Build a video player DOM subtree.
  *
- * `playIcon` and `placeholderHtml` are inserted with `innerHTML` and therefore
+ * `playIcon` is inserted with `innerHTML` and therefore
  * must contain trusted application-owned markup, never user content.
  *
  * @param {{
@@ -32,20 +32,21 @@ const IFRAME_SANDBOX = 'allow-scripts allow-same-origin allow-presentation allow
  *   duration?: string,
  *   classPrefix: string,
  *   playIcon: string,
- *   placeholderHtml?: string,
+ *   placeholder?: boolean,
  *   playLabel?: string,
  *   videoLabel?: string,
  *   ownerDocument?: Document,
  * }} opts
- * @returns {{ player: HTMLElement, play: () => void, setPreview: (src: string, alt?: string) => void }}
+ * @returns {{ player: HTMLElement, play: () => void, setPreview: (src: string, alt?: string) => void, applyPreview: (defaults: { thumbnailUrl: string, title: string, duration: string }) => void }}
  */
 export function buildPlayer(opts) {
-  const { service, videoId, cover, title, duration, classPrefix, playIcon, placeholderHtml } = opts
+  const { service, videoId, cover, title, duration, classPrefix, playIcon, placeholder } = opts
   const ownerDocument = opts.ownerDocument ?? globalThis.document
   const playLabel = opts.playLabel || 'Play'
   const videoLabel = opts.videoLabel || 'Video'
   const svc = SERVICES[service]
   const prefix = `${classPrefix}-embed`
+  let displayTitle = title || ''
 
   const player = ownerDocument.createElement('div')
   player.className = `${prefix}__player`
@@ -69,10 +70,10 @@ export function buildPlayer(opts) {
       previewEl = img
     }
   }
-  if (!previewEl && placeholderHtml) {
+  if (!previewEl && placeholder) {
     previewEl = ownerDocument.createElement('div')
     previewEl.className = `${prefix}__placeholder`
-    setTrustedHtml(previewEl, placeholderHtml)
+    previewEl.setAttribute('aria-hidden', 'true')
     player.appendChild(previewEl)
   }
 
@@ -84,21 +85,23 @@ export function buildPlayer(opts) {
   playBtn.setAttribute('aria-label', playLabel)
   player.appendChild(playBtn)
 
-  // Title overlay (top-left)
-  if (title) {
-    const titleEl = ownerDocument.createElement('span')
-    titleEl.className = `${prefix}__title`
-    titleEl.textContent = title
-    player.appendChild(titleEl)
+  // Async children need the same bundled class aliases as the initial player.
+  /** @param {string} part */
+  function partClass(part) {
+    const alias = classPrefix !== 'editor' && player.classList.contains('editor-embed__player')
+    return prefix + '__' + part + (alias ? ' editor-embed__' + part : '')
   }
 
-  // Duration overlay (bottom-right)
-  if (duration) {
-    const durEl = ownerDocument.createElement('span')
-    durEl.className = `${prefix}__duration`
-    durEl.textContent = duration
-    player.appendChild(durEl)
+  /** @param {string} part @param {string | undefined} value */
+  function overlay(part, value) {
+    if (!value) return
+    const label = ownerDocument.createElement('span')
+    label.className = partClass(part)
+    label.textContent = value
+    player.appendChild(label)
   }
+  overlay('title', title)
+  overlay('duration', duration)
 
   // Iframe container (empty until play)
   const iframeWrap = ownerDocument.createElement('div')
@@ -119,7 +122,7 @@ export function buildPlayer(opts) {
     iframe.allowFullscreen = true
     iframe.setAttribute('allow', IFRAME_ALLOW)
     iframe.setAttribute('sandbox', IFRAME_SANDBOX)
-    iframe.title = title || videoLabel
+    iframe.title = displayTitle || videoLabel
     iframeWrap.appendChild(iframe)
   }
 
@@ -131,7 +134,7 @@ export function buildPlayer(opts) {
   function setPreview(src, alt) {
     if (previewEl && previewEl.parentNode !== player) return
     const img = ownerDocument.createElement('img')
-    img.className = `${prefix}__preview`
+    img.className = partClass('preview')
     const safePreview = setSafeUrlAttribute(img, 'src', src, 'media')
     if (!safePreview) return
     img.alt = alt || videoLabel
@@ -141,5 +144,17 @@ export function buildPlayer(opts) {
     previewEl = img
   }
 
-  return { player, play, setPreview }
+  /** @param {{ thumbnailUrl: string, title: string, duration: string }} defaults */
+  function applyPreview(defaults) {
+    if ((previewEl && previewEl.parentNode !== player) || iframeWrap.parentNode !== player || iframeWrap.firstElementChild) return
+    if (!cover && defaults.thumbnailUrl) setPreview(defaults.thumbnailUrl, defaults.title || title)
+    if (!title && defaults.title) {
+      displayTitle = defaults.title
+      overlay('title', displayTitle)
+      if (previewEl?.tagName === 'IMG') previewEl.setAttribute('alt', displayTitle)
+    }
+    if (!duration) overlay('duration', defaults.duration)
+  }
+
+  return { player, play, setPreview, applyPreview }
 }

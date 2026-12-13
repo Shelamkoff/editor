@@ -22,6 +22,8 @@ export default {
   'plugin.gallery.slot': 'Слот',
   'plugin.gallery.layout': 'Макет',
   'plugin.gallery.settings': 'Настройки',
+  'plugin.gallery.settingsTitle': 'Настройки галереи',
+  'plugin.gallery.closeSettings': 'Закрыть настройки',
   'plugin.gallery.loadingSettings': 'Загрузка настроек…',
   'plugin.gallery.settingsLoadError': 'Не удалось загрузить настройки.',
   'plugin.gallery.lightbox': 'Просмотр',

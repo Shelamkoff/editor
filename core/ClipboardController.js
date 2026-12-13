@@ -617,7 +617,11 @@ export class ClipboardController {
     // must revoke the old Paste before inspecting clipboard data.
     if (!this.#canPaste(modeEpoch,turn,event)) return
     const owner = this.#reconciler.resolveEditableTarget(event.target)
-    if (!this.#canPaste(modeEpoch,turn,event) || owner?.mode === 'plain-text') return
+    if (owner?.mode === 'plain-text') {
+      if(this.#pasteTurn===turn)this.#pasteTurn=previousTurn
+      return
+    }
+    if (!this.#canPaste(modeEpoch,turn,event)) return
     this.cancelPendingTask()
     if (!this.#canPaste(modeEpoch,turn,event)) return
     const startedAt = this.#observeDiagnostics(sink => sink.now())

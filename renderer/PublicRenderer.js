@@ -1,11 +1,8 @@
 // @ts-check
 import { RendererRuntime } from './RendererRuntime.js'
-import { snapshotCurrentBlockEnvelope, snapshotCurrentDocumentEnvelope } from '../shared/DocumentSchema.js'
 import { snapshotDataSchema } from '../shared/snapshotDataSchema.js'
 import { snapshotContentStyles } from '../shared/contentStyles.js'
 import { snapshotArrayLength } from '../shared/jsonData.js'
-
-const validationSourceKey = Symbol.for('@shelamkoff/rector/renderer-validation-source')
 
 /** @param {unknown} value @param {string} label */
 export function assertOptionalRecord(value, label) {
@@ -106,39 +103,6 @@ function validateRendererConfig(config, prepareConfig) {
 
 }
 
-/**
- * Snapshot one public block envelope before validation. Object spread reads
- * each own enumerable property once, so accessor-backed API inputs cannot
- * change between validation and ownership transfer. Deep payloads remain
- * opaque here; producer revisions may therefore still skip deep traversal.
- * @param {unknown} block
- * @returns {import('../shared/documentTypes').EditorBlockData}
- */
-function snapshotOutputBlockEnvelope(block) {
-  const snapshot = snapshotCurrentBlockEnvelope(block, 'EditorRenderer block')
-  Object.defineProperty(snapshot, validationSourceKey, {
-    value: block,
-    enumerable: false,
-    configurable: false,
-    writable: false,
-  })
-  return snapshot
-}
-
-/**
- * Capture one shallow, exact-version document envelope with original input
- * identities. The implementation validates all registered versions first,
- * then deep-owns every unrevisioned block before invoking a renderer callback.
- * Producer-revision reuse must never inspect unchanged deep payloads.
- * @param {unknown} data
- * @returns {import('../shared/documentTypes.js').EditorOutputData}
- */
-function prepareOutputData(data) {
-  return /** @type {import('../shared/documentTypes.js').EditorOutputData} */ (snapshotCurrentDocumentEnvelope(data, {
-    snapshotBlock: snapshotOutputBlockEnvelope,
-  }))
-}
-
 /** @param {unknown} renderer @returns {import('./runtimeTypes.js').BlockRendererDefinition} */
 function snapshotCustomRenderer(renderer) {
   if (!renderer || typeof renderer !== 'object' || Array.isArray(renderer)) {
@@ -197,28 +161,12 @@ export class PublicRenderer extends RendererRuntime {
     }
     const ownConfig = /** @type {import('./runtimeTypes.js').RendererConfig} */ ({ ...config })
     validateRendererConfig(ownConfig, preset.prepareConfig)
-    super(ownConfig, (prefix, locale) => preset.createRenderers(prefix, locale, ownConfig), preset.createInlineParser)
+    super(ownConfig, (prefix, locale) => preset.createRenderers(prefix, locale, ownConfig), preset.createInlineParser, { validateEnvelopes: true })
   }
 
   /** @param {import('./runtimeTypes.js').BlockRendererDefinition} renderer @returns {this} */
   registerRenderer(renderer) {
     const stable = snapshotCustomRenderer(renderer)
     return super.registerRenderer(stable, stable.type)
-  }
-
-  /** @param {import('../shared/documentTypes.js').EditorBlockData} block */
-  renderBlock(block) {
-    const source = snapshotOutputBlockEnvelope(block)
-    return super.renderBlock(source)
-  }
-
-  /** @param {import('../shared/documentTypes.js').EditorOutputData} data */
-  render(data) {
-    return super.render(prepareOutputData(data))
-  }
-
-  /** @param {import('../shared/documentTypes.js').EditorOutputData} data @param {HTMLElement} container */
-  renderTo(data, container) {
-    return super.renderTo(prepareOutputData(data), container)
   }
 }

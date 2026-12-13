@@ -8,6 +8,8 @@ import {
 } from './settingsFields.js'
 
 /** @typedef {import('../../plugin-kit/types').SettingsPanelContext<import('../../shared/blockDataTypes.js').CarouselData>} SettingsContext */
+/** @typedef {import('../../shared/blockDataTypes.js').CarouselPluginSettings} PluginSettings */
+/** @typedef {PluginSettings[keyof PluginSettings]} PluginSetting */
 /** @typedef {import('./settingsFields.js').Field} Field */
 /** @typedef {Record<string, any>} Patch */
 /** @typedef {(current?:Patch) => [string, any] | null} ReadField */
@@ -47,7 +49,7 @@ function patch(current, changes) {
 
 /** @param {ReadField[]} readers @param {Patch} [current] */
 function readFields(readers, current) {
-  return Object.fromEntries(readers.map(read => read(current)).filter(Boolean))
+  return Object.fromEntries(readers.map(read => read(current)).filter(entry => entry !== null))
 }
 
 /** @param {HTMLLabelElement} label @param {HTMLElement} caption @param {HTMLInputElement} input */
@@ -86,16 +88,16 @@ function appendField(context, parent, field, initial, prefix) {
   wrapper.className = 'oe-carousel-block__field'
   const caption = document.createElement('span')
   caption.textContent = context.t(field.label)
-  const select = field.choices && document.createElement('select')
-  const input = select ? null : field.type === 'json' ? document.createElement('textarea') : document.createElement('input')
-  const control = select || input
+  const choices = field.choices
+  const select = choices && document.createElement('select')
+  const control = select ?? (field.type === 'json' ? document.createElement('textarea') : document.createElement('input'))
   control.name = prefix + field.name
-  if (select) {
+  if (select && choices) {
     const inherited = document.createElement('option')
     inherited.value = ''
     inherited.textContent = context.t(defaultLabel)
     select.appendChild(inherited)
-    for (const [value, label] of field.choices) {
+    for (const [value, label] of choices) {
       const option = document.createElement('option')
       option.value = value === false ? 'off' : String(value)
       option.textContent = context.t(label)
@@ -103,7 +105,7 @@ function appendField(context, parent, field, initial, prefix) {
     }
     select.value = initial === false ? 'off' : String(initial ?? '')
   } else if (field.type !== 'json') {
-    const box = /** @type {HTMLInputElement} */ (input)
+    const box = /** @type {HTMLInputElement} */ (control)
     box.type = field.type
     if (field.type === 'number') {
       box.step = field.step === undefined ? 'any' : String(field.step)
@@ -116,7 +118,7 @@ function appendField(context, parent, field, initial, prefix) {
       if (field.initial !== undefined) box.placeholder = String(field.initial)
     }
   } else {
-    input.value = initial === undefined ? '' : JSON.stringify(initial, null, 2)
+    control.value = initial === undefined ? '' : JSON.stringify(initial, null, 2)
     wrapper.classList.add('oe-carousel-block__field--multiline')
   }
   const checkbox = field.type === 'checkbox' ? /** @type {HTMLInputElement} */ (control) : null
@@ -138,7 +140,7 @@ function appendField(context, parent, field, initial, prefix) {
     if (!raw.trim()) return [field.name, undefined]
     if (field.type === 'number') return [field.name, Number(raw)]
     if (field.type === 'json') return [field.name, JSON.parse(raw)]
-    if (select) return [field.name, field.choices.find(([value]) => (value === false ? 'off' : String(value)) === raw)?.[0]]
+    if (choices) return [field.name, choices.find(([value]) => (value === false ? 'off' : String(value)) === raw)?.[0]]
     return [field.name, raw.trim()]
   }
 }
@@ -151,11 +153,12 @@ function appendScrollStep(context, parent, field, initial) {
     ...field, name: 'slidesPerScrollMode', type: 'select',
     choices: [['auto', carouselLabel('automaticScrollStep', 'Automatic')], ['fixed', carouselLabel('fixedScrollStep', 'Fixed')]],
   }, initial === undefined ? undefined : automatic ? 'auto' : 'fixed', '')
-  const mode = /** @type {HTMLSelectElement} */ (parent.lastElementChild.querySelector('select'))
+  const mode = parent.lastElementChild?.querySelector('select')
   const countChanged = appendField(context, parent, {
     ...field, label: carouselLabel('slidesPerScrollCount', 'Fixed step'), type: 'number', min: 1, step: 1,
   }, automatic ? undefined : initial, '')
-  const count = /** @type {HTMLInputElement} */ (parent.lastElementChild.querySelector('input'))
+  const count = parent.lastElementChild?.querySelector('input')
+  if (!mode || !count) throw new Error('Missing scroll step controls')
   const reflect = () => { count.disabled = mode.value === 'auto' }
   mode.addEventListener('change', reflect)
   reflect()
@@ -174,7 +177,8 @@ function appendTransition(context, parent, field, initial) {
   const document = context.ownerDocument
   const currentName = typeof initial === 'string' ? initial : initial?.kind
   const choice = appendField(context, parent, { ...field, type: 'select' }, currentName, '')
-  const select = /** @type {HTMLSelectElement} */ (parent.lastElementChild.querySelector('select'))
+  const select = parent.lastElementChild?.querySelector('select')
+  if (!select) throw new Error('Missing transition control')
   const surface = document.createElement('div')
   const name = appendField(context, surface, {
     name: 'name', label: carouselLabel('transitionName', 'Transition name'), type: 'text',
@@ -210,7 +214,7 @@ function installFields(context, parent, fields, values, prefix = '') {
 }
 
 /** @param {SettingsContext} context @param {HTMLElement} parent
- * @param {import('./settingsFields.js').PluginFields} definition @param {any} initial */
+ * @param {import('./settingsFields.js').PluginFields} definition @param {PluginSetting} initial */
 function addPlugin(context, parent, definition, initial) {
   const { ownerDocument: document } = context
   const plugin = group(parent, context.t(definition.label))
@@ -236,16 +240,16 @@ function addPlugin(context, parent, definition, initial) {
   }
   const readers = installFields(context, values, definition.fields, initial || {}, prefix)
   const labels = definition.name === 'controls'
-    ? installFields(context, values, controlsLabelFields, initial?.labels || {}, prefix + 'labels.')
+    ? installFields(context, values, controlsLabelFields, initial && 'labels' in initial ? initial.labels || {} : {}, prefix + 'labels.')
     : []
   plugin.appendChild(values)
-  return (/** @type {any} */ current) => {
+  return (/** @type {PluginSetting} */ current) => {
     const changed = enabled && enabled.checked !== available
     if (enabled && !enabled.checked) return changed ? { changed: true, value: defaultOn ? false : undefined } : { changed: false }
     const fields = readFields(readers)
     const labelChanges = readFields(labels)
     if (Object.keys(labelChanges).length) {
-      const next = patch(current?.labels, labelChanges)
+      const next = patch(current && 'labels' in current ? current.labels : undefined, labelChanges)
       fields.labels = Object.keys(next).length ? next : undefined
     }
     return changed || Object.keys(fields).length
@@ -264,6 +268,7 @@ function addBreakpoints(context, form, initial) {
   add.type = 'button'
   add.textContent = context.t(carouselLabel('addBreakpoint', 'Add breakpoint'))
   container.appendChild(add)
+  /** @type {{original: string, width: ReadField, reads: ReadField[]}[]} */
   const entries = []
 
   const addRow = (/** @type {string} */ original, /** @type {Patch} */ overrides) => {
@@ -338,7 +343,7 @@ function addRuntimePreset(context, parent, presets, initial) {
       option.value = name
       list.appendChild(option)
     }
-    parent.querySelector('[name="runtimePreset"]').setAttribute('list', list.id)
+    parent.querySelector('[name="runtimePreset"]')?.setAttribute('list', list.id)
     parent.appendChild(list)
   }
   return read
@@ -355,8 +360,10 @@ export function appendAdvancedSettings(outer, context, options, parentSignal, sl
   const details = group(outer, context.t(carouselLabel('advancedSettings', 'Advanced settings')))
   details.className = 'oe-carousel-block__advanced'
   const Ctor = context.ownerDocument.defaultView?.AbortController ?? AbortController
-  let controller
-  let form
+  /** @type {AbortController | null} */
+  let controller = null
+  /** @type {HTMLFormElement | null} */
+  let form = null
   const close = () => {
     controller?.abort()
     controller = null
@@ -393,6 +400,7 @@ function renderAdvancedSettings(context, options, signal, slideId, onCommit) {
     [carouselLabel('playbackOptions', 'Playback'), playbackPlugins],
     [carouselLabel('appearanceOptions', 'Effects'), appearancePlugins],
   ]
+  /** @type {Map<keyof PluginSettings, ReturnType<typeof addPlugin>>} */
   const pluginReads = new Map()
   for (const [title, definitions] of pluginSections) {
     const section = group(form, context.t(title))
@@ -427,6 +435,7 @@ function renderAdvancedSettings(context, options, signal, slideId, onCommit) {
 
   const draft = (/** @type {Readonly<import('../../shared/blockDataTypes.js').CarouselData>} */ current) => {
     const options = patch(current.options, { ...readFields(core, current.options), ...readBreakpoints(current.options.breakpoints) })
+    /** @type {Partial<Record<keyof PluginSettings, unknown>>} */
     const changes = {}
     for (const [name, read] of pluginReads) {
       const result = read(current.options.plugins?.[name])
@@ -462,7 +471,7 @@ function renderAdvancedSettings(context, options, signal, slideId, onCommit) {
         return current
       }
     })
-    if (options.focusOwner) retainControlFocus(options.focusOwner, update, event.submitter)
+    if (options.focusOwner) retainControlFocus(options.focusOwner, update, event.submitter ?? undefined)
     else update()
     if (!active()) return
     if (rejected) showError(invalid)
@@ -482,8 +491,10 @@ function renderAdvancedSettings(context, options, signal, slideId, onCommit) {
     actions.appendChild(button)
     form.appendChild(host)
     const Ctor = document.defaultView?.AbortController ?? AbortController
-    let previewController
-    let preview
+    /** @type {AbortController | null} */
+    let previewController = null
+    /** @type {ReturnType<typeof import('./preview.js').mountCarouselPreview> | null} */
+    let preview = null
     const closePreview = () => {
       const retired = previewController
       previewController = null

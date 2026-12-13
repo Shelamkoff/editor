@@ -30,8 +30,8 @@
     "./styles.css": "./dist/styles/renderers/gallery.css"
   },
   "dependencies": {
-    "@shelamkoff/expose": "^2.0.0",
-    "@shelamkoff/masonry": "^2.0.0",
+    "@shelamkoff/expose": "^3.0.0",
+    "@shelamkoff/masonry": "^2.0.1",
     "@shelamkoff/rector-model": "2.0.1"
   }
 }

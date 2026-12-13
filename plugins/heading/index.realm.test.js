@@ -2,7 +2,22 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { createHeadingPlugin } from './index.js'
+import * as headingPackage from './index.js'
+const { createHeadingPlugin } = headingPackage
+
+test('heading package exposes immutable H2 to H6 options to application controls', () => {
+  const { HEADING_LEVELS } = headingPackage
+  assert.ok(Array.isArray(HEADING_LEVELS), 'Missing public heading level descriptors')
+  assert.deepEqual(HEADING_LEVELS.map(({ level, key }) => ({ level, key })), [
+    { level: 2, key: 'h2' },
+    { level: 3, key: 'h3' },
+    { level: 4, key: 'h4' },
+    { level: 5, key: 'h5' },
+    { level: 6, key: 'h6' },
+  ])
+  assert.ok(Object.isFrozen(HEADING_LEVELS))
+  assert.ok(HEADING_LEVELS.every(entry => Object.isFrozen(entry) && entry.icon.startsWith('<svg')))
+})
 
 class FakeElement {
   constructor(tag, ownerDocument) {

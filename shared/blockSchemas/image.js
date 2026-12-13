@@ -2,9 +2,12 @@
 import { createVersionedDataSchema } from '../versionedDataSchema.js'
 import { canonicalUrl, isRecord, positiveNumber, stringMap, text } from './helpers.js'
 
+/** @import { ImageData, ImageStyles } from '../blockDataTypes.js' */
+/** @type {ReturnType<typeof createVersionedDataSchema<Required<ImageData>>>
+ *   & ReturnType<typeof createVersionedDataSchema<Omit<ImageData, 'styles'> & { styles?: ImageStyles | Record<string, string> }>>} */
 export const imageDataSchema = createVersionedDataSchema({
   currentVersion: 1,
-  createDefault: () => ({
+  createDefault: /** @returns {Required<ImageData>} */ () => ({
     file: { url: '' },
     caption: '',
     withBorder: false,
@@ -14,8 +17,10 @@ export const imageDataSchema = createVersionedDataSchema({
   }),
   normalize(input) {
     if (!isRecord(input)) throw new TypeError('Image data must be an object')
-    const file = isRecord(input.file) ? input.file : {}
-    const url = canonicalUrl(typeof file.url === 'string' ? file.url : '', 'media')
+    const file = input.file
+    if (!isRecord(file)) throw new TypeError('Image file must be an object')
+    const url = canonicalUrl(file.url, 'media')
+    /** @type {ImageData['file']} */
     const normalizedFile = { url }
     const width = positiveNumber(file.width)
     const height = positiveNumber(file.height)

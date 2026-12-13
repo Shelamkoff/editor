@@ -14,9 +14,10 @@
   --oe-surface-2: #141414;
   --oe-surface-elevated: #1e1e24;
   --oe-surface-hover: #1e1e24;
-  --oe-border-focus: #4357b4;
+  --oe-border-focus: #aeaeae;
   --oe-input-bg: #2c2c33;
   --oe-input-bg-hover: #353540;
+  --oe-input-bg-focus: #454550;
   --oe-selection-bg: rgba(67, 87, 180, 0.25);
   --oe-toolbar-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
 

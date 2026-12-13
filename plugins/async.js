@@ -41,7 +41,7 @@ function requireRecord(value, label) {
   return /** @type {Record<string, unknown>} */ (value)
 }
 
-/** @param {readonly string[] | { version: '2.0.0', blocks: readonly import('../shared/documentTypes').EditorBlockData[] } | undefined} source */
+/** @param {readonly string[] | { version: '2.0.0', time?: number, blocks: readonly import('../shared/documentTypes').EditorBlockData[] } | undefined} source */
 function requestedTypes(source) {
   if (source === undefined) return [...BLOCK_TYPES]
   if (Array.isArray(source)) {
@@ -56,7 +56,7 @@ function requestedTypes(source) {
     return [...new Set(types)]
   }
 
-  const document = snapshotCurrentDocumentEnvelope(source)
+  const document = snapshotCurrentDocumentEnvelope(source, { getBlockSchema: getBuiltInBlockDataSchema })
   const supported = new Set(/** @type {readonly string[]} */ (BLOCK_TYPES))
   const types = []
   for (const block of document.blocks) {
@@ -92,7 +92,7 @@ export async function loadBlockPluginDefinition(type, config = {}) {
 
 /**
  * Preload and create unique definitions for a type list or document.
- * @param {readonly string[] | { version: '2.0.0', blocks: readonly import('../shared/documentTypes').EditorBlockData[] }} [source]
+ * @param {readonly string[] | { version: '2.0.0', time?: number, blocks: readonly import('../shared/documentTypes').EditorBlockData[] }} [source]
  * @param {Partial<Record<import('../shared/blockDataTypes.js').BlockType, Record<string, unknown>>>} [configs]
  * @returns {Promise<Map<string, import('../plugin-kit/types').BlockPluginDefinition>>}
  */
@@ -112,7 +112,7 @@ export async function preloadBlockPluginDefinitions(source, configs = {}) {
 
 /**
  * Create the deterministic async block-plugin preset.
- * @param {readonly string[] | { version: '2.0.0', blocks: readonly import('../shared/documentTypes').EditorBlockData[] }} [source]
+ * @param {readonly string[] | { version: '2.0.0', time?: number, blocks: readonly import('../shared/documentTypes').EditorBlockData[] }} [source]
  * @param {Partial<Record<import('../shared/blockDataTypes.js').BlockType, Record<string, unknown>>>} [configs]
  * @returns {Promise<import('../plugin-kit/types').BlockPluginDefinition[]>}
  */

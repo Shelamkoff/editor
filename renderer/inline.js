@@ -44,26 +44,39 @@ function highlightElement(element, text, language, ownsElement) {
 function upgradeCodeBlocks(root, ownsElement) {
   const codeEls = root.querySelectorAll('code')
   for (const el of codeEls) {
+    if (el.closest('[data-inline-plugin]')) continue
     const text = el.textContent || ''
-    if (!text.includes('\n')) continue
-
     const lang = el.getAttribute('lang')
-    if (lang) {
+    if (!lang || !text.includes('\n')) continue
+    if (!el.firstElementChild) {
       highlightElement(el, text, lang, ownsElement)
-    } else {
-      el.textContent = text
+      continue
+    }
+
+    // Paint the plain runs around authored markup and mounted widgets without
+    // replacing those elements or losing their event handlers.
+    for (const node of [...el.childNodes]) {
+      if (node.nodeType !== 3 || !node.textContent?.trim()) continue
+      const run = el.ownerDocument.createElement('span')
+      node.replaceWith(run)
+      run.append(node)
+      highlightElement(run, node.textContent, lang,
+        element => element.parentNode === el && ownsElement(el))
     }
   }
 }
 
 /**
  * Create inline parser function.
+ * @param {string} _classPrefix
  * @param {Document} [ownerDocument]
- * @returns {(text:string, ownsElement?:(element:HTMLElement)=>boolean)=>DocumentFragment}
+ * @returns {(text:string, ownsElement?:(element:HTMLElement)=>boolean, projectWidgets?:import('./RendererRuntime.js').ProjectWidgets)=>DocumentFragment}
  */
 export function createInlineParser(_classPrefix, ownerDocument = globalThis.document) {
-  return (/** @type {string} */ text, ownsElement = () => true) => {
+  return (/** @type {string} */ text, ownsElement = () => true, projectWidgets) => {
     const fragment = parseInline(text, ownerDocument)
+    // Syntax highlighting can split a reference such as {{true}} into several text nodes.
+    projectWidgets?.(fragment)
     upgradeCodeBlocks(fragment, ownsElement)
     return fragment
   }

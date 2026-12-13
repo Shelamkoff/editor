@@ -130,6 +130,38 @@ test('Person name remains a single line when Enter is pressed', async () => {
   equal(editor.canUndo, false)
 })
 
+test('Code header exposes language and font size with matching saved and rendered code', async () => {
+  const definition = createCodePlugin()
+  const editor = make([{ id: 'a', type: 'code', dataVersion: definition.schema.currentVersion,
+    data: { code: 'Alpha', language: 'javascript' } }], { plugins: [createParagraphPlugin(), definition], injectStyles: true })
+  const block = blockElement(editor, 'a')
+  const header = block.querySelector('.oe-code-bar')
+  assert(header.querySelector('button[aria-label="Language"]'), 'Code language selector is outside the header')
+  const size = header.querySelector('select[aria-label="Font size"]')
+  assert(size, 'Code font size selector is missing')
+  equal(header.querySelectorAll('button').length, 1, 'Code header has extra action buttons')
+  const before = editor.save().blocks
+  await clickNative(size)
+  await dispatchKey('End', 'End', 35)
+  await dispatchKey('Enter', 'Enter', 13)
+  const after = editor.save().blocks
+  equal(after[0].data, { ...before[0].data, fontSize: 24 })
+  equal(getComputedStyle(block.querySelector('.oe-code-pre code')).fontSize, '24px')
+  await clickNative(block.querySelector('.oe-code-pre'))
+  const textarea = block.querySelector('.oe-code-textarea')
+  equal(getComputedStyle(textarea).fontSize, '24px')
+  textarea.select()
+  await pause(30)
+  assert(!editorRoot(editor).querySelector('.oe-inline-toolbar')?.checkVisibility(),
+    'Selecting code opened the inline conversion menu')
+  equal(editor.save().blocks, after)
+  equal(editor.undo(), true)
+  equal(editor.save().blocks, before)
+  equal(editor.canUndo, false)
+  equal(editor.redo(), true)
+  equal(editor.save().blocks, after)
+})
+
 test('Code Escape leaves editing mode without changing code or history', async () => {
   const definition = createCodePlugin()
   const editor = make([{ id: 'a', type: 'code', dataVersion: definition.schema.currentVersion, data: { code: 'Alpha', language: 'javascript' } }], { plugins: [createParagraphPlugin(), definition] })
@@ -174,13 +206,14 @@ test('Code highlighted layer stays visible and follows native input in edit mode
   equal(editor.save().blocks[0].data.code, 'AlphaX')
 })
 
-test('Code Copy uses the latest committed native input and pastes into another block', async () => {
+test('Code native selection copies the latest text into another block', async () => {
   const definition = createCodePlugin()
   const editor = make([{ id: 'a', type: 'code', dataVersion: definition.schema.currentVersion, data: { code: 'Alpha', language: 'plaintext' } }, para('b', '')], { plugins: [createParagraphPlugin(), definition] })
   await clickNative(blockElement(editor, 'a').querySelector('.oe-code-pre'))
   await dispatchKey('End', 'End', 35)
   await printable('X')
-  await clickNative(blockElement(editor, 'a').querySelector('.oe-code-btn--copy'))
+  await dispatchKey('a', 'KeyA', 65, 2)
+  await dispatchKey('c', 'KeyC', 67, 2)
   await pause(60)
   await clickNative(editableField(editor, 'b'))
   await dispatchKey('v', 'KeyV', 86, 2)
@@ -882,16 +915,19 @@ test('Raw Tab indents selected HTML lines without replacing the source', async (
   equal(editor.save().blocks, before)
 })
 
-test('Code edit control describes and toggles its current mode', async () => {
+test('Code preview text enters the labelled editor and leaves it by Escape', async () => {
   const fixture = pluginParityFixtures.find(entry => entry.name === 'Code')
   const editor = pluginEditor(fixture)
-  const button = blockElement(editor, 'a').querySelector('.oe-code-btn--edit')
-  equal(button.getAttribute('aria-label'), 'Edit')
-  await clickNative(button)
-  equal(button.getAttribute('aria-label'), 'Done')
-  assert(button.querySelector('svg'), 'Code mode button lost its icon')
-  await clickNative(button)
-  equal(button.getAttribute('aria-label'), 'Edit')
+  const block = blockElement(editor, 'a')
+  const preview = block.querySelector('.oe-code-pre'), input = block.querySelector('.oe-code-textarea')
+  equal(preview.tabIndex, 0)
+  assert(input.hidden)
+  await clickNative(preview)
+  equal(document.activeElement, input)
+  equal(input.getAttribute('aria-label'), 'Code')
+  await dispatchKey('Escape', 'Escape', 27)
+  equal(preview.tabIndex, 0)
+  assert(input.hidden)
   equal(editor.canUndo, false)
 })
 
@@ -1340,7 +1376,7 @@ test('Gallery retired controls cannot mutate current authoring data after a view
   const block = () => blockElement(editor, 'a')
   const oldRemove = block().querySelector('.oe-gallery__slot-remove')
   const oldClear = [...block().querySelectorAll('.oe-gallery__action-btn')]
-    .find(button => button.textContent?.includes('Delete all'))
+    .find(button => button.getAttribute('aria-label') === 'Delete all')
   assert(oldRemove && oldClear, 'Gallery is missing its authoring controls')
   editor.blocks.update('a', current => ({
     data: { ...current.data, layout: '2' },
@@ -1363,7 +1399,7 @@ test('Attaches retired file controls cannot mutate authoring data after a view r
   const block = () => blockElement(editor, 'a')
   const oldRemove = block().querySelector('.oe-attaches__remove')
   const oldClear = [...block().querySelectorAll('.oe-attaches__action-btn')]
-    .find(button => button.textContent?.includes('Delete all'))
+    .find(button => button.getAttribute('aria-label') === 'Delete all')
   assert(oldRemove && oldClear, 'Attaches is missing its authoring controls')
   editor.blocks.update('a', current => ({
     data: { ...current.data, variant: 'b' },
@@ -1380,25 +1416,24 @@ test('Attaches retired file controls cannot mutate authoring data after a view r
 })
 
 
-async function prepareHiddenGallerySettings(editor) {
+async function openGallerySettings(editor) {
   const block = blockElement(editor, 'a')
-  const button = block.querySelector('.oe-gallery__dropdown > button')
-  button.click()
-  await waitForGallerySettings(block)
-  button.click()
+  const button = block.querySelector('.oe-gallery__settings-trigger')
+  if (button.getAttribute('aria-expanded') !== 'true') button.click()
+  return waitForGallerySettings(block)
+}
+
+function galleryControl(form, label) {
+  return [...form.querySelectorAll('label')]
+    .find(row => row.querySelector(':scope > span')?.textContent === label)
+    ?.querySelector('input,select')
 }
 
 test('Gallery style-only update preserves native caption caret and history', async () => {
   const fixture = pluginParityFixtures.find(entry => entry.name === 'Gallery')
   const editor = pluginEditor(fixture)
-  await prepareHiddenGallerySettings(editor)
   const field = focusedField(editor, { key: 'image:first:caption' }, 2)
   const before = editor.save().blocks
-  const originalGallery = blockElement(editor, 'a').querySelector('.oe-gallery')
-  const originalGapInput = [...originalGallery.querySelectorAll('.oe-gallery__dropdown-panel label')]
-    .find(label => label.querySelector(':scope > span')?.textContent === 'Gap')
-    ?.querySelector('input')
-  assert(originalGapInput, 'Gallery settings lack the gap field')
   editor.blocks.update('a', current => ({
     data: { ...current.data, styles: { ...current.data.styles,
       gap: '12px', borderRadius: '8px', height: '220px',
@@ -1413,14 +1448,6 @@ test('Gallery style-only update preserves native caption caret and history', asy
   equal(grid.style.gap, '12px')
   equal(grid.style.height, '220px')
   equal(grid.querySelector('.oe-gallery__slot--filled')?.style.borderRadius, '8px')
-  const settingValue = label => [...gallery.querySelectorAll('.oe-gallery__dropdown-panel label')]
-    .find(node => node.querySelector(':scope > span')?.textContent === label)
-    ?.querySelector('input,select')?.value
-  equal(settingValue('Gap'), '12px', 'hidden Gallery settings retained an outdated gap value')
-  equal([...gallery.querySelectorAll('.oe-gallery__dropdown-panel label')]
-    .find(label => label.querySelector(':scope > span')?.textContent === 'Gap')?.querySelector('input'),
-    originalGapInput, 'Gallery style update replaced a live settings input unnecessarily')
-  equal(settingValue('Border radius'), '8px', 'hidden Gallery settings retained an outdated radius')
 
   await printable('X')
   equal(editor.save().blocks[0].data.images[0].caption, 'AlXpha',
@@ -1428,6 +1455,9 @@ test('Gallery style-only update preserves native caption caret and history', asy
   checkFieldCaret(field, 3)
   equal(editor.undo(), true)
   equal(editor.save().blocks, afterStyle)
+  const settings = await openGallerySettings(editor)
+  equal(galleryControl(settings, 'Gap')?.value, '12px')
+  equal(galleryControl(settings, 'Border radius')?.value, '8px')
   equal(editor.undo(), true)
   equal(editor.save().blocks, before)
 })
@@ -1437,7 +1467,6 @@ test('Gallery identical and style-removal updates do not replace the focused cap
   const editor = pluginEditor({ ...fixture, data: {
     ...fixture.data, styles: { gap: '12px', borderRadius: '8px' },
   } })
-  await prepareHiddenGallerySettings(editor)
   const field = focusedField(editor, { key: 'image:first:caption' }, 2)
   const initial = editor.save().blocks
   editor.blocks.update('a', current => ({ data: structuredClone(current.data) }))
@@ -1451,10 +1480,7 @@ test('Gallery identical and style-removal updates do not replace the focused cap
   equal(gallery.style.gap, '')
   equal(gallery.querySelector('.oe-gallery__grid').style.gap, '')
   equal(gallery.querySelector('.oe-gallery__slot--filled').style.borderRadius, '')
-  const gap = [...gallery.querySelectorAll('.oe-gallery__dropdown-panel label')]
-    .find(label => label.querySelector(':scope > span')?.textContent === 'Gap')
-    ?.querySelector('input')
-  equal(gap?.value, '', 'Gallery hidden settings did not clear the removed gap')
+  equal(galleryControl(await openGallerySettings(editor), 'Gap')?.value, '', 'Gallery settings did not clear the removed gap')
 })
 
 
@@ -1957,16 +1983,12 @@ test('Embed changing video URL preserves its native committed caption', async ()
   const afterInput = editor.save().blocks
   equal(afterInput[0].data.caption, 'AlXpha')
   const wrapper = blockElement(editor, 'a')
-  const replace = [...wrapper.querySelectorAll('.oe-embed__action-btn')]
-    .find(button => button.textContent?.trim() === 'Replace')
-  assert(replace, 'Embed source replacement action is missing')
-  replace.click()
   const url = wrapper.querySelector('.oe-embed__url-input')
-  const insert = [...wrapper.querySelectorAll('.oe-embed__action-btn')]
-    .find(button => button.textContent?.trim() === 'Insert')
-  assert(url && insert, 'Embed video URL editor is missing')
-  url.value = 'https://youtu.be/9bZkp7q19f0'
-  insert.click()
+  assert(url, 'Embed video URL editor is missing')
+  await clickNative(url)
+  await dispatchKey('a', 'KeyA', 65, 2)
+  await window.__testInput('Input.insertText', { text: 'https://youtu.be/9bZkp7q19f0' })
+  await dispatchKey('Enter', 'Enter', 13)
   const after = editor.save().blocks
   equal(after[0].data.videoId, '9bZkp7q19f0')
   equal(after[0].data.caption, 'AlXpha', 'Embed source replacement lost committed native caption')
@@ -2022,12 +2044,10 @@ test('Embed URL draft and pending parse survive an unrelated canonical update', 
   const fixture = pluginParityFixtures.find(entry => entry.name === 'Embed')
   const editor = pluginEditor(fixture)
   const wrapper = blockElement(editor, 'a')
-  const replace = [...wrapper.querySelectorAll('.oe-embed__action-btn')]
-    .find(button => button.textContent?.trim() === 'Replace')
-  assert(replace, 'Embed Replace action is missing')
-  await clickNative(replace)
   const input = wrapper.querySelector('.oe-embed__url-input')
-  assert(input && document.activeElement === input, 'Embed URL input was not focused')
+  assert(input, 'Embed URL input is missing')
+  await clickNative(input)
+  equal(document.activeElement, input, 'Embed URL input was not focused')
   const draft = 'https://vimeo.com/123456'
   input.value = draft
   input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -2311,7 +2331,7 @@ test('Image retired settings inputs cannot overwrite canonical styles or toggles
 test('Gallery retired settings controls cannot mutate refreshed canonical data', async () => {
   const fixture = pluginParityFixtures.find(item => item.name === 'Gallery')
   const editor = pluginEditor(fixture)
-  await prepareHiddenGallerySettings(editor)
+  await openGallerySettings(editor)
   const root = () => blockElement(editor, 'a')
   const gapField = () => [...root().querySelectorAll('.oe-gallery__style-form label')]
     .find(label => label.querySelector('span')?.textContent === 'Gap')
@@ -2328,7 +2348,7 @@ test('Gallery retired settings controls cannot mutate refreshed canonical data',
     styles: { ...current.data.styles, gap: '12px' },
   } }))
   const afterHostUpdate = editor.save().blocks
-  await prepareHiddenGallerySettings(editor)
+  await openGallerySettings(editor)
   equal(gapField()?.value, '12px')
   assert(gapField() !== oldGap, 'Gallery full projection did not retire its previous settings')
   oldGap.value = '999px'

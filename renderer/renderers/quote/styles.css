@@ -1,10 +1,9 @@
 .editor-quote {
   display: flex;
-  gap: 16px;
-  padding: 20px 24px;
-  background-color: var(--er-quote-bg);
-  border: 1px solid var(--er-quote-border);
-  border-radius: var(--er-radius);
+  gap: 12px;
+  margin: 0;
+  padding-block: 4px;
+  overflow-wrap: anywhere;
 }
 
 .editor-quote__icon {
@@ -28,16 +27,19 @@
 .editor-quote__text {
   margin: 0;
   line-height: var(--er-line-height);
-  color: var(--er-text-2);
+  color: var(--er-text-1);
+  font-style: italic;
+}
+
+.editor-quote__text code {
+  font-style: normal;
 }
 
 .editor-quote__caption {
   display: block;
-  margin-top: 10px;
-  font-size: 13px;
+  margin-top: 6px;
+  font-size: 0.85em;
+  font-style: normal;
+  line-height: 1.5;
   color: var(--er-text-3);
-}
-
-.editor-quote__caption::before {
-  content: '— ';
 }

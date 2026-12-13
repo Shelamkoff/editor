@@ -4,7 +4,7 @@ export { removeEmptyInlineTags } from './inlineContent.js'
 import { closestBlock, el } from '../shared/editorDom.js'
 import { isAuthoredEditableText } from '../shared/editableFields.js'
 import { createSvgIcon, ICON_BACK } from '../shared/editorIcons.js'
-import { getTextOffset, getTextLength, findNodeAtOffset as findLogicalPosition, editableTextWalker } from '../shared/textOffset.js'
+import { getTextOffset, findNodeAtOffset as findLogicalPosition, editableTextWalker } from '../shared/textOffset.js'
 
 const ELEMENT_NODE = 1
 const TEXT_NODE = 3

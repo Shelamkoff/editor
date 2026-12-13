@@ -80,3 +80,40 @@ test('Carousel remote upload Paste does not allocate temporary blob URLs', async
   assert.equal(blobs, 0)
   assert.equal(result.data.slides[0].src, 'https://cdn.example.test/video.mp4')
 })
+
+test('Carousel paste stops reading remote media as soon as the paste is canceled', async () => {
+  const file = new File(['video'], 'clip.mp4', { type: 'video/mp4' })
+  for (const stage of ['response', 'url']) {
+    const controller = new AbortController()
+    const reads = []
+    const paste = createCarouselPlugin({
+      async uploadFile() {
+        return {
+          get url() { reads.push('url'); controller.abort(); return '/video.mp4' },
+          get poster() { reads.push('poster'); return '/poster.png' },
+        }
+      },
+    }).capabilities.paste
+    const pending = paste.resolve({ kind: 'file', file }, { signal: controller.signal })
+    if (stage === 'response') controller.abort()
+    assert.equal(await pending, null)
+    assert.deepEqual(reads, stage === 'response' ? [] : ['url'])
+  }
+})
+
+test('Carousel rejects an already cancelled video paste before acquiring a local or remote source', async () => {
+  const starts = []
+  const controller = new AbortController()
+  const reason = new Error('Paste cancelled')
+  controller.abort(reason)
+  const file = new File(['video'], 'clip.mp4', { type: 'video/mp4' })
+  for (const uploadFile of [undefined, async () => { starts.push('remote'); return { url: '/clip.mp4' } }]) {
+    const paste = createCarouselPlugin({ uploadFile }).capabilities.paste
+    const result = await Promise.allSettled([paste.resolve({ kind: 'file', file }, {
+      signal: controller.signal,
+      createObjectURL() { starts.push('local'); return 'blob:obsolete' },
+    })])
+    assert.deepEqual(starts, [])
+    assert.deepEqual(result, [{ status: 'rejected', reason }])
+  }
+})

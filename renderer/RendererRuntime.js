@@ -5,7 +5,7 @@ import { renderInlineWidgets } from './inlineWidgets.js'
 import { usesBundledRendererStyles } from './bundledStyles.js'
 import { cloneEditorData } from '../shared/cloneEditorData.js'
 import { MAX_BLOCK_JSON_DEPTH } from '../shared/jsonData.js'
-import { decodeSnapshottedInlineMap, snapshotCurrentInlineMap } from '../shared/DocumentSchema.js'
+import { decodeSnapshottedInlineMap, snapshotCurrentInlineMap, snapshotCurrentBlockEnvelope, snapshotCurrentDocumentEnvelope } from '../shared/DocumentSchema.js'
 import defaultLocale from './locale/en.js'
 import { acquireStyleUrls, acquireContentStyles } from '../shared/styleRegistry.js'
 import { createContentStyleScope, CONTENT_STYLE_OWNER, CONTENT_STYLE_FIELD } from '../shared/contentClassStyles.js'
@@ -15,7 +15,8 @@ import { synchronousResult } from '../shared/synchronousResult.js'
 import { EMPTY_CONTENT_STYLES } from '../shared/contentStyles.js'
 import { reconcileMountedChildren } from './reconcileMountedChildren.js'
 
-/** @typedef {(classPrefix: string, ownerDocument: Document) => (text: string, ownsElement?: (element: HTMLElement) => boolean) => DocumentFragment} InlineParserFactory */
+/** @typedef {(fragment: DocumentFragment) => void} ProjectWidgets */
+/** @typedef {(classPrefix: string, ownerDocument: Document) => (text: string, ownsElement?: (element: HTMLElement) => boolean, projectWidgets?: ProjectWidgets) => DocumentFragment} InlineParserFactory */
 
 const baseCssUrl = new URL('./styles/base.css', import.meta.url).href
 const graphiteCssUrl = new URL('../core/themes/graphite.css', import.meta.url).href
@@ -115,8 +116,9 @@ function stableJsonSignature(value) {
     return '[' + value.map(item => stableJsonSignature(item)).join(',') + ']'
   }
   if (value !== null && typeof value === 'object') {
-    const keys = Object.keys(value).sort()
-    return '{' + keys.map(key => JSON.stringify(key) + ':' + stableJsonSignature(value[key])).join(',') + '}'
+    const record = /** @type {Record<string, unknown>} */ (value)
+    const keys = Object.keys(record).sort()
+    return '{' + keys.map(key => JSON.stringify(key) + ':' + stableJsonSignature(record[key])).join(',') + '}'
   }
   const primitive = JSON.stringify(value)
   if (primitive === undefined) throw new TypeError('Renderer deep signature requires JSON values')
@@ -162,6 +164,7 @@ export class RendererRuntime {
 
   /** @type {InlineParserFactory} */
   #createInlineParser
+  #validateEnvelopes
   /** @type {WeakMap<Document, ReturnType<InlineParserFactory>>} */
   #inlineParsers = new WeakMap()
 
@@ -181,8 +184,14 @@ export class RendererRuntime {
    * @param {import('./runtimeTypes.js').RendererConfig} config
    * @param {(prefix: string, locale: Record<string, import('../shared/localeTypes.js').LocaleValue>) => Map<string, import('./runtimeTypes.js').BlockRendererDefinition>} createRenderers
    * @param {InlineParserFactory} [createParser]
+   * @param {{validateEnvelopes?: boolean}} [options]
    */
-  constructor(config, createRenderers, createParser = (_, ownerDocument) => text => parseInline(text, ownerDocument)) {
+  constructor(config, createRenderers, createParser = (_, ownerDocument) => (text, _ownsElement, projectWidgets) => {
+    const fragment = parseInline(text, ownerDocument)
+    projectWidgets?.(fragment)
+    return fragment
+  }, options = {}) {
+    this.#validateEnvelopes = options.validateEnvelopes ?? false
     if (config.injectStyles !== undefined && typeof config.injectStyles !== 'boolean') {
       throw new TypeError('EditorRenderer injectStyles must be a boolean')
     }
@@ -255,8 +264,9 @@ export class RendererRuntime {
     // Keep the single-block API under the same input ownership contract as
     // render()/renderTo(): a stylesheet callback cannot mutate source data
     // between admission and the renderer's owned JSON snapshot.
-    const source = /** @type {any} */ (block)?.[validationSourceKey] ?? block
-    this.#assertBlockVersion(block, source)
+    const source = block
+    if (this.#validateEnvelopes) block = this.#snapshotEnvelope(block)
+    else this.#assertBlockVersion(block, source)
     const owned = this.#snapshotBlockPayload(block)
     const ownerDocument = globalThis.document
     return this.#withStagedStyles(ownerDocument, () => {
@@ -266,9 +276,29 @@ export class RendererRuntime {
     })
   }
 
+  /** Check the registered version before accessing data and keep the original
+   * identity for validation observers, including for a reused producer revision.
+   * @param {unknown} block
+   */
+  #snapshotEnvelope(block) {
+    const snapshot = snapshotCurrentBlockEnvelope(block, 'EditorRenderer block', header => {
+      this.#assertBlockVersion(header, /** @type {object} */ (block))
+    })
+    Object.defineProperty(snapshot, validationSourceKey, { value: block })
+    return snapshot
+  }
+
+  /** @param {import('../shared/documentTypes.js').EditorOutputData} input */
+  #readBlocks(input) {
+    if (!this.#validateEnvelopes) return input.blocks ?? []
+    return snapshotCurrentDocumentEnvelope(input, {
+      snapshotBlock: block => this.#snapshotEnvelope(block),
+    }).blocks
+  }
+
   /** Version admission never inspects block.data or inline payloads.
    * The revision fast path still skips deep data for a reused block.
-   * @param {import('../shared/documentTypes.js').EditorBlockData} block
+   * @param {Pick<import('../shared/documentTypes.js').EditorBlockData, 'id' | 'type' | 'dataVersion'>} block
    * @param {object} validationSource
    */
   #assertBlockVersion(block, validationSource) {
@@ -282,7 +312,7 @@ export class RendererRuntime {
   }
 
   /** Report one rejected current-schema block before rejecting the operation.
-   * @param {import('../shared/documentTypes.js').EditorBlockData} block
+   * @param {Pick<import('../shared/documentTypes.js').EditorBlockData, 'id' | 'type' | 'dataVersion'>} block
    * @param {object} validationSource
    * @param {unknown} error
    * @returns {never}
@@ -292,7 +322,8 @@ export class RendererRuntime {
     const observer = this.#config.onValidationError
     if (typeof observer === 'function' && !this.#reportingValidation.has(validationSource)) {
       this.#reportingValidation.add(validationSource)
-      let result
+      /** @type {ReturnType<typeof observer>} */
+      let result = undefined
       try {
         result = observer(issue)
       } catch (failure) {
@@ -301,7 +332,7 @@ export class RendererRuntime {
       }
       let then
       try {
-        then = result && /** @type {any} */ (result).then
+        then = result && result.then
       } catch (failure) {
         this.#reportingValidation.delete(validationSource)
         warnRendererFailure('Validation observer failed:', failure)
@@ -408,14 +439,16 @@ export class RendererRuntime {
     // Parser reuse is document-scoped; deferred painting belongs to this
     // exact output lease, including staged failures and reused renderer objects.
     const ownsInline = ownsInlineElement.bind(null, inlineOwner)
+    /** @type {ProjectWidgets | undefined} */
+    const projectWidgets = inline
+      ? fragment => renderInlineWidgets(fragment, inline, this.#inlineRenderers, ownerDocument, liveRenderedElements)
+      : undefined
     /** @type {import('./runtimeTypes.js').InlineParser} */
-    const baseParser = html => parser(html, ownsInline)
-    const parse = inline
-      ? html => renderInlineWidgets(baseParser(html), inline, this.#inlineRenderers, ownerDocument)
-      : baseParser
+    const parse = html => parser(html, ownsInline, projectWidgets)
     /** @type {{first:ChildNode,last:ChildNode}[]} */
     const parsedFields = []
     let stagingFields = this.#contentStyleScope ? parsedFields : null
+    /** @type {typeof parse} */
     const inlineParser = stagingFields ? html => {
       const fragment = parse(html)
       if (fragment.firstChild && fragment.lastChild) stagingFields?.push({ first: fragment.firstChild, last: fragment.lastChild })
@@ -502,7 +535,7 @@ export class RendererRuntime {
     // Acquire the complete unrevisioned payload before stylesheet insertion.
     // A link/custom-element callback must not mutate the author's input
     // between API validation and this render's owning snapshot.
-    const blocks = this.#prepareDocumentBlocks(data.blocks ?? [])
+    const blocks = this.#prepareDocumentBlocks(this.#readBlocks(data))
     const ownerDocument = globalThis.document
     /** @type {RenderedBlock[]} */
     const created = []
@@ -600,7 +633,7 @@ export class RendererRuntime {
     let provisionalWrapper = null
     try {
       // Snapshot before acquisition may invoke DOM/extension callbacks.
-      const blocks = this.#prepareDocumentBlocks(data.blocks ?? [])
+      const blocks = this.#prepareDocumentBlocks(this.#readBlocks(data))
       const ownerDocument = container.ownerDocument ?? globalThis.document
       this.#ensureStyles(ownerDocument)
       const mounted = this.#mountedContainers.get(container)
@@ -819,7 +852,9 @@ export class RendererRuntime {
     return this.#config.classPrefix
   }
 
-  /** Keep bundled CSS addressable even when consumers choose a namespace. */
+  /** Keep bundled CSS addressable even when consumers choose a namespace.
+   * @param {string} className
+   */
   #withStableClass(className) {
     if (this.#config.classPrefix === 'editor') return className
     const sourcePrefix = this.#config.classPrefix + '-'

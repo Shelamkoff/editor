@@ -10,9 +10,9 @@ import { createParagraphPlugin, createGalleryPlugin, createAttachesPlugin, creat
 import { createMentionPlugin } from '../../inline-plugins/mention/index.js'
 import { createColorSwatchPlugin } from '../../inline-plugins/color.js'
 
-function pluginEditor(name, data, { injectStyles = false } = {}) {
+function pluginEditor(name, data, { injectStyles = false, config } = {}) {
   const fixture = pluginParityFixtures.find(entry => entry.name === name)
-  const definition = fixture.factory()
+  const definition = fixture.factory(config)
   return make([{ id: 'a', type: definition.type, dataVersion: definition.schema.currentVersion,
     data: { ...definition.schema.createDefault(), ...(data ?? fixture.data) } }], { plugins: [createParagraphPlugin(), definition], injectStyles })
 }
@@ -614,7 +614,7 @@ for(const action of ['add-person','remove-person','remove-link']){
     const editor=pluginEditor('Person',{persons:[{id:'first',avatar:'',name:'Alpha',role:'Bravo',bio:'Charlie',links:[{id:'site',type:'website',url:'https://example.com'}]},{id:'second',avatar:'',name:'Delta',role:'',bio:'',links:[]}]})
     const before=editor.save().blocks
     editor.blocks.focus('a',{fieldKey:'person:first:name',offset:2})
-    const selector=action==='add-person'?'.oe-person__tab--add':action==='remove-person'?'.oe-person__tab-remove':'.oe-person__link-remove'
+    const selector=action==='add-person'?'button[aria-label="Add person"]':action==='remove-person'?'.oe-person__tab-remove':'.oe-person__link-remove'
     await clickNative(blockElement(editor,'a').querySelector(selector))
     const after=editor.save().blocks
     if(action==='add-person'){
@@ -693,7 +693,7 @@ test('Image Delete keeps the block and provides one native Undo/Redo',async()=>{
   await history(editor,before,after)
 })
 test('Poll local vote changes results once and supports native history after choosing an option',async()=>{
-  const editor=pluginEditor('Poll')
+  const editor=pluginEditor('Poll', undefined, { config: { allowVoting: true } })
   const before=editor.save().blocks
   editor.blocks.focus('a',{fieldKey:'question',offset:2})
   await clickNative(blockElement(editor,'a').querySelector('.oe-poll__choice'))
@@ -711,8 +711,8 @@ test('Gallery filled Settings exposes visual layout selectors and one native Und
   const editor=pluginEditor('Gallery')
   const before=editor.save().blocks
   editor.blocks.focus('a',{fieldKey:'image:first:caption',offset:2})
-  const settings=blockElement(editor,'a').querySelector('.oe-gallery__dropdown > button')
-  assert(settings,'Filled Gallery lost its inline Settings dropdown')
+  const settings=blockElement(editor,'a').querySelector('.oe-gallery__settings-trigger')
+  assert(settings,'Filled Gallery lost its Settings button')
   await clickNative(settings)
   equal(settings.getAttribute('aria-expanded'),'true')
   const panel=await waitForGallerySettings(blockElement(editor,'a'))
@@ -726,6 +726,12 @@ test('Gallery filled Settings exposes visual layout selectors and one native Und
   const after=editor.save().blocks
   equal(after[0].data,{...before[0].data,layout:'3b'})
   assert(blockElement(editor,'a').querySelector('.oe-gallery__grid.eg--3b'),'Layout changed only in JSON')
+  const drawer = panel.closest('[role="dialog"]')
+  assert(drawer.checkVisibility(), 'The drawer disappeared after the layout change')
+  await dispatchKey('Escape', 'Escape', 27)
+  assert(!drawer.isConnected, 'Escape left the Gallery drawer mounted')
+  equal(document.activeElement, settings, 'Escape lost the Gallery Settings button')
+  assert(editor.blocks.focus('a', { fieldKey: 'image:first:caption', offset: 2 }))
   await history(editor,before,after)
 })
 
@@ -740,7 +746,7 @@ test('Gallery settings retain focus and selection handed to the host during a co
     outside.setSelectionRange(2, 6, 'backward')
   })
   try {
-    await clickNative(block.querySelector('.oe-gallery__dropdown > button'))
+    await clickNative(block.querySelector('.oe-gallery__settings-trigger'))
     const form = await waitForGallerySettings(block)
     await clickNative(form.querySelector('[data-layout="3b"]'))
     equal(editor.save().blocks[0].data.layout, '3b')
@@ -750,7 +756,7 @@ test('Gallery settings retain focus and selection handed to the host during a co
 })
 
 for (const state of ['empty', 'filled']) {
-  test(`Gallery ${state} Settings stays in its own dropdown and generic block actions still work`, async () => {
+  test(`Gallery ${state} Settings opens in a drawer and generic block actions still work`, async () => {
     const plugin = createGalleryPlugin()
     const images = state === 'empty' ? [] : [{ id: 'image', url: pixel, caption: 'An image' }]
     const editor = make([para('before', 'Neighbor'), { id: 'a', type: 'gallery', dataVersion: 2,
@@ -775,10 +781,10 @@ for (const state of ['empty', 'filled']) {
 
     const block = blockElement(editor, 'a')
     await Promise.allSettled(block.getAnimations().map(animation => animation.finished))
-    const trigger = block.querySelector('.oe-gallery__dropdown > button')
+    const trigger = block.querySelector('.oe-gallery__settings-trigger')
     await clickNative(trigger)
     const form = await waitForGallerySettings(block)
-    assert(form.closest('.oe-gallery__dropdown-panel').checkVisibility())
+    assert(form.closest('.oe-gallery__settings-drawer .oe-settings-drawer__dialog').checkVisibility())
     equal(form.querySelectorAll('.oe-gallery__layout-btn').length, 21)
     await clickNative(form.querySelector('[data-layout="3b"]'))
     equal(editor.save().blocks[1].data, { ...before[1].data, layout: '3b' })
@@ -809,7 +815,7 @@ for(const action of ['type','results','sort','reset']){
 }
 test('Poll runtime reset aborts a pending remote vote and rejects its late results',async()=>{
   let finish,signal
-  const definition=createPollPlugin({dataSource:{
+  const definition=createPollPlugin({allowVoting:true,dataSource:{
     load:async()=>({total:0,options:[{id:'first',votes:0},{id:'second',votes:0}]}),
     vote:context=>{signal=context.signal;return new Promise(resolve=>{finish=resolve})},
   }})
@@ -827,7 +833,7 @@ test('Poll runtime reset aborts a pending remote vote and rejects its late resul
   equal([...blockElement(editor,'a').querySelectorAll('.oe-poll__result-pct')].map(node=>node.textContent),['0%','0%'])
 })
 test('Poll runtime changing multiple choice to single corrects the previous local ballot',async()=>{
-  const editor=pluginEditor('Poll',{question:'Question',type:'multiple',resultsMode:'always',options:[{id:'first',text:'Alpha'},{id:'second',text:'Bravo'}]})
+  const editor=pluginEditor('Poll',{question:'Question',type:'multiple',resultsMode:'always',options:[{id:'first',text:'Alpha'},{id:'second',text:'Bravo'}]}, { config: { allowVoting: true } })
   for(const id of ['first','second'])await clickNative(blockElement(editor,'a').querySelector(`.oe-poll__choice[data-option-id="${id}"]`))
   await clickNative(blockElement(editor,'a').querySelector('.oe-poll__submit'))
   const before=editor.save().blocks

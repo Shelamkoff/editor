@@ -6,7 +6,7 @@ import {
   collectTextTargets,
   normalizeAfterEdit,
 } from './utils.js'
-import { parseColorInput } from '@shelamkoff/color-picker'
+import { colorPickerStylesUrl, parseColorInput } from '@shelamkoff/color-picker'
 import { createOwnedColorPicker } from '../shared/colorPickerRealm.js'
 import { positionInlineToolbarPopup } from '../shared/editorDom.js'
 
@@ -194,6 +194,7 @@ export function createBgColorTool(label) {
 
   return {
     type: 'bgcolor',
+    styles: Object.freeze([colorPickerStylesUrl]),
     bindSelectionPort: selection.bind,
     title: label,
     icon: '<span class="oe-inline-tool__color-dot"></span>',

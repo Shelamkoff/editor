@@ -42,7 +42,9 @@ const profiles = [
     types: [
       "import { createEditor, createParagraphPlugin } from '@shelamkoff/rector-core'",
       "import type { EditorConfig, IEditor } from '@shelamkoff/rector-core/types'",
+      "import english from '@shelamkoff/rector-core/locale/en'",
       'declare const config: EditorConfig',
+      'export const addLabel: string = english["toolbar.add"]',
       'export const editor: IEditor = createEditor({ ...config, plugins: [createParagraphPlugin()] })',
     ],
   },
@@ -131,8 +133,20 @@ const profiles = [
       "import { createEditor, createParagraphPlugin } from '@shelamkoff/rector-core'",
       "import { EditorRenderer } from '@shelamkoff/rector-renderer'",
       "import { createMentionPlugin, type MentionPluginOptions } from '@shelamkoff/rector-plugin-mention'",
+      "import { createDefaultInlineTools } from '@shelamkoff/rector-inline-tools'",
+      "import type { InlineSelectionBookmark, InlineTool } from '@shelamkoff/rector-inline-tools/types'",
+      "import type { InlineSelectionBookmark as ModelBookmark } from '@shelamkoff/rector-model/inline-tools/types.js'",
       'declare const holder: HTMLElement, options: MentionPluginOptions',
-      'const editor = createEditor({ holder, plugins: [createParagraphPlugin(), createHeadingPlugin()], inlinePlugins: [createMentionPlugin(options)] })',
+      'declare const modelBookmark: ModelBookmark',
+      'export const bookmark: InlineSelectionBookmark = modelBookmark',
+      "const tool: InlineTool = createDefaultInlineTools({ types: ['bgcolor'] })[0]",
+      'export const styles: readonly string[] | undefined = tool.styles',
+      'const editor = createEditor({',
+      '  holder,',
+      '  plugins: [createParagraphPlugin(), createHeadingPlugin()],',
+      '  inlinePlugins: [createMentionPlugin(options)],',
+      '  inlineTools: [tool],',
+      '})',
       "new EditorRenderer().registerRenderer(createHeaderRenderer('editor', {})).renderTo(editor.save(), holder)",
     ],
   },
@@ -156,6 +170,13 @@ try {
     assert.deepEqual(features.map(file => file.path), entry.startsWith('dist/inline-plugins/') ? [] : [entry])
   }
 
+  const modelArchive = archives.get('model')
+  // Every runtime subpath exported by the model wildcard also promises a declaration.
+  const modelImports = modelArchive.files
+    .filter(({ path }) => path.startsWith('dist/') && path.endsWith('.js'))
+    .map(({ path }, index) => "import type * as model" + index + " from '@shelamkoff/rector-model/" + path.slice(5) + "'")
+  assert.ok(modelImports.length > 0)
+
   for (const profile of profiles) {
     const cwd = join(temporary, profile.name)
     await mkdir(cwd)
@@ -172,9 +193,11 @@ try {
       '',
     ].join('\n'))
     run('runtime.mjs', [], cwd)
-    await writeFile(join(cwd, 'consumer.ts'), profile.types.join('\n') + '\n')
+    const types = profile.name === 'editor' ? [...modelImports, ...profile.types] : profile.types
+    await writeFile(join(cwd, 'consumer.ts'), types.join('\n') + '\n')
     run(tsc, ['--noEmit', '--strict', '--module', 'NodeNext', '--target', 'ES2022', 'consumer.ts'], cwd)
     if (profile.name === 'extensions') {
+      run(tsc, ['--noEmit', '--strict', '--module', 'ESNext', '--moduleResolution', 'Bundler', '--target', 'ES2022', 'consumer.ts'], cwd)
       const browserRoot = join(cwd, 'tests/browser')
       await mkdir(browserRoot, { recursive: true })
       await copyFile(join(editorRoot, 'tests/browser/split-package-roundtrip.html'), join(browserRoot, browserPage))

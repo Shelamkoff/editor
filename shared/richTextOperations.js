@@ -52,15 +52,19 @@ export function protectInlineLiteralTokens(root, ids, ownerDocument) {
   }
 }
 
-/** Iterate the canonical placeholder grammar in a text node, never raw HTML. */
+/** Iterate the canonical placeholder grammar in a text node, never raw HTML.
+ * @param {string} text
+ */
 export function richTextPlaceholderMatches(text){
   return String(text??'').matchAll(PLACEHOLDER_RE)
 }
 
+/** @param {Record<string, unknown> | undefined} inline @returns {Record<string, unknown>} */
 function ownInline(inline){
   return inline&&typeof inline==='object'&&!Array.isArray(inline)?inline:{}
 }
 
+/** @param {DocumentFragment} root @param {Record<string, unknown>} inline @param {Document} ownerDocument */
 function expandReferences(root,inline,ownerDocument){
   const textNodes=[]
   const walker=ownerDocument.createTreeWalker(root,4)
@@ -89,6 +93,7 @@ function expandReferences(root,inline,ownerDocument){
   }
 }
 
+/** @param {DocumentFragment} root @param {Document} ownerDocument */
 function collapseReferences(root,ownerDocument){
   for(const marker of root.querySelectorAll('['+MARKER_ATTR+']')){
     const id=marker.getAttribute(MARKER_ATTR)
@@ -109,10 +114,12 @@ export function getRichTextPlainText(html,inline,ownerDocument,referenceText){
   template.innerHTML=/** @type {any} */(toTrustedHtml(normalizeRichText(html,ownerDocument),ownerDocument))
   expandReferences(template.content,ownInline(inline),ownerDocument)
   for(const marker of template.content.querySelectorAll('['+MARKER_ATTR+']')){
-    const text=referenceText(marker.getAttribute(MARKER_ATTR))
+    const text=referenceText(marker.getAttribute(MARKER_ATTR) ?? '')
     if(typeof text!=='string')throw new TypeError('Inline canonical text must be a string')
     marker.replaceWith(ownerDocument.createTextNode(text))
   }
+  // A line break in a hidden rich field still separates words in its plain label.
+  for(const br of template.content.querySelectorAll('br'))br.replaceWith(' ')
   return template.content.textContent??''
 }
 
@@ -136,6 +143,12 @@ function finalizeEditedReferences(root,inline,ownerDocument) {
 /** @typedef {{kind:'text',text:string}|{kind:'inline-reference',id:string}} RichTextSegment */
 /** @typedef {RichTextSegment|{kind:'html',html:string}|{kind:'segments',segments:RichTextSegment[]}} RichTextReplacement */
 
+/**
+ * @param {RichTextReplacement} replacement
+ * @param {Record<string, unknown>} inline
+ * @param {Document} ownerDocument
+ * @returns {DocumentFragment | HTMLSpanElement}
+ */
 function replacementNode(replacement,inline,ownerDocument){
   if(replacement.kind==='segments'){
     // Prepared inline references remain distinct from authored text until
@@ -244,21 +257,10 @@ export function replaceRichTextRange(html,inline,range,replacement,ownerDocument
   selection.deleteContents()
   selection.insertNode(replacementNode(replacement,ownedInline,ownerDocument))
 
-  finalizeEditedReferences(template.content,inline,ownerDocument)
+  finalizeEditedReferences(template.content,ownedInline,ownerDocument)
   return normalizeRichText(template.innerHTML,ownerDocument)
 }
 
-/**
- * Split one canonical rich-text field at a logical selection. Matching inline
- * references remain atomic. A non-collapsed range is removed before the split,
- * matching native Enter behavior after replacing the current selection.
- *
- * @param {string} html
- * @param {Record<string, unknown> | undefined} inline
- * @param {{start:number,end?:number}} range
- * @param {Document} ownerDocument
- * @returns {{ before: string, after: string }}
- */
 /**
  * Slice one canonical rich-text field into before/selected/after fragments.
  * Inline references stay atomic and author-authored placeholder literals remain text.
@@ -287,6 +289,17 @@ export function sliceRichTextRange(html, inline, range, ownerDocument) {
   return {before,selected,after}
 }
 
+/**
+ * Split one canonical rich-text field at a logical selection. Matching inline
+ * references remain atomic. A non-collapsed range is removed before the split,
+ * matching native Enter behavior after replacing the current selection.
+ *
+ * @param {string} html
+ * @param {Record<string, unknown> | undefined} inline
+ * @param {{start:number,end?:number}} range
+ * @param {Document} ownerDocument
+ * @returns {{ before: string, after: string }}
+ */
 export function splitRichTextRange(html, inline, range, ownerDocument) {
   const start = Math.max(0, Math.trunc(range?.start)||0)
   const end = Math.max(start, Math.trunc(range?.end ?? start)||0)
@@ -373,12 +386,13 @@ export function replaceRichTextReference(html,inline,id,replacement,ownerDocumen
     normalizeRichText(String(html??''),ownerDocument),
     ownerDocument,
   ))
-  const walker=ownerDocument.createTreeWalker(template.content,4)
-  for(let node=walker.nextNode();node;node=walker.nextNode()){
-    const text=/** @type {Text} */(node)
-    if(isLiteralInlineText(text)||!text.data.includes('{{'))continue
-    text.data=text.data.replace(PLACEHOLDER_RE,(token,tokenId)=>tokenId===id?replacement:token)
+  // Keep the other widgets distinct from inserted text, including a literal
+  // placeholder formed when removing this widget joins two text fragments.
+  expandReferences(template.content,ownedInline,ownerDocument)
+  for(const marker of template.content.querySelectorAll('['+MARKER_ATTR+']')){
+    if(marker.getAttribute(MARKER_ATTR)===id)marker.replaceWith(ownerDocument.createTextNode(replacement))
   }
+  finalizeEditedReferences(template.content,ownedInline,ownerDocument)
   return normalizeRichText(template.innerHTML,ownerDocument)
 }
 

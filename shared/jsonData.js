@@ -57,11 +57,13 @@ export function equalJsonValue(left, right) {
     return true
   }
   if (Array.isArray(right)) return false
-  const keys = Object.keys(left)
-  if (keys.length !== Object.keys(right).length) return false
+  const leftRecord = /** @type {Record<string, unknown>} */ (left)
+  const rightRecord = /** @type {Record<string, unknown>} */ (right)
+  const keys = Object.keys(leftRecord)
+  if (keys.length !== Object.keys(rightRecord).length) return false
   for (const key of keys) {
-    if (!Object.hasOwn(right, key)
-      || !equalJsonValue(left[key], right[key])) return false
+    if (!Object.hasOwn(rightRecord, key)
+      || !equalJsonValue(leftRecord[key], rightRecord[key])) return false
   }
   return true
 }
@@ -161,9 +163,10 @@ export function cloneJsonValue(value, path = '$', maxDepth = MAX_JSON_DEPTH) {
 
       /** @type {[string, unknown][]} */
       const entries = []
+      const record = /** @type {Record<string, unknown>} */ (current)
       for (const key of stringKeys) {
         if (duplicating) chargeExpansion(0, key.length)
-        entries.push([key, visit(current[key], `${currentPath}.${key}`, duplicating)])
+        entries.push([key, visit(record[key], `${currentPath}.${key}`, duplicating)])
       }
       // fromEntries creates ordinary own data properties, including
       // "__proto__", without consulting inherited setters. Build the record

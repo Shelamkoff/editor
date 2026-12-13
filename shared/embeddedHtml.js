@@ -40,6 +40,7 @@ export function mountEmbeddedHtml(container, html, options = {}) {
     if (!live) return
     live = false
     let failed = false, failure
+    /** @param {() => void} operation */
     const attempt = operation => {
       try { operation() } catch (error) { if (!failed) { failed = true; failure = error } }
     }
@@ -100,7 +101,7 @@ export function mountEmbeddedHtml(container, html, options = {}) {
       return
     }
     void import('./embeddedHtmlDocument.js').then(({ initializeEmbeddedDocument }) => {
-      if (!owns()) { automaticDestroy(); return }
+      if (!owns() || !accepted || !parent) { automaticDestroy(); return }
       initializeEmbeddedDocument({ frame, accepted, ownerDocument, parent,
         html, contentStyles, minimumHeight, owns,
         registerCleanup: cleanup => { documentCleanup = cleanup } })

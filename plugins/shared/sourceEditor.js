@@ -1,3 +1,5 @@
+import { createSvgIcon } from '../../shared/editorIcons.js'
+import { setTrustedHtml } from '../../shared/sanitize/sanitizeHtml.js'
 import { createPluginLayer } from './layer.js'
 
 /**
@@ -18,6 +20,16 @@ import { createPluginLayer } from './layer.js'
 
 /** @type {WeakMap<HTMLElement, { close: (restoreFocus?: boolean) => void, surface: SourceEditorSurface }>} */
 const activeEditors = new WeakMap()
+
+const cancelIcon = createSvgIcon('<path d="m6 6 12 12M6 18 18 6"/>', 14)
+const applyIcon = createSvgIcon('<path d="m5 12 4 4L19 6"/>', 14)
+
+/** @param {HTMLButtonElement} button @param {string} icon @param {string} label */
+function setActionLabel(button, icon, label) {
+  setTrustedHtml(button, icon)
+  button.querySelector('svg')?.setAttribute('aria-hidden', 'true')
+  button.append(' ', label)
+}
 
 /** @type {WeakMap<HTMLElement, Map<'url' | 'html', SourceEditorSurface>>} */
 const surfaces = new WeakMap()
@@ -90,8 +102,8 @@ export function openSourceEditor(config) {
   field.removeAttribute('aria-invalid')
   error.textContent = ''
   error.hidden = true
-  cancel.textContent = config.cancelText
-  submit.textContent = config.submitText
+  setActionLabel(cancel, cancelIcon, config.cancelText)
+  setActionLabel(submit, applyIcon, config.submitText)
   setSurfaceVisible(surface, true)
   surface.layer.open()
 
@@ -251,12 +263,12 @@ function ensureSurface(wrapper, signal, kind) {
 
   const cancel = ownerDocument.createElement('button')
   cancel.type = 'button'
-  cancel.className = 'oe-source-editor__button oe-source-editor__button--secondary'
+  cancel.className = 'oe-source-editor__button oe-plugin-action oe-source-editor__button--secondary'
   cancel.textContent = 'Cancel'
 
   const submit = ownerDocument.createElement('button')
   submit.type = 'submit'
-  submit.className = 'oe-source-editor__button oe-source-editor__button--primary'
+  submit.className = 'oe-source-editor__button oe-plugin-action oe-source-editor__button--primary'
   submit.textContent = 'Insert'
 
   actions.append(cancel, submit)

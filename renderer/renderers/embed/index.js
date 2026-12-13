@@ -1,6 +1,7 @@
 // @ts-check
 import { embedDataSchema } from '../../../shared/blockSchemas/embed.js'
 import { buildPlayer } from '../../../shared/embedPlayer.js'
+import { loadEmbedPreview } from '../../../shared/embedPreview.js'
 import { localeText } from '../locale.js'
 import { registerBundledRendererStyle } from '../../bundledStyles.js'
 
@@ -13,9 +14,11 @@ const ICON_PLAY = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24
  * Data: { service, videoId, caption?, cover?, title?, duration? }
  * @param {string} classPrefix
  * @param {Record<string, import('../../../shared/localeTypes').LocaleValue>} locale
+ * @param {import('../../../shared/embedPreview.js').EmbedPreviewOptions} [options]
  * @returns {import('../../runtimeTypes.js').BlockRendererDefinition<import('../../../shared/blockDataTypes.js').EmbedBlock>}
  */
-export function createEmbedRenderer(classPrefix, locale) {
+export function createEmbedRenderer(classPrefix, locale, options = {}) {
+  const config = Object.freeze({ ...options })
   /** @type {WeakMap<HTMLElement, () => void>} */
   const cleanups = new WeakMap()
   /** @param {string} key @param {string} fallback */
@@ -54,6 +57,8 @@ export function createEmbedRenderer(classPrefix, locale) {
       // Wire play button
       /** @type {HTMLElement | null} */
       const playBtn = result.player.querySelector(`.${classPrefix}-embed__play-btn`)
+      const Controller = context.ownerDocument.defaultView?.AbortController ?? AbortController
+      const preview = new Controller()
       let disposed = false
       const play = () => { if (!disposed) result.play() }
       playBtn?.addEventListener('click', play)
@@ -61,6 +66,7 @@ export function createEmbedRenderer(classPrefix, locale) {
         // Retire the event before releasing the embedded browsing context.
         // A retained button must not recreate network activity after disposal.
         disposed = true
+        preview.abort()
         playBtn?.removeEventListener('click', play)
         for (const frame of result.player.querySelectorAll('iframe')) frame.remove()
       })
@@ -75,6 +81,11 @@ export function createEmbedRenderer(classPrefix, locale) {
         figure.appendChild(figcaption)
       }
 
+      // Resolve only after the synchronous markup is ready. Removal cancels any in-flight request.
+      if (context.ownerDocument.defaultView) {
+        void loadEmbedPreview(context.ownerDocument, block.data, config, preview,
+          () => !disposed && result.player.parentNode === figure, result.applyPreview)
+      }
       return figure
     },
 

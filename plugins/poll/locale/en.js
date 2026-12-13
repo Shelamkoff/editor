@@ -3,6 +3,7 @@ export default {
   'plugin.poll.questionPlaceholder': 'Question...',
   'plugin.poll.optionPlaceholder': 'Option',
   'plugin.poll.addOption': 'Add option',
+  'plugin.poll.removeOption': 'Remove option',
   'plugin.poll.single': 'Single choice',
   'plugin.poll.multiple': 'Multiple choice',
   'plugin.poll.results': 'Results',

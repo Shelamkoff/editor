@@ -33,7 +33,7 @@
     }
   },
   "dependencies": {
-    "@shelamkoff/color-picker": "^1.1.0",
+    "@shelamkoff/color-picker": "^1.2.0",
     "@shelamkoff/rector-model": "2.0.1"
   }
 }

@@ -1,10 +1,12 @@
 .editor-warning {
   display: flex;
-  gap: 14px;
-  padding: 16px 18px;
+  gap: 0.75rem;
+  padding: 1rem 1.25rem;
+  overflow-wrap: anywhere;
   background-color: var(--er-warning-bg);
-  border: 1px solid var(--er-warning-border);
-  border-radius: var(--er-radius);
+  border-inline-start: 4px solid var(--er-warning-accent);
+  border-start-end-radius: var(--er-radius-sm);
+  border-end-end-radius: var(--er-radius-sm);
 }
 
 .editor-warning__icon {
@@ -29,8 +31,9 @@
   display: block;
   margin-bottom: 4px;
   font-weight: 600;
-  font-size: 14px;
-  color: var(--er-warning-accent);
+  font-size: 0.9375rem;
+  line-height: 1.4;
+  color: var(--er-text-1);
 }
 
 .editor-warning__message {

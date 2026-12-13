@@ -152,10 +152,57 @@ function fixture(factory, file, { onCreate, onRevoke, commitSuccess = false, ado
   }
 }
 
+test('Carousel does not read a late remote drop after the block is destroyed', async () => {
+  const file = new File(['video'], 'clip.mp4', { type: 'video/mp4' })
+  const reads = []
+  let request
+  const h = fixture(options => createCarouselPlugin({
+    ...options,
+    async uploadFile(_file, { signal }) {
+      request = signal
+      return {
+        get url() { reads.push('url'); return '/clip.mp4' },
+        get poster() { reads.push('poster'); return '/cover.png' },
+      }
+    },
+  }), file)
+  h.instance.element.dispatch('drop', { dataTransfer: { types: ['Files'], files: [file] } })
+  h.dispose()
+  assert.equal(request.aborted, true)
+  await Promise.resolve()
+  assert.deepEqual(reads, [])
+  assert.deepEqual(h.failures, [])
+})
+
+test('Carousel blocks browser navigation on a non-media file drop without uploading it', () => {
+  const file = { name: 'notes.txt', type: 'text/plain', size: 12 }
+  const h = fixture(createCarouselPlugin, file)
+  try {
+    const event = h.instance.element.dispatch('drop', { dataTransfer: { types: ['Files'], files: [file] } })
+    assert.equal(event.defaultPrevented, true)
+    assert.equal(h.started, 0)
+    assert.deepEqual(h.instance.read().slides, [])
+  } finally { h.dispose() }
+})
+
 for (const [name, factory, file] of [
   ['Carousel', createCarouselPlugin, { name: 'movie.mp4', type: 'video/mp4', size: 10 }],
   ['Attaches', createAttachesPlugin, { name: 'document.pdf', type: 'application/pdf', size: 10 }],
 ]) {
+  test(`${name}: allows a native file drop while dragover still hides the files`, () => {
+    const h = fixture(factory, file)
+    try {
+      const over = types => h.instance.element.dispatch('dragover', { dataTransfer: { types, files: [], dropEffect: 'none' } })
+      const event = over(['Files'])
+      assert.equal(event.defaultPrevented, true, 'the browser requires an accepted dragover before delivering drop')
+      assert.equal(event.dataTransfer.dropEffect, 'copy')
+      assert.equal(over(['text/plain']).defaultPrevented, false)
+      assert.equal(h.started, 0)
+      h.instance.setReadOnly(true)
+      assert.equal(over(['Files']).defaultPrevented, false)
+    } finally { h.dispose() }
+  })
+
   test(`${name}: releases an entire failed multi-file batch, including the final object URL`, async () => {
     const h = fixture(factory, file)
     try {
@@ -311,7 +358,7 @@ function remoteAttachesFixture(t, uploadFile, actions = []) {
     assert.equal(event.defaultPrevented, true, 'the attachment drop must reach its owning plugin')
   }
   return {
-    drop, updates, requests, ids, model: () => model,
+    instance, drop, updates, requests, ids, model: () => model,
     selectSource() {
       const button = instance.element.querySelector('.oe-attaches__select-action')
         ?? instance.element.querySelectorAll('button').find(node => node.textContent === 'Library')
@@ -322,6 +369,25 @@ function remoteAttachesFixture(t, uploadFile, actions = []) {
     destroy() { scope.revoke(); instance.destroy(); owner.abort(); runtime.destroy() },
   }
 }
+
+test('Attaches leaves Enter to the IME while the user is composing a filename', async t => {
+  const h = remoteAttachesFixture(t, async () => ({ url: '/file.pdf' }))
+  h.drop([new File(['a'], 'file.pdf')])
+  await new Promise(resolve => setImmediate(resolve))
+  const field = h.instance.editableFields()[0].element
+  const root = h.instance.element
+  const document = field.ownerDocument
+  field.blur = () => { document.activeElement = null }
+  root.focus = () => { document.activeElement = root }
+  document.activeElement = field
+  for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
+    const event = field.dispatch('keydown', { key: 'Enter', ...composition })
+    assert.equal(event.defaultPrevented, false)
+    assert.ok(document.activeElement === field)
+  }
+  assert.equal(field.dispatch('keydown', { key: 'Enter' }).defaultPrevented, true)
+  assert.ok(document.activeElement === root)
+})
 
 function deferredAttachment() {
   let resolve

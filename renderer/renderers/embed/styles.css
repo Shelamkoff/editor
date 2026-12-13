@@ -2,6 +2,7 @@
 
 .editor-embed__player {
   position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -140,12 +141,13 @@
   top: 0.75rem;
   left: 0.75rem;
   z-index: 4;
-  max-width: 260px;
+  box-sizing: border-box;
+  max-width: calc(100% - 1.5rem);
   padding: 0.25rem 0.625rem;
   font-size: 0.75rem;
   font-weight: 600;
   color: #fff;
-  background: rgba(0, 0, 0, 0.55);
+  background: rgba(0, 0, 0, 0.68);
   border-radius: 0.375rem;
   backdrop-filter: blur(4px);
   pointer-events: none;
@@ -161,6 +163,11 @@
   position: absolute;
   bottom: 0.75rem;
   right: 0.75rem;
+  box-sizing: border-box;
+  max-width: calc(100% - 1.5rem);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   z-index: 4;
   padding: 0.125rem 0.5rem;
   font-size: 0.75rem;
@@ -210,6 +217,7 @@
 /* ── Caption ─────────────────────────────────────────────────────────────── */
 
 .editor-embed__caption {
+  overflow-wrap: anywhere;
   margin-top: 8px;
   font-size: 13px;
   color: var(--er-text-3);

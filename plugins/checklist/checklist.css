@@ -29,15 +29,24 @@
   flex-shrink: 0;
   width: 1.125rem;
   height: 1.125rem;
-  margin-top: 0.1875rem;
-  border: 2px solid var(--oe-border-hover, #3a3a44);
+  position: relative;
+  box-sizing: border-box;
+  font: inherit;
+  margin-top: calc(0.8em - 0.5625rem);
+  border: 1px solid var(--oe-choice-border, var(--oe-text-3, #908c8c));
   border-radius: 4px;
   background: transparent;
-  color: transparent;
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s, color 0.15s;
+  transition: background 0.15s, border-color 0.15s;
   padding: 0;
   outline: none;
+}
+
+/* Keep the visible box compact while giving touch a 24px target. */
+.oe-checklist__checkbox::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
 }
 
 .oe-checklist__checkbox:hover {
@@ -48,6 +57,10 @@
   background: var(--oe-accent, #4357b4);
   border-color: var(--oe-accent, #4357b4);
   color: var(--oe-text-on-accent, #fff);
+}
+
+.oe-checklist__checkbox[aria-pressed='false'] svg {
+  visibility: hidden;
 }
 
 .oe-checklist__checkbox svg {
@@ -67,14 +80,4 @@
 
 .oe-checklist__text:empty::before {
   content: '';
-}
-
-/* ── Light theme ──────────────────────────────────────────────────────────── */
-
-.oe-theme-light .oe-checklist__checkbox {
-  border-color: var(--oe-border-hover, #d0d0d0);
-}
-
-.oe-theme-light .oe-checklist__checkbox:hover {
-  border-color: var(--oe-accent, #4357b4);
 }

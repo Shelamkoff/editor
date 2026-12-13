@@ -211,6 +211,12 @@ for (const [pattern, label] of [
   assertPatternAbsent({ pattern, documents: publicGuideDocuments, label })
 }
 
+assertPatternAbsent({
+  documents: ['docs/guide/commands-history.md', 'docs/ru/guide/commands-history.md'],
+  pattern: /`false`[^.\n]*(?:or the editor is read-only|или редактор находится в режиме чтения)/u,
+  label: 'read-only undo/redo as a false return value',
+})
+
 const lifecycleExamples = checkSecurityLifecycleExamples(root)
 errors.push(...lifecycleExamples.errors)
 

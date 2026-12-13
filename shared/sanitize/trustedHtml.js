@@ -25,7 +25,8 @@ export function toTrustedHtml(html, ownerDocument = globalThis.document) {
  * nodes/serialization may reach active DOM. No script or script-URL callback
  * is granted by this policy.
  * @param {Document} [ownerDocument]
- * @returns {TrustedTypePolicy | null}
+ * @returns {(Window extends { TrustedTypePolicy: { prototype: infer Policy } }
+ *   ? Policy : { createHTML(value: string): unknown }) | null}
  */
 export function getTrustedHtmlPolicy(ownerDocument = globalThis.document) {
   const view = ownerDocument?.defaultView

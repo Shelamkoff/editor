@@ -7,13 +7,18 @@ import { retainControlFocus } from '../shared/retainControlFocus.js'
 import { appendAdvancedSettings } from './advancedSettings.js'
 import { carouselLabel } from './settingsFields.js'
 
+/** @typedef {import('../../shared/blockDataTypes.js').CarouselData} CarouselData */
+/** @typedef {import('../../shared/blockDataTypes.js').CarouselSlide} CarouselSlide */
+/** @typedef {import('../../plugin-kit/types').SettingsPanelContext<CarouselData>} SettingsContext */
+/** @typedef {HTMLInputElement | HTMLTextAreaElement} TextControl */
+
 /** @typedef {{
  * initialSlideId?:string,
  * onSlideSelected?:(id:string)=>void,
  * signal?:AbortSignal,
  * focusOwner?:HTMLElement,
  * basicFocusOwner?:HTMLElement,
- * updateBasicData?:import('../../plugin-kit/types').SettingsPanelContext<any>['updateData'],
+ * updateBasicData?:SettingsContext['updateData'],
  * runtimePresets?:import('../../renderer/carouselTypes.js').CarouselRendererConfig['runtimePresets'],
  * preview?:{contentStyles?:readonly string[],t?:(key:string,fallback?:string)=>string,injectStyles?:boolean},
  * }} CarouselSettingsOptions */
@@ -21,7 +26,7 @@ import { carouselLabel } from './settingsFields.js'
 /**
  * Render model-first Carousel settings. The panel reads and writes canonical
  * CarouselData only; it never treats the mounted block DOM as persistence.
- * @param {import('../../plugin-kit/types').SettingsPanelContext<any>} context
+ * @param {SettingsContext} context
  * @param {CarouselSettingsOptions} [options]
  * @returns {HTMLDivElement}
  */
@@ -32,8 +37,10 @@ export function renderCarouselSettings(context, options = {}){
   root.className='oe-carousel-block__settings-panel'
   let selectedId=initialSlideId??context.getData().slides[0]?.id??''
   const AbortControllerCtor=document.defaultView?.AbortController??AbortController
+  /** @type {AbortController | null} */
   let controls=null
 
+  /** @param {(current: Readonly<CarouselData>) => CarouselData} producer @param {HTMLElement} source */
   const commit=(producer, source)=>{
     if(signal?.aborted)return
     let rejected=false
@@ -58,6 +65,12 @@ export function renderCarouselSettings(context, options = {}){
     }
   }
 
+  /**
+   * @param {string} label
+   * @param {string} value
+   * @param {(value: string, input: TextControl) => void} onChange
+   * @param {{multiline?: boolean, type?: string, placeholder?: string}} [options]
+   */
   const field=(label,value,onChange,{multiline=false,type='text',placeholder=''}={})=>{
     const wrapper=document.createElement('label')
     wrapper.className='oe-carousel-block__field locus-field'+(multiline?' oe-carousel-block__field--multiline':'')
@@ -74,11 +87,12 @@ export function renderCarouselSettings(context, options = {}){
     input.className=multiline?'locus-textarea':'locus-input'
     input.value=value
     if(placeholder)input.placeholder=placeholder
-    input.addEventListener('change',()=>onChange(input.value,input),{signal:controls.signal})
+    input.addEventListener('change',()=>onChange(input.value,input),{signal:controls?.signal})
     wrapper.append(text,input)
     return {wrapper,input}
   }
 
+  /** @param {import('./settingsFields.js').Label} label @param {HTMLSelectElement} select */
   const picker=(label,select)=>{
     const wrapper=document.createElement('label')
     wrapper.className='oe-carousel-block__field locus-field'
@@ -153,6 +167,7 @@ export function renderCarouselSettings(context, options = {}){
         root.appendChild(picker(carouselLabel('slidePosition','Slide position'),position))
       }
 
+      /** @param {(slide: CarouselSlide) => CarouselSlide} update @param {TextControl} source */
       const updateSlide=(update, source)=>commit(current=>({
         ...current,
         slides:current.slides.map(item=>item.id===slide.id?update(item):item),
@@ -221,7 +236,7 @@ export function renderCarouselSettings(context, options = {}){
 
     const switches=document.createElement('div')
     switches.className='oe-carousel-block__switches'
-    for(const key of ['loop','autoplay','navigation','pagination','thumbnails']){
+    for(const key of /** @type {const} */ (['loop','autoplay','navigation','pagination','thumbnails'])){
       const line=document.createElement('label')
       line.className='oe-carousel-block__switch locus-switch'
       const text=document.createElement('span')

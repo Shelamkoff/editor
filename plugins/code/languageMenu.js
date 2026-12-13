@@ -1,4 +1,6 @@
 // @ts-check
+import { ICON_DOWN, ICON_SEARCH } from '../../shared/editorIcons.js'
+import { setTrustedHtml } from '../../shared/sanitize/sanitizeHtml.js'
 import { createPluginPanelPositioner } from '../shared/positionPluginPanel.js'
 
 const LANGUAGES = Object.freeze([
@@ -11,26 +13,31 @@ const LANGUAGES = Object.freeze([
 ])
 
 /** Scoped searchable language control; it owns presentation, never document data.
- * @param {import('../../plugin-kit/types').BlockInstanceContext<any>} context
+ * @param {Pick<import('../../plugin-kit/types').BlockInstanceContext, 'ownerDocument' | 'signal' | 'createId' | 'isReadOnly'>} context
  * @param {(key:string,fallback?:string)=>string} translate
  * @param {(value:string)=>void} select
- * @returns {{element: HTMLDivElement, update: (language: string) => void, setEditable: (value: boolean) => void, destroy: () => void}} Scoped language selector view.
+ * @returns {{element: HTMLDivElement, label: HTMLSpanElement, update: (language: string) => void, setEditable: (value: boolean) => void, destroy: () => void}} Scoped language selector view.
  */
 export function createLanguageMenu(context, translate, select) {
   const document = context.ownerDocument
   const element = document.createElement('div')
   element.className = 'oe-code-language'
-  element.style.flex = '1'
   const dropdown = document.createElement('div')
   dropdown.className = 'oe-code-dropdown'
   const trigger = document.createElement('button')
   trigger.type = 'button'
-  trigger.className = 'oe-code-dropdown__trigger'
+  trigger.className = 'oe-code-dropdown__trigger oe-code-select'
   trigger.setAttribute('aria-haspopup', 'listbox')
   trigger.setAttribute('aria-expanded', 'false')
   trigger.setAttribute('aria-label', translate('language', 'Language'))
   const label = document.createElement('span')
-  label.className = 'oe-code-lang-label'
+  label.className = 'oe-code-lang-label oe-code-lang'
+  const triggerLabel = document.createElement('span')
+  const chevron = document.createElement('span')
+  chevron.className = 'oe-code-select__chevron'
+  chevron.setAttribute('aria-hidden', 'true')
+  setTrustedHtml(chevron, ICON_DOWN)
+  trigger.append(triggerLabel, chevron)
   const panel = document.createElement('div')
   panel.className = 'oe-code-dropdown__panel'
   panel.inert = true
@@ -47,11 +54,20 @@ export function createLanguageMenu(context, translate, select) {
   list.className = 'oe-code-dropdown__list'
   list.id = context.createId('code-languages')
   list.setAttribute('role', 'listbox')
+  // The searchable combobox owns keyboard choice through aria-activedescendant.
+  list.tabIndex = -1
   search.setAttribute('aria-controls', list.id)
   trigger.setAttribute('aria-controls', list.id)
-  panel.append(search, list)
+  const filterRow = document.createElement('div')
+  filterRow.className = 'oe-code-dropdown__filter'
+  const searchIcon = document.createElement('span')
+  searchIcon.className = 'oe-code-dropdown__filter-icon'
+  searchIcon.setAttribute('aria-hidden', 'true')
+  setTrustedHtml(searchIcon, ICON_SEARCH)
+  filterRow.append(searchIcon, search)
+  panel.append(filterRow, list)
   dropdown.append(trigger, panel)
-  element.append(dropdown, label)
+  element.append(dropdown)
   let open = false
   let editable = false
   let dead = false
@@ -103,11 +119,13 @@ export function createLanguageMenu(context, translate, select) {
     positioner.open()
     search.focus({ preventScroll: true })
   }
+  /** @param {string} value */
   function choose(value) {
     if (!editable || dead || context.isReadOnly()) return
     select(value)
     close(true)
   }
+  trigger.addEventListener('mousedown', event => { if (event.button === 0) event.preventDefault() }, { signal: context.signal })
   trigger.addEventListener('click', () => open ? close(true) : show(), { signal: context.signal })
   trigger.addEventListener('keydown', event => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
@@ -125,7 +143,7 @@ export function createLanguageMenu(context, translate, select) {
     const visible = options.filter(option => option.style.display !== 'none')
     if (event.key === 'Enter') {
       const option = visible[focused < 0 ? 0 : focused]
-      if (option) choose(option.dataset.value)
+      if (option) choose(/** @type {string} */ (option.dataset.value))
       return
     }
     if (!visible.length) return
@@ -135,14 +153,19 @@ export function createLanguageMenu(context, translate, select) {
     search.setAttribute('aria-activedescendant', visible[focused].id)
     visible[focused].scrollIntoView({ block: 'nearest' })
   }, { signal: context.signal })
-  const outside = event => { if (open && !element.contains(event.target)) close() }
+  element.addEventListener('focusout', event => {
+    if (open && !element.contains(/** @type {Node | null} */ (event.relatedTarget))) close()
+  }, { signal: context.signal })
+  /** @param {MouseEvent} event */
+  const outside = event => { if (open && !element.contains(/** @type {Node | null} */ (event.target))) close() }
   document.addEventListener('mousedown', outside, { signal: context.signal })
   return {
     element,
+    label,
     update(value) {
       const option = options.find(option => option.dataset.value === value)
       const name = option?.textContent ?? value
-      trigger.textContent = name + ' ▾'
+      triggerLabel.textContent = name
       label.textContent = name
       for (const option of options) {
         const active = option.dataset.value === value
@@ -152,7 +175,7 @@ export function createLanguageMenu(context, translate, select) {
     },
     setEditable(value) {
       editable = value
-      dropdown.hidden = !value
+      element.hidden = !value
       label.hidden = value
       trigger.disabled = !value
       if (!value) close()

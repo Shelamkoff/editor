@@ -1,4 +1,5 @@
 import { sanitizeMediaUrl } from '../../shared/sanitize/sanitizeUrl.js'
+import { escapeHtml } from '../../shared/sanitize/escapeHtml.js'
 
 /** Keep application upload callbacks in the originating file-delivery turn.
  * @param {import('./uploader.js').UploadFn | undefined} uploadFile
@@ -23,7 +24,7 @@ export async function uploadGalleryFiles(uploadFile, files, onAdded, signal, own
       if (!url) continue
       const alt = result?.alt
       if (signal?.aborted) break
-      added.push({ url, caption: typeof alt === 'string' ? alt : '' })
+      added.push({ url, caption: typeof alt === 'string' ? escapeHtml(alt) : '' })
     } catch {
       // Skip a failed file and continue the same batch.
     }

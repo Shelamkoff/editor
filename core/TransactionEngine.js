@@ -114,6 +114,7 @@ export class TransactionEngine {
   #history
   #projector
   #selection
+  #readModeEpoch
   #onCommit
   #diagnostics
   /** @type {import('./types.js').TransactionPhase} */
@@ -131,6 +132,7 @@ export class TransactionEngine {
     this.#history = options.history
     this.#projector = options.projector ?? noopProjector()
     this.#selection = options.selection ?? null
+    this.#readModeEpoch = options.readModeEpoch ?? (() => 0)
     this.#onCommit = typeof options.onCommit === 'function' ? options.onCommit : null
     this.#diagnostics = options.diagnostics ?? null
   }
@@ -156,6 +158,9 @@ export class TransactionEngine {
     this.#assertHealthy()
 
     if (this.#phase === 'building' && this.#current) {
+      // A caught inner failure already revoked this draft. Avoid invoking
+      // any more author producers before the outer command unwinds.
+      if (this.#current.hasFailed) throw this.#current.failed
       try {
         const result = synchronousResult(operation(this.#current.context))
         if (this.#current.hasFailed) throw this.#current.failed
@@ -307,10 +312,11 @@ export class TransactionEngine {
     return Object.freeze({
       ids: () => draft.ids(),
       peek: id => draft.peek(id),
+      captureTargetCheck: id => draft.captureTargetCheck(id),
       get: id => draft.get(id),
       list: () => draft.list(),
       insert: (index, block) => draft.insert(index, block),
-      update: (id, block) => draft.update(id, block, { authored: true }),
+      update: (id, block, converted = false) => draft.update(id, block, { authored: true, converted }),
       remove: id => draft.remove(id),
       move: (id, to) => draft.move(id, to),
       replace: document => draft.replace(document),
@@ -377,11 +383,17 @@ export class TransactionEngine {
       const committedGeneration = storeCommit.generation
       const committedRevision = storeCommit.revision
       if (selection && restored !== false) {
+        // A mode change can leave both the document and native range intact.
+        const modeEpoch = this.#readModeEpoch()
+        // Explicit block selection can leave the native range unchanged.
+        const interactionVersion = this.#selection?.interactionVersion
         const ownsDeferredSelection = () => !this.#destroyed
           && this.#health === 'ready'
           && this.#phase === 'idle'
           && this.#store.generation === committedGeneration
           && this.#store.revision === committedRevision
+          && this.#readModeEpoch() === modeEpoch
+          && this.#selection?.interactionVersion === interactionVersion
         queueMicrotask(() => {
           if (!ownsDeferredSelection()) return
           if (this.#selection?.capture

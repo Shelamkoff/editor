@@ -1,5 +1,37 @@
 import { EditorRenderer } from '../../renderer/index.js'
-import { test, equal, assert, pause, run } from './regressions/harness.js'
+import { createCodePlugin } from '../../plugins/code/index.js'
+import { createParagraphPlugin } from '../../plugins/paragraph/index.js'
+import { getHighlightRuntime, setHighlightRuntime } from '../../shared/highlightRuntime.js'
+import { test, equal, assert, pause, run, make, para, blockElement } from './regressions/harness.js'
+
+test('Code stays unloaded for ordinary text and single-line inline code until a block is added', async () => {
+  setHighlightRuntime(null)
+  const editor = make([para('a', 'Use <code lang="javascript">value</code>')], {
+    plugins: [createParagraphPlugin(), createCodePlugin()],
+  })
+  const renderer = new EditorRenderer({ blockTypes: ['paragraph', 'code'], injectStyles: false })
+  try {
+    const preview = renderer.render(editor.save())
+    equal(preview.querySelector('code').textContent, 'value')
+    // Wait for the same module as any earlier eager import. Importing it here
+    // does not select it as the shared highlighting runtime.
+    await import('highlight.js')
+    await pause()
+    assert(!getHighlightRuntime(), 'Registering Code started the highlighter without a code block')
+
+    const data = { code: 'const answer = 42;', language: 'javascript' }
+    editor.render({ version: '2.0.0', blocks: [{ id: 'later', type: 'code', dataVersion: 1, data }] })
+    const code = blockElement(editor, 'later').querySelector('pre code')
+    equal(code.textContent.trimEnd(), data.code)
+    const deadline = Date.now() + 5000
+    while (!code.querySelector('.hljs-keyword') && Date.now() < deadline) await pause(10)
+    assert(code.querySelector('.hljs-keyword'), 'First Code block did not activate syntax highlighting')
+    equal(editor.save().blocks[0].data.code, data.code)
+  } finally {
+    renderer.destroy()
+    setHighlightRuntime(null)
+  }
+})
 
 test('Code lazy highlighter cannot publish after its provider disposes the output', async () => {
   const source = 'const retired = "<b>literal</b>";'
@@ -46,6 +78,38 @@ test('Code lazy highlighter cannot publish after its provider disposes the outpu
     liveRenderer.destroy()
     target.remove()
     liveTarget.remove()
+  }
+})
+
+test('A delayed Code highlight leaves the new owner of a code element untouched', async () => {
+  const block = id => ({ id, type: 'code', dataVersion: 1,
+    data: { code: `const ${id} = 42;`, language: 'javascript' } })
+  const target = document.createElement('section'), successor = document.createElement('aside')
+  document.body.append(target, successor)
+  const renderer = new EditorRenderer({ blockTypes: ['code'], injectStyles: false })
+  const runtime = (await import('highlight.js')).default
+  const hook = {
+    'before:highlight'({ code }) {
+      if (code !== 'const transferred = 42;') return
+      const element = target.querySelector('[data-block-id="transferred"] code')
+      successor.append(element)
+      element.textContent = 'New owner'
+    },
+  }
+  setHighlightRuntime(null)
+  runtime.addPlugin(hook)
+  try {
+    renderer.renderTo({ version: '2.0.0', blocks: [block('transferred'), block('live')] }, target)
+    const deadline = Date.now() + 5000
+    while (!target.querySelector('[data-block-id="live"] code .hljs-keyword') && Date.now() < deadline) await pause(10)
+    assert(target.querySelector('[data-block-id="live"] code .hljs-keyword'), 'Live sibling lost highlighting')
+    equal(successor.textContent, 'New owner')
+  } finally {
+    runtime.removePlugin(hook)
+    setHighlightRuntime(null)
+    renderer.destroy()
+    target.remove()
+    successor.remove()
   }
 })
 
@@ -102,6 +166,38 @@ test('Code copy feedback is canceled in its creating window after adoption', asy
     destinationClearTimeout(destinationTimer)
     sourceFrame.remove()
     destinationFrame.remove()
+  }
+})
+
+test('Code keeps an explicit unknown language plain when syntax highlighting loads', async () => {
+  const code = 'const value = "<b>literal</b>";'
+  const language = 'custom-lexer'
+  const target = document.createElement('section')
+  document.body.append(target)
+  const renderer = new EditorRenderer({ blockTypes: ['code'], injectStyles: false })
+  const data = { version: '2.0.0', blocks: [
+    { id: 'custom', type: 'code', dataVersion: 1, data: { code, language } },
+    { id: 'auto', type: 'code', dataVersion: 1, data: { code, language: 'auto' } },
+  ] }
+  const expectPlainCustomLanguage = () => {
+    const custom = target.querySelector('[data-block-id="custom"]')
+    const source = custom.querySelector('code')
+    equal(custom.querySelector('.editor-code__lang').textContent, language)
+    equal(source.textContent, code)
+    equal(source.childElementCount, 0)
+  }
+  try {
+    renderer.renderTo(data, target)
+    const auto = target.querySelector('[data-block-id="auto"] code')
+    const deadline = Date.now() + 5000
+    while (!auto.querySelector('span') && Date.now() < deadline) await pause(10)
+    assert(auto.querySelector('span'), 'Auto code did not receive syntax highlighting')
+    expectPlainCustomLanguage()
+    renderer.renderTo(data, target)
+    expectPlainCustomLanguage()
+  } finally {
+    renderer.destroy()
+    target.remove()
   }
 })
 

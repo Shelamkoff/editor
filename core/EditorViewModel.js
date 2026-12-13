@@ -62,6 +62,9 @@ export class EditorViewModel {
     const wasCurrent = this.#interaction.currentId === id
     const decision = this.#interaction.explicitCurrentVersion
     const nextId = this.#runtime.remove(id, authority)
+    // A nested removal is still provisional. Let the outer commit reconcile
+    // the interaction once the removed block actually leaves the document.
+    if (this.#runtime.has(id)) return
     this.#interaction.reconcile()
     // Reconciliation may automatically choose the first surviving block;
     // that fallback is not a newer user decision. An explicit focus during

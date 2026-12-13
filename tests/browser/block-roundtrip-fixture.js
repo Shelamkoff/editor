@@ -1426,7 +1426,7 @@ export async function runBlockRoundtripCase(specification, { sourceBase, legacy 
         }
       }
       if (specification.type === 'code' && !shell(id).querySelector('.oe-code-wrap').classList.contains('oe-code-wrap--editing')) {
-        const editControl = shell(id).querySelector('.oe-code-btn--edit')
+        const editControl = shell(id).querySelector(legacy ? '.oe-code-btn--edit' : '.oe-code-pre')
         editControl.scrollIntoView({ block: 'nearest' })
         await settled()
         await focusField(editControl)

@@ -1,3 +1,4 @@
+import './regressions/mention-choice-contracts.js'
 import {mentionQueryCases,runMentionQueryCase} from './mention-query-fixture.js'
 import {test,assert,equal,run} from './regressions/harness.js'
 if(document.querySelector('meta[http-equiv="Content-Security-Policy"]'))test('Mention query rejects untrusted HTML',()=>{let denied=false;try{document.createElement('div').innerHTML='<b>untrusted</b>'}catch(e){denied=e instanceof TypeError}assert(denied)})

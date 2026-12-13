@@ -469,6 +469,15 @@ export function createFontSizeTool(label) {
     toolbarRoot.appendChild(dropdownEl)
   }
 
+  /** @param {MouseEvent} event */
+  function onTriggerClick(event) {
+    if (!isOpen || event.defaultPrevented) return
+    // Dismiss the mounted popup without starting a new formatting command.
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    closeDropdown()
+  }
+
   /** @param {MouseEvent} e */
   function onDocMouseDown(e) {
     if (!isOpen) return
@@ -527,10 +536,12 @@ export function createFontSizeTool(label) {
 
       const toolbar = /** @type {HTMLElement | null} */ (button.closest('.oe-inline-toolbar'))
       if (toolbar) buildDropdown(toolbar)
+      selectBtn.addEventListener('click', onTriggerClick, true)
       ownerDocument?.addEventListener('mousedown', onDocMouseDown, true)
     },
 
     destroy() {
+      selectBtn?.removeEventListener('click', onTriggerClick, true)
       ownerDocument?.removeEventListener('mousedown', onDocMouseDown, true)
       cancelFocusFrame()
       isOpen = false

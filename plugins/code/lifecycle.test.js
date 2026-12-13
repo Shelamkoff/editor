@@ -30,7 +30,7 @@ class FakeElement {
     this.parentNode = null
     this.parentElement = null
     this.dataset = {}
-    this.style = {}
+    this.style = { setProperty() {} }
     this.attributes = new Map()
     this.listeners = new Map()
     this.textContent = ''
@@ -156,98 +156,15 @@ function createHarness({ surface = 'editor', write } = {}) {
     isReadOnly: () => false,
   })
   return {
-    ...feedback, instance, runtime, runtimeController, instanceController,
-    copyButton: instance.element.children[0].children[1],
-    successClass: 'oe-code-btn--copied',
+    instance, runtime,
     destroy() { instance.destroy(); runtime.destroy() },
   }
 }
 
-test('Code preserves copy feedback and makes a pending copy completion inert after destroy', async () => {
-  const f = createHarness()
-  const copyButton = f.instance.element.children[0].children[1]
-
-  copyButton.dispatch('click')
-  f.instance.destroy()
-  f.resolveWrite()
-  await Promise.resolve()
-  await Promise.resolve()
-
-  assert.equal(copyButton.classList.contains('oe-code-btn--copied'), false)
-  assert.equal(f.timers(), 0)
-  f.runtime.destroy()
-})
-
-test('Code copy success shows feedback and resets it while the exact button is still owned', async () => {
-  const f = createHarness()
-  const copyButton = f.instance.element.children[0].children[1]
-  const initialIcon = copyButton.innerHTML
-
-  copyButton.dispatch('click')
-  f.resolveWrite()
-  await Promise.resolve()
-  await Promise.resolve()
-
-  assert.equal(copyButton.classList.contains('oe-code-btn--copied'), true)
-  assert.equal(f.timers(), 1)
-  assert.deepEqual(f.writes, ['abc'])
-  assert.notEqual(copyButton.innerHTML, initialIcon)
-  f.runTimers()
-  assert.equal(copyButton.innerHTML, initialIcon)
-  assert.equal(copyButton.classList.contains('oe-code-btn--copied'), false)
-  assert.equal(f.timers(), 0)
-  f.instance.destroy()
-  f.runtime.destroy()
-})
-
-test('Code pending copy completion cannot repaint a button adopted by a foreign owner', async () => {
-  const f = createHarness(), foreign = f.ownerDocument.createElement('aside')
-  const copyButton = f.instance.element.children[0].children[1]
-  try {
-    copyButton.dispatch('click')
-    foreign.append(copyButton)
-    copyButton.innerHTML = '<b>Foreign copy owner</b>'
-    copyButton.classList.add('foreign-owned')
-    f.resolveWrite()
-    await Promise.resolve()
-    await Promise.resolve()
-
-    assert.deepEqual(f.writes, ['abc'])
-    assert.equal(copyButton.parentNode, foreign)
-    assert.equal(copyButton.innerHTML, '<b>Foreign copy owner</b>')
-    assert.equal(copyButton.classList.contains('foreign-owned'), true)
-    assert.equal(copyButton.classList.contains('oe-code-btn--copied'), false)
-    assert.equal(f.timers(), 0)
-  } finally { f.instance.destroy(); f.runtime.destroy() }
-})
-
-test('Code copy reset cannot repaint a formerly owned button after adoption', async () => {
-  const f = createHarness(), foreign = f.ownerDocument.createElement('aside')
-  const copyButton = f.instance.element.children[0].children[1]
-  try {
-    copyButton.dispatch('click')
-    f.resolveWrite()
-    await Promise.resolve()
-    await Promise.resolve()
-    assert.equal(copyButton.classList.contains('oe-code-btn--copied'), true)
-    assert.equal(f.timers(), 1)
-
-    foreign.append(copyButton)
-    copyButton.innerHTML = '<b>Foreign reset owner</b>'
-    copyButton.classList.add('foreign-owned')
-    f.runTimers()
-
-    assert.equal(copyButton.parentNode, foreign)
-    assert.equal(copyButton.innerHTML, '<b>Foreign reset owner</b>')
-    assert.equal(copyButton.classList.contains('foreign-owned'), true)
-    assert.equal(copyButton.classList.contains('oe-code-btn--copied'), true)
-    assert.equal(f.timers(), 0)
-  } finally { f.instance.destroy(); f.runtime.destroy() }
-})
-
 test('Code synchronous projection failures still reach the update caller', () => {
   const f = createHarness(), fault = new Error('Controlled Code projection failure')
-  const surface = f.instance.element.children.find(element => element.className === 'oe-code-editor')
+  const frame = f.instance.element.children.find(element => element.className === 'oe-code-frame')
+  const surface = frame.children.find(element => element.className === 'oe-code-editor')
   const code = surface.children.find(element => element.tagName === 'PRE').children[0]
   Object.defineProperty(code, 'textContent', { configurable: true, set() { throw fault } })
   try {
@@ -256,208 +173,173 @@ test('Code synchronous projection failures still reach the update caller', () =>
 })
 
 
-// The Clipboard API and timer port are external boundaries. Both real Code
-// surfaces must keep their own feedback and leave canonical source untouched.
-for (const surface of ['editor', 'renderer']) {
-  const mount = async options => {
-    if (surface === 'renderer') await loadHighlightRuntime()
-    return createHarness({ surface, ...options })
-  }
-  const copied = f => f.copyButton.classList.contains(f.successClass)
-
-  test(surface + ' Code ignores an old feedback timer after a later successful copy', async t => {
-    const f = await mount()
-    t.after(() => f.destroy())
-    const initialIcon = f.copyButton.innerHTML
-    f.copyButton.dispatch('click')
-    f.resolveWrite()
-    await settle()
-    assert.equal(copied(f), true)
-    const [[oldId, oldCallback]] = f.timerEntries()
-    f.copyButton.dispatch('click')
-    f.resolveWrite()
-    await settle()
-    assert.equal(copied(f), true)
-    assert.deepEqual(f.writes, ['abc', 'abc'])
-    assert.deepEqual(f.cleared, [oldId])
-    assert.equal(f.timers(), 1)
-    const [[newId]] = f.timerEntries()
-    assert.notEqual(newId, oldId)
-    oldCallback()
-    assert.equal(copied(f), true, 'obsolete timer cleared current feedback')
-    assert.notEqual(f.copyButton.innerHTML, initialIcon)
-    assert.deepEqual(f.timerEntries().map(([id]) => id), [newId])
-    f.destroy()
-    assert.deepEqual(f.cleared, [oldId, newId])
-    assert.equal(f.timers(), 0)
-  })
-
-  test(surface + ' Code cancels a feedback timer returned after destruction during scheduling', async t => {
-    const f = await mount()
-    t.after(() => f.destroy())
-    f.beforeSchedule(() => f.destroy())
-    f.copyButton.dispatch('click')
-    f.resolveWrite()
-    await settle()
-    assert.deepEqual(f.writes, ['abc'])
-    assert.equal(f.timers(), 0, 'retired feedback retained a provisional timer')
-    assert.equal(f.cleared.length, 1)
-  })
-
-  test(surface + ' Code ignores a retained copy control adopted by a different parent', async t => {
-    const f = await mount()
-    t.after(() => f.destroy())
-    const foreign = f.ownerDocument.createElement('aside')
-    foreign.append(f.copyButton)
-    f.copyButton.innerHTML = 'Foreign control'
-    f.copyButton.dispatch('click')
-    await settle()
-    assert.deepEqual(f.writes, [], 'detached control started a clipboard write')
-    assert.equal(f.copyButton.parentNode, foreign)
-    assert.equal(f.copyButton.innerHTML, 'Foreign control')
-    assert.equal(copied(f), false)
-    assert.equal(f.timers(), 0)
-  })
-
-  test(surface + ' Code discards feedback from a pending copy after its button is adopted', async t => {
-    const f = await mount()
-    t.after(() => f.destroy())
-    const foreign = f.ownerDocument.createElement('aside')
-    f.copyButton.dispatch('click')
-    foreign.append(f.copyButton)
-    f.copyButton.innerHTML = 'Foreign control'
-    f.resolveWrite()
-    await settle()
-    assert.deepEqual(f.writes, ['abc'])
-    assert.equal(f.copyButton.parentNode, foreign)
-    assert.equal(f.copyButton.innerHTML, 'Foreign control')
-    assert.equal(copied(f), false)
-    assert.equal(f.timers(), 0)
-  })
-
-  test(surface + ' Code contains a synchronous clipboard failure and preserves the previous feedback', async t => {
-    const failure = new Error('Clipboard unavailable')
-    let attempts = 0
-    const f = await mount({ write() {
-      if (++attempts === 2) throw failure
-      return Promise.resolve()
-    } })
-    t.after(() => f.destroy())
-    const initialIcon = f.copyButton.innerHTML
-    f.copyButton.dispatch('click')
-    await settle()
-    assert.equal(copied(f), true)
-    const [timer] = f.timerEntries()
-    assert.doesNotThrow(() => f.copyButton.dispatch('click'))
-    await settle()
-    assert.deepEqual(f.writes, ['abc', 'abc'])
-    assert.deepEqual(f.timerEntries(), [timer])
-    assert.equal(copied(f), true)
-    f.runTimers()
-    assert.equal(copied(f), false)
-    assert.equal(f.copyButton.innerHTML, initialIcon)
-    assert.equal(f.timers(), 0)
-  })
+async function mount(options) {
+  await loadHighlightRuntime()
+  return createHarness({ ...options, surface: 'renderer' })
 }
+const copied = f => f.copyButton.classList.contains(f.successClass)
 
-
-for (const surface of ['editor', 'renderer']) {
-  const mount = async () => {
-    if (surface === 'renderer') await loadHighlightRuntime()
-    return createHarness({ surface })
-  }
-  const copied = f => f.copyButton.classList.contains(f.successClass)
-
-  test(surface + ' Code retires the previous feedback before its timer cancellation', async t => {
-    const f = await mount()
-    t.after(() => f.destroy())
-    f.copyButton.dispatch('click')
-    f.resolveWrite()
-    await settle()
-    const [[first, oldCallback]] = f.timerEntries()
-    let stayedCopied
-    f.beforeClear(id => {
-      if (id !== first) return
-      oldCallback()
-      stayedCopied = copied(f)
-    })
-    f.copyButton.dispatch('click')
-    f.resolveWrite()
-    await settle()
-    assert.equal(stayedCopied, true, 'cancellation delivered an obsolete feedback reset')
-    assert.equal(copied(f), true)
-    assert.equal(f.timers(), 1)
-    f.runTimers()
-    assert.equal(copied(f), false)
-    assert.equal(f.timers(), 0)
-  })
-
-  test(surface + ' Code does not dispatch a clipboard method captured during destruction', async t => {
-    const f = await mount()
-    t.after(() => f.destroy())
-    const clipboard = f.ownerDocument.defaultView.navigator.clipboard
-    const write = clipboard.writeText
-    let reads = 0
-    Object.defineProperty(clipboard, 'writeText', { get() {
-      reads++
-      f.destroy()
-      return write
-    } })
-    const initialIcon = f.copyButton.innerHTML
-    f.copyButton.dispatch('click')
-    await settle()
-    assert.equal(reads, 1)
-    assert.deepEqual(f.writes, [])
-    assert.equal(f.copyButton.innerHTML, initialIcon)
-    assert.equal(copied(f), false)
-    assert.equal(f.timers(), 0)
-  })
-
-  test(surface + ' Code preserves successful feedback after a rejected copy and permits retry', async t => {
-    const f = await mount()
-    t.after(() => f.destroy())
-    const initialIcon = f.copyButton.innerHTML
-    f.copyButton.dispatch('click')
-    f.resolveWrite()
-    await settle()
-    assert.equal(copied(f), true)
-    const [previous] = f.timerEntries()
-    f.copyButton.dispatch('click')
-    f.requests.at(-1).reject(new Error('Clipboard rejected the write'))
-    await settle()
-    assert.deepEqual(f.timerEntries(), [previous])
-    assert.equal(copied(f), true)
-    assert.deepEqual(f.cleared, [])
-    f.copyButton.dispatch('click')
-    f.resolveWrite()
-    await settle()
-    assert.deepEqual(f.writes, ['abc', 'abc', 'abc'])
-    assert.deepEqual(f.cleared, [previous[0]])
-    assert.equal(f.timers(), 1)
-    f.runTimers()
-    assert.equal(copied(f), false)
-    assert.equal(f.copyButton.innerHTML, initialIcon)
-  })
-}
-
-test('editor Code releases feedback on lifetime abort without waiting for instance destruction', async t => {
-  const f = createHarness()
+test('Renderer Code ignores an old feedback timer after a later successful copy', async t => {
+  const f = await mount()
   t.after(() => f.destroy())
-  f.instance.setReadOnly(true)
+  const initialIcon = f.copyButton.innerHTML
   f.copyButton.dispatch('click')
   f.resolveWrite()
   await settle()
-  assert.deepEqual(f.writes, ['abc'], 'read-only code must remain copyable')
-  assert.equal(f.copyButton.classList.contains(f.successClass), true)
-  const [[id, callback]] = f.timerEntries()
-  f.instanceController.abort()
-  assert.deepEqual(f.cleared, [id])
+  assert.equal(copied(f), true)
+  const [[oldId, oldCallback]] = f.timerEntries()
+  f.copyButton.dispatch('click')
+  f.resolveWrite()
+  await settle()
+  assert.equal(copied(f), true)
+  assert.deepEqual(f.writes, ['abc', 'abc'])
+  assert.deepEqual(f.cleared, [oldId])
+  assert.equal(f.timers(), 1)
+  const [[newId]] = f.timerEntries()
+  assert.notEqual(newId, oldId)
+  oldCallback()
+  assert.equal(copied(f), true, 'obsolete timer cleared current feedback')
+  assert.notEqual(f.copyButton.innerHTML, initialIcon)
+  assert.deepEqual(f.timerEntries().map(([id]) => id), [newId])
+  f.destroy()
+  assert.deepEqual(f.cleared, [oldId, newId])
   assert.equal(f.timers(), 0)
-  const icon = f.copyButton.innerHTML
-  callback()
+})
+
+test('Renderer Code cancels a feedback timer returned after destruction during scheduling', async t => {
+  const f = await mount()
+  t.after(() => f.destroy())
+  f.beforeSchedule(() => f.destroy())
+  f.copyButton.dispatch('click')
+  f.resolveWrite()
+  await settle()
+  assert.deepEqual(f.writes, ['abc'])
+  assert.equal(f.timers(), 0, 'retired feedback retained a provisional timer')
+  assert.equal(f.cleared.length, 1)
+})
+
+test('Renderer Code ignores a retained copy control adopted by a different parent', async t => {
+  const f = await mount()
+  t.after(() => f.destroy())
+  const foreign = f.ownerDocument.createElement('aside')
+  foreign.append(f.copyButton)
+  f.copyButton.innerHTML = 'Foreign control'
   f.copyButton.dispatch('click')
   await settle()
-  assert.equal(f.copyButton.innerHTML, icon)
-  assert.deepEqual(f.writes, ['abc'])
+  assert.deepEqual(f.writes, [], 'detached control started a clipboard write')
+  assert.equal(f.copyButton.parentNode, foreign)
+  assert.equal(f.copyButton.innerHTML, 'Foreign control')
+  assert.equal(copied(f), false)
   assert.equal(f.timers(), 0)
+})
+
+test('Renderer Code discards feedback from a pending copy after its button is adopted', async t => {
+  const f = await mount()
+  t.after(() => f.destroy())
+  const foreign = f.ownerDocument.createElement('aside')
+  f.copyButton.dispatch('click')
+  foreign.append(f.copyButton)
+  f.copyButton.innerHTML = 'Foreign control'
+  f.resolveWrite()
+  await settle()
+  assert.deepEqual(f.writes, ['abc'])
+  assert.equal(f.copyButton.parentNode, foreign)
+  assert.equal(f.copyButton.innerHTML, 'Foreign control')
+  assert.equal(copied(f), false)
+  assert.equal(f.timers(), 0)
+})
+
+test('Renderer Code contains a synchronous clipboard failure and preserves the previous feedback', async t => {
+  const failure = new Error('Clipboard unavailable')
+  let attempts = 0
+  const f = await mount({ write() {
+    if (++attempts === 2) throw failure
+    return Promise.resolve()
+  } })
+  t.after(() => f.destroy())
+  const initialIcon = f.copyButton.innerHTML
+  f.copyButton.dispatch('click')
+  await settle()
+  assert.equal(copied(f), true)
+  const [timer] = f.timerEntries()
+  assert.doesNotThrow(() => f.copyButton.dispatch('click'))
+  await settle()
+  assert.deepEqual(f.writes, ['abc', 'abc'])
+  assert.deepEqual(f.timerEntries(), [timer])
+  assert.equal(copied(f), true)
+  f.runTimers()
+  assert.equal(copied(f), false)
+  assert.equal(f.copyButton.innerHTML, initialIcon)
+  assert.equal(f.timers(), 0)
+})
+
+test('Renderer Code retires the previous feedback before its timer cancellation', async t => {
+  const f = await mount()
+  t.after(() => f.destroy())
+  f.copyButton.dispatch('click')
+  f.resolveWrite()
+  await settle()
+  const [[first, oldCallback]] = f.timerEntries()
+  let stayedCopied
+  f.beforeClear(id => {
+    if (id !== first) return
+    oldCallback()
+    stayedCopied = copied(f)
+  })
+  f.copyButton.dispatch('click')
+  f.resolveWrite()
+  await settle()
+  assert.equal(stayedCopied, true, 'cancellation delivered an obsolete feedback reset')
+  assert.equal(copied(f), true)
+  assert.equal(f.timers(), 1)
+  f.runTimers()
+  assert.equal(copied(f), false)
+  assert.equal(f.timers(), 0)
+})
+
+test('Renderer Code does not dispatch a clipboard method captured during destruction', async t => {
+  const f = await mount()
+  t.after(() => f.destroy())
+  const clipboard = f.ownerDocument.defaultView.navigator.clipboard
+  const write = clipboard.writeText
+  let reads = 0
+  Object.defineProperty(clipboard, 'writeText', { get() {
+    reads++
+    f.destroy()
+    return write
+  } })
+  const initialIcon = f.copyButton.innerHTML
+  f.copyButton.dispatch('click')
+  await settle()
+  assert.equal(reads, 1)
+  assert.deepEqual(f.writes, [])
+  assert.equal(f.copyButton.innerHTML, initialIcon)
+  assert.equal(copied(f), false)
+  assert.equal(f.timers(), 0)
+})
+
+test('Renderer Code preserves successful feedback after a rejected copy and permits retry', async t => {
+  const f = await mount()
+  t.after(() => f.destroy())
+  const initialIcon = f.copyButton.innerHTML
+  f.copyButton.dispatch('click')
+  f.resolveWrite()
+  await settle()
+  assert.equal(copied(f), true)
+  const [previous] = f.timerEntries()
+  f.copyButton.dispatch('click')
+  f.requests.at(-1).reject(new Error('Clipboard rejected the write'))
+  await settle()
+  assert.deepEqual(f.timerEntries(), [previous])
+  assert.equal(copied(f), true)
+  assert.deepEqual(f.cleared, [])
+  f.copyButton.dispatch('click')
+  f.resolveWrite()
+  await settle()
+  assert.deepEqual(f.writes, ['abc', 'abc', 'abc'])
+  assert.deepEqual(f.cleared, [previous[0]])
+  assert.equal(f.timers(), 1)
+  f.runTimers()
+  assert.equal(copied(f), false)
+  assert.equal(f.copyButton.innerHTML, initialIcon)
 })

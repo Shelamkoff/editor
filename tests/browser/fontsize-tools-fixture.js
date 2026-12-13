@@ -114,8 +114,8 @@ function logicalOffset(field, target, offset) {
   }
   visit(field); return found ? total : null
 }
-export async function runFontSizeToolCase({ sourceBase = '../../', legacy = false, spec, nativeInput }) {
-  if (spec.lifetime) return runFontSizeLifetimeCase({ sourceBase, legacy, spec, nativeInput })
+export async function runFontSizeToolCase({ sourceBase = '../../', legacy = false, spec, nativeInput, waitForStyles = () => pause(60) }) {
+  if (spec.lifetime) return runFontSizeLifetimeCase({ sourceBase, legacy, spec, nativeInput, waitForStyles })
   const base = new URL(sourceBase, import.meta.url)
   const [core, paragraph, quote, color, defaults] = await Promise.all([
     'core/index.js', 'plugins/paragraph/index.js', 'plugins/quote/index.js', 'inline-plugins/color.js', ...(!legacy ? ['inline-tools/defaults.js'] : []),
@@ -187,7 +187,7 @@ export async function runFontSizeToolCase({ sourceBase = '../../', legacy = fals
       check(phase, 'widgets', fields().map(f => [...f.querySelectorAll('[data-inline-plugin]')].map(w => ({ id: w.dataset.id, type: w.dataset.inlinePlugin, value: w.dataset.value, label: w.querySelector('.oe-ip__label')?.textContent ?? null, dot: w.querySelector('.oe-ip__dot')?.style.backgroundColor ?? null, editable: w.getAttribute('contenteditable') }))),
         texts.map((_, index) => index ? [] : [{ id: 'swatch', type: 'color', value: '#aBcDef', label: '#aBcDef', dot: 'rgb(171, 205, 239)', editable: 'false' }]))
     }
-    await pause(60)
+    await waitForStyles(holder.ownerDocument)
     const initial = state()
     check(phase, 'fixedMeaning', meaning(), expectedBefore); visible(phase, expectedBefore)
     check(phase, 'idsAndTypes', initial.map(b => [b.id, b.type]), spec.shape === 'fields' ? [['a', 'quote']] : texts.map((_, i) => [i ? 'b' : 'a', 'paragraph']))
@@ -276,7 +276,7 @@ export async function runFontSizeToolCase({ sourceBase = '../../', legacy = fals
   } finally { editor?.destroy(); holder.remove() }
 }
 
-export async function runFontSizeLifetimeCase({ sourceBase = '../../', legacy = false, spec, nativeInput }) {
+export async function runFontSizeLifetimeCase({ sourceBase = '../../', legacy = false, spec, nativeInput, waitForStyles = () => pause(60) }) {
   const base = new URL(sourceBase, import.meta.url), [core, paragraph, color, defaults] = await Promise.all([
     'core/index.js', 'plugins/paragraph/index.js', 'inline-plugins/color.js', ...(!legacy ? ['inline-tools/defaults.js'] : []),
   ].map(path => import(new URL(path, base))))
@@ -300,7 +300,7 @@ export async function runFontSizeLifetimeCase({ sourceBase = '../../', legacy = 
   const select = async () => { const f = field(), text = f.querySelector('b span').firstChild; f.focus(); window.getSelection().setBaseAndExtent(text, 5, text, 0); document.dispatchEvent(new Event('selectionchange')); await pause(60) }
   let current, original, phase = 'load'
   try {
-    original = current = create(); await pause(60); const initial = current.editor.save().blocks
+    original = current = create(); await waitForStyles(holder.ownerDocument); const initial = current.editor.save().blocks
     check(phase, 'canonicalText', initial[0].data.text.replace(/style="[^"]*"/, 'style="colors"'), html.replace(/style="[^"]*"/, 'style="colors"'))
     check(phase, 'history', [current.editor.canUndo, current.editor.canRedo], [false, false])
     await select(); check(phase, 'trustedOpen', await click(holder.querySelector('[data-tool="fontSize"]')), true)
@@ -308,7 +308,7 @@ export async function runFontSizeLifetimeCase({ sourceBase = '../../', legacy = 
     check(phase, 'trustedAuxiliary', await click(input), true); await key('a', 2); await nativeInput('Input.insertText', { text: '24' }); await pause(); completedPhases.push(phase)
     phase = 'inactive'
     if (spec.lifetime === 'read-only') current.editor.setReadOnly(true)
-    else if (spec.lifetime === 'destroy') { current.editor.destroy(); current = create(); await pause(60) }
+    else if (spec.lifetime === 'destroy') { current.editor.destroy(); current = create(); await waitForStyles(holder.ownerDocument) }
     else { current.editor.render(data(' updated')); await pause(60) }
     const beforeInactive = current.editor.save().blocks, oldMarkup = oldField.innerHTML, calls = original.state.calls, events = copy(original.state.events), history = [current.editor.canUndo, current.editor.canRedo]
     apply.click(); remove.click(); input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await pause()

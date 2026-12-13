@@ -117,6 +117,13 @@ async function prepareFiles(graph, files, manifest, owners) {
   const output = new Map()
   const dependencies = new Set()
   for (const file of files) {
+    const declarationOwner = file.endsWith('.d.ts') ? owners.get(file) : undefined
+    if (declarationOwner && declarationOwner.name !== manifest.name && !files.has(file.replace(/\.d\.ts$/, '.js'))) {
+      // A shared type-only entry must keep the original declaration identity.
+      dependencies.add(declarationOwner.name)
+      output.set(file, `export * from '${declarationOwner.target}'\n`)
+      continue
+    }
     const parsed = await graph.get(file)
     const changes = []
     for (const reference of parsed.references) {
@@ -182,7 +189,10 @@ export async function planSplitPackages(editorRoot, sourceRoot) {
   const baseHelpers = [...baseFiles].filter(isModelModule)
   const schemaFiles = [...files].filter(file => file.startsWith('shared/blockSchemas/')
     || ['shared/inlineSchemas/mention.js', 'shared/inlineSchemas/mention.d.ts'].includes(file))
-  const modelFiles = await graph.trace(new Set([...model.entries, ...baseHelpers, ...schemaFiles, 'renderer/runtimeTypes.d.ts']))
+  const modelModules = await graph.trace(new Set([...model.entries, ...baseHelpers, ...schemaFiles, 'renderer/runtimeTypes.d.ts']))
+  // The model exposes each runtime file via ./*.js, including modules only reached by JavaScript.
+  const declarations = [...modelModules].filter(file => file.endsWith('.js')).map(file => file.slice(0, -3) + '.d.ts')
+  const modelFiles = await graph.trace([...modelModules, ...declarations])
   const owners = new Map()
   for (const file of modelFiles) {
     if (!file.endsWith('.css')) {

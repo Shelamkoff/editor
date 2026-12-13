@@ -22,7 +22,7 @@ export async function pollDerivedFixture(options = {}) {
   }, inline: {
     mention: { type: 'mention', dataVersion: 1, data: { id: 'ada', name: 'Ada' } },
     swatch: { type: 'color', dataVersion: 1, data: { value: '#123456' } },
-  } }], { defaultBlock: 'poll', inlineTools: [], plugins: [createPollPlugin({ injectStyles: false })],
+  } }], { defaultBlock: 'poll', inlineTools: [], plugins: [createPollPlugin({ injectStyles: false, allowVoting: true })],
     inlinePlugins: [capture(createMentionPlugin({ searchFunction: async () => [] })), capture(createColorSwatchPlugin())],
     ...options,
   })

@@ -77,7 +77,8 @@ export function highlightCode(code, language) {
   if (!hljs) return null
 
   try {
-    if (language && language !== 'auto' && hljs.getLanguage(language)) {
+    if (language && language !== 'auto') {
+      if (!hljs.getLanguage(language)) return null
       const result = hljs.highlight(code, { language, ignoreIllegals: true })
       return { value: result.value, language }
     }

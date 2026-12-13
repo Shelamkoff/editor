@@ -101,8 +101,8 @@ const initialTail=action=>(['unlink','relink'].includes(action)?'<a href="/old-b
 const firstText=node=>node.nodeType===3?node:document.createTreeWalker(node,NodeFilter.SHOW_TEXT).nextNode()
 // Coalesce adjacent text with identical author properties only for observation storage.
 const compactMeaning=fields=>fields.map(units=>{const result=[];for(const unit of units){const last=result.at(-1);if(unit.kind==='text'&&last?.kind==='text'&&JSON.stringify({...last,text:''})===JSON.stringify({...unit,text:''}))last.text+=unit.text;else result.push(copy(unit))}return result})
-export async function runLinkToolCase({sourceBase="../../",legacy=false,spec,nativeInput}){
- if(spec.lifetime)return runLinkLifetimeCase({sourceBase,legacy,spec,nativeInput})
+export async function runLinkToolCase({sourceBase="../../",legacy=false,spec,nativeInput,waitForStyles=()=>pause(60)}){
+ if(spec.lifetime)return runLinkLifetimeCase({sourceBase,legacy,spec,nativeInput,waitForStyles})
  const base=new URL(sourceBase,import.meta.url),[core,paragraph,quote,color,defaults]=await Promise.all(['core/index.js','plugins/paragraph/index.js','plugins/quote/index.js','inline-plugins/color.js',...(!legacy?['inline-tools/defaults.js']:[])].map(path=>import(new URL(path,base))))
  const holder=document.createElement('section');holder.style.cssText='width:850px;margin:100px auto';document.body.append(holder)
  const idle=!!(spec.cancel||spec.empty||spec.atomic==='plain'),relink=spec.action==='relink',observations=[],nativeEvents=[],pointTrace=[],transactions=[],diagnostics=[],unsupported=[],completedPhases=[],planned=idle?['load','input','prepare-redo','selection','action','redo-input','undo-input','dispose']:relink?['load','input','selection','action','relink','undo-relink','undo-action','undo-input','redo-input','redo-action','redo-relink','dispose']:['load','input','selection','action','undo-action','undo-input','redo-input','redo-action','dispose']
@@ -130,7 +130,7 @@ export async function runLinkToolCase({sourceBase="../../",legacy=false,spec,nat
   }))
   const view=(phase,wanted,atomHref=null)=>{check(phase,'meaning',meaning(),wanted);check(phase,'visible',fields().map(visibleMeaning),wanted);check(phase,'sidecars',state().map(b=>b.inline??null),input.blocks.map(b=>b.inline??null));check(phase,'widgets',fields().map(f=>Array.from(f.querySelectorAll('[data-inline-plugin]'),w=>({id:w.dataset.id,type:w.dataset.inlinePlugin,value:w.dataset.value,label:w.querySelector('.oe-ip__label')?.textContent??null,dot:w.querySelector('.oe-ip__dot')?.style.backgroundColor??null,editable:w.getAttribute('contenteditable')}))),texts.map((_,i)=>i?[]:[{id:'swatch',type:'color',value:'#aBcDef',label:'#aBcDef',dot:'rgb(171, 205, 239)',editable:'false'}]));check(phase,'widgetLinks',fields().map(f=>Array.from(f.querySelectorAll('[data-inline-plugin]'),w=>w.closest('a')?.getAttribute('href')??null)),texts.map((_,i)=>i?[]:[atomHref]))}
   const oldAtomHref=spec.atomic==='linked'?'/old-atom':null
-  await pause(60);const initial=state();view(phase,before,oldAtomHref);check(phase,'history',history(),[false,false]);completedPhases.push(phase)
+  await waitForStyles(holder.ownerDocument);const initial=state();view(phase,before,oldAtomHref);check(phase,'history',history(),[false,false]);completedPhases.push(phase)
   phase='input';const last=fields().at(-1),native=getSelection();last.focus();native.setBaseAndExtent(last.lastChild,last.lastChild.textContent.length,last.lastChild,last.lastChild.textContent.length);await nativeInput('Input.insertText',{text:'X'});await pause();const typed=state();view(phase,typedMeaning,oldAtomHref);check(phase,'history',history(),[true,false]);completedPhases.push(phase)
   if(idle){phase='prepare-redo';await key('z',2);check(phase,'canonical',state(),initial);view(phase,before);check(phase,'history',history(),[false,true]);completedPhases.push(phase)}
   phase='selection';const all=fields(),from=all[0].querySelector('b'),to=all.at(-1).querySelectorAll('b')[all.at(-1).querySelectorAll('b').length-1];let a=spec.boundary==='Text'?firstText(from):from,b=spec.boundary==='Text'?firstText(to):to,aOffset=spec.boundary==='Text'?2:0,bOffset=spec.boundary==='Text'?3:1
@@ -155,7 +155,7 @@ export async function runLinkToolCase({sourceBase="../../",legacy=false,spec,nat
  return{id:spec.id,spec,observations,planned,completedPhases,nativeEvents,pointTrace,transactions,diagnostics,unsupported,error}
 }
 
-async function runLinkLifetimeCase({sourceBase,legacy,spec,nativeInput}){
+async function runLinkLifetimeCase({sourceBase,legacy,spec,nativeInput,waitForStyles}){
  const base=new URL(sourceBase,import.meta.url),[core,paragraph,color,defaults]=await Promise.all(['core/index.js','plugins/paragraph/index.js','inline-plugins/color.js',...(!legacy?['inline-tools/defaults.js']:[])].map(path=>import(new URL(path,base))))
  const holder=document.createElement('section');holder.style.cssText='width:850px;margin:100px auto';document.body.append(holder)
  const observations=[],completedPhases=[],nativeEvents=[],pointTrace=[],transactions=[],diagnostics=[],unsupported=[],planned=['load','inactive','live','undo','redo','dispose']
@@ -175,11 +175,11 @@ async function runLinkLifetimeCase({sourceBase,legacy,spec,nativeInput}){
  holder.addEventListener('keydown',e=>{if(e.key.toLowerCase()==='z')nativeEvents.push({role:'history',type:'keydown',trusted:e.isTrusted,key:e.key,modifiers:(e.ctrlKey?2:0)|(e.shiftKey?8:0)})})
  let original,current,phase='load',error=null
  try{
-  original=current=create();await pause(60);view(phase,[linkWireMeaning(html)]);check(phase,'history',history(),[false,false]);await select();await click(holder.querySelector('[data-tool="link"]'),'old-tool');const oldInput=holder.querySelector('.oe-inline-toolbar__link-input'),oldApply=holder.querySelector('.oe-inline-tool--apply'),oldField=field();await type(oldInput,'https://retired.example/obsolete','old-url');check(phase,'draftHistory',history(),[false,false]);completedPhases.push(phase)
+  original=current=create();await waitForStyles(holder.ownerDocument);view(phase,[linkWireMeaning(html)]);check(phase,'history',history(),[false,false]);await select();await click(holder.querySelector('[data-tool="link"]'),'old-tool');const oldInput=holder.querySelector('.oe-inline-toolbar__link-input'),oldApply=holder.querySelector('.oe-inline-tool--apply'),oldField=field();await type(oldInput,'https://retired.example/obsolete','old-url');check(phase,'draftHistory',history(),[false,false]);completedPhases.push(phase)
   phase='inactive'
   if(spec.lifetime==='mode'){current.editor.setReadOnly(true);check(phase,'readOnly',field().getAttribute('contenteditable'),'false');current.editor.setReadOnly(false)}
   else if(spec.lifetime==='render'){current.editor.render(data(' updated'));await pause(60)}
-  else{current.editor.destroy();current=create();await pause(60)}
+  else{current.editor.destroy();current=create();await waitForStyles(holder.ownerDocument)}
   const suffix=spec.lifetime==='render'?' updated':'',before=canonical(),beforeMeaning=[linkWireMeaning(html+suffix)],beforeHistory=history();view(phase,beforeMeaning)
   await select();await click(holder.querySelector('[data-tool="link"]'),'fresh-tool');const freshInput=holder.querySelector('.oe-inline-toolbar__link-input'),freshApply=holder.querySelector('.oe-inline-tool--apply');await type(freshInput,URL_VALUE,'fresh-url')
   const freshPanel=freshInput.closest('.oe-inline-toolbar__panel'),retiredHost=document.createElement('span');retiredHost.dataset.retiredHost='link';retiredHost.append(oldApply);freshPanel.append(retiredHost)

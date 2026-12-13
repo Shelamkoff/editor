@@ -28,22 +28,34 @@ test('highlight runtime uses an explicitly selected registered language', () => 
   })
 })
 
-test('highlight runtime falls back to automatic language detection', () => {
-  setHighlightRuntime({
-    getLanguage: () => false,
-    highlight: () => {
-      throw new Error('explicit highlighting must not run')
-    },
-    highlightAuto: code => ({
-      value: 'auto:' + code,
-      language: 'typescript',
-    }),
-  })
+test('highlight runtime detects a language in Auto mode', (t) => {
+  const original = getHighlightRuntime()
+  t.after(() => setHighlightRuntime(original))
+  const highlightAuto = t.mock.fn(code => ({
+    value: 'auto:' + code,
+    language: 'typescript',
+  }))
+  const highlight = t.mock.fn()
+  setHighlightRuntime({ getLanguage: () => false, highlight, highlightAuto })
 
-  assert.deepEqual(highlightCode('const value: number = 1', 'unknown'), {
+  assert.deepEqual(highlightCode('const value: number = 1', 'auto'), {
     value: 'auto:const value: number = 1',
     language: 'typescript',
   })
+  assert.equal(highlightAuto.mock.callCount(), 1)
+  assert.equal(highlight.mock.callCount(), 0)
+})
+
+test('highlight runtime leaves an explicitly unknown language unhighlighted', (t) => {
+  const original = getHighlightRuntime()
+  t.after(() => setHighlightRuntime(original))
+  const highlight = t.mock.fn()
+  const highlightAuto = t.mock.fn(() => ({ value: 'detected', language: 'typescript' }))
+  setHighlightRuntime({ getLanguage: () => false, highlight, highlightAuto })
+
+  assert.equal(highlightCode('const value: number = 1', 'unknown'), null)
+  assert.equal(highlight.mock.callCount(), 0)
+  assert.equal(highlightAuto.mock.callCount(), 0)
 })
 test('explicit highlighter remains authoritative after an earlier lazy load resolves', async () => {
   const original = getHighlightRuntime()

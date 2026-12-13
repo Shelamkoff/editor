@@ -1,6 +1,6 @@
 import { setTrustedHtml } from '../../../shared/sanitize/sanitizeHtml.js'
 // @ts-check
-import { codeDataSchema } from '../../../shared/blockSchemas/code.js'
+import { CODE_DEFAULT_FONT_SIZE, codeDataSchema } from '../../../shared/blockSchemas/code.js'
 import {
     getHighlightRuntime,
     highlightCode as highlightWithRuntime,
@@ -58,13 +58,14 @@ export function createCodeRenderer(classPrefix, /** @type {Record<string, import
          * @returns {HTMLElement}
          */
         render(block, _parseInline, context = { ownerDocument: globalThis.document }) {
-            const { code, language } = block.data
+            const { code, language, fontSize = CODE_DEFAULT_FONT_SIZE } = block.data
             const ownerDocument = context.ownerDocument
             const view = ownerDocument.defaultView
             const timerHost = view ?? globalThis
 
             const wrapper = ownerDocument.createElement('div')
             wrapper.className = `${classPrefix}-code`
+            wrapper.style.setProperty('--er-code-font-size', fontSize + 'px')
             liveElements.add(wrapper)
 
             const highlighted = highlightCode(code, language)
@@ -123,12 +124,16 @@ export function createCodeRenderer(classPrefix, /** @type {Record<string, import
             setTrustedHtml(codeElement, highlighted.value)
 
             if (!getHighlightRuntime()) {
+                const ownsCode = () => liveElements.has(wrapper) && wrapper.ownerDocument === ownerDocument
+                    && pre.parentNode === wrapper && codeElement.parentNode === pre
                 void loadHighlightRuntime().then(() => {
-                    if (!liveElements.has(wrapper)) return
+                    if (!ownsCode()) return
                     const loaded = highlightCode(code, language)
-                    // A highlighter callback may dispose this exact output.
-                    if (!liveElements.has(wrapper)) return
-                    langLabel.textContent = (loaded.language && loaded.language !== 'plaintext') ? loaded.language : ''
+                    // Provider hooks can dispose the output or move its nodes.
+                    if (!ownsCode()) return
+                    if (langLabel.parentNode === bar && bar.parentNode === wrapper) {
+                        langLabel.textContent = (loaded.language && loaded.language !== 'plaintext') ? loaded.language : ''
+                    }
                     const bundledAlias = classPrefix !== 'editor' && codeElement.classList.contains('editor-code__content')
                     codeElement.className = `${classPrefix}-code__content hljs language-${loaded.language}${bundledAlias ? ' editor-code__content' : ''}`
                     setTrustedHtml(codeElement, loaded.value)

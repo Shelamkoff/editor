@@ -92,7 +92,7 @@ export function createLinkPreviewRenderer(classPrefix, _locale) {
             }
 
             const domainText = context.ownerDocument.createElement('span')
-            domainText.textContent = domain || url
+            domainText.textContent = domain || (href ? new URL(href).hostname : '')
             domainLine.appendChild(domainText)
 
             const ext = context.ownerDocument.createElement('span')

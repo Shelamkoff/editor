@@ -23,7 +23,7 @@
   },
   "description": "Rector editor runtime",
   "dependencies": {
-    "@shelamkoff/event-bus": "^1.0.0",
+    "@shelamkoff/event-bus": "^2.0.0",
     "@shelamkoff/rector-model": "2.0.1",
     "@shelamkoff/rector-plugin-paragraph": "2.0.1",
     "dompurify": "3.4.17"

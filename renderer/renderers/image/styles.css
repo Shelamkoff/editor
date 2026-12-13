@@ -1,5 +1,6 @@
 .editor-image {
   width: fit-content;
+  max-width: 100%;
 }
 
 .editor-image__picture {
@@ -33,6 +34,7 @@
 }
 
 .editor-image__caption {
+  overflow-wrap: anywhere;
   margin-top: 8px;
   font-size: 13px;
   color: var(--er-text-3);

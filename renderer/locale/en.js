@@ -5,6 +5,7 @@ import spoiler from '../renderers/spoiler/locale/en.js'
 
 export default {
   'renderer.raw.content': 'HTML content',
+  'renderer.toggle.label': 'Details',
   'renderer.checklist.item': 'Checklist item',
   'renderer.carousel.label': 'Content carousel',
   'renderer.carousel.video': 'Video slide',
@@ -18,6 +19,7 @@ export default {
   'renderer.carousel.progress': 'Autoplay progress',
   'renderer.carousel.counter': 'Slide position',
   'renderer.carousel.controls': 'Carousel controls',
+  'renderer.gallery.label': 'Image gallery',
   'renderer.gallery.open': 'Open image',
   'renderer.gallery.close': 'Close gallery',
   'renderer.gallery.previous': 'Previous image',
@@ -28,6 +30,10 @@ export default {
   'renderer.gallery.autoplay': 'Autoplay',
   'renderer.gallery.rotate': 'Rotate image',
   'renderer.gallery.flip': 'Flip image',
+  'renderer.gallery.rotateClockwise': 'Rotate clockwise',
+  'renderer.gallery.rotateCounterclockwise': 'Rotate counterclockwise',
+  'renderer.gallery.flipHorizontal': 'Flip horizontally',
+  'renderer.gallery.flipVertical': 'Flip vertically',
   'renderer.gallery.download': 'Download image',
   'renderer.poll.selectOption': 'Select option',
   'renderer.poll.vote': 'Vote',

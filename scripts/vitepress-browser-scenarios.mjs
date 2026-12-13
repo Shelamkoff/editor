@@ -236,7 +236,11 @@ async function insertDemoBlock(client, type, { touch = false } = {}) {
   await clickDemoControl(client, `toolbox item for ${type}`, query(`.live-demo .oe-toolbox__item[data-plugin-type="${type}"]`), { touch, verifyPointer: true })
   const id = await waitForDemoValue(client, `[...document.querySelectorAll(${JSON.stringify(blocks)})]
     .find(block => !${JSON.stringify(before)}.includes(block.dataset.blockId))?.dataset.blockId`, `new ${type} block`)
-  return { id, block: query(`${blocks}[data-block-id=${JSON.stringify(id)}]`) }
+  const block = query(`${blocks}[data-block-id=${JSON.stringify(id)}]`)
+  // Wait for the inserted block to settle before calculating touch coordinates.
+  await waitForDemoValue(client, `(${block})?.getAnimations().every(animation => animation.playState !== 'running')`,
+    `${type} block to finish its entrance`)
+  return { id, block }
 }
 
 async function chooseCalythOption(client, { scope, label, name, keyboard, touch }) {
@@ -320,7 +324,7 @@ async function verifyCalythMediaControls(client, language, { touch = false } = {
     const urlLabel = isRussian ? 'вставьте по URL' : 'insert by URL'
     const urlAction = `[...(${entry.block})?.querySelectorAll('.${prefix}__select-text .${prefix}__select-link') ?? []]
       .find(action => action.textContent.trim() === ${JSON.stringify(urlLabel)})`
-    await clickDemoControl(client, `${type} URL action`, urlAction, { touch })
+    await clickDemoControl(client, `${type} URL action`, urlAction, { touch, verifyPointer: true })
     const input = `(${entry.block})?.querySelector(${JSON.stringify(`${sourceEditor} .oe-source-editor__field`)})`
     await clickDemoControl(client, `${type} URL input`, input, { touch, verifyPointer: true })
     await waitForDemoValue(client, `(${input})?.checkVisibility() && document.activeElement === (${input})`, `${type} URL input to receive focus`)
@@ -412,7 +416,7 @@ async function verifyGraphiteAppearance(client) {
   })()`)
   const expected = {
     canvas: '#191919', raised: '#303030', text: '#f0f0f0', secondary: '#c5c5c5',
-    accent: '#9bbcff', focus: '#6d9afb', frame: 'rgb(25, 25, 25)', surface: 'rgb(39, 39, 39)',
+    accent: '#9bbcff', focus: '#aeaeae', frame: 'rgb(25, 25, 25)', surface: 'rgb(39, 39, 39)',
     control: 'rgb(39, 39, 39)', action: 'rgb(43, 84, 155)', actionText: 'rgb(255, 255, 255)', editor: 'rgb(25, 25, 25)',
   }
   assert(Object.entries(expected).every(([role, color]) => palette[role] === color), `Graphite appearance diverged: ${JSON.stringify(palette)}`)
@@ -446,6 +450,10 @@ async function verifyGraphiteAppearance(client) {
 }
 
 async function verifyCalythHomepage(client, language) {
+  assert(await evaluate(client, "document.querySelectorAll('main').length === 1 && Boolean(document.querySelector('main h1'))"),
+    'Homepage must expose its main content')
+  assert(await evaluate(client, "document.querySelector('.VPSkipLink')?.textContent.trim()")
+    === (language === 'ru' ? 'Перейти к содержанию' : 'Skip to content'), 'Localized skip link')
   const expected = language === 'ru'
     ? { search: 'Поиск по документации', appearance: 'Цветовая схема', tabs: 'Режим просмотра' }
     : { search: 'Search', appearance: 'Appearance', tabs: 'View mode' }
@@ -477,7 +485,29 @@ async function openHomeDropdown(client, name) {
     .find(summary => summary.textContent.trim() === ${JSON.stringify(name)})`
   await clickDemoControl(client, `${name} dropdown`, trigger)
   await waitForDemoValue(client, `(${trigger})?.parentElement.open`, `${name} dropdown to open`)
+  assert(await evaluate(client, `getComputedStyle((${trigger}).parentElement.querySelector('.locus-top-menu__panel')).boxShadow === 'none'`),
+    `${name} dropdown should not cast a shadow`)
   return `(${trigger})?.parentElement`
+}
+
+async function verifyResponsiveMenu(client) {
+  const openingWidth = await evaluate(client, 'innerWidth')
+  const guide = await openHomeDropdown(client, 'Руководство')
+  const mobile = query(`${mobileNavigation} > summary`)
+  await pressDemoKey(client, 'Tab', 9)
+  await waitForDemoValue(client, `(${guide}).querySelector('a') === document.activeElement`, 'keyboard focus inside the guide menu')
+  try {
+    await client.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
+    await waitForDemoValue(client, `innerWidth === 390 && !(${guide}).open && ${mobile} === document.activeElement`,
+      'focus to follow the mobile menu trigger when the desktop menu disappears')
+    await pressDemoKey(client, 'Enter', 13, { text: '\r' })
+    await waitForDemoValue(client, `${query(mobileNavigation)}?.open`, 'mobile menu to open from the keyboard')
+  } finally {
+    await client.send('Emulation.clearDeviceMetricsOverride')
+  }
+  await waitForDemoValue(client, `innerWidth === ${openingWidth} && !${query(mobileNavigation)}?.open
+    && document.activeElement?.matches('.locus-top-menu__actions .locus-top-menu__dropdown > summary')`,
+    'focus to return to the desktop menu trigger after expanding the viewport')
 }
 
 async function verifyGuideNavigation(client) {
@@ -486,12 +516,35 @@ async function verifyGuideNavigation(client) {
   const href = await evaluate(client, `(${link})?.href`)
   await clickDemoControl(client, 'Russian Getting started link', link)
   await waitForDemoValue(client, `location.href === ${JSON.stringify(href)} && Boolean(document.querySelector('.VPDoc h1'))`, 'Russian Getting started page')
+  const codeLayout = await evaluate(client, `(() => {
+    const buttons = [...document.querySelectorAll('.vp-doc button.copy')]
+    return buttons.length > 0 && buttons.every(button => {
+      const code = button.parentElement.querySelector('code')
+      return code && button.getBoundingClientRect().bottom <= code.getBoundingClientRect().top + 1
+    })
+  })()`)
+  assert(codeLayout, 'Guide copy actions overlap code or are missing')
   await evaluate(client, 'history.back()')
   await waitForHydratedDemo(client)
   await waitForDemoValue(client, `Boolean(${query(homeSearch)})`, 'Russian home navigation after Back')
 }
 
 async function verifyCalythSearch(client, { mobile = false } = {}) {
+  const searchStyle = await evaluate(client, `(() => {
+    const field = getComputedStyle(${query(homeSearch)})
+    return {
+      forced: matchMedia('(forced-colors: active)').matches,
+      border: field.borderTopWidth,
+      borderColor: field.borderTopColor,
+      background: field.backgroundColor,
+    }
+  })()`)
+  if (searchStyle.forced) {
+    assert(searchStyle.border !== '0px' && searchStyle.borderColor !== 'rgba(0, 0, 0, 0)', 'Calyth search needs a visible border in forced colors')
+  } else {
+    assert(searchStyle.border === '0px' && !['transparent', 'rgba(0, 0, 0, 0)'].includes(searchStyle.background),
+      'The filled search trigger should have a background without an extra border')
+  }
   const box = '.VPLocalSearchBox.calyth-demo-surface'
   const input = query(`${box} .search-input`)
   if (mobile) {
@@ -505,17 +558,13 @@ async function verifyCalythSearch(client, { mobile = false } = {}) {
       const buttonRect = button.getBoundingClientRect()
       const labelRect = label.getBoundingClientRect()
       const keysRect = keys.getBoundingClientRect()
-      const style = getComputedStyle(button)
       return {
         width: buttonRect.width,
         height: buttonRect.height,
         keyOnRight: keysRect.right <= buttonRect.right && keysRect.left > labelRect.right,
-        borderWidth: style.borderTopWidth,
-        borderColor: style.borderTopColor,
       }
     })()`)
     assert(header?.width >= 150 && header.width <= 240 && header.height === 36 && header.keyOnRight, `Calyth desktop search field lost its width or right-aligned key hint: ${JSON.stringify(header)}`)
-    assert(header.borderWidth !== '0px' && header.borderColor !== 'rgba(0, 0, 0, 0)', 'Calyth search field has no visible border')
     await evaluate(client, `${query(homeSearch)}.focus({ preventScroll: true })`)
     await pressDemoKey(client, 'k', 75, { code: 'KeyK', modifiers: 2 })
   }
@@ -685,6 +734,7 @@ async function verifyTocDemo(client, language, { reducedMotion = false } = {}) {
   })()`, `${language} rendered TOC and real fragment target`)
   assert(published.id === 'shortcuts' && published.text === initial.text && published.targetText === initial.heading,
     `${language} rendered TOC points at the wrong heading: ${JSON.stringify(published)}`)
+  assert(initial.href === published.href, 'Opening an editor TOC link in another tab must target the published heading')
   const previewTarget = `document.getElementById(${JSON.stringify(published.href.slice(1))})`
   await evaluate(client, `window.addEventListener('hashchange', event => {
     window.__tocFragmentChange = { trusted: event.isTrusted, hash: new URL(event.newURL).hash }
@@ -852,7 +902,7 @@ async function verifyBlockOperations(client, language) {
   }
   const snapshot = () => evaluate(client, `[...document.querySelectorAll('.live-demo .oe-block')].map(block => ({
     id: block.dataset.blockId, type: block.dataset.blockType,
-    fields: [...block.querySelectorAll('[contenteditable="true"],textarea')].map(field => field.value ?? field.textContent),
+    fields: [...block.querySelectorAll('[contenteditable="true"],textarea')].map(field => field.matches('textarea') ? field.value : field.textContent),
   }))`)
   await evaluate(client, `(() => {
     const field = document.querySelector('.live-demo .oe-block [contenteditable="true"]')
@@ -917,47 +967,68 @@ async function verifyBlockOperations(client, language) {
   assert(JSON.stringify(await snapshot()) === JSON.stringify(after), 'Demo fragment redo changed author data or identity')
   await undo()
   const crossBefore = await snapshot()
-  const points = await evaluate(client, `(() => {
-    const paragraph = document.querySelector('.live-demo .oe-block[data-block-type="paragraph"] [contenteditable="true"]')
-    const list = document.querySelector('.live-demo .oe-block[data-block-type="list"]')
-    const second = list.querySelectorAll('[contenteditable="true"]')[1]
-    paragraph.scrollIntoView({ block: 'center' })
-    function point(element, atEnd) {
-      const range = document.createRange()
-      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
-      const nodes = []
-      while (walker.nextNode()) nodes.push(walker.currentNode)
-      const node = atEnd ? nodes.at(-1) : nodes[0]
-      if (!node) throw new Error('Demo text endpoint is empty')
-      range.setStart(node, atEnd ? node.textContent.length : 2)
-      range.collapse(true)
-      const rect = range.getBoundingClientRect()
-      if (!rect.height) throw new Error('Demo cross-selection caret has no geometry')
-      return { x: rect.left + 0.1, y: rect.top + rect.height / 2 }
+  async function convertToImage(includeWidgets) {
+    // Avoid dragging the previous selection when the conversion was rejected.
+    if (!includeWidgets) await clickDemoControl(client, 'reset selection after rejected conversion',
+      query('.live-demo [data-block-type=list] li:last-child[contenteditable=true]'))
+    const points = await evaluate(client, `(() => {
+      const paragraph = document.querySelector('.live-demo .oe-block[data-block-type="paragraph"] [contenteditable="true"]')
+      const list = document.querySelector('.live-demo .oe-block[data-block-type="list"]')
+      const second = list.querySelectorAll('[contenteditable="true"]')[1]
+      paragraph.scrollIntoView({ block: 'center' })
+      function point(element, atEnd) {
+        const range = document.createRange()
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+        const nodes = []
+        while (walker.nextNode()) nodes.push(walker.currentNode)
+        const startBeforeWidgets = !atEnd && ${includeWidgets}
+        const node = startBeforeWidgets ? nodes[0] : nodes.at(-1)
+        if (!node) throw new Error('Demo text endpoint is empty')
+        const offset = startBeforeWidgets ? 2 : node.length - (atEnd ? 0 : 1)
+        range.setStart(node, offset)
+        range.collapse(true)
+        const rect = range.getBoundingClientRect()
+        if (!rect.height) throw new Error('Demo cross-selection caret has no geometry')
+        // In Russian the final period immediately follows a color button.
+        // Keep the pointer inside the period when Chrome rounds its coordinates.
+        return { x: rect.left + (atEnd || startBeforeWidgets ? 0.1 : 1.2), y: rect.top + rect.height / 2 }
+      }
+      return { from: point(paragraph, false), to: point(second, true) }
+    })()`)
+    await client.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...points.from })
+    await client.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...points.from })
+    for (let step = 1; step <= 12; step++) {
+      await client.send('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1,
+        x: points.from.x + (points.to.x - points.from.x) * step / 12,
+        y: points.from.y + (points.to.y - points.from.y) * step / 12,
+      })
     }
-    return { from: point(paragraph, false), to: point(second, true) }
-  })()`)
-  await client.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...points.from })
-  await client.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...points.from })
-  for (let step = 1; step <= 12; step++) {
-    await client.send('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1,
-      x: points.from.x + (points.to.x - points.from.x) * step / 12,
-      y: points.from.y + (points.to.y - points.from.y) * step / 12,
-    })
+    await client.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...points.to })
+    await delay(100)
+    assert(await evaluate(client, "document.querySelector('.live-demo .oe-editor').classList.contains('oe-editor--cross-selecting')"), 'Demo cross selection was lost')
+    await click('document.querySelector(".live-demo .oe-inline-toolbar__type-select")')
+    await clickDemoControl(client, 'Image conversion menu item',
+      query('.live-demo .oe-inline-toolbar__type-dropdown [data-plugin-type=image]'), { scroll: true, verifyPointer: true })
+    await delay(300)
   }
-  await client.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...points.to })
-  await delay(100)
-  assert(await evaluate(client, "document.querySelector('.live-demo .oe-editor').classList.contains('oe-editor--cross-selecting')"), 'Demo cross selection was lost')
-  await click('document.querySelector(".live-demo .oe-inline-toolbar__type-select")')
-  await click('document.querySelector(".live-demo .oe-inline-toolbar__type-dropdown [data-plugin-type=image]")')
-  await delay(300)
+  // An Image cannot carry inline references. Reject the lossy conversion,
+  // then select only the final punctuation and the first two list items.
+  const widgetTypes = () => evaluate(client, `[...document.querySelectorAll(
+    '.live-demo .oe-block[data-block-type=paragraph] [data-inline-plugin]'
+  )].map(widget => widget.dataset.inlinePlugin)`)
+  const widgets = await widgetTypes()
+  assert(widgets.includes('mention') && widgets.includes('color'), 'Demo is missing inline widgets')
+  await convertToImage(true)
+  assert(JSON.stringify(await snapshot()) === JSON.stringify(crossBefore), 'Image conversion discarded selected inline data')
+  await convertToImage(false)
+  assert(JSON.stringify(await widgetTypes()) === JSON.stringify(widgets), 'Image conversion lost an unselected widget')
   assert(await evaluate(client, "(!window.getSelection().rangeCount || window.getSelection().isCollapsed) && !document.querySelector('.live-demo .oe-editor').classList.contains('oe-editor--cross-selecting') && document.querySelector('.live-demo .oe-inline-toolbar').style.display === 'none'"), 'Demo Image conversion retained an obsolete selection/toolbar')
   const crossAfter = await snapshot()
   const paragraphIndex = crossBefore.findIndex(block => block.type === 'paragraph')
   const listIndex = crossBefore.findIndex(block => block.type === 'list')
   assert(listIndex === paragraphIndex + 1, 'Demo fixture changed Paragraph/List order')
   assert(crossAfter.filter(block => block.type === 'image').length === 1, 'Demo cross conversion duplicated Image')
-  assert(crossAfter[paragraphIndex].fields[0] === crossBefore[paragraphIndex].fields[0].slice(0, 2), 'Demo Image conversion changed the unselected prefix')
+  assert(crossAfter[paragraphIndex].fields[0] === crossBefore[paragraphIndex].fields[0].slice(0, -1), 'Demo Image conversion changed the unselected prefix')
   assert(JSON.stringify(crossAfter[paragraphIndex + 2]) === JSON.stringify({ ...crossBefore[listIndex], fields: crossBefore[listIndex].fields.slice(2) }), 'Demo Image conversion changed unselected List item')
   assert(JSON.stringify(crossAfter.slice(paragraphIndex + 3)) === JSON.stringify(crossBefore.slice(listIndex + 1)), 'Demo Image conversion changed other blocks')
   if (qaRoot) await captureScreenshot(client, join(qaRoot, 'cross-image-' + language + '.png'))
@@ -1013,6 +1084,57 @@ async function verifyBlockOperations(client, language) {
   if(qaRoot)await captureScreenshot(client,join(qaRoot,'joined-code-'+language+'.png'))
   await undo()
   assert(JSON.stringify(await snapshot())===JSON.stringify(crossBefore),'Demo joined Code did not undo exactly')
+}
+
+async function verifyLinkShortcut(client) {
+  await evaluate(client, `(() => {
+    const field = document.querySelector('.ld-editor [contenteditable="true"]')
+    field.focus()
+    window.getSelection().selectAllChildren(field)
+  })()`)
+  await pressDemoKey(client, 'k', 75, { code: 'KeyK', modifiers: 2 })
+  await waitForDemoValue(client, "document.activeElement?.matches('.ld-editor input[type=url], .VPLocalSearchBox input')", 'Ctrl+K focus')
+  assert(await evaluate(client, "document.activeElement.matches('.ld-editor input[type=url]') && !document.querySelector('.VPLocalSearchBox')"),
+    'Ctrl+K on selected text should focus the link input')
+  await pressDemoKey(client, 'Escape', 27)
+}
+
+async function verifyPreviewColor(client, language) {
+  const [action, denied, copied] = language === 'ru'
+    ? ['Скопировать цвет', 'Не удалось скопировать цвет', 'Цвет скопирован']
+    : ['Copy color', 'Could not copy color', 'Color copied']
+  const swatch = "document.querySelector('.ld-preview button[aria-label*=\"#4357b4\"]')"
+  await waitForDemoValue(client, swatch + '?.checkVisibility()', 'preview color button')
+  assert(await evaluate(client, swatch + ".getAttribute('aria-label')") === action + ' #4357b4',
+    language + ' preview should announce a localized copy action')
+  await evaluate(client, swatch + '.focus()')
+  for (const status of [denied, copied]) {
+    await pressDemoKey(client, 'Enter', 13, { text: '\r' })
+    await waitForDemoValue(client, swatch + ".querySelector('[role=status]')?.textContent === " + JSON.stringify(status), status)
+  }
+}
+
+async function verifyDemoInteractions(client, language) {
+  await verifyLinkShortcut(client)
+  await evaluate(client, `(() => {
+    let first = true
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      async writeText(value) {
+        if (value !== '#4357b4') throw new Error('Unexpected color')
+        if (first) {
+          first = false
+          throw new DOMException('Denied', 'NotAllowedError')
+        }
+      },
+    } })
+  })()`)
+  try {
+    await clickDemoControl(client, 'Preview', query(demoViewTab('preview')))
+    await verifyPreviewColor(client, language)
+    await clickDemoControl(client, 'Editor', query(demoViewTab('editor')))
+  } finally {
+    await evaluate(client, 'delete navigator.clipboard')
+  }
 }
 
 async function verifyDemoTooltips(client, language) {
@@ -1129,6 +1251,7 @@ try {
   await client.send('Runtime.enable')
   await waitForHydratedDemo(client)
   await verifyCalythHomepage(client, 'ru')
+  await verifyResponsiveMenu(client)
   await verifyGraphiteAppearance(client)
 
   const result = await evaluate(client, `(() => {
@@ -1170,6 +1293,7 @@ try {
   assert(!result.removedSectionPresent, 'Removed quick-start code section is still visible')
   if (result.dark) assert(result.logoFilter === 'none', `Dark-theme hero logo has an unexpected filter: ${result.logoFilter}`)
 
+  await verifyDemoInteractions(client, 'ru')
   await verifyDemoTooltips(client, 'ru')
 
   const navigationLayering = await evaluate(client, `(() => {
@@ -1578,33 +1702,31 @@ try {
     await client.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...escape })
     await client.send('Input.dispatchKeyEvent', { type: 'keyUp', ...escape })
     await waitForDemoValue(client, "!document.querySelector('.live-demo .oe-settings-menu--open')", 'Gallery block tunes to close')
-    await clickControl('Gallery’s own Settings action', `(${galleryQuery})?.querySelector('.oe-gallery__dropdown > button')`)
+    await clickControl('Gallery’s own Settings action', `(${galleryQuery})?.querySelector('.oe-gallery__settings-trigger')`)
     const galleryPanel = await waitForDemoValue(client, `(() => {
       const gallery = ${galleryQuery}
-      const settings = gallery?.querySelector('.oe-gallery__dropdown > button')
-      const panel = gallery?.querySelector('.oe-gallery__dropdown-panel')
+      const settings = gallery?.querySelector('.oe-gallery__settings-trigger')
+      const panel = gallery?.querySelector('.oe-gallery__settings-drawer .oe-settings-drawer__dialog')
       const firstAction = panel?.querySelector('.oe-gallery__style-form button')
       if (!firstAction?.checkVisibility()) return null
       const rect = panel.getBoundingClientRect()
       const first = firstAction.getBoundingClientRect()
-      const header = ${query(homeNavigation)}
       return {
         expanded: settings?.getAttribute('aria-expanded'),
         background: getComputedStyle(panel).backgroundColor,
         top: rect.top,
-        headerBottom: header.getBoundingClientRect().bottom,
         topAccessible: panel.contains(document.elementFromPoint(rect.left + 5, rect.top + 5)),
         firstActionAccessible: firstAction.contains(document.elementFromPoint(first.left + first.width / 2, first.top + first.height / 2)),
         insideViewport: rect.left >= 0 && rect.top >= 0 && rect.right <= document.documentElement.clientWidth && rect.bottom <= innerHeight,
       }
-    })()`, 'Gallery settings form in its own dropdown')
+    })()`, 'Gallery settings form in its drawer')
     assert(galleryPanel.expanded === 'true' && galleryPanel.background === 'rgb(31, 31, 31)' && galleryPanel.insideViewport
-      && galleryPanel.top >= galleryPanel.headerBottom && galleryPanel.topAccessible && galleryPanel.firstActionAccessible,
-      `Gallery settings dropdown did not fit the Graphite demo: ${JSON.stringify(galleryPanel)}`)
+      && galleryPanel.top === 0 && galleryPanel.topAccessible && galleryPanel.firstActionAccessible,
+      `Gallery settings drawer did not fit the Graphite demo: ${JSON.stringify(galleryPanel)}`)
     await captureScreenshot(client, join(qaRoot, 'gallery-settings-graphite.png'))
     await client.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...escape })
     await client.send('Input.dispatchKeyEvent', { type: 'keyUp', ...escape })
-    await waitForDemoValue(client, "!document.querySelector('.live-demo .oe-gallery__dropdown--open')", 'Gallery settings to close')
+    await waitForDemoValue(client, "!document.querySelector('.live-demo .oe-gallery__settings-drawer')", 'Gallery settings to close')
   }
 
   await reloadDemo(client, 'fresh Russian editor for Calyth media settings')
@@ -1618,6 +1740,7 @@ try {
   await waitForDemoValue(client, "document.documentElement?.lang?.startsWith('en')", 'English homepage after choosing the locale')
   await waitForHydratedDemo(client)
   await verifyCalythHomepage(client, 'en')
+  await verifyDemoInteractions(client, 'en')
   await verifyDemoTooltips(client, 'en')
   const desktopWidth = await evaluate(client, 'innerWidth')
   await client.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
@@ -1657,6 +1780,8 @@ try {
     ...(qaRoot ? { mediaSettings: { carouselDesktop: true, carouselMobile: true, galleryDropdown: true } } : {}),
     navAbovePluginBlocks: true,
     localSearchShortcut: true,
+    demoLinkShortcut: true,
+    localizedColorFeedback: true,
     tableOfContents: {
       languages: ['ru', 'en'], editing: true, undo: true, nativeFragment: true, directLoad: true, canonicalJson: true, reducedMotion: true,
       intermediateScrollPositions: { ru: russianTocMotion, enReduced: englishTocMotion },

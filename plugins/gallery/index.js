@@ -1,4 +1,6 @@
 // @ts-check
+import { mediaLabel } from '../../shared/mediaLabel.js'
+import { escapeHtml } from '../../shared/sanitize/escapeHtml.js'
 import { snapshotConfigRecords } from '../shared/configRecords.js'
 import { setSafeUrlAttribute, setSanitizedHtml } from '../../plugin-kit/index.js'
 import { insertTrustedHtml } from '../../shared/sanitize/sanitizeHtml.js'
@@ -9,14 +11,17 @@ import { closeSourceEditor, openSourceEditor, preloadSourceEditor } from '../sha
 import { createMediaDropzone } from '../shared/mediaDropzone.js'
 import { CSS } from './css.js'
 import { uploadGalleryFiles } from './remoteUpload.js'
-import { ICON, ICON_SETTINGS, ICON_ADD_IMAGE, ICON_CHEVRON_RIGHT, ICON_BACK, ICON_UPLOAD, ICON_URL } from './icons.js'
+import { ICON, ICON_SETTINGS, ICON_ADD_IMAGE, ICON_CHEVRON_RIGHT, ICON_BACK, ICON_UPLOAD, ICON_URL, ICON_TRASH } from './icons.js'
 import { gallerySlotCount, autoGalleryLayout, galleryOrientation } from '../../shared/galleryLayout.js'
 import { createTextSelectionSlice } from '../shared/textSelectionSlice.js'
 import { createTextClipboardSlice } from '../shared/textClipboardSlice.js'
 import { retainControlFocus } from '../shared/retainControlFocus.js'
 import { beginMediaTask, cancelMediaTasks, finishMediaTask } from '../shared/cancelMediaTasks.js'
-import { createPluginPanelPositioner } from '../shared/positionPluginPanel.js'
-import { createPluginLayer } from '../shared/layer.js'
+import { createSettingsDrawer } from '../shared/settingsDrawer.js'
+
+/** @import { BlockPluginRuntime, BlockPluginRuntimeContext, ConversionCapability, DataTask, PasteCapability, SettingsPanelContext } from '../../plugin-kit/types.js' */
+/** @import { GalleryData } from '../../shared/blockSchemas/gallery.js' */
+/** @import { GalleryImage, GalleryData as GalleryInput } from '../../shared/blockDataTypes.js' */
 
 const editorStyles=new URL('./gallery.css',import.meta.url).href
 const sourceEditorStyles=new URL('../shared/sourceEditor.css',import.meta.url).href
@@ -27,7 +32,13 @@ const sourceEditorStyles=new URL('../shared/sourceEditor.css',import.meta.url).h
  */
 
 
-/** Resolve optional local-file code only after the existing task owns it. */
+/** Resolve optional local-file code only after the existing task owns it.
+ * @param {File[]} files
+ * @param {(images: Omit<GalleryImage, 'id'>[]) => void} onAdded
+ * @param {AbortSignal} signal
+ * @param {Document} ownerDocument
+ * @param {UploadFn | undefined} uploadFile
+ */
 async function resolveGalleryFiles(files,onAdded,signal,ownerDocument,uploadFile){
   if(signal.aborted||!files.length)return
   if(uploadFile)return uploadGalleryFiles(uploadFile,files,onAdded,signal,ownerDocument)
@@ -35,7 +46,7 @@ async function resolveGalleryFiles(files,onAdded,signal,ownerDocument,uploadFile
   return new GalleryUploader({}).handle(files,onAdded,signal,ownerDocument)
 }
 
-/** @param {import('../../plugin-kit/types').SettingsPanelContext<any>} context
+/** @param {SettingsPanelContext<GalleryData>} context
  * @param {import('./settings.js').GallerySettingsOptions} [options] */
 function loadGallerySettings(context,options={}){
   const shell=context.ownerDocument.createElement('div')
@@ -50,7 +61,6 @@ function loadGallerySettings(context,options={}){
     shell.removeAttribute('role')
     shell.replaceChildren(form)
     shell.removeAttribute('aria-busy')
-    options.onReady?.()
   }).catch(()=>{
     if(!isCurrent())return
     shell.removeAttribute('aria-busy')
@@ -76,15 +86,15 @@ export function createGalleryPlugin(config={}){
   const capabilities=Object.freeze({
     selectionSlice:createTextSelectionSlice(galleryDataSchema),
     clipboard:createTextClipboardSlice(galleryDataSchema),
-    empty:Object.freeze({isEmpty:data=>data.images.length===0}),
-    conversion:Object.freeze({
+    empty:Object.freeze({isEmpty:(/** @type {Readonly<GalleryData>} */ data)=>data.images.length===0}),
+    conversion:Object.freeze(/** @satisfies {ConversionCapability<GalleryInput>} */ ({
       selectionMode:'single',
       export:data=>({kind:'rich-text',data:{text:data.images.map(image=>image.caption).filter(Boolean).join('<br>')}}),
       // Captions can be exported, but text cannot create media assets.
       canImport:()=>false,
       import(){return galleryDataSchema.createDefault()},
-    }),
-    paste:Object.freeze({
+    })),
+    paste:Object.freeze(/** @satisfies {PasteCapability<GalleryInput>} */ ({
       accepts(input){return input.kind==='file'&&isSupportedImageFile(input.file)},
       async resolve(input,context){
         if(input.kind!=='file'||!isSupportedImageFile(input.file))return null
@@ -104,7 +114,7 @@ export function createGalleryPlugin(config={}){
           },
         }
       },
-    }),
+    })),
   })
 
   return Object.freeze({
@@ -114,6 +124,10 @@ export function createGalleryPlugin(config={}){
     styles:Object.freeze(styles),
     schema:galleryDataSchema,
     capabilities,
+    /**
+     * @param {BlockPluginRuntimeContext} runtimeContext
+     * @returns {BlockPluginRuntime<GalleryData>}
+     */
     setup(runtimeContext){
       let destroyed=false
       return {
@@ -128,11 +142,29 @@ export function createGalleryPlugin(config={}){
           let data=cloneData(initial)
           let readOnly=context.isReadOnly()
           let dead=false
+          const actions=document.createElement('div')
+          actions.className=CSS.actions+' oe-plugin-controls'
+          const settings=document.createElement('button')
+          settings.type='button'
+          settings.className=CSS.actionBtn+' oe-plugin-action '+CSS.settingsTrigger
+          settings.setAttribute('aria-haspopup','dialog')
+          settings.setAttribute('aria-expanded','false')
+          insertTrustedHtml(settings,'afterbegin',ICON_SETTINGS)
+          settings.querySelector('svg')?.setAttribute('aria-hidden','true')
+          settings.append(document.createTextNode(runtimeContext.t('settings','Settings')))
+          actions.append(settings)
+          /** @type {ReturnType<typeof createSettingsDrawer> | null} */
+          let drawer=null
+          let applyingSettings=false
           const preloadEditors=()=>{if(!readOnly)preloadSourceEditor(wrapper,context.signal,['url'])}
+          /** @type {Set<DataTask<GalleryData>>} */
           const tasks=new Set()
-          /** @type {Map<string,{id:string,caption:HTMLDivElement,image:HTMLImageElement,slot:HTMLDivElement,parent:HTMLElement,signal:AbortSignal}>} */
+          /** @typedef {{id:string,caption:HTMLDivElement,image:HTMLImageElement,slot:HTMLDivElement,parent:HTMLElement,signal:AbortSignal}} CaptionView */
+          /** @type {Map<string, CaptionView>} */
           const captionFields=new Map()
-          let viewController=null
+          /** @type {AbortController} */
+          let viewController
+          /** @type {string | null} */
           let dragId=null
           const clearDrag=()=>{
             dragId=null
@@ -140,6 +172,7 @@ export function createGalleryPlugin(config={}){
               .forEach(element=>element.classList.remove(CSS.itemDragging,CSS.slotOver,CSS.overflowItemOver))
           }
 
+          /** @param {CaptionView} view */
           const ownsCaptionImage=view=>{
             if(!view||captionFields.get(view.id)!==view||dead||context.signal.aborted||view.signal.aborted
               ||view.caption.parentNode!==view.slot||view.image.parentNode!==view.slot
@@ -157,25 +190,49 @@ export function createGalleryPlugin(config={}){
             }
             return true
           }
+          /** @param {CaptionView} view */
           const updateAlternativeText=view=>{
             if(!ownsCaptionImage(view))return
-            const alt=view.caption.textContent?.trim()??''
+            const alt=mediaLabel(view.caption).trim()
             if(ownsCaptionImage(view))view.image.alt=alt
           }
 
+          /** @type {typeof context.updateData} */
           const updateData=producer=>retainControlFocus(wrapper,()=>context.updateData(producer))
           const syncLoading=()=>wrapper.classList.toggle(CSS.loading,tasks.size>0)
+          /**
+           * @param {readonly {url:string, id?:string, caption?:string, alt?:string}[]} images
+           * @param {DataTask<GalleryData> | null} [task]
+           */
           const addImages=(images,task=null)=>{
-            if(dead||readOnly)return false
-            const safe=images.flatMap(image=>{
+            const active=()=>!destroyed&&!dead&&!readOnly&&!task?.signal.aborted
+            if(!active())return false
+            /** @type {{id:string | null, url:string, caption:string}[]} */
+            const safe=[]
+            // A library entry can close the editor while exposing its metadata.
+            for(let index=0,length=images.length;index<length;index++){
+              if(!active())return false
+              const image=images[index]
+              if(!active())return false
               const url=sanitizeMediaUrl(image?.url||'')
-              return url?[{
-                id:typeof image?.id==='string'&&image.id?image.id:null,
+              if(!active())return false
+              if(!url)continue
+              const id=image.id
+              if(!active())return false
+              let caption=image.caption
+              if(!active())return false
+              if(typeof caption!=='string'){
+                const alt=image.alt
+                caption=typeof alt==='string'?escapeHtml(alt):''
+              }
+              safe.push({
+                id:typeof id==='string'&&id?id:null,
                 url,
-                caption:typeof image?.caption==='string'?image.caption:typeof image?.alt==='string'?image.alt:'',
-              }]:[]
-            })
-            if(!safe.length)return false
+                caption,
+              })
+            }
+            if(!active()||!safe.length)return false
+            /** @param {Readonly<GalleryData>} current */
             const producer=current=>({
               ...current,
               images:[
@@ -191,6 +248,7 @@ export function createGalleryPlugin(config={}){
             return true
           }
 
+          /** @param {File[]} files */
           const resolveFiles=async files=>{
             if(readOnly||dead)return
             const accepted=files.filter(isSupportedImageFile)
@@ -236,6 +294,7 @@ export function createGalleryPlugin(config={}){
             })
           }
 
+          /** @param {Readonly<SourceAction>} action */
           const runAction=async action=>{
             if(readOnly||dead)return
             const task=beginMediaTask(context,tasks,syncLoading)
@@ -250,6 +309,7 @@ export function createGalleryPlugin(config={}){
             }
           }
 
+          /** @param {number} from @param {number} to */
           const move=(from,to)=>{
             if(readOnly||to<0||to>=data.images.length||from===to)return
             retainControlFocus(wrapper,()=>context.updateData(current=>{
@@ -262,6 +322,11 @@ export function createGalleryPlugin(config={}){
 
           // DOM controls are recreated by project(); bind their listeners to
           // the per-view controller, not to the whole block's lifetime.
+          /**
+           * @param {GalleryImage} image
+           * @param {number} index
+           * @param {HTMLElement} parent
+           */
           const renderImage=(image,index,parent)=>{
             const slot=document.createElement('div')
             slot.className=CSS.slot+' '+CSS.slotFilled
@@ -281,6 +346,7 @@ export function createGalleryPlugin(config={}){
             if(image.caption)setSanitizedHtml(caption,image.caption)
             caption.dataset.placeholder=runtimeContext.t('caption','Caption')
             caption.addEventListener('keydown',event=>{
+              if(event.isComposing||event.keyCode===229)return
               if(event.key==='Enter'){
                 event.preventDefault()
                 event.stopPropagation()
@@ -336,8 +402,9 @@ export function createGalleryPlugin(config={}){
               const remove=document.createElement('button')
               remove.type='button'
               remove.className=CSS.slotRemove
-              remove.textContent='×'
-              remove.setAttribute('aria-label',runtimeContext.t('delete','Delete'))
+              remove.title=runtimeContext.t('delete','Delete')
+              remove.setAttribute('aria-label',remove.title)
+              insertTrustedHtml(remove,'afterbegin',ICON_TRASH)
               remove.addEventListener('click',()=>updateData(current=>({...current,images:current.images.filter(item=>item.id!==image.id)})),{signal:viewController.signal})
 
               const earlier=document.createElement('button')
@@ -357,59 +424,38 @@ export function createGalleryPlugin(config={}){
             return slot
           }
 
-          const renderCurrentSettings=onReady=>loadGallerySettings({
-            ownerDocument:document,
-            getData:()=>context.getData(),
-            t:label=>runtimeContext.t(label.key,label.fallback),
-            updateData:producer=>{
-              wrapper.focus({preventScroll:true})
-              return retainControlFocus(wrapper,()=>context.updateData(producer))
-            },
-          },{signal:viewController.signal,onReady})
+          settings.addEventListener('mousedown',event=>{
+            // On touch, moving focus can move the block toolbar before click arrives.
+            if(event.button===0)event.preventDefault()
+          },{signal:context.signal})
+          settings.addEventListener('click',()=>{
+            if(dead||readOnly||context.signal.aborted||settings.parentNode!==actions||actions.parentNode!==wrapper)return
+            if(drawer){drawer.close();return}
+            const surface=createSettingsDrawer({
+              wrapper,trigger:settings,signal:context.signal,
+              title:runtimeContext.t('settingsTitle','Gallery settings'),
+              closeLabel:runtimeContext.t('closeSettings','Close settings'),
+              onClose(){if(drawer===surface)drawer=null},
+            })
+            surface.element.classList.add(CSS.settingsDrawer)
+            drawer=surface
+            surface.content.appendChild(loadGallerySettings({
+              ownerDocument:document,
+              getData:()=>context.getData(),
+              t:label=>runtimeContext.t(label.key,label.fallback),
+              updateData:producer=>{
+                if(surface.signal.aborted||drawer!==surface)return
+                applyingSettings=true
+                try { return context.updateData(producer) }
+                finally { applyingSettings=false }
+              },
+            },{signal:surface.signal}))
+            surface.open()
+          },{signal:context.signal})
 
-          /** @param {AbortSignal} viewSignal */
-          const createSettingsDropdown=viewSignal=>{
-            const dropdown=document.createElement('div')
-            dropdown.className=CSS.dropdown
-            const settings=document.createElement('button')
-            settings.type='button'
-            settings.className=CSS.actionBtn
-            insertTrustedHtml(settings,'afterbegin',ICON_SETTINGS)
-            settings.append(document.createTextNode(runtimeContext.t('settings','Settings')))
-            settings.classList.add('oe-action-btn--quiet')
-            settings.setAttribute('aria-haspopup','true')
-            settings.setAttribute('aria-expanded','false')
-            const panel=document.createElement('div')
-            panel.className=CSS.dropdownPanel
-            panel.setAttribute('role','group')
-            panel.setAttribute('aria-label',settings.textContent)
-            const settingsLayer=createPluginLayer(wrapper,viewSignal)
-            const positioner=createPluginPanelPositioner(panel,dropdown,{signal:viewSignal,preferAbove:true})
-            const setOpen=open=>{
-              dropdown.classList.toggle(CSS.dropdownOpen,open)
-              settings.setAttribute('aria-expanded',String(open))
-              if(open){
-                if(!panel.firstElementChild)panel.appendChild(renderCurrentSettings(positioner.open))
-                settingsLayer.open()
-                positioner.open()
-                settings.focus({preventScroll:true})
-              }else{
-                const shell=panel.firstElementChild
-                if(shell?.getAttribute('aria-busy')==='true'||shell?.getAttribute('role')==='alert')shell.remove()
-                settingsLayer.close()
-                positioner.close()
-              }
-            }
-            settings.addEventListener('mousedown',event=>event.preventDefault(),{signal:viewSignal})
-            settings.addEventListener('click',()=>setOpen(settings.getAttribute('aria-expanded')!=='true'),{signal:viewSignal})
-            dropdown.addEventListener('keydown',event=>{
-              if(event.key==='Escape'){event.preventDefault();event.stopPropagation();setOpen(false);settings.focus()}
-            },{signal:viewSignal})
-            document.addEventListener('click',event=>{if(!dropdown.contains(event.target))setOpen(false)},{signal:viewSignal})
-            dropdown.append(settings,panel)
-            return {element:dropdown,close:()=>setOpen(false)}
-          }
-
+          /** @param {HTMLElement} element */
+          const appendProjection=element=>wrapper.insertBefore(element,actions.parentNode===wrapper?actions:null)
+          /** @param {Readonly<GalleryData>} next */
           const project=next=>{
             // A detached image slot cannot complete its old drag session.
             // The next view starts with no in-progress reorder.
@@ -420,13 +466,20 @@ export function createGalleryPlugin(config={}){
             const viewSignal=viewController.signal
             data=cloneData(next)
             captionFields.clear()
-            wrapper.replaceChildren()
+            for(const child of [...wrapper.children]){
+              if(child!==actions&&child!==drawer?.element)child.remove()
+            }
+            for(const child of [...actions.children]){
+              if(child!==settings)child.remove()
+            }
+            if(readOnly)actions.remove()
+            else if(actions.parentNode!==wrapper)wrapper.appendChild(actions)
             wrapper.className=CSS.wrapper+(data.images.length?' '+CSS.filled:'')
             syncLoading()
             wrapper.dataset.layout=data.layout
             wrapper.style.cssText=''
             for(const [key,value] of Object.entries(data.styles)){
-              if(key in wrapper.style)wrapper.style[key]=value
+              if(key in wrapper.style)Object.assign(wrapper.style,{[key]:value})
             }
 
             if(!data.images.length){
@@ -436,13 +489,7 @@ export function createGalleryPlugin(config={}){
                 onUpload:chooseFiles,inlineActions:[{label:runtimeContext.t('dropzoneUrl','Insert URL'),onSelect:addUrl}],
                 actions:snapshot.actions.map(action=>({...action,onSelect:()=>void runAction(action)})),
               })
-              wrapper.appendChild(empty)
-              if(!readOnly){
-                const actions=document.createElement('div')
-                actions.className=CSS.actions
-                actions.appendChild(createSettingsDropdown(viewSignal).element)
-                wrapper.appendChild(actions)
-              }
+              appendProjection(empty)
               preloadEditors()
               return
             }
@@ -469,7 +516,7 @@ export function createGalleryPlugin(config={}){
             if(data.styles.gap)grid.style.gap=data.styles.gap
             if(data.styles.height)grid.style.height=data.styles.height
             for(const slot of slots)if(data.styles.borderRadius)slot.style.borderRadius=data.styles.borderRadius
-            wrapper.appendChild(grid)
+            appendProjection(grid)
             if(data.layout==='masonry'){
               // Layout already waits for connected, measurable output. Load it
               // within this view's existing lease; a retired grid cannot start.
@@ -480,10 +527,12 @@ export function createGalleryPlugin(config={}){
               })
             }
             if(data.layout==='auto'&&visible.length>2){
+              /** @type {ReturnType<typeof galleryOrientation>[]} */
               const orientations=new Array(visible.length)
               let loaded=0
               slots.forEach((slot,index)=>{
                 const image=slot.querySelector('img')
+                if(!image)return
                 let settled=false
                 const ready=()=>{
                   if(settled||viewSignal.aborted)return
@@ -504,21 +553,21 @@ export function createGalleryPlugin(config={}){
                 item.classList.add(CSS.overflowItem)
                 overflow.appendChild(item)
               })
-              wrapper.appendChild(overflow)
+              appendProjection(overflow)
             }
 
             if(!readOnly){
-              const actions=document.createElement('div')
-              actions.className=CSS.actions
               const mainView=document.createElement('div')
               mainView.className=CSS.actionsView
               const sourceView=document.createElement('div')
               sourceView.className=CSS.actionsView
               sourceView.hidden=true
+              /** @param {boolean} open */
               const showSources=open=>{mainView.hidden=open;sourceView.hidden=!open}
+              /** @param {string} label @param {string} icon @param {() => void} callback */
               const sourceButton=(label,icon,callback)=>{
                 const button=document.createElement('button')
-                button.type='button';button.className=CSS.actionBtn
+                button.type='button';button.className=CSS.actionBtn+' oe-plugin-action'
                 insertTrustedHtml(button,'afterbegin',icon)
                 button.append(document.createTextNode(label))
                 button.addEventListener('click',()=>{showSources(false);callback()},{signal:viewSignal})
@@ -528,32 +577,33 @@ export function createGalleryPlugin(config={}){
                 sourceButton(runtimeContext.t('back','Back'),ICON_BACK,()=>{}),
                 sourceButton(runtimeContext.t('upload','Upload'),ICON_UPLOAD,chooseFiles),
               )
-              const settings=createSettingsDropdown(viewSignal)
-              mainView.appendChild(settings.element)
               const add=document.createElement('button')
               add.type='button'
-              add.className=CSS.actionBtn
+              add.className=CSS.actionBtn+' oe-plugin-action'
               insertTrustedHtml(add,'afterbegin',ICON_ADD_IMAGE)
               add.append(document.createTextNode(runtimeContext.t('addMore','Add')))
               insertTrustedHtml(add,'beforeend',ICON_CHEVRON_RIGHT)
-              add.addEventListener('click',()=>{settings.close();showSources(true)},{signal:viewSignal})
+              add.addEventListener('click',()=>showSources(true),{signal:viewSignal})
               mainView.appendChild(add)
               const url=document.createElement('button')
               url.type='button'
-              url.className=CSS.actionBtn
+              url.className=CSS.actionBtn+' oe-plugin-action'
               insertTrustedHtml(url,'afterbegin',ICON_URL)
               url.append(document.createTextNode('URL'))
               url.addEventListener('click',()=>{showSources(false);addUrl()},{signal:viewSignal})
               const clear=document.createElement('button')
               clear.type='button'
-              clear.className=CSS.actionBtn+' '+CSS.actionBtnDanger
-              clear.textContent=runtimeContext.t('deleteAll','Delete all')
+              clear.className=CSS.actionBtn+' oe-plugin-action oe-plugin-action--danger '+CSS.actionBtnDanger
+              clear.classList.add('oe-action-btn--icon')
+              clear.title=runtimeContext.t('deleteAll','Delete all')
+              clear.setAttribute('aria-label',clear.title)
+              insertTrustedHtml(clear,'afterbegin',ICON_TRASH)
               clear.addEventListener('click',()=>{cancelMediaTasks(tasks,syncLoading);retainControlFocus(wrapper,()=>context.updateData(current=>({...current,images:[]})))},{signal:viewController.signal})
               mainView.appendChild(clear)
               for(const action of snapshot.actions){
                 const button=document.createElement('button')
                 button.type='button'
-                button.className=CSS.actionBtn
+                button.className=CSS.actionBtn+' oe-plugin-action'
                 if(action.icon)insertTrustedHtml(button,'afterbegin',action.icon)
                 button.append(document.createTextNode(action.label))
                 button.addEventListener('click',()=>{showSources(false);void runAction(action)},{signal:viewSignal})
@@ -561,7 +611,6 @@ export function createGalleryPlugin(config={}){
               }
               sourceView.appendChild(url)
               actions.append(mainView,sourceView)
-              wrapper.appendChild(actions)
             }
             preloadEditors()
           }
@@ -604,24 +653,23 @@ export function createGalleryPlugin(config={}){
                 })
               const sameOptions=JSON.stringify(next.options)===JSON.stringify(data.options)
               const sameLayout=next.layout===data.layout
-              if(sameImages&&sameOptions&&sameLayout&&!wrapper.querySelector('.'+CSS.dropdownOpen)){
+              if(!applyingSettings)drawer?.close()
+              if(sameImages&&sameOptions&&sameLayout){
                 data=cloneData(next)
                 wrapper.style.cssText=''
                 for(const [key,value] of Object.entries(data.styles)){
-                  if(key in wrapper.style)wrapper.style[key]=value
+                  if(key in wrapper.style)Object.assign(wrapper.style,{[key]:value})
                 }
+                /** @type {HTMLDivElement | null} */
                 const grid=wrapper.querySelector('.'+CSS.grid)
                 if(grid){
                   grid.style.gap=data.styles.gap??''
                   grid.style.height=data.styles.height??''
                   for(const slot of grid.children){
-                    if(slot.classList.contains(CSS.slotFilled))slot.style.borderRadius=data.styles.borderRadius??''
+                    if(slot.classList.contains(CSS.slotFilled)){
+                      /** @type {HTMLDivElement} */ (slot).style.borderRadius=data.styles.borderRadius??''
+                    }
                   }
-                }
-                // Keep the existing form controls and their listeners; only
-                // style input values have changed, not the view's ownership.
-                for(const control of wrapper.querySelectorAll('[data-gallery-style]')){
-                  control.value=data.styles[control.dataset.galleryStyle]??''
                 }
                 return
               }
@@ -644,6 +692,7 @@ export function createGalleryPlugin(config={}){
             setReadOnly(value){
               readOnly=value
               if(readOnly){
+                drawer?.close()
                 closeFileInputs(context.signal)
                 closeSourceEditor(wrapper)
               }
@@ -656,7 +705,7 @@ export function createGalleryPlugin(config={}){
               const id=target?.fieldKey?.match(/^image:(.+):caption$/)?.[1]??data.images[0]?.id
               ;(captionFields.get(id)?.caption??wrapper)?.focus()
             },
-            destroy(){dead=true;viewController?.abort();cancelMediaTasks(tasks,syncLoading);captionFields.clear()},
+            destroy(){dead=true;drawer?.close();viewController?.abort();cancelMediaTasks(tasks,syncLoading);captionFields.clear()},
           }
         },
         destroy(){destroyed=true},
@@ -665,6 +714,7 @@ export function createGalleryPlugin(config={}){
   })
 }
 
+/** @param {Readonly<GalleryData>} data */
 function cloneData(data){
   return {
     images:data.images.map(image=>({...image})),

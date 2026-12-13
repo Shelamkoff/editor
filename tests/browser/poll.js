@@ -20,7 +20,7 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 0))
 function makePoll(config = {}, data = fixture, options = {}) {
   const holder = document.createElement('section')
   sandbox.appendChild(holder)
-  const definition = createPollPlugin({ ...config, injectStyles: false })
+  const definition = createPollPlugin({ allowVoting: true, ...config, injectStyles: false })
   const editor = createEditor({
     holder,
     plugins: [definition],

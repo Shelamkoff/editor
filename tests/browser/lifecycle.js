@@ -395,10 +395,12 @@ async function run() {
       order.push('editor:ready')
       if (destroyDuringReady) editor.destroy()
     })
+    editor.on('editor:ready', () => order.push('second:ready'))
+    editor.on('editor:destroyed', () => order.push('editor:destroyed'))
     await Promise.resolve()
     assert(
       JSON.stringify(order) === JSON.stringify(
-        destroyDuringReady ? ['editor:ready'] : ['editor:ready', 'onReady']
+        destroyDuringReady ? ['editor:ready', 'editor:destroyed'] : ['editor:ready', 'second:ready', 'onReady']
       ),
       `ready notification crossed teardown boundary: ${JSON.stringify(order)}`,
     )
@@ -432,7 +434,7 @@ async function run() {
 
   for (const [type, factory, data, selector] of [
     ['image', createImagePlugin, { file: { url: pixel } }, '.oe-image__dropdown-panel'],
-    ['gallery', createGalleryPlugin, { images: [{ id: 'first', url: pixel, caption: 'Alpha' }], layout: '1' }, '.oe-gallery__dropdown-panel'],
+    ['gallery', createGalleryPlugin, { images: [{ id: 'first', url: pixel, caption: 'Alpha' }], layout: '1' }, '.oe-gallery__settings-drawer .oe-settings-drawer__dialog'],
     ['carousel', createCarouselPlugin, { slides: [{ id: 'first', type: 'image', src: pixel, caption: 'Alpha', alt: '' }] }, '.oe-settings-drawer__dialog'],
     ['attaches', createAttachesPlugin, { files: [{ id: 'first', url: '/a.txt', name: 'Alpha', extension: 'txt', size: 5 }], variant: 'a' }, '.oe-attaches__dropdown-panel'],
     ['embed', createEmbedPlugin, { service: 'youtube', videoId: 'dQw4w9WgXcQ', caption: 'Alpha' }, '.oe-embed__dropdown-panel'],

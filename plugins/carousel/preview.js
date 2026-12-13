@@ -38,6 +38,7 @@ export function mountCarouselPreview({ container, data, context, runtimePresets 
   const contentScope = contentStyles?.length ? createContentStyleScope() : null
   /** @type {{ destroy(): void }[]} */
   const styleOwners = []
+  /** @type {HTMLElement | null} */
   let element = null
   let closed = false
   let revision = 0
@@ -98,7 +99,7 @@ export function mountCarouselPreview({ container, data, context, runtimePresets 
   signal.addEventListener('abort', destroy, { once: true })
   try {
     if (injectStyles !== false) ownStyles(acquireStyleUrls(renderer.styles ?? [], ownerDocument))
-    if (!closed && contentScope) ownStyles(acquireContentStyles(contentStyles, ownerDocument, contentScope))
+    if (!closed && contentScope && contentStyles) ownStyles(acquireContentStyles(contentStyles, ownerDocument, contentScope))
     update(data)
   } catch (error) {
     destroy()

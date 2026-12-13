@@ -204,7 +204,7 @@ for (const part of ['wrapper', 'shell']) {
           const wrapper = shell.querySelector('.oe-code-wrap')
           const textarea = wrapper.querySelector('textarea')
           const pre = wrapper.querySelector('pre')
-          const edit = wrapper.querySelector('.oe-code-btn--edit')
+          const size = wrapper.querySelector('.oe-code-size-select')
           foreign.append(part === 'wrapper' ? wrapper : shell)
           wrapper.classList.add('oe-code-wrap--editing')
           textarea.hidden = false
@@ -212,10 +212,10 @@ for (const part of ['wrapper', 'shell']) {
           textarea.setAttribute('aria-hidden', 'foreign')
           pre.hidden = true
           pre.style.pointerEvents = 'auto'
-          edit.hidden = true
-          edit.disabled = true
-          edit.title = 'Foreign control'
-          edit.setAttribute('aria-label', 'Foreign control')
+          size.hidden = true
+          size.disabled = true
+          size.title = 'Foreign control'
+          size.setAttribute('aria-label', 'Foreign control')
           previousMarkup = foreign.innerHTML
           completed = true
         }

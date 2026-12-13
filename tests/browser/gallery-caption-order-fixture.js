@@ -98,10 +98,11 @@ export async function runGalleryCaptionOrderCase(specification, { sourceBase, le
     })),
   } } : block)
   const capture = event => {
-    const slot = event.target.closest?.('.oe-gallery__slot--filled')
+    const target = event.target.closest?.('button.oe-gallery__slot-remove') ?? event.target
+    const slot = target.closest?.('.oe-gallery__slot--filled')
     events.push({ phase, type: event.type, trusted: event.isTrusted, key: event.key ?? null,
       inputType: event.inputType ?? null, image: pictures.indexOf(slot?.querySelector('img')?.getAttribute('src')),
-      target: event.target.nodeName, className: event.target.className ?? null })
+      target: target.nodeName, className: target.className ?? null })
   }
   for (const type of ['mousedown', 'click', 'input', 'dragstart', 'drop', 'keydown']) holder.addEventListener(type, capture, true)
 

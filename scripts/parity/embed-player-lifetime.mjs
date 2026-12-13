@@ -102,11 +102,11 @@ try {
       const { embedPlayerLifetimeCases, runEmbedPlayerLifetimeCase } = await import('/fixture.js')
       const results = []
       const cases = embedPlayerLifetimeCases
-      for (const spec of cases.filter(value => (!source.legacy||value.method!=='button')&&(!source.filter||value.id.includes(source.filter)))) results.push(await runEmbedPlayerLifetimeCase({ sourceBase: `/${source.label}/`,
+      for (const spec of cases.filter(value => ((!source.legacy&&source.label!=='candidate')||value.method!=='button')&&(!source.filter||value.id.includes(source.filter)))) results.push(await runEmbedPlayerLifetimeCase({ sourceBase: `/${source.label}/`,
         legacy: source.legacy, spec, nativeInput: window.__basicMarkInput }))
       return JSON.stringify(results)
     }, { label: source.label, legacy: source.legacy, group, filter: process.env.EDITOR_EMBED_PLAYER_LIFETIME_FILTER ?? '' }))
-    await page.waitForTimeout(50);results.push({ source: source.label, trustedPolicy, policyEnforced, cases, unavailable:source.legacy?(await import(pathToFileURL(resolve(repo,fixturePath)).href)).embedPlayerLifetimeCases.filter(s=>s.method==='button').map(s=>({id:s.id,port:'URL Insert button',reason:'Absent in the public v1 URL bar. Common Enter, native play and replay execute without a substitute action.'})):[], pageErrors, inputErrors,mediaRequests,externalRequests,environmentRequests })
+    await page.waitForTimeout(50);results.push({ source: source.label, trustedPolicy, policyEnforced, cases, unavailable:(source.legacy||source.label==='candidate')?(await import(pathToFileURL(resolve(repo,fixturePath)).href)).embedPlayerLifetimeCases.filter(s=>s.method==='button').map(s=>({id:s.id,port:'URL Insert button',reason:'This version accepts a video URL directly from its field by pressing Enter.'})):[], pageErrors, inputErrors,mediaRequests,externalRequests,environmentRequests })
     await page.close()
   }}
   const headAfter = git('rev-parse', 'HEAD').toString().trim()

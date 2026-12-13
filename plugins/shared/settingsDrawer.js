@@ -1,17 +1,17 @@
 // @ts-check
 import { setTrustedHtml } from '../../shared/sanitize/sanitizeHtml.js'
 import { createSvgIcon } from '../../shared/editorIcons.js'
-import { createPluginLayer } from '../shared/layer.js'
+import { createPluginLayer } from './layer.js'
 
 const closeIcon = createSvgIcon('<path d="M18 6l-12 12M6 6l12 12"/>', 18)
 const tabStops = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, a[href], iframe, [tabindex]:not([tabindex="-1"])'
 
 /**
- * Create the settings drawer owned by the mounted Carousel view.
+ * Create a settings drawer owned by the mounted plugin view.
  * @param {{ wrapper:HTMLElement, trigger:HTMLButtonElement, signal:AbortSignal, title:string, closeLabel:string, onClose:()=>void }} options
  * @returns {{ element:HTMLDivElement, dialog:HTMLDivElement, content:HTMLDivElement, signal:AbortSignal, open:()=>void, close:(restoreFocus?:boolean)=>void }}
  */
-export function createCarouselSettingsDrawer({ wrapper, trigger, signal, title, closeLabel, onClose }) {
+export function createSettingsDrawer({ wrapper, trigger, signal, title, closeLabel, onClose }) {
   const document = wrapper.ownerDocument
   const Controller = document.defaultView?.AbortController ?? AbortController
   const lifetime = new Controller()
@@ -37,7 +37,7 @@ export function createCarouselSettingsDrawer({ wrapper, trigger, signal, title, 
   heading.textContent = title
   const closeButton = document.createElement('button')
   closeButton.type = 'button'
-  closeButton.className = 'oe-settings-drawer__close locus-dialog__close'
+  closeButton.className = 'oe-settings-drawer__close locus-dialog__close oe-plugin-action oe-action-btn--icon'
   closeButton.setAttribute('aria-label', closeLabel)
   setTrustedHtml(closeButton, closeIcon)
   closeButton.querySelector('svg')?.setAttribute('aria-hidden', 'true')
@@ -65,6 +65,7 @@ export function createCarouselSettingsDrawer({ wrapper, trigger, signal, title, 
   backdrop.addEventListener('mousedown', event => event.preventDefault(), listeners)
   backdrop.addEventListener('click', () => close(), listeners)
   dialog.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()

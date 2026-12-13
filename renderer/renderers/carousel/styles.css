@@ -9,7 +9,7 @@
   width: 100%;
 }
 .editor-carousel-block .carousel__viewport { border-radius: var(--er-radius); }
-.editor-carousel-block__slide { display: grid; place-items: center; box-sizing: border-box; width: 100%; min-height: 16rem; margin: 0; }
+.editor-carousel-block__slide { display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; place-items: center; box-sizing: border-box; width: 100%; min-height: 16rem; margin: 0; }
 .editor-carousel-block__slide img, .editor-carousel-block__slide video { display: block; width: 100%; height: auto; max-height: none; object-fit: contain; }
 /* Reserve space for controls outside the viewport while keeping the saved media ratio. */
 .editor-carousel-block--fixed-ratio,
@@ -17,12 +17,14 @@
 .editor-carousel-block--fixed-ratio > .carousel,
 .editor-carousel-block--fixed-ratio > .carousel:not(.carousel--vertical) > .carousel__viewport { aspect-ratio: inherit; }
 .editor-carousel-block--fixed-ratio .carousel__viewport { background: var(--er-surface); }
+.editor-carousel-block--fixed-ratio .editor-carousel-block__slide,
+.editor-carousel-block__slide--fixed-ratio { grid-template-rows: minmax(0, 1fr) auto; }
 .editor-carousel-block--fixed-ratio .carousel__track,
 .editor-carousel-block--fixed-ratio .editor-carousel-block__slide { height: 100%; min-height: 0; }
 .editor-carousel-block--fixed-ratio .editor-carousel-block__slide img,
 .editor-carousel-block--fixed-ratio .editor-carousel-block__slide video { height: 100%; max-height: 100%; object-fit: contain; }
 .editor-carousel-block__html { box-sizing: border-box; width: 100%; padding: 1rem; }
-.editor-carousel-block figcaption { box-sizing: border-box; width: 100%; padding: .625rem .875rem; color: var(--er-text-2); font-size: .8125rem; text-align: center; }
+.editor-carousel-block figcaption { box-sizing: border-box; overflow-wrap: anywhere; width: 100%; padding: .625rem .875rem; color: var(--er-text-2); font-size: .8125rem; text-align: center; }
 .editor-carousel-block--static { display: grid; gap: 1rem; }
 .editor-carousel-block__slide--fixed-ratio { min-height: 0; background: var(--er-surface); }
 .editor-carousel-block__slide--fixed-ratio img, .editor-carousel-block__slide--fixed-ratio video { height: 100%; max-height: 100%; object-fit: contain; }

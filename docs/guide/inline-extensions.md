@@ -9,6 +9,7 @@ interface InlineTool {
   readonly type: string
   readonly title?: string
   readonly icon: string
+  readonly styles?: readonly string[]
   readonly shortcut?: string
   readonly tag?: string
   bindSelectionPort?(port: InlineSelectionPort | null): void
@@ -22,6 +23,8 @@ interface InlineTool {
   destroy?(): void
 }
 ```
+
+Use `styles` to list the tool’s stylesheet URLs. With `injectStyles` enabled, editors in the same document share one link per URL. Destroying the last editor that uses a stylesheet removes its link. With `injectStyles: false`, load the styles in your application. For the background color tool, import `@shelamkoff/color-picker/styles.css`.
 
 `InlineSelection.textAlign` describes the current canonical alignment of the eligible selected blocks: `left`, `center`, `right`, `justify`, or `mixed`. Tools may read it to refresh their icon, title, and active state without opening an action panel.
 

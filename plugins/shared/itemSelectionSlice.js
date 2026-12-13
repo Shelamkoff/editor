@@ -1,9 +1,10 @@
 // @ts-check
 /** Slice rich item fields while preserving checked/style settings and item identities.
- * @returns {import('../../plugin-kit/types').SelectionSliceCapability<any>}
+ * @template {{items: import('../../shared/blockDataTypes.js').ListItem[], style?: string}} D
+ * @returns {import('../../plugin-kit/types').SelectionSliceCapability<D>}
  */
 export function createItemSelectionSlice(){
-  return Object.freeze({
+  return Object.freeze(/** @satisfies {import('../../plugin-kit/types').SelectionSliceCapability<D>} */ ({
     split(data,start,end,context){
       const first=data.items.findIndex(item=>`item:${item.id}`===start.fieldKey)
       const last=data.items.findIndex(item=>`item:${item.id}`===end.fieldKey)
@@ -62,5 +63,5 @@ export function createItemSelectionSlice(){
         after:afterItems.length?{...data,items:afterItems}:null,
       }
     },
-  })
+  }))
 }

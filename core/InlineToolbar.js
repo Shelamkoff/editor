@@ -417,7 +417,7 @@ export class InlineToolbar {
         positionInlineToolbarPopup(this.#controlDropdown, this.#element, this.#controlSelect)
       }
       for (const popup of this.#element.querySelectorAll(':scope > [data-oe-inline-menu]')) {
-        if (popup instanceof view.HTMLElement && popup.offsetWidth > 0) {
+        if (document.defaultView && popup instanceof document.defaultView.HTMLElement && popup.offsetWidth > 0) {
           positionInlineToolbarPopup(popup, this.#element)
         }
       }
@@ -914,7 +914,9 @@ export class InlineToolbar {
     this.#typeName.textContent = definition
       ? this.#label('plugin', definition.type, definition.label)
       : ''
-    this.#typeSelect.hidden = this.#registry.blockTypes.length < 2
+    const plainText = selection.sameField
+      && this.#reconciler.getEditableField(selection.blockId, selection.fieldKey)?.mode === 'plain-text'
+    this.#typeSelect.hidden = plainText || this.#registry.blockTypes.length < 2
 
     const formatting = this.#resolveFormattingSelection(selection)
     const allowed = formatting ? this.#allowedTools(formatting.blockIds) : new Set()
@@ -925,6 +927,10 @@ export class InlineToolbar {
     }
     if (formatting) this.#updateActiveStates(formatting)
     this.#updateBlockControls(selection)
+    if (plainText && this.#controlSelect.hidden) {
+      this.hide()
+      return
+    }
     this.#controlsToken = this.#controlsSelection.capture(selection.range)
     this.#element.style.display = 'flex'
     this.#position(selection.range)

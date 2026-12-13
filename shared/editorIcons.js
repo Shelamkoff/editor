@@ -15,3 +15,4 @@ export const ICON_DUPLICATE = createSvgIcon('<path d="M7 7m0 2.667a2.667 2.667 0
 export const ICON_BACK = createSvgIcon('<path d="M15 6l-6 6l6 6"/>')
 export const ICON_SWITCH = createSvgIcon('<path d="M20 10h-16l5.5 -6"/><path d="M4 14h16l-5.5 6"/>')
 export const ICON_CHEVRON_RIGHT = createSvgIcon('<path d="M9 6l6 6l-6 6"/>')
+export const ICON_SEARCH = createSvgIcon('<circle cx="11" cy="11" r="7.5"/><path d="m16.5 16.5 4.25 4.25"/>')

@@ -97,6 +97,7 @@ export function mountGalleryMasonry(container, elements, options = {}) {
     catch (error) { invokeObserver(onError, [error]) }
   }
 
+  /** @param {unknown} error */
   const reportFailure = error => {
     if (destroyed) return
     try { container.classList.add('eg--masonry-fallback') }

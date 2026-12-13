@@ -10,7 +10,6 @@ export default {
   'plugin.embed.hint': 'Paste a YouTube or Vimeo link',
   'plugin.embed.caption': 'Caption',
   'plugin.embed.delete': 'Delete',
-  'plugin.embed.replace': 'Replace',
   'plugin.embed.settings': 'Settings',
   'plugin.embed.videoTitle': 'Title',
   'plugin.embed.duration': 'Duration',

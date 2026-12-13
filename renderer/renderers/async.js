@@ -80,7 +80,7 @@ function requestedTypes(source) {
     return [...new Set(types)]
   }
 
-  const document = snapshotCurrentDocumentEnvelope(source)
+  const document = snapshotCurrentDocumentEnvelope(source, { getBlockSchema: getBuiltInBlockDataSchema })
   const supported = new Set(/** @type {readonly string[]} */ (BLOCK_TYPES))
   const types = []
   for (const block of document.blocks) {

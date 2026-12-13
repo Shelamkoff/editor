@@ -32,7 +32,7 @@ export async function verifyPollLifetime(fixture, sandbox) {
         sandbox.appendChild(holder)
         const editor = createEditor({
           holder,
-          plugins: [createPollPlugin({ ...config, injectStyles: false })],
+          plugins: [createPollPlugin({ ...config, injectStyles: false, allowVoting: true })],
           defaultBlock: 'poll',
           injectStyles: false,
           data: { version: '2.0.0', blocks: [{ id: 'poll-lifetime', type: 'poll', dataVersion: 1, data }] },

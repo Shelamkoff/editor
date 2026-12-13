@@ -33,7 +33,7 @@
     }
   },
   "dependencies": {
-    "@shelamkoff/carousel": "^2.0.0",
+    "@shelamkoff/carousel": "^2.0.1",
     "@shelamkoff/rector-model": "2.0.1",
     "dompurify": "3.4.17"
   }

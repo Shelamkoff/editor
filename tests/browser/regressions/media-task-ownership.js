@@ -30,7 +30,7 @@ function mount(spec, onCancel) {
   const editor=make(initial,{plugins:[createParagraphPlugin(),definition],injectStyles:true})
   editor.on('transaction:committed',event=>transactions.push(event))
   const root=()=>editorHolder(editor).querySelector(spec.selector)
-  const button=label=>[...root().querySelectorAll('button')].find(el=>el.textContent.trim()===label&&el.checkVisibility())
+  const button=label=>[...root().querySelectorAll('button')].find(el=>el.checkVisibility()&&(el.getAttribute('aria-label')===label||el.textContent.trim()===label))
   const showSources=()=>{if(spec.sourceMenu)button(spec.sourceMenu).click()}
   const fixture={editor,initial,requests,transactions,root,button,showSources,
     fromSource(label){

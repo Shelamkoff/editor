@@ -26,6 +26,7 @@ export function initializeEmbeddedDocument(context) {
   let styles = []
   const cleanup = () => {
     let failed = false, failure
+    /** @param {() => void} operation */
     const attempt = operation => {
       try { operation() } catch (error) { if (!failed) { failed = true; failure = error } }
     }
@@ -49,7 +50,7 @@ export function initializeEmbeddedDocument(context) {
   const measure = () => {
     if (!owns() || !accepted?.body) return
     const body = accepted.body, rect = body.getBoundingClientRect()
-    const style = accepted.defaultView.getComputedStyle(body)
+    const style = view.getComputedStyle(body)
     const bottom = style.overflowY === 'visible' ? Math.max(body.scrollHeight + rect.top, rect.bottom) : rect.bottom
     let height = Math.max(minimumHeight, Math.ceil(bottom + (parseFloat(style.marginBottom) || 0)))
     // A viewport-fixed box or native popover top layer has no
@@ -60,7 +61,7 @@ export function initializeEmbeddedDocument(context) {
     for (const element of accepted.querySelectorAll('*')) {
       if (!owns()) return
       if (!element.getClientRects().length) continue
-      const computed = accepted.defaultView.getComputedStyle(element)
+      const computed = view.getComputedStyle(element)
       // Application CSS may position an open native popover absolutely. It
       // still belongs to the top layer, outside its containing body's flow.
       const popover = element.hasAttribute('popover') && typeof Reflect.get(element, 'showPopover') === 'function'
@@ -70,7 +71,7 @@ export function initializeEmbeddedDocument(context) {
         break
       }
     }
-    const width = accepted.defaultView.innerWidth
+    const width = view.innerWidth
     // Distinct native axes let vi/vb retain per-consumer CSS resolution. A
     // square natural result gets one un-clipped CSS pixel of additional flow.
     if (Math.abs(width - height) < 1) height = Math.ceil(width) + 1
@@ -90,12 +91,12 @@ export function initializeEmbeddedDocument(context) {
     accepted.documentElement.style.setProperty('overflow-y', 'hidden', 'important')
     frame.getBoundingClientRect()
     if (!owns()) return
-    if (Math.abs(accepted.defaultView.innerWidth - accepted.defaultView.innerHeight) < 1) {
-      frame.style.height = Math.ceil(accepted.defaultView.innerWidth) + 1 + 'px'
+    if (Math.abs(view.innerWidth - view.innerHeight) < 1) {
+      frame.style.height = Math.ceil(view.innerWidth) + 1 + 'px'
       frame.getBoundingClientRect()
     }
     const viewport = { width: parent.innerWidth, height: parent.innerHeight,
-      nativeWidth: accepted.defaultView.innerWidth, nativeHeight: accepted.defaultView.innerHeight }
+      nativeWidth: view.innerWidth, nativeHeight: view.innerHeight }
     for (const [element, source] of inlineStyles) {
       if (!owns()) return
       element.style.cssText = rebaseViewportUnits(source, viewport)
@@ -110,7 +111,7 @@ export function initializeEmbeddedDocument(context) {
       if (!applyEmbeddedMediaQueries(queries, owns)) return
       const text = rebaseViewportUnits(Array.from(source.cssRules, rule => rule.cssText).join('\n'), viewport)
       if (entry.text !== text) {
-        const sheet = new accepted.defaultView.CSSStyleSheet()
+        const sheet = new view.CSSStyleSheet()
         if (!owns()) return
         sheet.replaceSync(text)
         if (!owns()) return
@@ -143,7 +144,7 @@ export function initializeEmbeddedDocument(context) {
       && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey) {
       let id
       try { id = decodeURIComponent(raw.slice(1)) } catch { id = raw.slice(1) }
-      accepted.defaultView.location.hash = raw
+      view.location.hash = raw
       const element = accepted.getElementById(id) ?? (id ? null : accepted.documentElement)
       element?.scrollIntoView()
       return
@@ -171,25 +172,32 @@ export function initializeEmbeddedDocument(context) {
   // the same owner and preserves independent cleanup after a platform failure.
   registerCleanup(cleanup)
   if (!owns()) return
-  const ownedController = new accepted.defaultView.AbortController()
+  const childView = accepted.defaultView
+  if (!childView) throw new TypeError('Embedded document requires a window')
+  const view = childView
+  const ownedController = new view.AbortController()
   if (!owns()) { ownedController.abort(); return }
   controller = ownedController
   for (const source of contentStyles) {
-    const sheet = new accepted.defaultView.CSSStyleSheet()
+    const sheet = new view.CSSStyleSheet()
     if (!owns()) return
     sheet.replaceSync(source)
     if (!owns()) return
+    /** @type {{rule: CSSMediaRule, query: MediaQueryList}[]} */
     const queries = []
+    /** @param {CSSRuleList} rules */
     const collect = rules => {
       for (const rule of rules) {
         if (!owns()) return
         if (rule.type === parent.CSSRule.MEDIA_RULE) {
-          const query = parent.matchMedia(rule.conditionText)
+          const mediaRule = /** @type {CSSMediaRule} */ (rule)
+          const query = parent.matchMedia(mediaRule.conditionText)
           if (!owns()) return
-          query.addEventListener('change', refresh, { signal: controller.signal })
-          queries.push({ rule, query })
+          query.addEventListener('change', refresh, { signal: ownedController.signal })
+          queries.push({ rule: mediaRule, query })
         }
-        if (rule.cssRules) collect(rule.cssRules)
+        const nested = /** @type {CSSRule & {cssRules?: CSSRuleList}} */ (rule).cssRules
+        if (nested) collect(nested)
       }
     }
     collect(sheet.cssRules)
@@ -200,7 +208,7 @@ export function initializeEmbeddedDocument(context) {
   setSanitizedRawHtml(accepted.body, html)
   if (!owns()) return
   for (const element of accepted.querySelectorAll('[autofocus]')) element.removeAttribute('autofocus')
-  for (const element of accepted.querySelectorAll('[style]')) inlineStyles.set(/** @type {HTMLElement} */ (element), element.getAttribute('style'))
+  for (const element of accepted.querySelectorAll('[style]')) inlineStyles.set(/** @type {HTMLElement} */ (element), element.getAttribute('style') ?? '')
   accepted.addEventListener('click', activate, { capture: true, signal: controller.signal })
   accepted.addEventListener('auxclick', event => {
     if (event.button === 1 && (!owns() || !event.isTrusted || !parent.navigator.userActivation.isActive)) event.preventDefault()

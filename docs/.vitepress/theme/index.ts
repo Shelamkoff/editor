@@ -13,10 +13,12 @@ function installSearchHotkey() {
   if (scopedWindow[SEARCH_HOTKEY_FLAG]) return
   scopedWindow[SEARCH_HOTKEY_FLAG] = true
 
-  window.addEventListener('keydown', (event) => {
+  // Let the editor handle its own link shortcut before the site search listeners.
+  document.addEventListener('keydown', (event) => {
     if (event.altKey || event.shiftKey || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return
-    event.preventDefault()
     event.stopImmediatePropagation()
+    if (event.defaultPrevented) return
+    event.preventDefault()
 
     const openInput = document.querySelector<HTMLInputElement>('.VPLocalSearchBox .search-input')
     if (openInput) {
@@ -26,7 +28,7 @@ function installSearchHotkey() {
     const trigger = document.querySelector<HTMLButtonElement>('.locus-top-menu__search')
       ?? document.querySelector<HTMLButtonElement>('.VPNavBarSearchButton')
     trigger?.click()
-  }, { capture: true })
+  })
 }
 
 export default {

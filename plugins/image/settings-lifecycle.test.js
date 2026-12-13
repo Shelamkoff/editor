@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createImagePlugin } from './index.js'
+import { plainTextTemplate } from '../../tests/helpers/plainTextTemplate.js'
 
 // A signal-aware minimal owning-document fixture. The test observes the
 // public mounted Image settings controls and canonical updateData changes.
@@ -57,6 +58,10 @@ class FakeElement {
   }
   append(...children) { for (const child of children) this.appendChild(child) }
   appendChild(child) {
+    if (child.nodeType === 11) {
+      this.append(...child.childNodes)
+      return child
+    }
     if (typeof child === 'string') child = this.ownerDocument.createTextNode(child)
     child.remove()
     child.parentNode = this
@@ -100,8 +105,8 @@ class FakeElement {
       if (index >= 0) listeners.splice(index, 1)
     }, { once: true })
   }
-  fire(type) {
-    const event = { type, target: this, preventDefault() {}, stopPropagation() {} }
+  fire(type, details = {}) {
+    const event = { type, target: this, preventDefault() {}, stopPropagation() {}, ...details }
     for (const callback of [...(this.listeners.get(type) ?? [])]) callback(event)
   }
   querySelectorAll(selector) {
@@ -109,6 +114,7 @@ class FakeElement {
     const found = []
     const visit = parent => {
       for (const child of parent.children) {
+        if (child.nodeType === 3) continue
         if (names.some(name => name.startsWith('.')
           ? child.className.split(/\s+/).includes(name.slice(1))
           : child.tagName === name.toUpperCase())) found.push(child)
@@ -128,7 +134,9 @@ function mount(config = {}) {
   const ownerDocument = {
     activeElement: null,
     defaultView: { AbortController, addEventListener() {}, removeEventListener() {} },
-    createElement(tag) { return new FakeElement(tag, ownerDocument) },
+    createElement(tag) {
+      return tag === 'template' ? plainTextTemplate(ownerDocument) : new FakeElement(tag, ownerDocument)
+    },
     createTextNode(value) {
       const node = new FakeElement('#text', ownerDocument)
       node.textContent = value
@@ -194,6 +202,21 @@ function mount(config = {}) {
   }
 }
 
+test('Image leaves Escape to the IME while a style field is being composed', () => {
+  const h = mount()
+  try {
+    const height = h.control('Height')
+    const dropdown = h.instance.element.querySelector('.oe-image__dropdown')
+    height.focus()
+    for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
+      dropdown.fire('keydown', { key: 'Escape', target: height, ...composition })
+      assert.ok(h.ownerDocument.activeElement === height, 'Escape interrupted image style input')
+    }
+    dropdown.fire('keydown', { key: 'Escape', target: height })
+    assert.ok(h.ownerDocument.activeElement === dropdown.querySelector('button'))
+  } finally { h.destroy() }
+})
+
 test('Image retired style inputs cannot mutate canonical data after an unrelated repaint', () => {
   const h = mount()
   try {
@@ -245,6 +268,26 @@ test('Image settings revoke listeners on block disposal', () => {
   assert.equal(h.updates.length, 0)
 })
 
+test('Image uses the original library caption even when the provider changes its metadata', async t => {
+  let caption = 'Selected image'
+  const h = mount({ actions: [{ label: 'Library', async handler() {
+    return {
+      url: '/selected.png',
+      get alt() {
+        const selected = caption
+        caption = 'A different image'
+        return selected
+      },
+    }
+  } }] })
+  t.after(() => h.destroy())
+  h.action('Library').fire('click')
+  await Promise.resolve()
+  assert.equal(h.model().file.url, '/selected.png')
+  assert.equal(h.model().caption, 'Selected image')
+  assert.equal(h.instance.read().caption, 'Selected image')
+})
+
 test('Image keeps the later source action started during cancellation of its predecessor', async t => {
   const calls = []
   const host = mount({ actions: [
@@ -272,4 +315,26 @@ test('Image keeps the later source action started during cancellation of its pre
   await Promise.resolve()
   assert.equal(host.model().file.url, 'https://example.test/latest.png')
   assert.equal(host.updates.length, 1)
+})
+
+test('Image keeps a replacement URL after an older source resolves and allows a fresh selection', async () => {
+  const requests = []
+  const h = mount({ actions: [{ label: 'Library', handler({ signal }) {
+    return new Promise(resolve => requests.push({ signal, resolve }))
+  } }] })
+  try {
+    h.action('Library').fire('click')
+    const replacement = { ...h.model(), file: { url: '/host.png' } }
+    h.external(replacement)
+    requests[0].resolve({ url: '/obsolete.png' })
+    await Promise.resolve()
+    assert.deepEqual(h.model(), replacement)
+    assert.equal(requests[0].signal.aborted, true)
+
+    h.action('Library').fire('click')
+    h.external({ ...replacement, expanded: true })
+    requests[1].resolve({ url: '/fresh.png' })
+    await Promise.resolve()
+    assert.deepEqual(h.model(), { ...replacement, expanded: true, file: { url: '/fresh.png' } })
+  } finally { h.destroy() }
 })

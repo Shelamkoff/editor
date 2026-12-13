@@ -194,3 +194,16 @@ test('Gallery derived alt rejects an original grid adopted outside the captured 
     equal(h.editor.save().blocks, before); equal(h.transactions.length, 0)
   } finally { h.dispose(); foreign.remove() }
 })
+
+test('Gallery captions preserve word boundaries for visible and overflow thumbnails', async () => {
+  const h = await createGalleryAltFixture({ widgetIndex: null })
+  try {
+    h.editor.blocks.update('gallery', current => ({ data: {
+      ...current.data, images: current.data.images.map((image, index) => ({
+        ...image, caption: index ? 'Water<br><i>lily</i>' : '<b>North</b><br>Sea',
+      })),
+    } }))
+    equal([h.current(0).image.alt, h.current(1).image.alt], ['North Sea', 'Water lily'])
+    assert(h.current(1).caption.querySelector('br'), 'The overflow caption keeps its formatting')
+  } finally { h.dispose() }
+})

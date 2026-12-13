@@ -1,37 +1,38 @@
-import { createCodePlugin } from '../../../plugins/code/index.js'
+import { EditorRenderer } from '../../../renderer/standalone.js'
+import { createCodeRenderer } from '../../../renderer/renderers/code/index.js'
 import { clickNative } from '../native-input-helpers.js'
-import { assert, blockElement, equal, make, pause, test } from './harness.js'
+import { assert, equal, pause, test } from './harness.js'
 
 const source = 'const answer = 42;'
+const success = 'editor-code__copy--success'
 
-function copyFixture(readOnly = false) {
-  const writes = [], transactions = [], clicks = []
+function copyFixture() {
+  const writes = [], clicks = []
   const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
-  // A controlled Clipboard API provider proves callback ownership. It does
-  // not claim a write to, or a transfer through, the system clipboard.
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
     value: { writeText(text) {
-      return new Promise(resolve => { writes.push({ text, resolve }) })
+      return new Promise(resolve => writes.push({ text, resolve }))
     } },
   })
-  const definition = createCodePlugin({ injectStyles: false, hljs: {
-    getLanguage: () => false,
-    highlight: () => ({ value: '' }),
-    highlightAuto: () => ({ value: '' }),
-  } })
-  const editor = make([{ id: 'code', type: 'code', dataVersion: 1, data: { code: source, language: 'plaintext' } }], {
-    plugins: [definition], defaultBlock: 'code', inlineTools: [], readOnly,
-  })
-  editor.on('transaction:committed', event => transactions.push(event))
-  const shell = blockElement(editor, 'code'), wrapper = shell.querySelector('.oe-code-wrap')
-  const bar = wrapper.querySelector('.oe-code-bar'), button = bar.querySelector('.oe-code-btn--copy')
+
+  const renderer = new EditorRenderer({ injectStyles: false })
+  renderer.registerRenderer(createCodeRenderer('editor', {}))
+  const holder = document.createElement('section')
+  document.body.append(holder)
+  const data = Object.freeze({ version: '2.0.0', blocks: Object.freeze([
+    Object.freeze({ id: 'code', type: 'code', dataVersion: 1, data: Object.freeze({ code: source, language: 'plaintext' }) }),
+  ]) })
+  renderer.renderTo(data, holder)
+  const bar = holder.querySelector('.editor-code__bar')
+  const button = bar.querySelector('.editor-code__copy')
   button.addEventListener('click', event => clicks.push(event.isTrusted))
   return {
-    editor, shell, wrapper, bar, button, writes, transactions, clicks,
+    holder, renderer, bar, button, writes, clicks,
     dispose() {
-      try { editor.destroy() }
+      try { renderer.destroy() }
       finally {
+        holder.remove()
         if (clipboardDescriptor) Object.defineProperty(navigator, 'clipboard', clipboardDescriptor)
         else delete navigator.clipboard
       }
@@ -45,73 +46,54 @@ async function startCopy(h) {
   equal(h.writes.map(request => request.text), [source], 'Clipboard provider received the wrong source')
 }
 
-function unchangedDocument(h, before) {
-  equal(h.editor.save().blocks, before)
-  equal({ events: h.transactions.length, undo: h.editor.canUndo, redo: h.editor.canRedo }, { events: 0, undo: false, redo: false })
-}
+test('Code preview shows and resets copy feedback after a trusted click', async () => {
+  const h = copyFixture()
+  try {
+    const initialIcon = h.button.innerHTML
+    await startCopy(h)
+    h.writes[0].resolve()
+    await pause()
+    assert(h.button.classList.contains(success))
+    assert(h.button.innerHTML !== initialIcon)
+    await pause(2100)
+    equal(h.button.innerHTML, initialIcon)
+    assert(!h.button.classList.contains(success))
+    equal(h.holder.querySelector('.editor-code__content').textContent, source)
+  } finally { h.dispose() }
+})
 
-for (const readOnly of [false, true]) {
-  test(`Code copy ownership: a current ${readOnly ? 'read-only' : 'editable'} button completes and resets without a document action`, async () => {
-    const h = copyFixture(readOnly)
-    try {
-      const before = h.editor.save().blocks, initialIcon = h.button.innerHTML
-      await startCopy(h)
-      h.writes[0].resolve()
-      await pause()
-      assert(h.button.classList.contains('oe-code-btn--copied'))
-      assert(h.button.innerHTML !== initialIcon)
-      unchangedDocument(h, before)
-      await pause(1900)
-      equal(h.button.innerHTML, initialIcon)
-      assert(!h.button.classList.contains('oe-code-btn--copied'))
-      assert(h.button.parentNode === h.bar && h.bar.parentNode === h.wrapper)
-      unchangedDocument(h, before)
-    } finally { h.dispose() }
-  })
-}
+test('Code preview disposal retires pending copy feedback', async () => {
+  const h = copyFixture()
+  try {
+    const initialIcon = h.button.innerHTML
+    await startCopy(h)
+    h.renderer.destroy(h.holder)
+    h.writes[0].resolve()
+    await pause()
+    equal(h.button.innerHTML, initialIcon)
+    assert(!h.button.classList.contains(success))
+  } finally { h.dispose() }
+})
 
-for (const adopted of ['button', 'bar', 'wrapper', 'shell']) {
-  test(`Code copy ownership: pending success cannot repaint an adopted ${adopted}`, async () => {
-    const h = copyFixture(), foreign = document.createElement('aside')
-    document.body.append(foreign)
-    try {
-      const before = h.editor.save().blocks, target = h[adopted]
-      await startCopy(h)
-      foreign.append(target)
-      h.button.innerHTML = '<b>Foreign pending copy</b>'
-      h.button.classList.add('foreign-owned')
-      await pause()
-      const html = foreign.innerHTML, children = [...h.button.childNodes]
-      h.writes[0].resolve()
-      await pause()
-      unchangedDocument(h, before)
-      assert(target.parentNode === foreign)
-      equal(foreign.innerHTML, html, 'Pending copy repainted a foreign owner\'s DOM')
-      equal([...h.button.childNodes], children, 'Pending copy replaced foreign button children')
-    } finally { h.dispose(); foreign.remove() }
-  })
-}
-
-for (const adopted of ['button', 'bar', 'wrapper', 'shell']) {
-  test(`Code copy ownership: a scheduled reset cannot repaint an adopted ${adopted}`, async () => {
-    const h = copyFixture(), foreign = document.createElement('aside')
-    document.body.append(foreign)
-    try {
-      const before = h.editor.save().blocks, target = h[adopted]
-      await startCopy(h)
-      h.writes[0].resolve()
-      await pause()
-      assert(h.button.classList.contains('oe-code-btn--copied'))
-      foreign.append(target)
-      h.button.innerHTML = '<b>Foreign reset owner</b>'
-      h.button.classList.add('foreign-owned')
-      await pause()
-      const html = foreign.innerHTML, children = [...h.button.childNodes]
-      await pause(1900)
-      unchangedDocument(h, before)
-      assert(target.parentNode === foreign)
-      equal(foreign.innerHTML, html, 'Copy reset repainted a foreign owner\'s DOM')
-      equal([...h.button.childNodes], children, 'Copy reset replaced foreign button children')
-    } finally { h.dispose(); foreign.remove() }
-  })
+for (const adopted of ['button', 'bar']) {
+  for (const phase of ['pending success', 'scheduled reset']) {
+    test('Code preview ' + phase + ' leaves a moved ' + adopted + ' alone', async () => {
+      const h = copyFixture(), foreign = document.createElement('aside')
+      document.body.append(foreign)
+      try {
+        await startCopy(h)
+        if (phase === 'scheduled reset') {
+          h.writes[0].resolve()
+          await pause()
+          assert(h.button.classList.contains(success))
+        }
+        foreign.append(h[adopted])
+        h.button.innerHTML = '<b>New copy control owner</b>'
+        const html = foreign.innerHTML
+        if (phase === 'pending success') h.writes[0].resolve()
+        await pause(phase === 'scheduled reset' ? 2100 : 50)
+        equal(foreign.innerHTML, html, 'Copy feedback repainted another owner')
+      } finally { h.dispose(); foreign.remove() }
+    })
+  }
 }

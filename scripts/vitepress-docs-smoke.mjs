@@ -241,6 +241,14 @@ for (const htmlFile of htmlFiles) {
 
 assert(failures.length === 0, `Broken internal links:\n${failures.slice(0, 30).join('\n')}`)
 await access(join(distRoot, 'assets', 'site.css'))
+// Each stacked row must retain the translated name of every column.
+for (const locale of ['', 'ru']) {
+  const page = await readFile(join(distRoot, locale, 'reference/editor/plugins/attaches.html'), 'utf8')
+  const labels = [...page.matchAll(/<td\b[^>]*\bdata-label="([^"]+)"/g)].map(match => match[1])
+  const expected = locale ? ['Поле', 'Обязательное'] : ['Field', 'Required']
+  assert(expected.every(label => labels.includes(label)), `Missing mobile table headings in ${locale || 'en'} Attaches`)
+}
+
 const homeHtml = await readFile(join(distRoot, 'index.html'), 'utf8')
 assert(homeHtml.includes(withSiteBase('/assets/site.css')), 'Landing does not include its stable stylesheet entry')
 assert(homeHtml.includes('A browser-native editor for structured content'), 'English landing content is missing')
@@ -283,7 +291,7 @@ for (const factory of [
   assert(liveDemo.includes(`${factory}(`), `Homepage demo does not register the current ${factory} block definition`)
 }
 for (const inlineFactory of [
-  'createColorSwatchPlugin()', 'createMentionPlugin(', 'createColorSwatchRenderer()', 'createMentionRenderer()',
+  'createColorSwatchPlugin()', 'createMentionPlugin(', 'createColorSwatchRenderer(', 'createMentionRenderer()',
 ]) {
   assert(liveDemo.includes(inlineFactory), `Homepage demo does not use ${inlineFactory}`)
 }

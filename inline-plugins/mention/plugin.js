@@ -1,6 +1,7 @@
 // @ts-check
 import { uid } from '../../plugin-kit/index.js'
 import { invokeObserver } from '../../shared/invokeObserver.js'
+import { synchronousResult } from '../../shared/synchronousResult.js'
 import { setSafeUrlAttribute } from '../../shared/sanitize/sanitizeUrl.js'
 import { mentionWidgetSchema } from '../../shared/inlineSchemas/mention.js'
 import { containedTextRange } from '../../shared/containedTextRange.js'
@@ -21,6 +22,15 @@ function isElement(value,document){
   return !!Ctor&&value instanceof Ctor
 }
 
+/** @param {() => HTMLElement | null | undefined} render */
+function renderOptionalRow(render) {
+  try {
+    return synchronousResult(render())
+  } catch {
+    return null
+  }
+}
+
 /** @param {HTMLElement} field @param {number} offset */
 function caretRect(field,offset){
   const point=findNodeAtOffset(field,offset,'end')
@@ -31,19 +41,22 @@ function caretRect(field,offset){
   return rect&&rect.height>0?rect:null
 }
 
-function normalizeResult(raw){
-  const source=Array.isArray(raw)
-    ?raw
-    :(raw&&typeof raw==='object'&&Array.isArray(raw.items)?raw.items:[])
-  const items=source.filter(item=>(
-    item&&typeof item==='object'
-    &&(typeof item.id==='string'||(typeof item.id==='number'&&Number.isFinite(item.id)))
-    &&typeof item.name==='string'
-  ))
-  const cursor=!Array.isArray(raw)&&raw&&typeof raw==='object'&&typeof raw.nextPageUrl==='string'&&raw.nextPageUrl
-    ?raw.nextPageUrl
-    :null
-  return {items,cursor}
+function normalizeResult(raw) {
+  const page = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null
+  const source = page ? page.items : raw
+  const items = []
+  if (Array.isArray(source)) {
+    for (const item of source) {
+      if (!item || typeof item !== 'object') continue
+      const { id, name, ...metadata } = item
+      if ((typeof id === 'string' || Number.isFinite(id)) && typeof name === 'string') {
+        items.push({ ...metadata, id, name })
+      }
+    }
+  }
+  const nextPageUrl = page?.nextPageUrl
+  const cursor = typeof nextPageUrl === 'string' && nextPageUrl ? nextPageUrl : null
+  return { items, cursor }
 }
 
 /**
@@ -204,10 +217,11 @@ export function createMentionPlugin(options={}){
         }
       }
       const abortSearch=()=>{
-        searchController?.abort()
+        const retired=searchController
         searchController=null
         clearTimer()
         loadingMore=false
+        retired?.abort()
       }
       const clearAria=session=>{
         const anchor=session?.anchor
@@ -244,7 +258,6 @@ export function createMentionPlugin(options={}){
             try{entry.project(entry.context.getData())}catch{}
           }
         }
-        abortSearch()
         activeSession=null
         items=[]
         selected=0
@@ -256,6 +269,8 @@ export function createMentionPlugin(options={}){
         popupHandle=null
         popupPresentation=null
         popup=null
+        // An abort listener can synchronously reopen Mention.
+        abortSearch()
         handle?.close()
         closingPopup?.remove()
       }
@@ -273,7 +288,7 @@ export function createMentionPlugin(options={}){
         if(signal.aborted)return
         if(items.length===0){
           const text=snapshot.noResultsText??runtimeContext.t('noResults','No results')
-          const custom=snapshot.renderNoResults?.(text)
+          const custom = renderOptionalRow(() => snapshot.renderNoResults?.(text))
           if(signal.aborted)return
           if(isElement(custom,runtimeContext.ownerDocument)){
             custom.classList.add('oe-mention-no-results')
@@ -291,7 +306,7 @@ export function createMentionPlugin(options={}){
         }
 
         for(const [index,item] of items.entries()){
-          let row=snapshot.renderItem?.(item,index,index===selected)
+          let row=renderOptionalRow(() => snapshot.renderItem?.({ ...item }, index, index === selected))
           if(signal.aborted)return
           if(!isElement(row,runtimeContext.ownerDocument)){
             const button=runtimeContext.ownerDocument.createElement('button')
@@ -349,7 +364,7 @@ export function createMentionPlugin(options={}){
       const showLoading=()=>{
         const surface=popup
         if(!surface)return false
-        let loader=snapshot.renderLoading?.()
+        let loader = renderOptionalRow(() => snapshot.renderLoading?.())
         if(popup!==surface)return false
         if(!isElement(loader,runtimeContext.ownerDocument)){
           loader=runtimeContext.ownerDocument.createElement('div')
@@ -396,6 +411,8 @@ export function createMentionPlugin(options={}){
           const raw=await snapshot.searchFunction(query,nextPageUrl,{signal:controller.signal})
           if(controller.signal.aborted||session!==activeSession)return
           const normalized=normalizeResult(raw)
+          // Reading a provider's result may synchronously start another query.
+          if(controller.signal.aborted||session!==activeSession)return
           items=append?[...items,...normalized.items]:normalized.items
           cursor=normalized.cursor
           selected=Math.min(selected,Math.max(0,items.length-1))
@@ -763,11 +780,11 @@ export function createMentionPlugin(options={}){
           if(popupPresentation===presentation){
             popupPresentation=null
             popupHandle=null
-            abortSearch()
             retireRows()
             session.editEntry?.span.classList.remove('oe-ip--mention--editing')
             activeSession=null
             popup=null
+            abortSearch()
           }
         },measureAnchor)
         if(popupPresentation!==presentation){handle.close();return}
@@ -799,13 +816,13 @@ export function createMentionPlugin(options={}){
           render()
           return 'handled'
         }
-        if((event.key==='Enter'||event.key==='Tab')&&items.length){
+        if((event.key==='Enter'||(event.key==='Tab'&&!event.shiftKey))&&items.length){
           commitSelected()
           return 'handled'
         }
         if(event.key==='Escape'){
           session.cancel()
-          close()
+          close(session)
           return 'handled'
         }
         return 'pass'
@@ -856,6 +873,7 @@ export function createMentionPlugin(options={}){
       }
       runtimeContext.ownerDocument.addEventListener('compositionend',event=>{
         const session=compositionSession
+        if(session&&!ownsEvent(session.entry,event))return
         compositionSession=null
         // Changing contenteditable can end IME during a host projection or
         // read-only transition. Commit only after that phase has completed.
@@ -921,7 +939,17 @@ export function createMentionPlugin(options={}){
                 startEditSession(entry,notice.text,notice.caret)
               }
             },
-            setReadOnly(value){readOnly=value;entry.readOnly=readOnly;project(data)},
+            setReadOnly(value){
+              readOnly=value
+              entry.readOnly=readOnly
+              // A mode change may interrupt IME without compositionend.
+              if(value&&compositionSession?.entry===entry){
+                const task=compositionSession.task
+                compositionSession=null
+                task.cancel()
+              }
+              project(data)
+            },
             focus(){if(!dead&&!readOnly)span.focus()},
             destroy(){
               dead=true

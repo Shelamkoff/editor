@@ -1,4 +1,11 @@
 .oe-theme-light {
+  --oe-control-height: 44px;
+  --oe-control-height-compact: 36px;
+  --oe-control-icon-size: var(--oe-control-height-compact);
+  --oe-control-radius: 9px;
+  --oe-popup-radius: 9px;
+  --oe-dialog-radius: 18px;
+  --oe-dialog-close-size: var(--oe-control-height);
   --oe-bg: #fff;
   --oe-surface: #fafafa;
   --oe-card: #fff;
@@ -14,14 +21,15 @@
   --oe-surface-2: #f0f0f0;
   --oe-surface-elevated: #fff;
   --oe-surface-hover: #f0f0f0;
-  --oe-border-focus: #4357b4;
+  --oe-border-focus: #565656;
   --oe-input-bg: #f0f0f0;
   --oe-input-bg-hover: #e8e8e8;
+  --oe-input-bg-focus: #d2d2d2;
   --oe-selection-bg: rgba(67, 87, 180, 0.2);
   --oe-toolbar-shadow: 0 8px 24px rgba(0, 0, 0, 0.1);
 
 
-  --oe-success: #16a34a;
+  --oe-success: #166534;
   --oe-success-alpha: rgba(22, 163, 74, 0.12);
   --oe-danger: #dc2626;
   --oe-danger-light: #ef4444;

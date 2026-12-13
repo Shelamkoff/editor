@@ -1,10 +1,16 @@
 // @ts-check
 import { createVersionedDataSchema } from '../versionedDataSchema.js'
+import { isRecord } from './helpers.js'
 
+/**
+ * @param {unknown[]} items
+ * @param {string} label
+ * @returns {asserts items is import('../blockDataTypes.js').ListItem[]}
+ */
 function assertUnique(items,label){
   const ids=new Set()
   for(const item of items){
-    if(!item||typeof item!=='object'||Array.isArray(item))throw new TypeError(`${label} item must be an object`)
+    if(!isRecord(item))throw new TypeError(`${label} item must be an object`)
     if(typeof item.id!=='string'||!item.id)throw new TypeError(`${label} item id must be a non-empty string`)
     if(ids.has(item.id))throw new Error(`Duplicate ${label} item id: ${item.id}`)
     ids.add(item.id)
@@ -17,9 +23,11 @@ function createDefault(){
   return {style:'unordered',items:[{id:'item-0',text:''}]}
 }
 
+/** @type {ReturnType<typeof createVersionedDataSchema<import('../blockDataTypes.js').ListData>>} */
 export const listDataSchema=createVersionedDataSchema({
   currentVersion:2,
   createDefault,
+  /** @param {Record<string, unknown>} input @returns {import('../blockDataTypes.js').ListData} */
   normalize(input){
     if(input?.style!=='ordered'&&input?.style!=='unordered')throw new TypeError('List style must be ordered or unordered')
     if(!Array.isArray(input?.items)||input.items.length===0)throw new TypeError('List items must be a non-empty array')

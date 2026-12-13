@@ -148,11 +148,44 @@ export default defineConfig({
   title: 'Rector',
   description: 'Extensible browser-native block editor with atomic history, versioned JSON, and document rendering',
   cleanUrls: true,
+  markdown: {
+    theme: { light: 'github-light-high-contrast', dark: 'github-dark-high-contrast' },
+    config(md) {
+      // Reuse the translated column names when a table reflows on a narrow screen.
+      md.core.ruler.push('rector-table-labels', ({ tokens }) => {
+        let labels: string[] = []
+        let column = 0
+        for (const [index, token] of tokens.entries()) {
+          if (token.type === 'table_open') labels = []
+          if (token.type === 'tr_open') column = 0
+          if (token.type === 'th_open') {
+            const heading = tokens[index + 1]
+            labels.push(heading.children?.map(child => child.content).join('') || heading.content)
+          }
+          if (token.type === 'td_open') token.attrSet('data-label', labels[column++] ?? '')
+        }
+      })
+    },
+  },
   lastUpdated: true,
   appearance: 'dark',
 
   vite: {
+    plugins: [{
+      name: 'rector-theme-icons',
+      apply: 'serve',
+      config: () => ({
+        resolve: {
+          alias: [{
+            find: /^@tabler\/icons-vue$/,
+            replacement: fileURLToPath(new URL('./theme/icons.dev.mjs', import.meta.url)),
+          }],
+        },
+      }),
+    }],
     optimizeDeps: {
+      include: ['@tabler/icons-vue'],
+      entries: ['.vitepress/theme/index.ts', '.vitepress/theme/components/LiveDemo.vue'],
       // These ESM packages resolve adjacent CSS with import.meta.url.
       exclude: [
         '@shelamkoff/color-picker',
@@ -186,7 +219,7 @@ export default defineConfig({
     ...(isStaticBuild ? [['link', { rel: 'stylesheet', href: asset('/assets/site.css') }]] : []),
     ['link', { rel: 'preconnect', href: 'https://fonts.googleapis.com' }],
     ['link', { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' }],
-    ['link', { href: 'https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap', rel: 'stylesheet' }],
+    ['link', { href: 'https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap', rel: 'stylesheet', media: 'print', onload: "this.media='all'" }],
     ['meta', { name: 'theme-color', content: '#191919' }],
   ],
 
@@ -220,6 +253,7 @@ export default defineConfig({
           '/ru/reference/': referenceSidebarRu,
         },
         outlineTitle: 'Содержание',
+        skipToContentLabel: 'Перейти к содержанию',
         docFooter: { prev: 'Назад', next: 'Далее' },
         darkModeSwitchLabel: 'Тема',
         sidebarMenuLabel: 'Меню',

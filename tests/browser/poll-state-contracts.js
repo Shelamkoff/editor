@@ -33,6 +33,7 @@ function mount({ seed, remote = true, nativeInput = false, resultsMode = 'always
     },
   }
   const definition = createPollPlugin({
+    allowVoting: true,
     injectStyles: false,
     ...(remote ? { dataSource } : {}),
     compareRevisions: (next, current) => Number(next) - Number(current),

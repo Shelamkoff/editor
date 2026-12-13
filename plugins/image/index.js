@@ -1,8 +1,11 @@
 // @ts-check
+import { mediaLabel } from '../../shared/mediaLabel.js'
+import { escapeHtml } from '../../shared/sanitize/escapeHtml.js'
 import { snapshotConfigRecords } from '../shared/configRecords.js'
 import { setSanitizedHtml, setSafeUrlAttribute } from '../../plugin-kit/index.js'
 import { insertTrustedHtml, setTrustedHtml } from '../../shared/sanitize/sanitizeHtml.js'
 import { imageDataSchema } from '../../shared/blockSchemas/image.js'
+import { isRichTextEmpty } from '../../shared/richTextEmpty.js'
 import { retainControlFocus } from '../shared/retainControlFocus.js'
 import { acceptsTextPayload, richTextFromPayload } from '../shared/textConversion.js'
 import { createTextSelectionSlice } from '../shared/textSelectionSlice.js'
@@ -16,6 +19,9 @@ import { ICON, ICON_SELECT, ICON_SETTINGS, ICON_REPLACE, ICON_TRASH, ICON_UPLOAD
 import { createMediaDropzone } from '../shared/mediaDropzone.js'
 import { createPluginLayer } from '../shared/layer.js'
 import { createPluginPanelPositioner } from '../shared/positionPluginPanel.js'
+
+/** @import { BlockPluginRuntime, BlockPluginRuntimeContext, ConversionCapability, DataTask, EmptyCapability, PasteCapability, SettingsPanelContext } from '../../plugin-kit/types.js' */
+/** @import { ImageData as ImageBlockData } from '../../shared/blockDataTypes.js' */
 
 const editorStyles=new URL('./image.css',import.meta.url).href
 const sourceEditorStyles=new URL('../shared/sourceEditor.css',import.meta.url).href
@@ -42,9 +48,10 @@ async function resolveImageFile(uploadFile,file,onResolve,signal,ownerDocument){
 }
 
 
+/** @param {string} key @param {string} fallback */
 function imageLabel(key,fallback){return Object.freeze({key,fallback})}
 
-/** @param {import('../../plugin-kit/types').SettingsPanelContext<any>} context
+/** @param {SettingsPanelContext<Required<ImageBlockData>>} context
  * @param {AbortSignal} signal
  * @param {HTMLElement} focusOwner
  */
@@ -55,13 +62,16 @@ function renderImageSettings(context,signal,focusOwner){
   // The same form is regenerated during both settings changes and block
   // projection. Old inputs may no longer authorize canonical mutations.
   const AbortControllerCtor=document.defaultView?.AbortController??AbortController
+  /** @type {AbortController | null} */
   let fieldsController=null
   signal.addEventListener('abort',()=>fieldsController?.abort(),{once:true})
+  /** @type {typeof context.updateData} */
   const commit=producer=>{
     if(signal.aborted)return
     context.updateData(producer)
     if(!signal.aborted)render()
   }
+  /** @param {string} label @param {HTMLElement} control */
   const row=(label,control)=>{
     const wrapper=document.createElement('label')
     wrapper.className='oe-image__style-label'
@@ -70,6 +80,7 @@ function renderImageSettings(context,signal,focusOwner){
     wrapper.append(text,control)
     return wrapper
   }
+  /** @param {string} title @param {HTMLElement[][]} rows */
   const group=(title,rows)=>{
     const element=document.createElement('div')
     element.className='oe-image__style-group'
@@ -85,10 +96,17 @@ function renderImageSettings(context,signal,focusOwner){
     }
     return element
   }
+  /** @param {HTMLInputElement | HTMLSelectElement} element @param {() => void} onChange */
   const listenChange=(element,onChange)=>{
     element.addEventListener('change',()=>retainControlFocus(focusOwner,onChange,element),
-      {signal:fieldsController.signal})
+      {signal:fieldsController?.signal})
   }
+  /** @typedef {{type?:string, placeholder?:string, disabled?:boolean}} StyleInputOptions */
+  /**
+   * @param {string} value
+   * @param {(value: string, element: HTMLInputElement) => void} onChange
+   * @param {StyleInputOptions} [options]
+   */
   const input=(value,onChange,{type='text',placeholder='',disabled=false}={})=>{
     const element=document.createElement('input')
     element.type=type
@@ -99,6 +117,11 @@ function renderImageSettings(context,signal,focusOwner){
     listenChange(element,()=>onChange(element.value,element))
     return element
   }
+  /**
+   * @param {string} value
+   * @param {readonly string[]} values
+   * @param {(value: string) => void} onChange
+   */
   const select=(value,values,onChange)=>{
     const element=document.createElement('select')
     element.className='oe-image__style-input'
@@ -112,6 +135,7 @@ function renderImageSettings(context,signal,focusOwner){
     listenChange(element,()=>onChange(element.value))
     return element
   }
+  /** @param {boolean} checked @param {(checked: boolean) => void} onChange */
   const checkbox=(checked,onChange)=>{
     const element=document.createElement('input')
     element.type='checkbox'
@@ -120,6 +144,7 @@ function renderImageSettings(context,signal,focusOwner){
     listenChange(element,()=>onChange(element.checked))
     return element
   }
+  /** @param {string} key @param {string} value */
   const updateStyle=(key,value)=>commit(current=>{
     const styles={...current.styles}
     if(String(value).trim())styles[key]=String(value).trim()
@@ -135,14 +160,32 @@ function renderImageSettings(context,signal,focusOwner){
     const styles=data.styles??{}
     root.replaceChildren()
 
+    /** @param {string} key @param {string} fallback */
     const text=(key,fallback)=>context.t(imageLabel(key,fallback))
+    /**
+     * @param {'expanded' | 'withBackground' | 'withBorder'} key
+     * @param {string} label
+     * @param {string} fallback
+     */
     const toggle=(key,label,fallback)=>row(text(label,fallback),checkbox(data[key]===true,
       value=>commit(current=>({...current,[key]:value}))))
+    /**
+     * @param {string} key
+     * @param {string} label
+     * @param {string} fallback
+     * @param {StyleInputOptions} [options]
+     */
     const styleInput=(key,label,fallback,options)=>{
       const current=styles[key]??''
       const value=options?.type==='color'?(current||'#000000'):current
       return row(text(label,fallback),input(value,next=>updateStyle(key,next),options))
     }
+    /**
+     * @param {string} key
+     * @param {string} label
+     * @param {string} fallback
+     * @param {readonly string[]} values
+     */
     const styleSelect=(key,label,fallback,values)=>row(text(label,fallback),
       select(styles[key]??'',values,value=>updateStyle(key,value)))
     const widthOptions={disabled:data.expanded===true}
@@ -197,16 +240,18 @@ export function createImagePlugin(config={}){
   const capabilities=Object.freeze({
     selectionSlice:createTextSelectionSlice(imageDataSchema),
     clipboard:createTextClipboardSlice(imageDataSchema),
-    empty:Object.freeze({isEmpty:data=>!data.file.url}),
-    conversion:Object.freeze({
+    empty:Object.freeze(/** @satisfies {EmptyCapability<Required<ImageBlockData>>} */ ({
+      isEmpty:(data,context)=>!data.file.url&&isRichTextEmpty(data.caption,context),
+    })),
+    conversion:Object.freeze(/** @satisfies {ConversionCapability<Required<ImageBlockData>>} */ ({
       selectionMode:'single',
       export:data=>({kind:'rich-text',data:{text:data.caption}}),
       canImport:acceptsTextPayload,
       import(payload){
         return {...imageDataSchema.createDefault(),caption:richTextFromPayload(payload)}
       },
-    }),
-    paste:Object.freeze({
+    })),
+    paste:Object.freeze(/** @satisfies {PasteCapability<Required<ImageBlockData>>} */ ({
       accepts(input){
         if(input.kind==='file')return isSupportedImageFile(input.file)
         return input.kind==='text'&&/^https?:\/\/\S+\.(?:gif|jpe?g|png|svg|webp)(?:\?\S*)?$/i.test(input.text)
@@ -221,16 +266,17 @@ export function createImagePlugin(config={}){
         await resolveImageFile(snapshot.uploadFile,input.file,value=>{box.value=value},context.signal,context.ownerDocument)
         const result=box.value
         if(context.signal.aborted||!result||!result.url)return null
+        const alt=result.alt
         return {
           kind:/** @type {'block'} */('block'),
           data:{
             ...imageDataSchema.createDefault(),
             file:{url:result.url},
-            caption:typeof result.alt==='string'?result.alt:'',
+            caption:typeof alt==='string'?escapeHtml(alt):'',
           },
         }
       },
-    }),
+    })),
   })
 
   return Object.freeze({
@@ -240,6 +286,10 @@ export function createImagePlugin(config={}){
     styles:Object.freeze(styles),
     schema:imageDataSchema,
     capabilities,
+    /**
+     * @param {BlockPluginRuntimeContext} runtimeContext
+     * @returns {BlockPluginRuntime<Required<ImageBlockData>>}
+     */
     setup(runtimeContext){
       let destroyed=false
       return {
@@ -274,6 +324,7 @@ export function createImagePlugin(config={}){
           const sourceView=document.createElement('div')
           sourceView.className=CSS.actionsView
           sourceView.hidden=true
+          /** @param {string} label @param {string} icon */
           const action=(label,icon)=>{
             const button=document.createElement('button')
             button.type='button';button.className=CSS.actionBtn
@@ -299,8 +350,11 @@ export function createImagePlugin(config={}){
             positioner.open()
             settings.focus({preventScroll:true})
           },{signal:context.signal})
-          document.addEventListener('click',event=>{if(!dropdown.contains(event.target))closeSettings()},{signal:context.signal})
-          dropdown.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeSettings();settings.focus()}},{signal:context.signal})
+          document.addEventListener('click',event=>{if(!dropdown.contains(/** @type {Node | null} */ (event.target)))closeSettings()},{signal:context.signal})
+          dropdown.addEventListener('keydown',event=>{
+            if(event.key!=='Escape'||event.isComposing||event.keyCode===229)return
+            event.preventDefault();event.stopPropagation();closeSettings();settings.focus()
+          },{signal:context.signal})
           const replace=document.createElement('button')
           replace.type='button'
           replace.className=CSS.actionBtn
@@ -343,7 +397,10 @@ export function createImagePlugin(config={}){
           }
           let readOnly=context.isReadOnly()
           let dead=false
+          /** @typedef {DataTask<Required<ImageBlockData>>} ImageTask */
+          /** @type {ImageTask | null} */
           let currentTask=null
+          /** @type {AbortController | null} */
           let settingsController=null
           context.signal.addEventListener('abort',()=>settingsController?.abort(),{once:true})
 
@@ -351,7 +408,7 @@ export function createImagePlugin(config={}){
             &&image.parentNode===container&&container.parentNode===wrapper
           const updateAlternativeText=()=>{
             if(!ownsCaptionImage())return
-            const alt=caption.textContent?.trim()??''
+            const alt=mediaLabel(caption).trim()
             if(ownsCaptionImage())image.alt=alt
           }
           const applyStyles=()=>{
@@ -361,11 +418,11 @@ export function createImagePlugin(config={}){
             image.style.cssText=''
             container.style.cssText=''
             const styles=data.styles??{}
-            for(const key of ['objectFit','objectPosition','height','maxHeight','minHeight']){
+            for(const key of /** @type {const} */ (['objectFit','objectPosition','height','maxHeight','minHeight'])){
               if(styles[key])image.style[key]=styles[key]
             }
             if(!data.expanded){
-              for(const key of ['width','maxWidth','minWidth'])if(styles[key])image.style[key]=styles[key]
+              for(const key of /** @type {const} */ (['width','maxWidth','minWidth']))if(styles[key])image.style[key]=styles[key]
             }
             if(styles.borderStyle&&styles.borderStyle!=='none'){
               image.style.borderStyle=styles.borderStyle
@@ -375,7 +432,12 @@ export function createImagePlugin(config={}){
             if(styles.borderRadius)image.style.borderRadius=styles.borderRadius
             if(data.withBackground&&styles.backgroundColor)container.style.backgroundColor=styles.backgroundColor
           }
+          /**
+           * @param {Readonly<Required<ImageBlockData>>} next
+           * @param {Readonly<Required<ImageBlockData>>} [previousCanonical]
+           */
           const project=(next,previousCanonical)=>{
+            if(currentTask&&data.file.url!==next.file.url)cancelSource()
             settingsController?.abort()
             const SettingsAbortController=document.defaultView?.AbortController??AbortController
             settingsController=new SettingsAbortController()
@@ -402,6 +464,7 @@ export function createImagePlugin(config={}){
             updateAlternativeText()
             applyStyles()
           }
+          /** @type {typeof context.updateData} */
           const updateData=producer=>{
             retainControlFocus(wrapper,()=>context.updateData(producer))
           }
@@ -425,20 +488,32 @@ export function createImagePlugin(config={}){
             wrapper.classList.add(CSS.loading)
             return task
           }
+          /** @param {ImageTask} task */
           const finishTask=task=>{
             if(currentTask===task)cancelSource()
             else task.cancel()
           }
+          /** @param {ImageTask} task @param {ImageSourceResult | null} result */
           const finishSource=(task,result)=>{
             if(dead||readOnly||task.signal.aborted||currentTask!==task)return false
             const url=sanitizeMediaUrl(result?.url??'')
-            if(!url)return false
-            return retainControlFocus(wrapper,()=>task.commit(current=>({
-              ...current,
-              file:{url},
-              caption:current.caption||(typeof result?.alt==='string'?result.alt:''),
-            })))
+            if(!url||task.signal.aborted||currentTask!==task)return false
+            const alt=context.getData().caption?undefined:result?.alt
+            const sourceCaption=typeof alt==='string'?escapeHtml(alt):''
+            return retainControlFocus(wrapper,()=>{
+              // The accepted file will project synchronously. Its own URL
+              // change must not cancel this successful task.
+              if(dead||readOnly||task.signal.aborted||currentTask!==task)return false
+              currentTask=null
+              wrapper.classList.remove(CSS.loading)
+              return task.commit(current=>({
+                ...current,
+                file:{url},
+                caption:current.caption||sourceCaption,
+              }))
+            })
           }
+          /** @param {typeof snapshot.actions[number]} action */
           const runCustomAction=async action=>{
             if(readOnly||dead)return
             const task=beginTask()
@@ -452,6 +527,7 @@ export function createImagePlugin(config={}){
               finishTask(task)
             }
           }
+          /** @param {File} file */
           const uploadFile=async file=>{
             if(readOnly||!isSupportedImageFile(file))return
             const task=beginTask()

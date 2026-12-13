@@ -11,9 +11,20 @@ import { plainTextTemplate } from '../../../tests/helpers/plainTextTemplate.js'
 // and disposal assertions below use the real renderer factory, not a mock.
 function ownerDocument() {
   const doc = { defaultView: { AbortController } }
+  function remove() {
+    const parent = this.parentNode
+    if (parent) { parent.childNodes.splice(parent.childNodes.indexOf(this), 1); this.parentNode = null }
+  }
+  doc.createTextNode = text => ({ nodeType: 3, ownerDocument: doc, parentNode: null, textContent: String(text), remove })
   doc.createElement = tag => tag === 'template' ? plainTextTemplate(doc) : ({
-    tagName: tag, ownerDocument: doc, children: [], style: {}, attributes: {}, dataset: {},
-    get childNodes() { return this.children },
+    tagName: tag, ownerDocument: doc, childNodes: [], style: {}, attributes: {}, dataset: {}, remove,
+    get children() { return this.childNodes.filter(node => node.nodeType !== 3) },
+    get innerHTML() { return this.html },
+    set innerHTML(value) {
+      this.html = String(value)
+      this.replaceChildren()
+      if (this.html.startsWith('<svg ')) this.appendChild(doc.createElement('svg'))
+    },
     classList: { add() {}, remove() {}, toggle() {} }, listeners: new Map(),
     setAttribute(name, value) { this.attributes[name] = value },
     removeAttribute(name) { delete this.attributes[name] },
@@ -21,27 +32,25 @@ function ownerDocument() {
       if (name.startsWith('data-')) return this.dataset[name.slice(5).replace(/-([a-z])/g, (_match, letter) => letter.toUpperCase())] ?? null
       return this.attributes[name] ?? null
     },
-    remove() {
-      const parent = this.parentNode
-      if (parent) { parent.children.splice(parent.children.indexOf(this), 1); this.parentNode = null }
-    },
     replaceChildren(...children) {
-      for (const child of this.children) child.parentNode = null
-      this.children = []; this.append(...children)
+      for (const child of this.childNodes) child.parentNode = null
+      this.childNodes = []; this.append(...children)
     },
-    append(...children) { for (const child of children) this.appendChild(child) },
+    append(...children) {
+      for (const child of children) this.appendChild(typeof child === 'string' ? doc.createTextNode(child) : child)
+    },
     appendChild(child) {
       if (child.nodeType === 11) {
         for (const node of [...child.childNodes]) this.appendChild(node)
       } else {
-        child.remove?.(); this.children.push(child); child.parentNode = this
+        child.remove?.(); this.childNodes.push(child); child.parentNode = this
       }
       return child
     },
     querySelectorAll(selector) {
       const result = []
       const visit = node => {
-        if (node.className?.split(' ').includes(selector.slice(1))) result.push(node)
+        if (selector.startsWith('.') ? node.className?.split(' ').includes(selector.slice(1)) : node.tagName === selector) result.push(node)
         node.children?.forEach(visit)
       }
       this.children.forEach(visit)
@@ -50,7 +59,7 @@ function ownerDocument() {
     querySelector(selector) { return this.querySelectorAll(selector)[0] || null },
     replaceWith(next) {
       const parent = this.parentNode
-      if (parent) { parent.children[parent.children.indexOf(this)] = next; next.parentNode = parent }
+      if (parent) { parent.childNodes[parent.childNodes.indexOf(this)] = next; next.parentNode = parent }
     },
     addEventListener(name, callback) { this.listeners.set(name, callback) },
     removeEventListener(name, callback) { if (this.listeners.get(name) === callback) this.listeners.delete(name) },
@@ -1054,6 +1063,7 @@ test('editor Poll never dispatches a ballot retired during its pre-submit canoni
   let beforeRead, poll
   const loads = [], subscriptions = [], votes = [], errors = [], writes = []
   poll = editorPoll({
+    allowVoting: true,
     dataSource: {
       async load(request) {
         loads.push(request)
@@ -1108,6 +1118,7 @@ for (const outcome of ['fulfilled', 'rejected']) {
   test('editor Poll keeps its successor ballot when a replaced poll vote is ' + outcome, async t => {
     const loads = [], subscriptions = [], votes = [], errors = [], writes = []
     const poll = editorPoll({
+      allowVoting: true,
       dataSource: {
         async load(request) {
           loads.push(request)
@@ -1169,7 +1180,7 @@ for (const outcome of ['fulfilled', 'rejected']) {
 for (const surface of ['editor', 'renderer']) {
   const prefix = surface === 'editor' ? 'oe' : 'test'
   const open = (config, data, writes) => surface === 'editor'
-    ? editorPoll(config, data, { readOnly: false, onWrite: () => writes.push('unexpected document write') })
+    ? editorPoll({ ...config, allowVoting: true }, data, { readOnly: false, onWrite: () => writes.push('unexpected document write') })
     : mounted(config, data)
   const close = poll => {
     if (poll.renderer) poll.renderer.destroy(poll.element)

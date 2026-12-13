@@ -6,6 +6,8 @@ import { headingDataSchema } from '../../shared/blockSchemas/heading.js'
 import { acceptsTextPayload, richTextFromPayload } from '../shared/textConversion.js'
 import { HEADING_ICON, HEADING_LEVELS, HEADING_STYLES } from './metadata.js'
 
+export { HEADING_LEVELS }
+
 function levelLabel(level){
   const item=HEADING_LEVELS.find(entry=>entry.level===level)
   return item??HEADING_LEVELS[0]

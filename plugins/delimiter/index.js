@@ -11,7 +11,7 @@ const ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" vie
  * @returns {import('../../plugin-kit/types').BlockPluginDefinition<Record<string, never>>}
  */
 export function createDelimiterPlugin(config = {}) {
-  return Object.freeze({
+  return Object.freeze(/** @satisfies {import('../../plugin-kit/types').BlockPluginDefinition<Record<string, never>>} */ ({
     type: 'delimiter',
     label: Object.freeze({ key: 'title', fallback: 'Delimiter' }),
     icon: ICON,
@@ -47,5 +47,5 @@ export function createDelimiterPlugin(config = {}) {
         },
       }
     },
-  })
+  }))
 }

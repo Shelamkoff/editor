@@ -92,6 +92,8 @@ test('Code lazy highlight ownership: an adopted source textarea cannot supply a 
   try {
     const before = h.editor.save().blocks, html = h.code.innerHTML, children = [...h.code.childNodes]
     equal(h.code.children.length, 0, 'The fixture did not enter the pending lazy-load path')
+    const parent = h.surface.parentNode
+    assert(h.wrapper.contains(h.surface), 'Missing initial code surface')
     foreign.append(h.textarea)
     h.textarea.value = 'Foreign text'
     await h.loaded()
@@ -99,7 +101,8 @@ test('Code lazy highlight ownership: an adopted source textarea cannot supply a 
     unchangedDocument(h, before)
     assert(h.textarea.parentNode === foreign)
     equal(h.textarea.value, 'Foreign text')
-    assert(h.code.parentNode === h.pre && h.pre.parentNode === h.surface && h.surface.parentNode === h.wrapper)
+    assert(h.code.parentNode === h.pre && h.pre.parentNode === h.surface && h.surface.parentNode === parent)
+    assert(h.wrapper.contains(h.surface), 'Code surface left its original wrapper')
     equal(h.code.innerHTML, html, 'Lazy highlighting borrowed the adopted textarea\'s source')
     equal([...h.code.childNodes], children, 'An adopted source replaced the current code view')
   } finally { h.dispose(); foreign.remove() }

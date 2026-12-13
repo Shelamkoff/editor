@@ -168,6 +168,30 @@ test('an inert block still rejects a malformed payload for a registered widget',
 })
 
 for (const operation of ['renderBlock', 'render', 'renderTo']) {
+  test(operation + ' checks a registered version before reading the block data property', async () => {
+    const { EditorRenderer } = await import('./index.js')
+    const { renderer, issues, projected } = fixture(EditorRenderer)
+    let reads = 0
+    const block = {
+      id: 'mismatch', type: 'strict-version', dataVersion: 99,
+      get data() {
+        reads++
+        throw new Error('incompatible data')
+      },
+    }
+    const document = { version: '2.0.0', blocks: [block] }
+    try {
+      assert.throws(() => {
+        if (operation === 'renderBlock') renderer.renderBlock(block)
+        else if (operation === 'render') renderer.render(document)
+        else renderer.renderTo(document, ownerDocument.createElement('main'))
+      }, error => error.name === 'InvalidBlockDataError' && error.cause instanceof RangeError)
+      assert.equal(reads, 0)
+      assert.deepEqual(issues.map(issue => issue.reason), ['unsupported-data-version'])
+      assert.equal(projected(), 0)
+    } finally { renderer.destroy() }
+  })
+
   for (const revisioned of [false, true]) {
     test(operation + ' rejects a registered mismatched version before traversing private payload (' +
       (revisioned ? 'producer revision' : 'unrevisioned') + ')', async () => {

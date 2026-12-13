@@ -21,7 +21,9 @@ import { spoilerDataSchema } from './spoiler.js'
 import { pollDataSchema } from './poll.js'
 import { personDataSchema } from './person.js'
 
-const schemas = new Map([
+// Give the heterogeneous list a common schema type before Map infers its entries.
+/** @type {[string, ReturnType<typeof import('../versionedDataSchema.js').createVersionedDataSchema<object>>][]} */
+const definitions = [
   ['paragraph', paragraphDataSchema],
   ['heading', headingDataSchema],
   ['list', listDataSchema],
@@ -43,8 +45,20 @@ const schemas = new Map([
   ['spoiler', spoilerDataSchema],
   ['poll', pollDataSchema],
   ['person', personDataSchema],
-])
+]
+const schemas = new Map(definitions)
 
+/**
+ * @template {import('../blockDataTypes.js').BlockType} T
+ * @overload
+ * @param {T} type
+ * @returns {ReturnType<typeof import('../versionedDataSchema.js').createVersionedDataSchema<Extract<import('../blockDataTypes.js').Block, {type: T}>['data']>>}
+ */
+/**
+ * @overload
+ * @param {string} type
+ * @returns {ReturnType<typeof import('../versionedDataSchema.js').createVersionedDataSchema<object>> | undefined}
+ */
 /**
  * Return the canonical built-in data schema shared by editor plugins and
  * renderer registrations.

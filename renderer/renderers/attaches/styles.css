@@ -32,7 +32,7 @@
   color: var(--er-text-3, #999);
   transition: transform 0.2s;
 }
-.editor-attaches__chevron:focus-visible { outline: 2px solid var(--er-accent); outline-offset: 2px; }
+.editor-attaches__chevron:focus-visible { outline: 2px solid var(--er-focus-ring, #aeaeae); outline-offset: 2px; }
 .editor-attaches__chevron--open { transform: rotate(180deg); }
 
 .editor-attaches__group-body {
@@ -102,6 +102,9 @@
 .editor-attaches__pills { display: flex; flex-wrap: wrap; gap: 6px; }
 
 .editor-attaches__pill {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
   display: inline-flex; align-items: center; gap: 8px;
   padding: 6px 14px 6px 10px;
   border-radius: 20px;
@@ -112,6 +115,8 @@
   transition: border-color 0.15s, background 0.15s;
 }
 .editor-attaches__pill:hover { border-color: var(--er-border-hover, #d0d0d4); background: var(--er-surface-hover); }
+
+.editor-attaches__pill-icon + span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 .editor-attaches__pill-icon { display: flex; align-items: center; color: var(--er-text-3, #999); flex-shrink: 0; }
 

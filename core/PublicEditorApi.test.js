@@ -460,7 +460,7 @@ test('public insert selects its inserted block when no later author decision exi
 
 // Exercise the actual runtime, view and interaction state through the public
 // handle. Only DOM reconciliation/focus and composition lifetime are ports.
-function integratedPublicApi(t) {
+function integratedPublicApi(t, { onChange, selection } = {}) {
   const schema = createVersionedDataSchema({ currentVersion: 1,
     createDefault: () => ({ text: '' }), normalize: data => ({ text: data.text }) })
   const definition = { type: 'paragraph', schema }
@@ -471,9 +471,14 @@ function integratedPublicApi(t) {
     registry: { defaultBlockType: 'paragraph', hasBlock: type => type === 'paragraph',
       getBlockDefinition: type => type === 'paragraph' ? definition : undefined },
     data: { version: '2.0.0', blocks }, createId: () => `fresh-${++serial}`,
+    selection: selection && {
+      ...selection,
+      get interactionVersion() { return interaction.explicitCurrentVersion },
+    },
+    onCommit: event => interaction.reconcile({ changes: event.changes }),
   })
   const reconciler = { getElement: () => null, focus: () => false }
-  const interaction = new InteractionState({ runtime, reconciler })
+  const interaction = new InteractionState({ runtime, reconciler, onChange })
   const view = new EditorViewModel({ runtime, reconciler, interaction, selection: {} })
   const api = new EditorBlocksApi({ runtime, view, isDestroyed: () => destroyed })
   const editor = new EditorHandle({ runtime, view, blocks: api,
@@ -509,6 +514,185 @@ test('read-only public handle preserves host authoring and its history while den
   for (let i = 0; i < 4; i++) assert.equal(editor.redo(), true)
   assert.deepEqual(editor.save().blocks, after)
   assert.equal(editor.canRedo, false)
+})
+
+test('switching modes retires queued Undo and Redo caret writes even if the native range survives', async t => {
+  const point = { blockId: 'a', fieldKey: 'text', offset: 1 }
+  const bookmark = { anchor: point, focus: point }
+  const writes = []
+  const { editor, api } = integratedPublicApi(t, { selection: {
+    capture: () => bookmark,
+    restore(value) { writes.push(value); return true },
+  } })
+  api.update('a', () => ({ data: { text: 'Edited' } }))
+  assert.equal(editor.undo(), true)
+  assert.deepEqual(writes, [bookmark])
+  editor.setReadOnly(true)
+  await Promise.resolve()
+  assert.deepEqual(writes, [bookmark], 'Undo wrote a caret into the read-only editor')
+  assert.equal(api.get('a').data.text, 'A')
+  editor.setReadOnly(false)
+  assert.equal(editor.redo(), true)
+  assert.deepEqual(writes, [bookmark, bookmark])
+  editor.setReadOnly(true)
+  editor.setReadOnly(false)
+  await Promise.resolve()
+  assert.deepEqual(writes, [bookmark, bookmark], 'Redo reclaimed the caret after the mode round trip')
+  assert.equal(api.get('a').data.text, 'Edited')
+  assert.deepEqual([editor.canUndo, editor.canRedo], [true, false])
+})
+
+test('a new block selection supersedes pending history restores even when the native range is unchanged', async t => {
+  const bookmark = {
+    anchor: { blockId: 'a', fieldKey: 'text', offset: 0 },
+    focus: { blockId: 'c', fieldKey: 'text', offset: 1 },
+  }
+  const writes = []
+  const { editor, api } = integratedPublicApi(t, { selection: {
+    capture: () => bookmark,
+    restore(value) { writes.push(value); return true },
+  } })
+  api.update('b', () => ({ data: { text: 'Edited' } }))
+  assert.equal(editor.undo(), true)
+  api.select(['c'])
+  await Promise.resolve()
+  assert.deepEqual(api.selectedIds(), ['c'])
+  assert.deepEqual(writes, [bookmark], 'Undo reapplied its earlier cross-block selection')
+  assert.equal(editor.redo(), true)
+  api.clearSelection()
+  await Promise.resolve()
+  assert.deepEqual(api.selectedIds(), [])
+  assert.deepEqual(writes, [bookmark, bookmark], 'Redo reapplied a selection the host cleared')
+})
+
+test('an update cannot overwrite a replacement document that reuses its block ID and type', t => {
+  const { editor, api, blocks, makeBlock } = integratedPublicApi(t)
+  const replacement = { version: '2.0.0', blocks: [makeBlock('a', 'Replacement')] }
+  assert.throws(() => api.update('a', current => {
+    api.remove('a')
+    editor.render(replacement)
+    return { data: { text: current.data.text + ' stale' } }
+  }), /target changed during its producer/)
+  assert.deepEqual(editor.save().blocks, blocks)
+  assert.equal(editor.canUndo, false)
+  editor.render(replacement)
+  api.update('a', current => ({ data: { text: current.data.text + ' edited' } }))
+  assert.equal(api.get('a').data.text, 'Replacement edited')
+  editor.undo()
+  assert.deepEqual(editor.save().blocks, replacement.blocks)
+})
+
+test('a caught nested failure prevents another producer from running against the rejected draft', t => {
+  const { editor, api, blocks } = integratedPublicApi(t)
+  api.update('c', () => ({ data: { text: 'Saved' } }))
+  editor.undo()
+  const failures = []
+  let ran = false
+  try {
+    api.update('a', () => {
+      try { api.update('b', () => { throw false }) } catch (error) { failures.push(error) }
+      try {
+        api.update('c', () => {
+          ran = true
+          return { data: { text: 'Discard' } }
+        })
+      } catch (error) { failures.push(error) }
+      return { data: { text: 'Discard outer' } }
+    })
+  } catch (error) { failures.push(error) }
+  assert.equal(ran, false)
+  assert.deepEqual(failures, [false, false, false])
+  assert.deepEqual(editor.save().blocks, blocks)
+  assert.equal(editor.redo(), true)
+  assert.equal(api.get('c').data.text, 'Saved')
+})
+
+test('a nested removal cannot change the current block or notify observers before commit', t => {
+  const events = []
+  const { editor, api, blocks } = integratedPublicApi(t, { onChange: ({ currentId }) => events.push(currentId) })
+  let during
+  const stop = new Error('Cancel the outer edit')
+  assert.throws(() => api.update('c', () => {
+    api.remove('a')
+    during = [api.currentId, api.at(0).id]
+    throw stop
+  }), error => error === stop)
+  assert.deepEqual(during, ['a', 'a'])
+  assert.deepEqual(editor.save().blocks, blocks)
+  assert.equal(api.currentId, 'a')
+  assert.deepEqual(events, [])
+  assert.equal(editor.canUndo, false)
+  api.remove('a')
+  assert.equal(api.currentId, 'b')
+  assert.deepEqual(events, ['b'])
+})
+
+test('removing the current middle block publishes only its surviving neighbor, including on Redo', t => {
+  const events = []
+  const { editor, api } = integratedPublicApi(t, { onChange: ({ currentId }) => events.push(currentId) })
+  api.setCurrent('b')
+  api.remove('b')
+  assert.equal(api.currentId, 'c')
+  assert.deepEqual(events, ['b', 'c'])
+
+  assert.equal(editor.undo(), true)
+  api.setCurrent('b')
+  assert.equal(editor.redo(), true)
+  assert.equal(api.currentId, 'c')
+  assert.deepEqual(events, ['b', 'c', 'b', 'c'])
+})
+
+test('editing another block in the same action keeps the neighbor of the removed current block', t => {
+  const { editor, api, blocks } = integratedPublicApi(t)
+  api.setCurrent('b')
+  api.update('a', () => {
+    api.remove('b')
+    assert.equal(api.currentId, 'b')
+    return { data: { text: 'Updated A' } }
+  })
+  assert.equal(api.currentId, 'c')
+  assert.deepEqual(api.list().map(block => block.data.text), ['Updated A', 'C'])
+  assert.equal(editor.undo(), true)
+  assert.deepEqual(editor.save().blocks, blocks)
+  assert.equal(editor.canUndo, false)
+  api.setCurrent('b')
+  assert.equal(editor.redo(), true)
+  assert.equal(api.currentId, 'c')
+})
+
+test('removing the current block and its predecessor together keeps the next survivor on Redo', t => {
+  const events = []
+  const { editor, api } = integratedPublicApi(t, { onChange: ({ currentId }) => events.push(currentId) })
+  const last = api.insert({ type: 'paragraph', data: { text: 'D' } })
+  api.setCurrent('c')
+  api.update('a', () => {
+    api.remove('c')
+    api.remove('b')
+    return {}
+  })
+  assert.equal(api.currentId, last)
+  assert.deepEqual(api.list().map(block => block.data.text), ['A', 'D'])
+  assert.equal(editor.undo(), true)
+  assert.deepEqual(api.list().map(block => block.data.text), ['A', 'B', 'C', 'D'])
+  api.setCurrent('c')
+  assert.equal(editor.redo(), true)
+  assert.equal(api.currentId, last)
+  assert.deepEqual(events, [last, 'c', last, 'c', last])
+})
+
+test('selection observers receive reordered and removed block IDs through edits and history', t => {
+  const events = []
+  const { editor, api } = integratedPublicApi(t, { onChange: ({ selectedIds }) => events.push(selectedIds) })
+  api.select(['c', 'a', 'c'])
+  api.move('c', 0)
+  assert.equal(editor.undo(), true)
+  assert.equal(editor.redo(), true)
+  api.move('b', 0)
+  api.remove('c')
+  api.clearSelection()
+  assert.deepEqual(events, [
+    ['a', 'c'], ['c', 'a'], ['a', 'c'], ['c', 'a'], ['a'], [],
+  ])
 })
 
 test('public structural edits reconcile current and selected block identities across document replacements and history', t => {

@@ -1533,3 +1533,49 @@ test('failed inline registration releases provisional resources without touching
     assert.deepEqual(doc.links, [])
   } finally { live.destroy(); retry?.destroy() }
 })
+
+for (const kind of ['block', 'inline']) {
+  test('failed ' + kind + ' registration revokes ownership before disposing incomplete and registered runtimes', () => {
+    const events = []
+    const active = {
+      ...blockDefinition('paragraph'),
+      setup({ signal }) {
+        signal.addEventListener('abort', () => events.push('abort'), { once: true })
+        return {
+          create() { throw new Error('must not mount') },
+          destroy() { events.push('active:' + signal.aborted) },
+        }
+      },
+    }
+    const incomplete = {
+      ...(kind === 'block' ? blockDefinition('bad') : inlineDefinition('bad')),
+      setup({ signal }) {
+        return {
+          destroy() {
+            events.push('incomplete:' + signal.aborted)
+            throw new Error('cleanup failure')
+          },
+        }
+      },
+    }
+    assert.throws(() => new ExtensionRegistry({
+      ownerDocument: documentStub(),
+      blocks: kind === 'block' ? [active, incomplete] : [active],
+      inline: kind === 'inline' ? [incomplete] : [],
+    }), /create must be a function/)
+    assert.deepEqual(events, ['abort', 'incomplete:true', 'active:true'])
+  })
+}
+
+test('ExtensionRegistry requires an actual RegExp instance for an inline paste pattern', () => {
+  const calls = []
+  assert.throws(() => new ExtensionRegistry({
+    ownerDocument: documentStub(),
+    blocks: [blockDefinition('paragraph', { calls })],
+    inline: [{
+      ...inlineDefinition('mention', '@', { calls }),
+      paste: { patterns: [RegExp.prototype], fromMatch: value => ({ value }) },
+    }],
+  }), /Inline paste patterns must be RegExp values/)
+  assert.deepEqual(calls, [], 'invalid patterns must be rejected before setup')
+})

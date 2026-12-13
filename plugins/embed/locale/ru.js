@@ -10,7 +10,6 @@ export default {
   'plugin.embed.hint': 'Вставьте ссылку на YouTube или Vimeo',
   'plugin.embed.caption': 'Подпись',
   'plugin.embed.delete': 'Удалить',
-  'plugin.embed.replace': 'Заменить',
   'plugin.embed.settings': 'Настройки',
   'plugin.embed.videoTitle': 'Заголовок',
   'plugin.embed.duration': 'Длительность',

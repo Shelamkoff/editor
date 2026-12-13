@@ -8,8 +8,8 @@
 :where(.calyth-site, .calyth-demo-surface) .locus-top-menu__lead { display: flex; align-items: center; min-width: 0; gap: clamp(14px,2.5cqw,30px); }
 :where(.calyth-site, .calyth-demo-surface) .locus-top-menu__brand { display: flex; align-items: center; flex: none; gap: 2px; color: var(--cy-color-text-primary); text-decoration: none; font-size: 24px; font-weight: 750; letter-spacing: -.04em; line-height: 1; }
 :where(.calyth-site, .calyth-demo-surface) .locus-top-menu__brand-dot { color: var(--cy-color-accent-default); }
-:where(.calyth-site, .calyth-demo-surface) .locus-top-menu__search { display: flex; align-items: center; min-width: 0; gap: 10px; height: var(--cy-control-height-sm); width: clamp(150px,22cqw,240px); padding: 0 10px; border: 1px solid var(--cy-color-border-default); border-radius: var(--cy-radius-control); background: var(--cy-color-bg-surface); color: var(--cy-color-text-muted); cursor: pointer; text-align: left; }
-:where(.calyth-site, .calyth-demo-surface) .locus-top-menu__search:hover { background: var(--cy-color-bg-control); border-color: var(--cy-color-border-strong); }
+:where(.calyth-site, .calyth-demo-surface) .locus-top-menu__search { display: flex; align-items: center; min-width: 0; gap: 10px; height: var(--cy-control-height-sm); width: clamp(150px,22cqw,240px); padding: 0 10px; border: 0; border-radius: var(--cy-radius-control); background: var(--cy-field-background-borderless); color: var(--cy-color-text-secondary); cursor: pointer; text-align: left; }
+:where(.calyth-site, .calyth-demo-surface) .locus-top-menu__search:hover { background: var(--cy-field-background-borderless-hover); }
 :where(.calyth-site, .calyth-demo-surface) .locus-top-menu__search-text { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--cy-font-size-sm); }
 :where(.calyth-site, .calyth-demo-surface) .locus-top-menu__shortcut { flex: none; min-width: 46px; padding: 2px 4px; border-radius: var(--cy-radius-xs); border: 1px solid var(--cy-color-border-default); background: var(--cy-color-bg-canvas); color: var(--cy-color-text-secondary); font: var(--cy-font-size-xs)/1.35 var(--cy-font-family-sans); text-align: center; }
 :where(.calyth-site, .calyth-demo-surface) .locus-top-menu__actions { display: flex; flex: none; align-items: center; gap: 13px; height: 100%; }
@@ -26,7 +26,7 @@
 :where(.calyth-site, .calyth-demo-surface) .locus-top-menu__dropdown > summary::-webkit-details-marker { display: none; }
 :where(.calyth-site, .calyth-demo-surface) .locus-top-menu__dropdown[open] .locus-top-menu__chevron { transform: rotate(180deg); }
 :where(.calyth-site, .calyth-demo-surface) .locus-top-menu__separator { width: 1px; height: 25px; flex: none; background: var(--cy-color-border-subtle); }
-:where(.calyth-site, .calyth-demo-surface) .locus-top-menu__panel { position: absolute; z-index: 20; top: calc(100% - 1px); right: 0; width: min(304px,90vw); max-height: min(70dvh,560px); overflow: auto; padding: 4px 0; border: 1px solid var(--cy-color-border-default); border-radius: var(--cy-radius-md); background: var(--cy-color-bg-canvas); box-shadow: 0 18px 40px rgb(0 0 0 / 25%); }
+:where(.calyth-site, .calyth-demo-surface) .locus-top-menu__panel { position: absolute; z-index: 20; top: calc(100% - 1px); right: 0; width: min(304px,90vw); max-height: min(70dvh,560px); overflow: auto; padding: 4px 0; border: 1px solid var(--cy-color-border-default); border-radius: var(--cy-radius-md); background: var(--cy-color-bg-canvas); }
 :where(.calyth-site, .calyth-demo-surface) .locus-top-menu__group { padding: 16px 12px 18px; }
 :where(.calyth-site, .calyth-demo-surface) .locus-top-menu__group + .locus-top-menu__group { border-top: 1px solid var(--cy-color-border-subtle); }
 :where(.calyth-site, .calyth-demo-surface) .locus-top-menu__group-title { display: block; margin: 0 0 9px; padding: 0 10px; font: var(--cy-font-weight-bold) var(--cy-font-size-xs)/1.4 var(--cy-font-family-sans); letter-spacing: .04em; text-transform: uppercase; color: var(--cy-color-text-muted); }
@@ -35,7 +35,7 @@
 :where(.calyth-site, .calyth-demo-surface) .locus-top-menu__mobile { display: none; position: relative; flex: none; }
 :where(.calyth-site, .calyth-demo-surface) .locus-top-menu__mobile > summary { list-style: none; cursor: pointer; }
 :where(.calyth-site, .calyth-demo-surface) .locus-top-menu__mobile > summary::-webkit-details-marker { display: none; }
-:where(.calyth-site, .calyth-demo-surface) .locus-top-menu__mobile-panel { position: absolute; z-index: 25; top: calc(100% + 11px); right: 0; width: min(322px,calc(100vw - 40px)); max-height: min(70dvh,520px); overflow: auto; padding: 14px; border: 1px solid var(--cy-color-border-default); border-radius: var(--cy-radius-md); background: var(--cy-color-bg-surface); box-shadow: 0 20px 40px rgb(0 0 0 / 25%); }
+:where(.calyth-site, .calyth-demo-surface) .locus-top-menu__mobile-panel { position: absolute; z-index: 25; top: calc(100% + 11px); right: 0; width: min(322px,calc(100vw - 40px)); max-height: min(70dvh,520px); overflow: auto; padding: 14px; border: 1px solid var(--cy-color-border-default); border-radius: var(--cy-radius-md); background: var(--cy-color-bg-surface); }
 :where(.calyth-site, .calyth-demo-surface) .locus-top-menu__mobile-group { margin: 0 0 9px; }
 :where(.calyth-site, .calyth-demo-surface) .locus-top-menu__mobile-group-title { display: block; padding: 8px 10px; color: var(--cy-color-text-muted); text-transform: uppercase; font: var(--cy-font-weight-semibold) var(--cy-font-size-xs)/1.4 var(--cy-font-family-sans); }
 :where(.calyth-site, .calyth-demo-surface) .locus-top-menu__mobile .locus-top-menu__item { font-size: var(--cy-font-size-sm); }
@@ -65,4 +65,4 @@
   :where(.calyth-site, .calyth-demo-surface) .locus-top-menu__search-text, :where(.calyth-site, .calyth-demo-surface) .locus-top-menu__shortcut { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { :where(.calyth-site, .calyth-demo-surface) .locus-top-menu__dropdown .locus-top-menu__chevron { transition: none; } }
-@media (forced-colors: active) { :where(.calyth-site, .calyth-demo-surface) .locus-top-menu__bar,:where(.calyth-site, .calyth-demo-surface) .locus-top-menu__panel,:where(.calyth-site, .calyth-demo-surface) .locus-top-menu__mobile-panel,:where(.calyth-site, .calyth-demo-surface) .locus-top-menu__search-dialog,:where(.calyth-site, .calyth-demo-surface) .locus-top-menu__search { border-color: CanvasText; } }
+@media (forced-colors: active) { :where(.calyth-site, .calyth-demo-surface) .locus-top-menu__bar,:where(.calyth-site, .calyth-demo-surface) .locus-top-menu__panel,:where(.calyth-site, .calyth-demo-surface) .locus-top-menu__mobile-panel,:where(.calyth-site, .calyth-demo-surface) .locus-top-menu__search-dialog,:where(.calyth-site, .calyth-demo-surface) .locus-top-menu__search { border: 1px solid CanvasText; } }

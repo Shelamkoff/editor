@@ -119,6 +119,8 @@ void preloadBlockPluginDefinitions({ blocks: [] })
 // @ts-expect-error legacy versions cannot enter current preset loaders
 void preloadBlockPluginDefinitions({ version: '1.0.0', blocks: [] })
 void createBlockPluginsAsync(['paragraph'])
+void createBlockPluginsAsync({ version: '2.0.0', time: 1234, blocks: [] })
+void preloadBlockPluginDefinitions({ version: '2.0.0', time: 1234, blocks: [] as const })
 void createRendererAsync('paragraph', 'editor')
 
 declare const cropSource: Blob

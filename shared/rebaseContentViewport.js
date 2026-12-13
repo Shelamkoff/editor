@@ -7,10 +7,15 @@
 export function rebaseViewportUnits(css, viewport) {
   const number = /[+-]?(?:[0-9]*\.[0-9]+|[0-9]+)(?:[eE][+-]?[0-9]+)?/y
   let result = '', position = 0
+  /** @param {string | undefined} character */
   const nameCharacter = character => !!character && /[a-z0-9_-]|[^\x00-\x7f]/i.test(character)
+  /** @param {string | undefined} character */
   const nameStart = character => !!character && /[a-z_-]|[^\x00-\x7f]/i.test(character)
+  /** @param {string | undefined} character */
   const whitespace = character => !!character && /[\t\n\f\r ]/.test(character)
+  /** @param {number} index */
   const validEscape = index => css[index] === '\\' && index + 1 < css.length && !/[\n\r\f]/.test(css[index + 1])
+  /** @param {number} start */
   const escaped = start => {
     let end = start + 1
     const hex = /^[a-f0-9]{1,6}/i.exec(css.slice(end))?.[0]
@@ -20,6 +25,7 @@ export function rebaseViewportUnits(css, viewport) {
     const code = parseInt(hex, 16)
     return { end, value: String.fromCodePoint(!code || code > 0x10ffff || code >= 0xd800 && code <= 0xdfff ? 0xfffd : code) }
   }
+  /** @param {number} start */
   const name = start => {
     let end = start, value = ''
     while (end < css.length) {
@@ -31,6 +37,7 @@ export function rebaseViewportUnits(css, viewport) {
     }
     return { end, value }
   }
+  /** @param {number} start */
   const stringEnd = start => {
     const quote = css[start]
     let end = start + 1
@@ -41,6 +48,7 @@ export function rebaseViewportUnits(css, viewport) {
     }
     return end
   }
+  /** @param {string} unit */
   const basis = unit => {
     const kind = /^(?:[sld])?v(h|w|min|max|i|b)$/.exec(unit.toLowerCase())?.[1]
     if (kind === 'h') return viewport.height

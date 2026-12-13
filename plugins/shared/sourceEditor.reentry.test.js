@@ -35,6 +35,14 @@ class Node {
       remove(name) { this.toggle(name, false) },
     }
   }
+  // A cached surface gets a fresh icon and label each time it opens.
+  set innerHTML(html) {
+    for (const child of [...this.children]) child.remove()
+    if (/^\s*<svg\b/i.test(html)) this.appendChild(new Node(this.ownerDocument, 'svg'))
+  }
+  querySelector(tag) {
+    return this.children.find(child => child.tagName === tag.toUpperCase()) ?? null
+  }
   append(...nodes) { for (const node of nodes) this.appendChild(node) }
   appendChild(node) {
     if (typeof node === 'string') {

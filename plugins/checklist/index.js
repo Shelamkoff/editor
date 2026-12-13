@@ -41,9 +41,11 @@ function caretAtStart(field,range){
  * @returns {import('../../plugin-kit/types').BlockPluginDefinition<{items:Array<{id:string,text:string,checked:boolean}>}>}
  */
 export function createChecklistPlugin(config = {}) {
+  /** @type {import('../../plugin-kit/types').SelectionSliceCapability<import('../../shared/blockDataTypes.js').ChecklistData>} */
+  const selectionSlice=createItemSelectionSlice()
   /** @type {import('../../plugin-kit/types').BlockCapabilities<{items:Array<{id:string,text:string,checked:boolean}>}>} */
   const capabilities=Object.freeze({
-    selectionSlice:createItemSelectionSlice(),
+    selectionSlice,
     formatting:Object.freeze({inlineTools:true}),
     empty:Object.freeze({isEmpty:(data,context)=>data.items.every(item=>isRichTextEmpty(item.text,context))}),
     merge:Object.freeze({

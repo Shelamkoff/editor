@@ -107,8 +107,11 @@ function outputDocument() {
   const document = {
     createElement(tagName) {
       const attrs = new Map(), children = []
+      const events = new EventTarget()
       let text = ''
       return { ownerDocument: document, tagName: tagName.toUpperCase(), style: {}, dataset: {}, children,
+        addEventListener: events.addEventListener.bind(events),
+        dispatchEvent: events.dispatchEvent.bind(events),
         set textContent(value) { text = value; children.length = 0 },
         get textContent() { return text + children.map(child => child.textContent).join('') },
         append(...nodes) { children.push(...nodes) },
@@ -133,6 +136,28 @@ test('Color renderer exposes the saved sample, literal label and read-only focus
   assert.ok(output.children.some(child => child.style.backgroundColor === 'rgba(12, 34, 56, 0.5)'),
     'the displayed swatch did not receive the saved color')
   assert.deepEqual(data, { value: 'rgba(12, 34, 56, 0.5)' })
+})
+
+test('The color renderer copies the displayed format through its owning document', async () => {
+  const ownerDocument = outputDocument()
+  const copied = []
+  const clipboard = { async writeText(value) { assert.equal(this, clipboard); copied.push(value) } }
+  ownerDocument.defaultView = { navigator: { clipboard } }
+  const renderer = createColorSwatchRenderer()
+  const data = Object.freeze({ value: 'rgba(12, 34, 56, 0.5)' })
+  const output = renderer.render('sample', data, { ownerDocument })
+  assert.equal(output.tagName, 'BUTTON')
+  output.isConnected = true
+  output.dispatchEvent(new Event('click', { cancelable: true }))
+  await Promise.resolve()
+  assert.deepEqual(copied, [data.value])
+  assert.equal(output.children[1].textContent, data.value)
+  assert.equal(output.children[2].textContent, 'Color copied')
+
+  const linked = renderer.render('linked', data, { ownerDocument, insideLink: true })
+  assert.equal(linked.tagName, 'SPAN')
+  assert.equal(linked.textContent, data.value)
+  assert.equal(linked.tabIndex, -1)
 })
 
 test('Mention renderer keeps the entity ID and literal label with its configured trigger', () => {

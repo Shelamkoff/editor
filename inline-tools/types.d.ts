@@ -56,6 +56,8 @@ export interface InlineTool {
   readonly type: string
   readonly title?: string
   readonly icon: string
+  /** Stylesheet URLs shared by tools in the same document when injectStyles is enabled. */
+  readonly styles?: readonly string[]
   readonly shortcut?: string
   readonly tag?: string
 

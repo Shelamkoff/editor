@@ -6,7 +6,7 @@
 .editor-checklist__item {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: 0.5rem;
   margin-bottom: 8px;
 }
 
@@ -18,8 +18,9 @@
   flex-shrink: 0;
   width: 18px;
   height: 18px;
-  margin-top: 2px;
-  border: 2px solid var(--er-border-hover);
+  box-sizing: border-box;
+  margin-top: calc(0.5lh - 9px);
+  border: 1px solid var(--er-text-3);
   border-radius: 4px;
   background-color: var(--er-surface);
 }
@@ -50,5 +51,6 @@
 .editor-checklist__text {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--er-text-2);
 }

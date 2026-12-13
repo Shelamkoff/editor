@@ -25,7 +25,7 @@ const editor = createEditor({
 })
 ```
 
-The `createMentionPlugin` factory creates a definition of type `mention`. The trigger must be exactly one Unicode code point. Typing it at the beginning of a text node or after a regular or non-breaking space opens search. `query` excludes the trigger. Arrow keys move the active result, Enter or Tab commits it, Escape closes the popup, and scrolling near the end requests `nextPageUrl` when supplied.
+The `createMentionPlugin` factory creates a definition of type `mention`. The trigger must be exactly one Unicode code point. Typing it at the beginning of a text node or after a regular or non-breaking space opens search. `query` excludes the trigger. Arrow keys move the active result. Enter and Tab confirm the active result. Shift+Tab moves focus to the previous control. Escape closes the popup. Scrolling near the end requests `nextPageUrl` when supplied.
 
 Suggestions follow the caret while typing and open next to the mention when editing an existing label. If the list cannot fit below, it uses the side with more room.
 
@@ -47,7 +47,7 @@ interface MentionItem {
 
 For the first page, `nextPageUrl` passed to the callback is `null`. For later pages it is the opaque cursor previously returned by the application. Pass the supplied `AbortSignal` to the network or data client. A newer query, popup closure, or `editor.destroy()` aborts the current signal and stale responses are ignored even if the underlying client cannot cancel.
 
-An omitted `searchFunction` is valid but yields no suggestions. Errors other than cancellation are written to `console.warn` and leave the current session without replacement results.
+An omitted `searchFunction` yields no suggestions. A failed first page displays the empty result. A failed later page keeps the existing suggestions.
 
 ## Options
 
@@ -60,10 +60,10 @@ An omitted `searchFunction` is valid but yields no suggestions. Errors other tha
 | `dropdownClass` | `string` | Empty string. Extra class on the popup root. |
 | `onMentionSelect` | `({ id, name }) => void` | No callback. Observes a committed selection; callback exceptions do not roll back the commit. |
 | `renderItem` | `(item, index, isActive) => HTMLElement \| null` | Built-in item with optional avatar and details. Return `null` or `undefined` to use it. |
-| `renderNoResults` | `(text) => HTMLElement \| null` | Built-in empty-result row. |
+| `renderNoResults` | `(text) => HTMLElement \| null \| undefined` | Custom empty-result row. A failed callback uses the built-in row. |
 | `renderLoading` | `() => HTMLElement \| null` | Built-in loading row. |
 
-Extra item fields are available only to `renderItem`. They are not persisted and are not passed to `onMentionSelect`.
+Rector captures each result when its page arrives. `renderItem` receives its presentation data. The saved widget and `onMentionSelect` contain only the selected ID and name.
 
 Each renderer must return a fresh, detached `HTMLElement` for that call. Rector adds the listbox classes, indices, ids, and ARIA attributes required for keyboard navigation to custom result rows. It also marks custom empty and loading rows as live status content. Returning `null`, `undefined`, or a non-element value selects the built-in row.
 

@@ -53,6 +53,36 @@ for (const populated of [false, true]) test(`LinkPreview native URL typing prese
   } finally { editor.destroy() }
 })
 
+test('LinkPreview keeps the saved card while a replacement URL is incomplete', async () => {
+  const definition = createLinkPreviewPlugin()
+  const original = { ...definition.schema.createDefault(), url: 'https://example.test/first',
+    domain: 'example.test', title: 'First', description: 'Original description', image: pixel }
+  const editor = make([{ id: 'link', type: 'linkPreview', dataVersion: 1, data: original }],
+    { plugins: [definition], defaultBlock: 'linkPreview', inlineTools: [] })
+  try {
+    const before = editor.save().blocks
+    const root = blockElement(editor, 'link')
+    const input = root.querySelector('.oe-lp__url-input')
+    assert(editor.blocks.focus('link', { fieldKey: 'url', offset: 'end' }))
+    input.select()
+    await window.__testInput('Input.insertText', { text: 'https://' })
+    await pause(650)
+    equal(editor.save().blocks, before, 'The debounce treated a partial URL as a request to delete the card')
+    equal(input.value, 'https://')
+    equal(root.querySelector('.oe-lp__card').getAttribute('href'), original.url)
+    assert(!editor.canUndo)
+    await window.__testInput('Input.insertText', { text: 'example.test/second' })
+    await dispatchKey('Enter', 'Enter', 13)
+    const after = editor.save().blocks
+    equal(after[0].data, { ...definition.schema.createDefault(), url: 'https://example.test/second', domain: 'example.test' })
+    assert(editor.undo())
+    equal(editor.save().blocks, before)
+    assert(!editor.canUndo)
+    assert(editor.redo())
+    equal(editor.save().blocks, after)
+  } finally { editor.destroy() }
+})
+
 test('LinkPreview native URL submission yields to a successor authored by old metadata cancellation', async () => {
   const requests = [], originalUrl = 'https://old.example/start'
   let editor, cancelled = 0

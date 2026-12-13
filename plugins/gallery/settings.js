@@ -3,13 +3,16 @@ import { insertTrustedHtml } from '../../shared/sanitize/sanitizeHtml.js'
 import { GALLERY_LAYOUTS } from '../../shared/blockOptions.js'
 import { CSS } from './css.js'
 
-/** @typedef {{signal?:AbortSignal,onReady?:()=>void}} GallerySettingsOptions */
+/** @import { GalleryData } from '../../shared/blockSchemas/gallery.js' */
+/** @import { SettingsPanelContext } from '../../plugin-kit/types.js' */
+/** @typedef {{signal?:AbortSignal}} GallerySettingsOptions */
 
+/** @param {string} key @param {string} fallback */
 function galleryLabel(key,fallback){return Object.freeze({key,fallback})}
 
 /**
- * Create the settings form for the Gallery dropdown.
- * @param {import('../../plugin-kit/types').SettingsPanelContext<any>} context
+ * Create the settings form for the Gallery drawer.
+ * @param {SettingsPanelContext<GalleryData>} context
  * @param {GallerySettingsOptions} [options]
  * @returns {HTMLDivElement} The detached settings form ready to mount.
  */
@@ -17,15 +20,26 @@ export function renderGallerySettings(context, { signal } = {}){
   const document=context.ownerDocument
   const root=document.createElement('div')
   root.className='oe-gallery__style-form'
-  const optionKeys=['loop','zoom','navigation','captions','fullscreen','thumbnails']
+  const optionKeys=/** @type {const} */ (['loop','zoom','navigation','captions','fullscreen','thumbnails'])
   const AbortControllerCtor=document.defaultView?.AbortController??AbortController
+  /** @type {AbortController | null} */
   let fieldsController=null
   signal?.addEventListener('abort',()=>fieldsController?.abort(),{once:true})
+  /** @type {SettingsPanelContext<GalleryData>['updateData']} */
   const commit=producer=>{
     if(signal?.aborted)return
+    const controls=[...root.querySelectorAll('button,input')]
+    const active=document.activeElement
+    const focusIndex=active ? controls.indexOf(active) : -1
     context.updateData(producer)
-    if(!signal?.aborted)render()
+    if(signal?.aborted)return
+    render()
+    if(focusIndex>=0&&document.activeElement===document.body){
+      const control=/** @type {HTMLElement|undefined} */ (root.querySelectorAll('button,input')[focusIndex])
+      control?.focus({preventScroll:true})
+    }
   }
+  /** @param {string} label @param {HTMLElement} control */
   const line=(label,control)=>{
     const wrapper=document.createElement('label')
     wrapper.className='oe-gallery__style-label'
@@ -34,21 +48,27 @@ export function renderGallerySettings(context, { signal } = {}){
     wrapper.append(text,control)
     return wrapper
   }
+  /**
+   * @param {string} value
+   * @param {(value: string, element: HTMLInputElement) => void} onChange
+   * @param {{ type?: string, placeholder?: string }} [options]
+   */
   const input=(value,onChange,{type='text',placeholder=''}={})=>{
     const element=document.createElement('input')
     element.type=type
     element.className='oe-gallery__style-input'
     element.value=value??''
     if(placeholder)element.placeholder=placeholder
-    element.addEventListener('change',()=>onChange(element.value,element),{signal:fieldsController.signal})
+    element.addEventListener('change',()=>onChange(element.value,element),{signal:fieldsController?.signal})
     return element
   }
+  /** @param {boolean} checked @param {(checked: boolean) => void} onChange */
   const checkbox=(checked,onChange)=>{
     const element=document.createElement('input')
     element.type='checkbox'
     element.checked=checked
     element.className='oe-switch '+CSS.switch+(checked?' '+CSS.switchActive:'')
-    element.addEventListener('change',()=>onChange(element.checked),{signal:fieldsController.signal})
+    element.addEventListener('change',()=>onChange(element.checked),{signal:fieldsController?.signal})
     return element
   }
 
@@ -64,7 +84,7 @@ export function renderGallerySettings(context, { signal } = {}){
     for(const layout of GALLERY_LAYOUTS){
       const button=document.createElement('button')
       button.type='button'
-      button.className=CSS.layoutBtn
+      button.className=CSS.layoutBtn+' oe-plugin-action'
       button.classList.toggle(CSS.layoutBtnActive,layout===data.layout)
       button.dataset.layout=layout
       const labelKey=layout==='auto'?'layoutAuto':layout==='masonry'?'layoutMasonry':layout==='triptych'?'layoutTriptych':'layoutTemplate'
@@ -72,7 +92,6 @@ export function renderGallerySettings(context, { signal } = {}){
       button.setAttribute('aria-label',button.title)
       button.setAttribute('aria-pressed',String(layout===data.layout))
       insertTrustedHtml(button,'afterbegin',LAYOUT_ICONS[layout]??'')
-      button.addEventListener('mousedown',event=>event.preventDefault(),{signal:fieldsController.signal})
       button.addEventListener('click',()=>commit(current=>({...current,layout})),{signal:fieldsController.signal})
       grid.appendChild(button)
     }
@@ -89,7 +108,8 @@ export function renderGallerySettings(context, { signal } = {}){
         }))),
       )
       option.className=CSS.switchRow
-      option.querySelector('span').className=CSS.switchLabel
+      const label=option.querySelector('span')
+      if(label)label.className=CSS.switchLabel
       switches.appendChild(option)
     }
     root.appendChild(switches)

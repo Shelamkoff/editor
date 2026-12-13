@@ -61,9 +61,13 @@ async function designContract(editor, fixture, theme, state) {
     if (fixture.name === 'Image') assert(host.querySelector('.oe-image__dropdown > button'), 'Image inline Settings menu is missing')
   }
   if (fixture.name === 'Person' && (state === 'filled' || state === 'empty')) {
-    const add = host.querySelector('.oe-person__tab--add'), bounds = add.getBoundingClientRect()
-    assert(bounds.width > 0 && Math.abs(bounds.width - bounds.height) < 0.5, `Person add button is oval: ${bounds.width} x ${bounds.height}`)
-    equal(getComputedStyle(add).borderRadius, '50%', 'Person add button lost its circular border')
+    const add = host.querySelector('.oe-person__tabs button[aria-label="Add person"]')
+    assert(add && add.checkVisibility(), 'The named person add button is missing')
+    const bounds = add.getBoundingClientRect()
+    const size = parseFloat(style.getPropertyValue('--oe-control-height-compact'))
+    equal([bounds.width, bounds.height], [size, size], 'Person add button lost the compact icon dimensions')
+    equal(getComputedStyle(add).borderRadius, style.getPropertyValue('--oe-control-radius').trim(),
+      'Person add button lost the shared control radius')
   }
   for (const element of block.querySelectorAll('input,textarea,[contenteditable="true"]')) {
     if (!element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) || !element.getBoundingClientRect().height) continue
@@ -119,6 +123,9 @@ async function editLastTableCell(editor) {
   const wrapper = blockElement(editor, 'a').querySelector('.oe-table-wrapper')
   const cells = [...wrapper.querySelectorAll('.oe-table__cell')]
   equal(before[0].data.rows.map(row => row.cells.length), [3, 3, 3], 'The narrow-table control lost its default grid')
+  // The default grid fits the 288px layout checked above. Constrain its host
+  // separately so the last cell requires an actual horizontal scroll.
+  editorHolder(editor).style.width = '200px'
   assert(wrapper.scrollWidth > wrapper.clientWidth, 'The narrow-table control must exercise horizontal scrolling')
   const last = cells.at(-1)
   const caret = offset => {
@@ -127,6 +134,7 @@ async function editLastTableCell(editor) {
     equal(getTextOffset(last, selection.focusNode, selection.focusOffset), offset)
   }
   await clickNative(last)
+  assert(wrapper.scrollLeft > 0, 'Reaching the last table cell did not scroll the table viewport')
   equal(document.activeElement, last, 'Trusted pointer input did not focus the last cell')
   await printable('X')
   const after = structuredClone(before)
@@ -183,6 +191,41 @@ if (new URL(location.href).searchParams.has('visual')) {
   controls.addEventListener('change', render)
   render()
 } else {
+  test('Embedded video stays behind an overlapping application control', async () => {
+    const host = document.createElement('section')
+    host.style.cssText = 'position:fixed;inset:24px auto auto 24px;width:320px;isolation:isolate'
+    const output = document.createElement('div')
+    const control = document.createElement('button')
+    control.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:2'
+    control.textContent = 'Close settings'
+    host.append(control, output)
+    document.body.append(host)
+    const renderer = new EditorRenderer({ blockTypes: ['embed'] })
+    try {
+      renderer.renderTo({ version: '2.0.0', blocks: [{
+        id: 'preview', type: 'embed', dataVersion: 1,
+        data: { service: 'vimeo', videoId: '12345', cover: asset, title: 'Preview', duration: '1:02' },
+      }] }, output)
+      await waitForStyles(document)
+      const play = output.querySelector('.editor-embed__play-btn').getBoundingClientRect()
+      assert(play.width > 0 && play.height > 0, 'Missing play button')
+      const target = document.elementFromPoint(play.left + play.width / 2, play.top + play.height / 2)
+      assert(target === control, 'Video controls obscure the application panel')
+    } finally { renderer.destroy(); host.remove() }
+  })
+
+  test('A narrow Embed without a thumbnail shows one play icon inside its button', async () => {
+    const embed = pluginParityFixtures.find(fixture => fixture.name === 'Embed')
+    const data = { ...embed.data, service: 'vimeo', videoId: '12345', cover: '' }
+    const editor = mount({ ...embed, data }, 'graphite', 320, 'filled')
+    await waitForStyles(document)
+    const player = editorHolder(editor).querySelector('.oe-embed__player')
+    const button = player.querySelector('.oe-embed__play-btn')
+    const icons = [...player.querySelectorAll('svg')].filter(icon => icon.getClientRects().length)
+    equal(icons.length, 1, 'An extra icon is visible behind the play button')
+    assert(button.contains(icons[0]), 'Play icon is outside the interactive control')
+  })
+
   for (const theme of ['light', 'dark']) test(`Rendered Person and Spoiler show keyboard focus in ${theme}`, async () => {
     const holder = document.createElement('section')
     holder.style.width = '280px'

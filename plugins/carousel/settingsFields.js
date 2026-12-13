@@ -85,7 +85,7 @@ export const slideLazyField = choose('lazy', carouselLabel('slideLazy', 'Lazy-lo
 export const slideMetadataField = field('meta', carouselLabel('slideMetadata', 'Slide metadata (JSON object)'), { type: 'json' })
 export const runtimePresetField = field('runtimePreset', carouselLabel('runtimePreset', 'Runtime preset'), { type: 'text' })
 
-/** @typedef {{name:string,label:Label,activation:'always'|'default-on'|'opt-in',fields:Field[]}} PluginFields */
+/** @typedef {{name:keyof import('../../shared/blockDataTypes.js').CarouselPluginSettings,label:Label,activation:'always'|'default-on'|'opt-in',fields:Field[]}} PluginFields */
 
 /** @type {PluginFields[]} */
 export const navigationPlugins = [

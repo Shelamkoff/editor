@@ -21,7 +21,7 @@
   --er-border-hover: #2a2a2a;
   --er-accent: #4357b4;
   --er-accent-text: #a78bfa;
-  --er-focus-ring: var(--er-accent);
+  --er-focus-ring: #aeaeae;
   --er-text-on-accent: #fff;
   --er-danger: #f87171;
 
@@ -66,7 +66,9 @@
 .editor-content[data-theme="light"] {
   --er-text-1: #1a1a1a;
   --er-text-2: #4a4a4a;
-  --er-text-3: #888;
+  --er-text-3: #63636d;
+  --er-focus-ring: #565656;
+  --er-danger: #b91c1c;
 
   --er-bg: #fff;
   --er-surface: #f7f7f8;
@@ -81,8 +83,8 @@
   --er-code-border: #d1d5db;
   --er-code-text: #24292e;
   --er-code-bar-bg: #e5e7eb;
-  --er-code-copy-color: rgba(0, 0, 0, 0.4);
-  --er-code-success: #16a34a;
+  --er-code-copy-color: var(--er-text-3);
+  --er-code-success: #166534;
   --er-code-scrollbar: rgba(0, 0, 0, 0.15);
   --er-code-inline-bg: #f0eef8;
   --er-code-inline-text: #6d4de6;
@@ -93,7 +95,7 @@
 
   --er-warning-bg: rgba(234, 179, 8, 0.06);
   --er-warning-border: rgba(234, 179, 8, 0.2);
-  --er-warning-accent: #ca8a04;
+  --er-warning-accent: #965d07;
 
   --er-mark-bg: rgba(245, 166, 35, 0.15);
 
@@ -129,7 +131,6 @@
 .editor-content code {
   padding: 2px 6px;
   background-color: var(--er-code-inline-bg, #1e1e24);
-  border: 1px solid var(--er-border-hover, #2a2a2a);
   border-radius: 4px;
   font-family: var(--er-font-mono), monospace;
   font-size: 0.875em;

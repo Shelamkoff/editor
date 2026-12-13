@@ -116,10 +116,21 @@ export async function runCodeSourceLanguageCase(specification, { sourceBase = '.
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
       const rect = control.getBoundingClientRect(), x = rect.left + rect.width / 2, y = rect.top + rect.height / 2
       if (!rect.width || !rect.height || !control.contains(document.elementFromPoint(x, y))) throw new Error('Code control is not visible and reachable')
-      let delivered
-      const listener = event => { delivered = { trusted: event.isTrusted, intendedControl: control.contains(event.target) } }
+      let pressed = false, delivered
+      const press = event => { pressed = event.isTrusted && control.contains(event.target) }
+      const listener = event => {
+        // Focusing the preview exposes its overlapping textarea before mouseup.
+        // Chrome then sends click to the common parent of those two layers.
+        const enteredSource = control.matches('.oe-code-pre') && event.target === control.parentElement
+          && event.target === field().parentElement && document.activeElement === field()
+        delivered = { trusted: event.isTrusted, intendedControl: pressed && (control.contains(event.target) || enteredSource) }
+      }
+      document.addEventListener('mousedown', press, { capture: true, once: true })
       document.addEventListener('click', listener, { capture: true, once: true })
-      try { await native('click', { x, y }) } finally { document.removeEventListener('click', listener, true) }
+      try { await native('click', { x, y }) } finally {
+        document.removeEventListener('mousedown', press, true)
+        document.removeEventListener('click', listener, true)
+      }
       check('trustedControlClick', delivered, { trusted: true, intendedControl: true })
       await pause()
     }

@@ -44,6 +44,7 @@ export class BlockToolbar {
   #bookmark = null
   #bookmarkOwner = null
   #pointerTransfer = false
+  #mobilePressId = null
   #filterThreshold
   #destroyed = false
   #documentClick
@@ -168,10 +169,22 @@ export class BlockToolbar {
       if (this.#destroyed || this.#toolbox.contains(event.target) || this.#settings.contains(event.target)) return
       this.#bookmarkOwner = null
       this.#pointerTransfer = event.button === 0 && this.#toolbar.contains(event.target)
+      const pressedId = event.button === 0 && !this.#pointerTransfer && this.#root.classList.contains('oe-editor--mobile')
+        ? this.#view.resolveBlockTarget(event.target)
+        : null
+      this.#mobilePressId = pressedId !== this.#currentId ? pressedId : null
     }
-    this.#documentMouseUp = () => { this.#pointerTransfer = false }
+    this.#documentMouseUp = () => {
+      this.#pointerTransfer = false
+      const pressedId = this.#mobilePressId
+      this.#mobilePressId = null
+      if (pressedId && pressedId === this.#currentId) this.refresh()
+    }
     document.addEventListener('mousedown', this.#documentMouseDown, true)
     document.addEventListener('mouseup', this.#documentMouseUp, true)
+    document.addEventListener('pointercancel', this.#documentMouseUp, true)
+    document.addEventListener('dragend', this.#documentMouseUp, true)
+    document.defaultView?.addEventListener('blur', this.#documentMouseUp)
     this.#documentFocusOut = event => {
       if (this.#destroyed || ![this.#plus, this.#settingsButton].includes(event.relatedTarget)) return
       // A pointer press already captured its interval. Focus transfer cannot
@@ -349,6 +362,9 @@ export class BlockToolbar {
     this.#resizeObserver?.disconnect()
     this.#root.ownerDocument.removeEventListener('mousedown', this.#documentMouseDown, true)
     this.#root.ownerDocument.removeEventListener('mouseup', this.#documentMouseUp, true)
+    this.#root.ownerDocument.removeEventListener('pointercancel', this.#documentMouseUp, true)
+    this.#root.ownerDocument.removeEventListener('dragend', this.#documentMouseUp, true)
+    this.#root.ownerDocument.defaultView?.removeEventListener('blur', this.#documentMouseUp)
     this.#root.ownerDocument.removeEventListener('focusout', this.#documentFocusOut)
     this.#root.ownerDocument.removeEventListener('focusin', this.#documentFocusIn, { capture: true })
     this.#root.ownerDocument.removeEventListener('selectionchange', this.#documentSelectionChange)
@@ -492,6 +508,7 @@ export class BlockToolbar {
       input.className = 'oe-toolbox__filter-input'
       input.type = 'text'
       input.placeholder = this.#t('toolbox.search', 'Search')
+      input.setAttribute('aria-label', input.placeholder)
       input.value = this.#toolboxQuery
       input.addEventListener('input', () => {
         if (this.#destroyed) return
@@ -612,9 +629,13 @@ export class BlockToolbar {
     }
     if(!this.#canPresent(focusVersion))return
     this.closeToolbox()
-    this.#deferOwned(id,()=>{
-      if (this.#view.focus(id, { offset: 'start' })) this.showFor(id)
-    },focusVersion)
+    this.#deferOwned(id, () => {
+      const hasEditableField = this.#view.fields(id).length > 0
+      if (!this.#canPresent(focusVersion) || this.#view.currentId !== id) return
+      // The toolbar follows the inserted block even when its plugin has no caret.
+      this.showFor(id)
+      this.#view.focus(id, hasEditableField ? { offset: 'start' } : undefined)
+    }, focusVersion)
   }
 
   #insertInline(type) {
@@ -750,7 +771,10 @@ export class BlockToolbar {
           updateData: producer => {
             if (!isCurrent()) return
             if (typeof producer !== 'function') throw new TypeError('Settings panel updateData requires a producer')
-            this.#runtime.update(id, current => ({ data: producer(current.data) }))
+            this.#runtime.update(id, current => {
+              const data = producer(current.data)
+              return { data: this.#runtime.prepareExtensionValue(() => data) }
+            })
             if (!isCurrent()) return
             panelData = this.#runtime.get(id).data
             this.#view.reconcileInteraction()
@@ -1010,6 +1034,9 @@ export class BlockToolbar {
 
   #position(block) {
     if (this.#root.classList.contains('oe-editor--mobile')) {
+      // In mobile flow, moving the toolbar on focusin can shift the pressed
+      // control out from under the pointer before the browser targets mouseup.
+      if (this.#mobilePressId === this.#currentId) return
       if (this.#toolbar.parentElement !== block) block.append(this.#toolbar)
       for (const property of ['position', 'top', 'bottom', 'left', 'right']) this.#toolbar.style[property] = ''
       return

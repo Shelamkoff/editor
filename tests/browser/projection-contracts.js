@@ -20,6 +20,48 @@ import { createListPlugin } from '../../plugins/list/index.js'
 import { createColumnsPlugin } from '../../plugins/columns/index.js'
 import { test, assert, equal, make, blockElement, pause, run } from './regressions/harness.js'
 
+import { EditorRenderer } from '../../renderer/index.js'
+
+test('Toggle has a localized accessible name without a title and preserves an authored title', async () => {
+  const { EditorRenderer } = await import('../../renderer/index.js')
+  const { default: ru } = await import('../../renderer/locale/ru.js')
+  for (const [locale, fallback] of [[{}, 'Details'], [ru, 'Подробности']]) {
+    const renderer = new EditorRenderer({ blockTypes: ['toggle'], locale, injectStyles: false })
+    try {
+      for (const title of ['', '<br>', '<b>Chapter</b>']) {
+        const element = renderer.renderBlock({
+          id: 'section', type: 'toggle', dataVersion: 1, data: { title, content: 'Text', open: false },
+        })
+        const control = element.querySelector('summary')
+        const name = control.getAttribute('aria-label') || control.textContent.trim()
+        equal(name, title.includes('Chapter') ? 'Chapter' : fallback, 'Disclosure has no useful name')
+      }
+    } finally { renderer.destroy() }
+  }
+})
+
+test('Gallery releases keyboard activation when the application reuses a retired thumbnail', () => {
+  const renderer = new EditorRenderer({ blockTypes: ['gallery'], injectStyles: false })
+  const host = document.createElement('section')
+  try {
+    renderer.renderTo({ version: '2.0.0', blocks: [{
+      id: 'photos', type: 'gallery', dataVersion: 2,
+      data: { images: [{ id: 'lake', url: '/lake.jpg', caption: 'Lake' }] },
+    }] }, host)
+    const thumbnail = host.querySelector('figure[role="button"]')
+    assert(thumbnail, 'The gallery must expose a keyboard target')
+    renderer.destroy(host)
+    host.append(thumbnail)
+    let clicks = 0
+    thumbnail.addEventListener('click', () => { clicks++ })
+    for (const key of ['Enter', ' ']) {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      thumbnail.dispatchEvent(event)
+      equal([event.defaultPrevented, clicks], [false, 0], 'Retired gallery must leave keys to the new owner')
+    }
+  } finally { renderer.destroy() }
+})
+
 function throws(operation, pattern) {
   let caught = false
   try { operation() }

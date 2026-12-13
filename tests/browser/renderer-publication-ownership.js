@@ -228,5 +228,28 @@ export function runRendererPublicationOwnership({ EditorRenderer }) {
   }
   results.push(entry)
   }
+  for (const method of ['renderBlock', 'render']) {
+    const entry = { id: 'publication-ownership/inline/' + method, observations: [], errors: [], complete: false }
+    const owner = new EditorRenderer({ blockTypes: ['paragraph'], injectStyles: false })
+    const paragraph = { id: 'origin', type: 'paragraph', dataVersion: 2, data: { text: 'Original' } }
+    const output = method === 'renderBlock' ? owner.renderBlock(paragraph)
+      : owner.render({ version: '2.0.0', blocks: [paragraph] })
+    const renderer = new EditorRenderer({ blockTypes: ['paragraph'], injectStyles: false,
+      inlineRenderers: [{ type: 'badge', schema, render: () => output }] })
+    try {
+      let failure
+      try {
+        renderer.renderBlock({ ...paragraph, data: { text: '{{chip}}' },
+          inline: { chip: { type: 'badge', dataVersion: 1, data: {} } } })
+      } catch (error) { failure = error }
+      const intact = !output.parentNode && !output.hasAttribute('data-inline-plugin') && output.textContent === 'Original'
+      if (!(failure instanceof TypeError) || !intact) {
+        throw new Error('An inline widget claimed a detached output still owned by another renderer')
+      }
+      entry.complete = true
+    } catch (error) { entry.errors.push(error.stack ?? String(error)) }
+    finally { renderer.destroy(); owner.destroy() }
+    results.push(entry)
+  }
   return results
 }

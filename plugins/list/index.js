@@ -1,4 +1,6 @@
 // @ts-check
+/** @import { ListData, ListItem } from '../../shared/blockDataTypes.js' */
+/** @import { BlockPluginDefinition, BlockCapabilities, ToolboxItemDefinition } from '../../plugin-kit/types' */
 import { isRichTextEmpty } from '../../shared/richTextEmpty.js'
 import { createItemSelectionSlice } from '../shared/itemSelectionSlice.js'
 import { definitionStyles } from '../shared/definitionStyles.js'
@@ -13,31 +15,33 @@ const ICON_OL='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" vi
 /**
  * Create the immutable List v2 definition with stable item identities.
  * @param {{injectStyles?: boolean, css?: string}} [config]
- * @returns {import('../../plugin-kit/types').BlockPluginDefinition<{style:'ordered'|'unordered',items:Array<{id:string,text:string}>}>}
+ * @returns {BlockPluginDefinition<ListData>}
  */
 export function createListPlugin(config = {}) {
   const toolbox=Object.freeze([
-    Object.freeze({
+    Object.freeze(/** @satisfies {ToolboxItemDefinition<ListData>} */ ({
       id:'unordered',
       label:Object.freeze({key:'bulletedTitle',fallback:'Bulleted List'}),
       icon:ICON_UL,
       configure(base){return {...base,style:'unordered'}},
-    }),
-    Object.freeze({
+    })),
+    Object.freeze(/** @satisfies {ToolboxItemDefinition<ListData>} */ ({
       id:'ordered',
       label:Object.freeze({key:'numberedTitle',fallback:'Numbered List'}),
       icon:ICON_OL,
       configure(base){return {...base,style:'ordered'}},
-    }),
+    })),
   ])
 
-  /** @type {import('../../plugin-kit/types').BlockCapabilities<{style:'ordered'|'unordered',items:Array<{id:string,text:string}>}>} */
+  /** @type {import('../../plugin-kit/types').SelectionSliceCapability<ListData>} */
+  const selectionSlice=createItemSelectionSlice()
+  /** @type {BlockCapabilities<ListData>} */
   const capabilities=Object.freeze({
     formatting:Object.freeze({inlineTools:true}),
-    empty:Object.freeze({
+    empty:Object.freeze(/** @satisfies {BlockCapabilities<ListData>['empty']} */ ({
       isEmpty:(data,context)=>data.items.every(item=>isRichTextEmpty(item.text,context)),
-    }),
-    merge:Object.freeze({
+    })),
+    merge:Object.freeze(/** @satisfies {BlockCapabilities<ListData>['merge']} */ ({
       merge(target,source){
         const occupied=new Set(target.items.map(item=>item.id))
         const appended=source.items.map((item,index)=>{
@@ -49,8 +53,8 @@ export function createListPlugin(config = {}) {
         })
         return {...target,items:[...target.items,...appended]}
       },
-    }),
-    shortcuts:Object.freeze(/** @type {import('../../plugin-kit/types').ShortcutCapability<any>} */ ({
+    })),
+    shortcuts:Object.freeze(/** @satisfies {import('../../plugin-kit/types').ShortcutCapability<ListData>} */ ({
       handle(input,data,context){
         const id=input.fieldKey.startsWith('item:')?input.fieldKey.slice(5):''
         const index=data.items.findIndex(item=>item.id===id)
@@ -85,8 +89,8 @@ export function createListPlugin(config = {}) {
         return null
       },
     })),
-    selectionSlice:createItemSelectionSlice(),
-    conversion:Object.freeze({
+    selectionSlice,
+    conversion:Object.freeze(/** @satisfies {BlockCapabilities<ListData>['conversion']} */ ({
       selectionMode:'per-block',
       export(data){
         return {kind:'rich-text',data:{text:data.items.map(item=>item.text).join('<br>')}}
@@ -97,8 +101,8 @@ export function createListPlugin(config = {}) {
       import(payload){
         return {style:/** @type {'unordered'} */('unordered'),items:[{id:'item-0',text:richTextFromPayload(payload)}]}
       },
-    }),
-    clipboard:Object.freeze({
+    })),
+    clipboard:Object.freeze(/** @satisfies {BlockCapabilities<ListData>['clipboard']} */ ({
       slice(data,context){
         const selected=[]
         const remaining=[]
@@ -122,8 +126,8 @@ export function createListPlugin(config = {}) {
           focus:null,
         }
       },
-    }),
-    settings:Object.freeze({
+    })),
+    settings:Object.freeze(/** @satisfies {BlockCapabilities<ListData>['settings']} */ ({
       kind:/** @type {'actions'} */('actions'),
       actions(data){
         return [
@@ -135,8 +139,8 @@ export function createListPlugin(config = {}) {
         if(actionId!=='ordered'&&actionId!=='unordered')throw new RangeError(`Unknown list style: ${actionId}`)
         return {...data,style:actionId}
       },
-    }),
-    htmlImport:Object.freeze({
+    })),
+    htmlImport:Object.freeze(/** @satisfies {BlockCapabilities<ListData>['htmlImport']} */ ({
       matchesRoot(element){
         return element.tagName==='UL'||element.tagName==='OL'
       },
@@ -151,10 +155,10 @@ export function createListPlugin(config = {}) {
           items,
         }
       },
-    }),
+    })),
   })
 
-  return Object.freeze({
+  return Object.freeze(/** @satisfies {BlockPluginDefinition<ListData>} */ ({
     type:'list',
     label:Object.freeze({key:'bulletedTitle',fallback:'Bulleted List'}),
     icon:ICON_UL,
@@ -170,12 +174,15 @@ export function createListPlugin(config = {}) {
           const document=context.ownerDocument
           const host=document.createElement('div')
           host.className='oe-list-host'
+          /** @type {HTMLUListElement | HTMLOListElement | undefined} */
           let list
           let data={style:initial.style,items:initial.items.map(item=>({...item}))}
           let readOnly=context.isReadOnly()
           let instanceDestroyed=false
+          /** @type {Map<string, HTMLLIElement>} */
           const nodes=new Map()
 
+          /** @param {ListItem} item */
           const createItem=item=>{
             const li=document.createElement('li')
             li.className='oe-list__item'
@@ -186,6 +193,7 @@ export function createListPlugin(config = {}) {
             return li
           }
 
+          /** @param {Readonly<ListData>} next @param {Readonly<ListData>} [previousCanonical] */
           const reconcile=(next,previousCanonical)=>{
             const previousText=new Map((previousCanonical?.items??[]).map(item=>[item.id,item.text]))
             const tag=next.style==='ordered'?'ol':'ul'
@@ -255,5 +263,5 @@ export function createListPlugin(config = {}) {
         destroy(){destroyed=true},
       }
     },
-  })
+  }))
 }

@@ -26,6 +26,17 @@ for (const [label, preload] of [
   ['plugin', preloadBlockPluginDefinitions],
   ['renderer', preloadRendererFactories],
 ]) {
+  test(`async ${label} preload checks known data versions before reading incompatible payloads`, async () => {
+    const source = {
+      version: '2.0.0',
+      blocks: [{
+        id: 'legacy', type: 'paragraph', dataVersion: 1,
+        get data() { throw new Error('incompatible payload was accessed') },
+      }],
+    }
+    await assert.rejects(() => preload(source), /Unsupported block "paragraph" data version 1/)
+  })
+
   test(`async ${label} preload keeps the captured type list length`, async () => {
     const types = ['paragraph']
     Object.defineProperty(types, '0', {

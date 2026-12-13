@@ -11,6 +11,26 @@ import { test, assert, equal, pause, run } from './regressions/harness.js'
 import { waitForEmbeddedDocument } from './embedded-html-helpers.js'
 import pollStyles from '../../renderer/renderers/poll/styles.css?inline'
 import paragraphStyles from '../../renderer/renderers/paragraph/styles.css?inline'
+import { carouselStylesUrl } from '@shelamkoff/carousel'
+import { colorPickerStylesUrl } from '@shelamkoff/color-picker'
+import { cropperStylesUrl } from '@shelamkoff/cropper'
+import { exposeStylesUrl } from '@shelamkoff/expose'
+
+for (const [name, url] of Object.entries({ carouselStylesUrl, colorPickerStylesUrl, cropperStylesUrl, exposeStylesUrl })) {
+  test(`${name} loads a non-empty stylesheet in the browser`, async () => {
+    const link = document.createElement('link')
+    link.rel = 'stylesheet'
+    link.href = url
+    try {
+      await new Promise((resolve, reject) => {
+        link.onload = resolve
+        link.onerror = () => reject(new Error(`Could not load ${url}`))
+        document.head.append(link)
+      })
+      assert(link.sheet?.cssRules.length > 0, `Missing CSS rules for ${url}`)
+    } finally { link.remove() }
+  })
+}
 
 test('editor and renderer reject invalid application stylesheet collections before acquisition', () => {
   for (const value of [null, {}, 'body{color:red}', [7], Array(1)]) {

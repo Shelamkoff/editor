@@ -282,7 +282,7 @@ async function testSettingsPanels() {
   menu = await openSettings(gallery)
   assert(!menu.querySelector('.oe-settings-menu__panel'), 'gallery: settings duplicate the block menu')
   gallery.holder.querySelector('.oe-toolbar__drag').click()
-  gallery.block.querySelector('.oe-gallery__dropdown > button').click()
+  gallery.block.querySelector('.oe-gallery__settings-trigger').click()
   panel = await waitForGallerySettings(gallery.block)
   assert(panel.querySelectorAll('.oe-gallery__layout-btn').length === 21, 'gallery: layout picker is missing')
   for (const label of ['Autoplay interval','Gap','Border radius','Height']) {

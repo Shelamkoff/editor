@@ -47,3 +47,45 @@ export async function probeNativeClipboardTransport(browser, origin) {
     return { ...inspectClipboardTransport(events, payload), events, verified: true }
   } finally { await context.close() }
 }
+
+// Narrow down a failed transport without loading Rector or reading unrelated clipboard contents.
+export async function probeClipboardControls(browser, origin) {
+  const context = await browser.newContext()
+  const controls = {}
+  try {
+    const page = await context.newPage()
+    const url = origin + '/tests/browser/native-clipboard-environment.html'
+    for (const kind of ['native', 'plain', 'html']) {
+      const response = await page.goto(url, { waitUntil: 'load', timeout: 30_000 })
+      assert.ok(response?.ok() && page.url() === url, 'Clipboard control navigation failed')
+      const expected = 'Clipboard control ' + randomUUID()
+      await page.evaluate(({ kind, expected }) => {
+        const source = document.querySelector('#probe-source')
+        const destination = document.querySelector('#probe-destination')
+        source.value = kind === 'native' ? expected : 'Selected text'
+        destination.value = ''
+        const result = { trusted: false, handled: false, paste: false }
+        source.addEventListener('copy', event => {
+          result.trusted = event.isTrusted
+          if (kind === 'native') return
+          event.clipboardData.setData('text/plain', expected)
+          if (kind === 'html') event.clipboardData.setData('text/html', '<b>' + expected + '</b>')
+          event.preventDefault()
+          result.handled = event.defaultPrevented
+        })
+        destination.addEventListener('paste', event => { result.paste = event.isTrusted })
+        window.__clipboardControl = result
+      }, { kind, expected })
+      await page.locator('#probe-source').click()
+      await page.keyboard.press('Control+a')
+      await page.keyboard.press('Control+c')
+      await page.locator('#probe-destination').click()
+      await page.keyboard.press('Control+v')
+      controls[kind] = await page.evaluate(expected => ({
+        ...window.__clipboardControl,
+        transferred: document.querySelector('#probe-destination').value === expected,
+      }), expected)
+    }
+    return controls
+  } finally { await context.close() }
+}

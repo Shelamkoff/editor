@@ -1,4 +1,6 @@
 // @ts-check
+/** @import { InlinePluginDefinition, InlinePopupHandle } from '../plugin-kit/types' */
+/** @typedef {{value: string}} SwatchData */
 import { colorPickerStylesUrl, hsvToHex, parseColorInput } from '@shelamkoff/color-picker'
 import { createOwnedColorPicker } from '../shared/colorPickerRealm.js'
 import { colorWidgetSchema } from '../shared/inlineSchemas/color.js'
@@ -15,6 +17,7 @@ const PATTERNS=Object.freeze([
   /^hsla\(\s*\d{1,3}\s*,\s*\d{1,3}%\s*,\s*\d{1,3}%\s*,\s*[\d.]+\s*\)$/,
 ])
 
+/** @param {string} value */
 function displayValue(value){
   const parsed=parseColorInput(value)
   if(!parsed)return '#000000'
@@ -22,21 +25,21 @@ function displayValue(value){
   return a<1?value:hsvToHex(h,s,v)
 }
 
-/** Create the immutable inline color-swatch widget definition.\n * @returns {import('../plugin-kit/types').InlinePluginDefinition<{value:string}>}\n */
+/** Create the immutable inline color-swatch widget definition.\n * @returns {InlinePluginDefinition<SwatchData>}\n */
 export function createColorSwatchPlugin(){
-  return Object.freeze({
+  return Object.freeze(/** @satisfies {InlinePluginDefinition<SwatchData>} */ ({
     type:'color',
     label:Object.freeze({key:'title',fallback:'Color'}),
     icon:ICON,
     styles:Object.freeze([colorPickerStylesUrl]),
     schema:colorWidgetSchema,
     toText:data=>data.value,
-    paste:Object.freeze({
+    paste:Object.freeze(/** @satisfies {InlinePluginDefinition<SwatchData>['paste']} */ ({
       patterns:PATTERNS,
       fromMatch(match){
         try{return colorWidgetSchema.encode({value:match}).data}catch{return null}
       },
-    }),
+    })),
     insertion:Object.freeze({
       createInitial(){
         return {kind:/** @type {'widget'} */('widget'),data:colorWidgetSchema.createDefault()}
@@ -61,8 +64,10 @@ export function createColorSwatchPlugin(){
           let data={...initial}
           let readOnly=context.isReadOnly()
           let dead=false
+          /** @type {InlinePopupHandle | null} */
           let popupHandle=null
 
+          /** @param {Readonly<SwatchData>} next */
           const project=next=>{
             data={...next}
             dot.style.backgroundColor=data.value
@@ -70,6 +75,13 @@ export function createColorSwatchPlugin(){
             span.dataset.value=data.value
             span.setAttribute('aria-label',data.value)
             span.tabIndex=readOnly?-1:0
+            if(readOnly){
+              span.removeAttribute('role')
+              span.removeAttribute('aria-haspopup')
+            }else{
+              span.setAttribute('role','button')
+              span.setAttribute('aria-haspopup','dialog')
+            }
           }
 
           const readCanonical=()=>{
@@ -77,7 +89,7 @@ export function createColorSwatchPlugin(){
               return context.getData()
             }catch(error){
               // Scope retirement can precede DOM listener and popup cleanup.
-              if(error?.name!=='AbortError')throw error
+              if(!error||typeof error!=='object'||!('name' in error)||error.name!=='AbortError')throw error
               return null
             }
           }
@@ -88,6 +100,7 @@ export function createColorSwatchPlugin(){
             const canonical=readCanonical()
             if(!canonical)return
             let committed=false
+            /** @type {InlinePopupHandle | null} */
             let handle=null
             const picker=createOwnedColorPicker(document,{
               onApply(cssColor){
@@ -106,13 +119,12 @@ export function createColorSwatchPlugin(){
                 // Only uninterrupted completion returns focus to the swatch.
                 if(!focusAcquired&&!popupHandle&&!dead&&!readOnly&&span.isConnected&&span.ownerDocument===document)span.focus()
               },
+              // Preview the value only. A formatter toggle must not resize
+              // the anchor and flip the popup to the opposite side of it.
               onChange(cssColor){
                 const next=displayValue(cssColor)
                 dot.style.backgroundColor=next
                 label.textContent=next
-              },
-              onFormatChange(formatted){
-                label.textContent=formatted
               },
               showRemove:false,
             })
@@ -121,6 +133,7 @@ export function createColorSwatchPlugin(){
             surface.style.position='static'
             surface.style.transform='none'
             picker.open(canonical.value)
+            /** @param {KeyboardEvent} event */
             const onKeyDown=event=>{
               if(event.key!=='Escape')return
               event.preventDefault()
@@ -128,9 +141,17 @@ export function createColorSwatchPlugin(){
               handle?.close()
               if(!dead&&!readOnly&&span.isConnected)span.focus()
             }
+            /** @param {FocusEvent} event */
+            const onFocusOut=event=>{
+              const target=event.relatedTarget
+              const NodeCtor=document.defaultView?.Node
+              if(target&&(!NodeCtor||!(target instanceof NodeCtor)||!surface.contains(target)))handle?.close()
+            }
+            surface.addEventListener('focusout',onFocusOut)
             surface.addEventListener('keydown',onKeyDown,true)
             handle=runtimeContext.showPopup(span,surface,()=>{
               if(popupHandle===handle)popupHandle=null
+              surface.removeEventListener('focusout',onFocusOut)
               surface.removeEventListener('keydown',onKeyDown,true)
               try{
                 if(!committed&&!dead&&!context.signal.aborted){
@@ -140,6 +161,10 @@ export function createColorSwatchPlugin(){
               }finally{picker.destroy()}
             })
             popupHandle=handle
+            // The popup is mounted after the editor's last block. Start Tab
+            // navigation inside it, including the native picker in an iframe.
+            const first=/** @type {HTMLElement|null} */ (surface.querySelector('[role="slider"],input'))
+            if(surface.isConnected)first?.focus({preventScroll:true})
           }
 
           span.addEventListener('click',event=>{
@@ -150,6 +175,12 @@ export function createColorSwatchPlugin(){
           },{signal:context.signal})
           span.addEventListener('keydown',event=>{
             if(readOnly)return
+            if(event.key==='Escape'&&popupHandle){
+              event.preventDefault()
+              event.stopPropagation()
+              popupHandle.close()
+              return
+            }
             if(event.key==='Enter'||event.key===' '){
               event.preventDefault()
               event.stopPropagation()
@@ -170,5 +201,5 @@ export function createColorSwatchPlugin(){
         destroy(){destroyed=true},
       }
     },
-  })
+  }))
 }

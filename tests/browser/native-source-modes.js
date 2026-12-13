@@ -7,7 +7,7 @@ import { waitForEmbeddedDocument } from './embedded-html-helpers.js'
 import './regressions/raw-readonly-selection-native.js'
 
 const variants = [
-  { name: 'Code', factory: createCodePlugin, key: 'code', toggle: '.oe-code-btn--edit' },
+  { name: 'Code', factory: createCodePlugin, key: 'code' },
   { name: 'Raw', factory: createRawPlugin, key: 'html', toggle: '.oe-raw__toggle' },
 ]
 const locales = [{ name: 'EN/light', value: en, theme: 'light' }, { name: 'RU/dark', value: ru, theme: 'dark' }]
@@ -47,6 +47,17 @@ async function activate(control, activation) {
     // including browser keyup/click, rather than a synthetic DOM event.
     control.focus()
     await dispatchKey(' ', 'Space', 32, 0, ' ')
+  }
+}
+async function openSource(editor, variant, activation) {
+  const block = blockElement(editor, 'a')
+  if (variant.name === 'Raw') {
+    await activate(block.querySelector(variant.toggle), activation)
+  } else if (activation === 'mouse') {
+    await clickNative(block.querySelector('.oe-code-pre'))
+  } else {
+    block.querySelector('.oe-code-size-select').focus()
+    await dispatchKey('Tab', 'Tab', 9)
   }
 }
 async function assertPreview(editor, variant, active) {
@@ -109,23 +120,23 @@ for (const variant of variants) for (const locale of locales) for (const activat
   test(variant.name + ' view/edit then typing/history / ' + locale.name + ' / ' + activation + ' / ' + range.name + ' / ' + (backwards ? 'backward' : 'forward'), async () => {
     const editor = mount(variant, locale), before = editor.save().blocks
     await selectNative(editor, variant, range, backwards)
-    const toggle = blockElement(editor, 'a').querySelector(variant.toggle)
-    await activate(toggle, activation)
+    if (variant.name === 'Raw') await activate(blockElement(editor, 'a').querySelector(variant.toggle), activation)
+    else await dispatchKey('Escape', 'Escape', 27)
     await assertPreview(editor, variant, true)
-    await activate(toggle, activation)
+    await openSource(editor, variant, activation)
     await assertPreview(editor, variant, false)
     await assertContinuation(editor, variant, range, backwards, before)
   })
 }
 
-for (const exit of ['Escape', 'Ctrl+Enter']) for (const reopen of ['button', 'highlighted source']) for (const backwards of [false, true]) {
+for (const exit of ['Escape', 'Ctrl+Enter']) for (const reopen of ['keyboard', 'mouse']) for (const backwards of [false, true]) {
   test('Code ' + exit + ' then ' + reopen + ' resumes range/input/history / ' + (backwards ? 'backward' : 'forward'), async () => {
     const variant = variants[0], range = ranges[3], editor = mount(variant)
     const before = editor.save().blocks
     await selectNative(editor, variant, range, backwards)
     await dispatchKey(exit === 'Escape' ? 'Escape' : 'Enter', exit === 'Escape' ? 'Escape' : 'Enter', exit === 'Escape' ? 27 : 13, exit === 'Escape' ? 0 : 2)
     await assertPreview(editor, variant, true)
-    await clickNative(blockElement(editor, 'a').querySelector(reopen === 'button' ? variant.toggle : '.oe-code-pre'))
+    await openSource(editor, variant, reopen)
     await assertPreview(editor, variant, false)
     await assertContinuation(editor, variant, range, backwards, before)
   })
@@ -137,11 +148,17 @@ for (const variant of variants) for (const locale of locales) {
     await selectNative(editor, variant, ranges[3], true)
     editor.setReadOnly(true)
     await assertPreview(editor, variant, true)
-    const toggle = blockElement(editor, 'a').querySelector(variant.toggle)
-    assert(toggle.hidden && toggle.disabled, 'Read-only view left its authoring toggle active')
+    const block = blockElement(editor, 'a')
+    if (variant.name === 'Raw') {
+      const toggle = block.querySelector(variant.toggle)
+      assert(toggle.hidden && toggle.disabled, 'Read-only view left its authoring toggle active')
+    } else {
+      equal(block.querySelector('.oe-code-pre').tabIndex, -1, 'Read-only code remained a keyboard editor')
+      assert(block.querySelector('.oe-code-size-select').disabled, 'Read-only code left its size selector active')
+    }
     equal(editor.save().blocks, before)
     editor.setReadOnly(false)
-    await activate(toggle, 'mouse')
+    await openSource(editor, variant, 'mouse')
     await assertPreview(editor, variant, false)
     editor.blocks.focus('a', { fieldKey: variant.key, offset: 7 })
     await assertContinuation(editor, variant, ranges[1], false, before)

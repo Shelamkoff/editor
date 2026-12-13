@@ -9,10 +9,68 @@ import { clickNative, dispatchKey, printable, dragAcross } from './native-input-
 function mount(definition, data = {}, options = {}) {
  return make([{id:'a',type:'poll',dataVersion:definition.schema.currentVersion,data:{...definition.schema.createDefault(),question:'Choose one',options:[{id:'yes',text:'Yes'},{id:'no',text:'No'}],...data}}],{plugins:[definition],defaultBlock:'poll',injectStyles:true,...options})
 }
+test('Poll edits persisted option identities independently through undo and redo', async () => {
+ const options = [
+  { id: 'north\u0000west', text: 'North' },
+  { id: 'north\uFFFDwest', text: 'West' },
+ ]
+ const editor = mount(createPollPlugin(), { options })
+ const fields = () => [...blockElement(editor, 'a').querySelectorAll('.oe-poll__option-text')]
+ const saved = () => editor.save().blocks[0].data.options
+
+ equal(saved(), options)
+ for (const [index, option] of options.entries()) {
+  const field = fields()[index]
+  let trustedInput = false
+  field.addEventListener('beforeinput', event => { trustedInput = event.isTrusted }, { once: true })
+  assert(editor.blocks.focus('a', { fieldKey: 'option:' + option.id, offset: 'end' }))
+  assert(document.activeElement === field, 'Focus must address the exact option ID')
+  await printable(index === 0 ? 'X' : 'Y')
+  assert(trustedInput, 'Expected trusted input in the focused field')
+ }
+
+ const edited = [{ id: options[0].id, text: 'NorthX' }, { id: options[1].id, text: 'WestY' }]
+ equal(saved(), edited)
+ equal(fields().map(field => ({ id: field.dataset.optionId, text: field.textContent })), edited)
+ assert(editor.undo())
+ equal(saved(), [edited[0], options[1]])
+ assert(editor.undo())
+ equal(saved(), options)
+ assert(editor.redo())
+ assert(editor.redo())
+ equal(saved(), edited)
+})
+
+test('default Poll authors can edit choices and voting belongs to the renderer', async () => {
+ const editor = mount(createPollPlugin(), { resultsMode: 'afterVote' })
+ const block = blockElement(editor, 'a')
+ const before = editor.save().blocks
+ assert(block.querySelector('.oe-poll__option-text[contenteditable=true]'))
+ assert(!block.querySelector('.oe-poll__submit'), 'The authoring block displays a Vote button')
+ assert(!block.querySelector('button.oe-poll__option-marker'), 'The authoring block accepts a voter selection')
+ equal(editor.save().blocks, before)
+ equal(editor.canUndo, false)
+
+ const container = document.createElement('div')
+ document.body.append(container)
+ const renderer = new EditorRenderer({ blockTypes: ['poll'], injectStyles: false })
+ try {
+  renderer.renderTo(editor.save(), container)
+  await clickNative(container.querySelector('.editor-poll__marker'))
+  await clickNative(container.querySelector('.editor-poll__submit'))
+  assert(container.querySelector('.editor-poll__bar'), 'Voting did not reveal the renderer results')
+  equal(editor.save().blocks, before, 'Preview voting changed the author document')
+  equal(editor.canUndo, false)
+ } finally {
+  renderer.destroy()
+  container.remove()
+ }
+})
+
 test('Poll configured with a remote source rejects a vote without pollId and preserves author history', async()=>{
  const errors=[]
  let loads=0,votes=0
- const definition=createPollPlugin({dataSource:{
+ const definition=createPollPlugin({allowVoting:true,dataSource:{
   async load(){loads++;return {total:0,options:[{id:'yes',votes:0},{id:'no',votes:0}]}},
   async vote(){votes++;return {total:1,options:[{id:'yes',votes:1},{id:'no',votes:0}]}},
  },onError:error=>errors.push(error)})
@@ -27,6 +85,48 @@ test('Poll configured with a remote source rejects a vote without pollId and pre
  equal(errors.length,1,'Missing remote identity was not reported')
  assert(/poll.?id/i.test(errors[0].message))
 })
+test('Poll dispatches the displayed ballot revision when focus recovery delivers a live result', async () => {
+ const result = (revision, yes, no) => ({
+  revision, total: yes + no,
+  options: [{ id: 'yes', votes: yes }, { id: 'no', votes: no }],
+  currentUserVote: ['yes'],
+ })
+ const requests = []
+ let publish
+ let focusUpdates = 0
+ const definition = createPollPlugin({
+  allowVoting: true,
+  compareRevisions: (next, current) => Number(next) - Number(current),
+  dataSource: {
+   async load() { return result('1', 3, 1) },
+   subscribe({ onUpdate }) { publish = onUpdate },
+   async vote({ pollId, optionIds, revision }) {
+    requests.push({ pollId, optionIds, revision })
+    return result('2', 2, 2)
+   },
+  },
+ })
+ const editor = mount(definition, { pollId: 'live-poll' })
+ const wrapper = blockElement(editor, 'a').querySelector('.oe-poll')
+ const percentages = () => [...wrapper.querySelectorAll('.oe-poll__pct')].map(node => node.textContent)
+ const option = wrapper.querySelector('button[data-option-id="no"]')
+ await pause()
+ equal(percentages(), ['75%', '25%'], 'Initial ballot did not render')
+ const before = editor.save().blocks
+ await clickNative(option)
+ equal(option.getAttribute('aria-pressed'), 'true')
+ wrapper.addEventListener('focus', () => {
+  focusUpdates++
+  publish(result('2', 2, 2))
+ }, { once: true })
+ await clickNative(wrapper.querySelector('.oe-poll__submit'))
+ equal(focusUpdates, 1, 'The subscription update did not run during focus recovery')
+ equal(percentages(), ['50%', '50%'])
+ equal(requests, [{ pollId: 'live-poll', optionIds: ['no'], revision: '1' }])
+ equal(editor.save().blocks, before)
+ equal(editor.canUndo, false)
+})
+
 test('Poll reads a subscribe accessor once and applies live results without canonical edits',async()=>{
  let reads=0,subscriber,stopped=0
  const errors=[]
@@ -61,7 +161,7 @@ test('Async Poll captures source methods before import and preserves remote vote
   async load(){loads++;return {revision:'1',total:0,options:[{id:'yes',votes:0},{id:'no',votes:0}]}},
   async vote(){votes++;return {revision:'2',total:1,options:[{id:'yes',votes:1},{id:'no',votes:0}],currentUserVote:['yes']}},
  }
- const pending=loadBlockPluginDefinition('poll',{dataSource:source,onError:error=>errors.push(error)})
+ const pending=loadBlockPluginDefinition('poll',{allowVoting:true,dataSource:source,onError:error=>errors.push(error)})
  source.load=async()=>{throw new Error('Later load invoked')}
  source.vote=async()=>{throw new Error('Later vote invoked')}
  const definition=await pending
@@ -138,7 +238,7 @@ for(const asyncMode of [false,true])test((asyncMode?'Async ':'')+'Poll captures 
   counts(){return [this.#loads,this.#votes]}
  }
  source=new Service()
- const pending=asyncMode?loadBlockPluginDefinition('poll',{dataSource:source}):createPollPlugin({dataSource:source})
+ const pending=asyncMode?loadBlockPluginDefinition('poll',{allowVoting:true,dataSource:source}):createPollPlugin({allowVoting:true,dataSource:source})
  source.setBallots(2)
  Service.prototype.read=async()=>{throw new Error('Later load dispatched')}
  Service.prototype.cast=async()=>{throw new Error('Later vote dispatched')}
@@ -167,7 +267,7 @@ for(const [key,offset,backwards,selected,expected]of [
 ]){
  test('Poll live results preserve '+key+' '+(backwards?'backward':'forward')+' selection and Undo',async()=>{
   let subscriber
-  const definition=createPollPlugin({dataSource:{
+  const definition=createPollPlugin({allowVoting:true,dataSource:{
    async load(){return {total:0,options:[{id:'yes',votes:0},{id:'no',votes:0}]}},
    async vote(){throw new Error('Vote should not start')},
    subscribe(context){subscriber=context},
@@ -272,7 +372,7 @@ for(const [language,locale]of [['en',undefined],['ru',ru]])for(const errorKind o
    async vote(){throw new Error('Rejected vote')},
    subscribe(context){subscriber=context},
   }
-  const definition=createPollPlugin({dataSource:source,onError:error=>errors.push(error)})
+  const definition=createPollPlugin({allowVoting:true,dataSource:source,onError:error=>errors.push(error)})
   const editor=mount(definition,{pollId:'remote'},{locale})
   await pause(60)
   if(errorKind==='vote'){
@@ -293,7 +393,7 @@ for(const [language,locale]of [['en',undefined],['ru',ru]])for(const errorKind o
 }
 for(const observerKind of ['throw','reject'])test('Poll missing-id error contains an observer '+observerKind+' without author mutation',async()=>{
  let observed=0
- const definition=createPollPlugin({dataSource:{
+ const definition=createPollPlugin({allowVoting:true,dataSource:{
   async load(){throw new Error('Unexpected load')},
   async vote(){throw new Error('Unexpected vote')},
  },onError(){observed++;if(observerKind==='throw')throw new Error('Observer failed');return Promise.reject(new Error('Observer failed'))}})
@@ -308,7 +408,7 @@ for(const observerKind of ['throw','reject'])test('Poll missing-id error contain
  assert(blockElement(editor,'a').querySelector('[role="alert"]'))
 })
 test('Poll without a remote source still records one local vote and restores it with native history',async()=>{
- const definition=createPollPlugin()
+ const definition=createPollPlugin({ allowVoting: true })
  const editor=mount(definition)
  const before=editor.save().blocks
  await clickNative(blockElement(editor,'a').querySelector('.oe-poll__option-marker[data-option-id="yes"]'))

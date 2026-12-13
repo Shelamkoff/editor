@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createEmbedPlugin } from './index.js'
+import { createEmbedRenderer } from '../../renderer/renderers/embed/index.js'
 import { InstanceScope } from '../../core/InstanceScope.js'
 
 // Deliberately small, owning-document DOM: this suite checks whether a
@@ -51,6 +52,7 @@ class FakeElement {
     this._html = String(value)
     this._text = String(value)
   }
+  insertAdjacentHTML() { /* Trusted button icons do not change the accessible action text. */ }
   append(...children) { for (const child of children) this.appendChild(child) }
   appendChild(child) { return this.insertBefore(child, null) }
   insertBefore(child, reference) {
@@ -108,10 +110,12 @@ class FakeElement {
     const group = this.listeners.get(name) ?? []
     group.push(handler)
     this.listeners.set(name, group)
-    options.signal?.addEventListener('abort', () => {
-      const index = group.indexOf(handler)
-      if (index >= 0) group.splice(index, 1)
-    }, { once: true })
+    options.signal?.addEventListener('abort', () => this.removeEventListener(name, handler), { once: true })
+  }
+  removeEventListener(name, handler) {
+    const group = this.listeners.get(name)
+    const index = group?.indexOf(handler) ?? -1
+    if (index >= 0) group.splice(index, 1)
   }
   dispatch(type, details = {}) {
     for (const handler of [...(this.listeners.get(type) ?? [])]) {
@@ -232,6 +236,48 @@ function mount({ config = {}, initial = {}, fetch, schedule, urlOwner, adoptObje
     destroy() { instance.destroy(); owner.abort(); runtime.destroy() },
   }
 }
+
+test('Embed accepts a pending URL without stealing focus from the next field', () => {
+  const h = mount()
+  try {
+    const input = h.instance.element.querySelector('.oe-embed__url-input')
+    const next = h.ownerDocument.createElement('input')
+    h.ownerDocument.body.append(next)
+    input.focus()
+    input.value = 'https://vimeo.com/123456'
+    input.dispatch('input')
+    next.focus()
+    h.advance(500)
+    assert.equal(h.model().videoId, '123456')
+    assert.ok(h.ownerDocument.activeElement === next, 'the previous URL draft stole keyboard focus')
+  } finally { h.destroy() }
+})
+
+test('Embed changes a saved video through the visible URL input without a separate Replace action', () => {
+  const h = mount()
+  try {
+    const wrapper = h.instance.element
+    const input = wrapper.querySelector('.oe-embed__url-input')
+    assert.ok(input && !input.hidden && !input.disabled)
+    assert.equal(input.value, 'https://youtu.be/dQw4w9WgXcQ')
+    const buttons = wrapper.querySelectorAll('button')
+    assert.ok(buttons.some(button => button.textContent === 'Cover'))
+    assert.ok(!buttons.some(button => (button.getAttribute('aria-label') || button.textContent) === 'Replace'))
+    input.focus()
+    input.value = 'https://vimeo.com/'
+    input.dispatch('input')
+    h.advance(500)
+    assert.equal(h.writes(), 0)
+    input.value = 'https://vimeo.com/123456789'
+    input.dispatch('input')
+    input.dispatch('keydown', { key: 'Enter' })
+    h.advance(500)
+    assert.equal(h.writes(), 1)
+    assert.equal(h.model().service, 'vimeo')
+    assert.equal(h.model().videoId, '123456789')
+    assert.equal(input.value, 'https://vimeo.com/123456789')
+  } finally { h.destroy() }
+})
 
 function deferred() {
   let resolve, reject
@@ -561,6 +607,42 @@ test('Embed preserves an in-progress URL draft and its debounce across an unrela
     assert.equal(h.model().service, 'vimeo')
     assert.equal(h.model().videoId, '123456')
     assert.equal(h.pendingTimers(), 0)
+  } finally { h.destroy() }
+})
+
+test('Embed leaves Escape to the IME while the video title is being composed', () => {
+  const h = mount()
+  try {
+    const root = h.instance.element
+    const title = root.querySelectorAll('input').find(field => field.dataset.setting === 'title')
+    const settings = root.querySelector('.oe-embed__dropdown')
+    title.focus()
+    for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
+      settings.dispatch('keydown', { key: 'Escape', target: title, ...composition })
+      assert.ok(h.ownerDocument.activeElement === title, 'Escape interrupted title input')
+    }
+    settings.dispatch('keydown', { key: 'Escape', target: title })
+    assert.ok(h.ownerDocument.activeElement === root)
+  } finally { h.destroy() }
+})
+
+test('Embed keeps a pending URL when the author changes the title before the debounce ends', () => {
+  const h = mount()
+  try {
+    const root = h.instance.element
+    const input = root.querySelector('.oe-embed__url-input')
+    const title = root.querySelectorAll('input').find(field => field.dataset.setting === 'title')
+    input.focus()
+    input.value = 'https://vimeo.com/123456'
+    input.dispatch('input')
+    h.advance(300)
+    title.focus()
+    title.value = 'New video'
+    title.dispatch('change')
+    h.advance(200)
+    assert.equal(h.model().videoId, '123456')
+    assert.equal(h.model().title, 'New video')
+    assert.ok(h.ownerDocument.activeElement === title)
   } finally { h.destroy() }
 })
 
@@ -1111,4 +1193,185 @@ test('Embed cancels a new cover reservation if aborting its predecessor retires 
     assert.deepEqual(h.model(), before)
     assert.equal(h.writes(), 0)
   } finally { h.destroy(); pending.resolve(null) }
+})
+
+for (const [service, videoId, provider, expected] of [
+  ['youtube', 'dQw4w9WgXcQ', { title: 'Source title' }, ['Source title', '']],
+  ['vimeo', '12345', { title: '  Source title  ', duration: 74 }, ['Source title', '1:14']],
+  ['vimeo', '12345', { duration: 3602 }, ['', '1:00:02']],
+  ['vimeo', '12345', { title: 42, duration: -1 }, ['', '']],
+]) test('Embed shows available ' + service + ' defaults without authoring ' + JSON.stringify(expected), async () => {
+  const calls = []
+  const h = mount({
+    config: { resolvePreview: undefined },
+    initial: { service, videoId, cover: '/chosen.jpg' },
+    async fetch(url) { calls.push(url); return { ok: true, json: async () => provider } },
+  })
+  try {
+    await settlePreview()
+    assert.equal(calls.length, 1)
+    assert.equal(new URL(calls[0]).hostname, service === 'youtube' ? 'www.youtube.com' : 'vimeo.com')
+    const root = h.instance.element
+    assert.deepEqual(['title', 'duration'].map(k => root.querySelector('.oe-embed__' + k)?.textContent ?? ''), expected)
+    assert.deepEqual(root.querySelectorAll('input').filter(el => el.dataset.setting).map(el => el.value), expected)
+    assert.equal(root.querySelector('.oe-embed__preview').getAttribute('src'), '/chosen.jpg')
+    assert.equal(h.model().title, '')
+    assert.equal(h.model().duration, '')
+    assert.equal(h.writes(), 0)
+    assert.equal(h.pendingTimers(), 0)
+  } finally { h.destroy() }
+})
+
+test('Embed YouTube duration uses the configured resolver, keeping authored titles and live input', async () => {
+  const reply = deferred()
+  let request
+  const h = mount({
+    config: { resolvePreview: undefined, resolveYouTubePreview(value) { request = value; return reply.promise } },
+    initial: { title: 'Author title' },
+  })
+  try {
+    const root = h.instance.element
+    const duration = root.querySelectorAll('input').find(el => el.dataset.setting === 'duration')
+    duration.focus()
+    duration.value = '2:'
+    assert.equal(request.service, 'youtube')
+    assert.equal(request.videoId, 'dQw4w9WgXcQ')
+    reply.resolve({ title: 'Provider', duration: '3:07' })
+    await settlePreview()
+    assert.equal(root.querySelector('.oe-embed__title').textContent, 'Author title')
+    assert.equal(root.querySelector('.oe-embed__duration').textContent, '3:07')
+    assert.equal(duration.value, '2:')
+    assert.equal(h.writes(), 0)
+  } finally { h.destroy() }
+})
+
+test('Embed source replacement discards stale defaults and keeps the new video editable', async () => {
+  const replies = []
+  const h = mount({
+    config: { resolvePreview: undefined },
+    fetch(url, { signal }) {
+      const job = deferred()
+      replies.push({ url, job, signal })
+      return job.promise
+    },
+  })
+  try {
+    h.external({ ...h.model(), service: 'vimeo', videoId: '12345' })
+    assert.equal(replies[0].signal.aborted, true)
+    replies[1].job.resolve({ ok: true, json: async () => ({ title: 'Fresh', duration: 11 }) })
+    replies[0].job.resolve({ ok: true, json: async () => ({ title: 'Old', duration: 12345 }) })
+    await settlePreview()
+    const root = h.instance.element
+    assert.equal(root.querySelector('.oe-embed__title').textContent, 'Fresh')
+    assert.equal(root.querySelector('.oe-embed__duration').textContent, '0:11')
+    const title = root.querySelectorAll('input').find(el => el.dataset.setting === 'title')
+    title.value = 'My video'
+    title.dispatch('change')
+    assert.equal(h.model().title, 'My video')
+    assert.equal(h.model().duration, '')
+    assert.equal(h.writes(), 1)
+  } finally { h.destroy() }
+})
+
+test('Embed renderer fills an empty field and preserves the published value and bundled aliases', async () => {
+  const h = mount()
+  const pending = deferred()
+  const renderer = createEmbedRenderer('article', {}, { resolvePreview: () => pending.promise })
+  const data = { ...h.model(), service: 'vimeo', videoId: '12345', duration: '3:05' }
+  const figure = renderer.render({ data }, () => null, { ownerDocument: h.ownerDocument })
+  try {
+    figure.querySelector('.article-embed__player').classList.add('editor-embed__player')
+    pending.resolve({ title: 'Source title', duration: 123, thumbnailUrl: '/preview.jpg' })
+    await settlePreview()
+    assert.equal(figure.querySelector('.article-embed__title').textContent, 'Source title')
+    assert.equal(figure.querySelector('.editor-embed__title').textContent, 'Source title')
+    assert.equal(figure.querySelector('.editor-embed__preview').getAttribute('src'), '/preview.jpg')
+    assert.equal(figure.querySelector('.article-embed__duration').textContent, '3:05')
+    assert.equal(figure.querySelectorAll('.article-embed__duration').length, 1)
+    assert.equal(data.title, '')
+    assert.equal(h.pendingTimers(), 0)
+  } finally { renderer.destroy(figure); h.destroy() }
+})
+
+test('Embed renderer aborts on removal and ignores a late YouTube title', async () => {
+  const h = mount()
+  const pending = deferred()
+  let signal
+  const renderer = createEmbedRenderer('editor', {}, {
+    resolveYouTubePreview(request) { signal = request.signal; return pending.promise },
+  })
+  const figure = renderer.render({ data: h.model() }, () => null, { ownerDocument: h.ownerDocument })
+  try {
+    assert.equal(signal.aborted, false)
+    renderer.destroy(figure)
+    assert.equal(signal.aborted, true)
+    assert.equal(h.pendingTimers(), 0)
+    pending.resolve({ title: 'Late', duration: '12:03' })
+    await settlePreview()
+    assert.equal(figure.querySelector('.editor-embed__title'), null)
+    assert.equal(figure.querySelector('.editor-embed__duration'), null)
+  } finally { renderer.destroy(figure); h.destroy() }
+})
+
+test('Embed renderer skips metadata requests when disabled, even with custom lookup', () => {
+  const h = mount()
+  let requests = 0
+  const renderer = createEmbedRenderer('editor', {}, {
+    resolvePreview: false,
+    async resolveYouTubePreview() { requests++; return { title: 'Should not load' } },
+  })
+  const figure = renderer.render({ data: h.model() }, () => null, { ownerDocument: h.ownerDocument })
+  try {
+    assert.equal(requests, 0)
+    assert.equal(h.pendingTimers(), 0)
+    assert.ok(figure.querySelector('.editor-embed__play-btn'))
+  } finally { renderer.destroy(figure); h.destroy() }
+})
+
+test('Embed rejects a late library result after the host replaces the cover of the same video', async () => {
+  const first = deferred(), next = deferred(), signals = []
+  const h = mount({ config: { actions: [{ label: 'Library', handler({ signal }) {
+    signals.push(signal)
+    return signals.length === 1 ? first.promise : next.promise
+  } }] } })
+  try {
+    selectLibraryCover(h)
+    const replacement = { ...h.model(), cover: '/host.png' }
+    h.external(replacement)
+    first.resolve({ url: '/obsolete.png' })
+    await settlePreview()
+    assert.deepEqual(h.model(), replacement)
+    assert.equal(signals[0].aborted, true)
+
+    selectLibraryCover(h)
+    h.external({ ...replacement, title: 'Updated title' })
+    next.resolve({ url: '/fresh.png' })
+    await settlePreview()
+    assert.deepEqual(h.model(), { ...replacement, title: 'Updated title', cover: '/fresh.png' })
+    assert.equal(signals[1].aborted, false)
+  } finally { h.destroy(); first.resolve(null); next.resolve(null) }
+})
+
+test('Embed closes a pending cover URL dialog when the video is replaced and accepts a fresh URL', async () => {
+  const h = mount()
+  try {
+    const root = h.instance.element
+    const click = label => root.querySelectorAll('button').find(button => button.textContent === label).click()
+    const open = async () => {
+      click('Cover')
+      click('URL')
+      await Promise.resolve()
+      return root.querySelector('.oe-source-editor__panel')
+    }
+    const form = await open()
+    form.querySelector('input').value = 'https://example.com/old.png'
+    const replacement = { ...h.model(), videoId: 'abcdefghijk' }
+    h.external(replacement)
+    form.dispatch('submit')
+    assert.deepEqual(h.model(), replacement)
+    const next = await open()
+    next.querySelector('input').value = 'https://example.com/new.png'
+    next.dispatch('submit')
+    assert.equal(h.model().cover, 'https://example.com/new.png')
+  } finally { h.destroy() }
 })

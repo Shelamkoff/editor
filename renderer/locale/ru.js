@@ -5,6 +5,7 @@ import spoiler from '../renderers/spoiler/locale/ru.js'
 
 export default {
   'renderer.raw.content': 'HTML-содержимое',
+  'renderer.toggle.label': 'Подробности',
   'renderer.checklist.item': 'Пункт контрольного списка',
   'renderer.carousel.label': 'Карусель материалов',
   'renderer.carousel.video': 'Видеослайд',
@@ -18,6 +19,7 @@ export default {
   'renderer.carousel.progress': 'Ход автовоспроизведения',
   'renderer.carousel.counter': 'Позиция слайда',
   'renderer.carousel.controls': 'Управление каруселью',
+  'renderer.gallery.label': 'Галерея изображений',
   'renderer.gallery.open': 'Открыть изображение',
   'renderer.gallery.close': 'Закрыть галерею',
   'renderer.gallery.previous': 'Предыдущее изображение',
@@ -28,6 +30,10 @@ export default {
   'renderer.gallery.autoplay': 'Автопоказ',
   'renderer.gallery.rotate': 'Повернуть изображение',
   'renderer.gallery.flip': 'Отразить изображение',
+  'renderer.gallery.rotateClockwise': 'Повернуть вправо',
+  'renderer.gallery.rotateCounterclockwise': 'Повернуть влево',
+  'renderer.gallery.flipHorizontal': 'Отразить по горизонтали',
+  'renderer.gallery.flipVertical': 'Отразить по вертикали',
   'renderer.gallery.download': 'Скачать изображение',
   'renderer.poll.selectOption': 'Выбрать вариант',
   'renderer.poll.vote': 'Проголосовать',

@@ -221,6 +221,43 @@ test('Mention shows an empty result only after the first page resolves', async (
   }
 })
 
+test('Mention cannot insert an old candidate when search metadata opens a new query', async t => {
+  const commits = []
+  const h = fixture({
+    async searchFunction(query) {
+      if (query === 'new') return [{ id: 'new', name: 'New' }]
+      return {
+        items: [{ id: 'old', name: 'Old' }],
+        get nextPageUrl() {
+          h.runtime.onTriggerQuery(next)
+          return null
+        },
+      }
+    },
+    renderItem(item) {
+      const row = h.ownerDocument.createElement('span')
+      row.textContent = item.name
+      return row
+    },
+  })
+  t.after(() => { h.runtime.destroy(); h.host.destroy(); h.controller.abort() })
+  const next = { anchor: h.anchor, query: 'new', commit(data) { commits.push(data); return true } }
+  const search = async () => {
+    const [timer, runSearch] = h.pendingTimers.entries().next().value
+    h.pendingTimers.delete(timer)
+    runSearch()
+    await Promise.resolve()
+  }
+  h.runtime.onTriggerQuery({ anchor: h.anchor, query: 'old' })
+  await search()
+  assert.equal(h.root.children[1].textContent, 'Loading...')
+  assert.equal(h.runtime.onTriggerKeydown({ key: 'Enter' }, next), 'pass')
+  await search()
+  assert.equal(h.root.children[1].textContent, 'New')
+  assert.equal(h.runtime.onTriggerKeydown({ key: 'Enter' }, next), 'handled')
+  assert.deepEqual(commits, [{ id: 'new', name: 'New' }])
+})
+
 test('Mention preserves visible candidates when a later page fails', async () => {
   const requests = []
   const commits = []
@@ -333,7 +370,7 @@ for (const results of [[], [{ id: 'ada', name: 'Ada' }]]) {
   })
 }
 
-for(const action of ['backspace','paste','composition']){
+for(const action of ['backspace','paste','composition','backspace after interrupted composition']){
   for(const transfer of action==='composition'?['none','outside','field','queued-field']:['none','outside','field']){
     test(`Mention ${action} preserves ${transfer} native caret after label commit`,async()=>{
       const h=fixture(),doc=h.ownerDocument,native=h.native
@@ -379,7 +416,14 @@ for(const action of ['backspace','paste','composition']){
       const event={target:h.anchor,cancelable:true,defaultPrevented:false,
         preventDefault(){this.defaultPrevented=true},getTargetRanges:()=>[]}
       try{
-        if(action==='backspace')doc.dispatch('beforeinput',{...event,inputType:'deleteContentBackward'})
+        if(action==='backspace after interrupted composition'){
+          doc.dispatch('compositionstart',event)
+          span.textContent='@Aにda'
+          widget.setReadOnly(true)
+          widget.setReadOnly(false)
+          native.setBaseAndExtent(span.firstChild,3,span.firstChild,3)
+        }
+        if(action.startsWith('backspace'))doc.dispatch('beforeinput',{...event,inputType:'deleteContentBackward'})
         if(action==='paste')doc.dispatch('paste',{...event,type:'paste',clipboardData:{types:['text/plain'],getData:()=> 'L'}})
         if(action==='composition'){
           doc.dispatch('compositionstart',event)
@@ -392,11 +436,11 @@ for(const action of ['backspace','paste','composition']){
           }
           await Promise.resolve()
         }
-        const name=action==='backspace'?'Aa':action==='paste'?'ALa':'Aña'
+        const name=action.startsWith('backspace')?'Aa':action==='paste'?'ALa':'Aña'
         assert.deepEqual(commits,[{id:'ada',name}],'the label edit must commit once')
         assert.equal(span.textContent,'@'+name)
         if(transfer==='none'){
-          const offset=action==='backspace'?2:3
+          const offset=action.startsWith('backspace')?2:3
           assertPosition({anchorNode:span.firstChild,anchorOffset:offset,focusNode:span.firstChild,focusOffset:offset},
             'an uninterrupted label edit lost its planned native caret')
         }else{
@@ -547,3 +591,68 @@ for (const retirement of ['Escape', 'destroy']) {
     } finally { h.runtime.destroy(); h.host.destroy(); h.controller.abort() }
   })
 }
+
+for (const retirement of ['cancel', 'replacement', 'Escape']) test(
+  'Mention keeps a new query started by the previous search abort handler during ' + retirement, async () => {
+  const commits = []
+  const h = fixture({
+    searchFunction(query, cursor, { signal }) {
+      if (query === 'old') return new Promise(resolve => {
+        signal.addEventListener('abort', () => {
+          h.runtime.onTriggerQuery(next)
+          resolve([{ id: 'old', name: 'Obsolete' }])
+        }, { once: true })
+      })
+      return Promise.resolve([{ id: 'new', name: 'Current' }])
+    },
+  })
+  const next = { anchor: h.anchor, query: 'new', commit(data) { commits.push(data); return true } }
+  try {
+    const old = { anchor: h.anchor, query: 'old', cancel() { h.runtime.onTriggerCancel() } }
+    h.runtime.onTriggerQuery(old)
+    startPendingSearch(h)
+    if (retirement === 'cancel') h.runtime.onTriggerCancel()
+    else if (retirement === 'Escape') h.runtime.onTriggerKeydown({ key: 'Escape' }, old)
+    else h.runtime.onTriggerQuery({ anchor: h.anchor, query: 'superseded' })
+    await settle()
+    assert.equal(h.anchor.getAttribute('aria-expanded'), 'true')
+    startPendingSearch(h)
+    await settle()
+    assert.equal(h.runtime.onTriggerKeydown({ key: 'Enter' }, next), 'handled')
+    assert.deepEqual(commits, [{ id: 'new', name: 'Current' }])
+    assert.equal(h.root.children.length, 1)
+  } finally { h.runtime.destroy(); h.host.destroy(); h.controller.abort() }
+})
+
+test('Mention accepts composition confirmation only from the field where it started', async () => {
+  const h = fixture()
+  const outside = h.ownerDocument.createElement('input')
+  h.root.appendChild(outside)
+  const commits = []
+  const initial = { id: 'ada', name: 'Ada' }
+  const widget = h.runtime.create('m', initial, {
+    id: 'm', blockId: 'a', fieldKey: 'text', signal: h.controller.signal,
+    getData: () => commits.at(-1) ?? initial, isReadOnly: () => false,
+    beginTask() {
+      const controller = new AbortController()
+      return { signal: controller.signal, cancel: () => controller.abort(),
+        commit(producer) { commits.push(producer(initial)); return true } }
+    },
+  })
+  try {
+    const span = widget.element
+    span.setAttribute('data-inline-plugin', 'mention')
+    h.anchor.appendChild(span)
+    h.anchor.focus()
+    h.native.setBaseAndExtent(span.firstChild, 2, span.firstChild, 2)
+    h.ownerDocument.dispatch('compositionstart', { target: h.anchor })
+    span.textContent = '@Aにda'
+    h.ownerDocument.dispatch('compositionend', { target: outside, data: 'other' })
+    await settle()
+    assert.deepEqual(commits, [])
+    span.textContent = '@A日本da'
+    h.ownerDocument.dispatch('compositionend', { target: h.anchor, data: '日本' })
+    await settle()
+    assert.deepEqual(commits, [{ id: 'ada', name: 'A日本da' }])
+  } finally { widget.destroy(); h.runtime.destroy(); h.host.destroy(); h.controller.abort() }
+})

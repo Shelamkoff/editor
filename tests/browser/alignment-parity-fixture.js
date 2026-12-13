@@ -83,7 +83,7 @@ async function history(nativeInput, redo) {
   await pause()
 }
 
-export async function runAlignmentCase({ sourceBase = '../../', legacy = false, spec, nativeInput }) {
+export async function runAlignmentCase({ sourceBase = '../../', legacy = false, spec, nativeInput, waitForStyles = () => pause() }) {
   const base = new URL(sourceBase, import.meta.url)
   const [core, paragraph, quote, defaults, color, mention] = await Promise.all([
     'core/index.js', 'plugins/paragraph/index.js', 'plugins/quote/index.js', 'inline-tools/defaults.js', 'inline-plugins/color.js', 'inline-plugins/mention/index.js',
@@ -151,7 +151,7 @@ export async function runAlignmentCase({ sourceBase = '../../', legacy = false, 
     ? ['load', 'input', 'prepare-redo', 'selection', 'apply', 'redo-input', 'undo-input', 'dispose']
     : ['load', 'input', 'selection', 'apply', 'undo-action', 'undo-input', 'redo-input', 'redo-action', 'dispose']
   try {
-    editor = make(); await pause()
+    editor = make(); await waitForStyles(holder.ownerDocument)
     check(phase, 'canonical', editor.save().blocks, records(spec, legacy)); check(phase, 'styles', styles(), wantedStyles(false))
     check(phase, 'history', [editor.canUndo, editor.canRedo], [false, false])
     completedPhases.push(phase)
@@ -170,7 +170,7 @@ export async function runAlignmentCase({ sourceBase = '../../', legacy = false, 
     if (spec.lifetime) {
       const stale = button
       const stalePort = panels.at(-1)
-      if (spec.lifetime === 'destroy') { old = editor; old.destroy(); editor = make(); await pause() }
+      if (spec.lifetime === 'destroy') { old = editor; old.destroy(); editor = make(); await waitForStyles(holder.ownerDocument) }
       else { editor.setReadOnly(true); editor.setReadOnly(false) }
       await choose(); await click(holder.querySelector('[data-tool="align"]'), nativeInput)
       panel = holder.querySelector('.oe-inline-toolbar__align-panel'); if (!panel) throw new Error('Live replacement alignment panel did not open')

@@ -47,7 +47,7 @@ async function runMetadataWorkflow({sourceBase,legacy,spec,nativeInput}){
  if(spec.kind==='local')delete config.uploadFile
  const make=data=>createEditor({holder,plugins:[legacy?new plugin.Embed(config):plugin.createEmbedPlugin(config)],injectStyles:false,inlineTools:[],blockRemoveAnimationMs:0,blockInsertAnimationMs:0,blockMoveAnimationMs:0,data:{version,blocks:record(data)}})
  const stable=async()=>{await Promise.all(Array.from(holder.querySelectorAll('img'),img=>img.decode().catch(()=>{})));await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame)}
- const button=label=>Array.from(holder.querySelectorAll('button')).find(el=>el.textContent.trim()===label)
+ const button=label=>Array.from(holder.querySelectorAll('button')).find(el=>(el.getAttribute('aria-label')||el.textContent.trim())===label)
  const click=async(label,role,method='Input.click',extra={})=>{
   await stable();const target=typeof label==='string'?button(label):label;if(!target)throw Error('Missing public control '+label)
   target.scrollIntoView({block:'center'});const r=target.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2

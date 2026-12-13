@@ -32,6 +32,7 @@ The registered block type is `code`. Its factory is also exported by the complet
 | --- | --- | --- |
 | `code` | yes | Source string. The block displays it as literal text. |
 | `language` | no | Language identifier used for highlighting. An omitted or empty value becomes `auto`. Unknown identifiers are preserved. The block displays the source as plain text if the highlighter cannot resolve the identifier. |
+| `fontSize` | no | Font size in pixels. Supported values are 12, 13, 14, 16, 18, 20, 24. The default is 13. |
 
 An empty code draft can be saved and reloaded with an empty `code` string.
 
@@ -41,11 +42,13 @@ Every built-in block plugin accepts two style ownership options: `injectStyles?:
 
 `hljs?: object` supplies a compatible highlight.js instance. Without it the bundled highlighting runtime is loaded lazily; if highlighting is unavailable, code remains readable as plain text.
 
-The language menu contains the built-in identifiers used by the bundled highlighter. Documents may also contain any non-empty language string. Such a value is preserved and displayed even when it is absent from the menu; if the active highlighting runtime does not recognize it, the block falls back to escaped plain text. The copy button uses the browser Clipboard API. When that API is unavailable or rejects the write, the document and button state remain unchanged.
+The language menu contains the built-in identifiers used by the bundled highlighter. Documents may also contain any non-empty language string. Such a value is preserved and displayed even when it is absent from the menu; if the active highlighting runtime does not recognize it, the block falls back to escaped plain text.
+
+Use the block header to choose the language and font size. Click the code or tab to it to start editing. Copy selected source with the browser’s native command.
 
 ## Capabilities
 
-Code/pre tag paste; fenced-code pattern paste; keyboard-accessible language selection and filtering; optional syntax highlighting; Clipboard API copy; export for conversion.
+Code/pre tag paste; fenced-code pattern paste; keyboard-accessible language selection and filtering; optional syntax highlighting; font size selection; export for conversion.
 
 Cross-block conversion creates one Code block with all selected text. Author markup is decoded to text, line breaks and HTML entities are preserved, and literal source code stays literal. Unselected endpoint fields remain in their original blocks. The conversion is one history action; linked inline widgets that Code cannot preserve cause an atomic rejection.
 

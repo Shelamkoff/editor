@@ -10,6 +10,10 @@ const visible = editor => editor.save().blocks.map(block => {
   return element.textContent.replace(/\{\{([\w-]+)\}\}/g, (text, id) => block.inline?.[id]?.data.value ?? text)
 })
 
+test('Rich text replacement accepts an omitted inline map', () => {
+  equal(replaceRichTextRange('ABCDE', undefined, { start: 1, end: 4 }, { kind: 'text', text: 'Hi' }, document), 'AHiE')
+})
+
 test('matched paste inserts owned references, keeps surrounding text and restores one complete history action', async () => {
   const editor = make([para('a', 'LeftRight')], { inlinePlugins: [createColorSwatchPlugin()] })
   const before = editor.save().blocks

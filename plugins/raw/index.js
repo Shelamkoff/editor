@@ -1,3 +1,5 @@
+import { createSvgIcon } from '../../shared/editorIcons.js'
+import { setTrustedHtml } from '../../shared/sanitize/sanitizeHtml.js'
 // @ts-check
 import { definitionStyles } from '../shared/definitionStyles.js'
 import { dedentTextarea } from '../shared/dedentTextarea.js'
@@ -7,6 +9,8 @@ import { mountEmbeddedHtml } from '../../shared/embeddedHtml.js'
 
 const editorStyles = new URL('./raw.css', import.meta.url).href
 const ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 16v-8l2 5l2-5v8"/><path d="M1 16v-8"/><path d="M5 8v8"/><path d="M1 12h4"/><path d="M7 8h4"/><path d="M9 8v8"/><path d="M20 8v8h3"/></svg>'
+
+const PREVIEW_ICON = createSvgIcon('<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2"/>', 14)
 
 let rawSequence = 0
 
@@ -54,8 +58,10 @@ export function createRawPlugin(config = {}) {
           label.textContent = 'HTML'
           const toggle = document.createElement('button')
           toggle.type = 'button'
-          toggle.className = 'oe-raw__toggle'
-          toggle.textContent = runtimeContext.t('preview', 'Preview')
+          toggle.className = 'oe-raw__toggle oe-plugin-action'
+          setTrustedHtml(toggle, PREVIEW_ICON)
+          toggle.querySelector('svg')?.setAttribute('aria-hidden', 'true')
+          toggle.append(runtimeContext.t('preview', 'Preview'))
 
           const textarea = document.createElement('textarea')
           textarea.setAttribute('data-oe-document-input', '')

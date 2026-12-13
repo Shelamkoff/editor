@@ -30,7 +30,7 @@
     "./styles.css": "./dist/styles/plugins/gallery.css"
   },
   "dependencies": {
-    "@shelamkoff/masonry": "^2.0.0",
+    "@shelamkoff/masonry": "^2.0.1",
     "@shelamkoff/rector-model": "2.0.1"
   }
 }

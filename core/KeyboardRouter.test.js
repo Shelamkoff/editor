@@ -260,6 +260,15 @@ test('auxiliary controls keep native history ownership; editor chrome owns docum
   router.handleKeydown(toolbarKey)
   assert.equal(toolbarKey.prevented,true,'Toolbar Undo lost its document history action')
   assert.equal(calls.length,6)
+
+  // A focusable widget itself, such as a color swatch, can undo its own document action.
+  const swatch=target('[role="button"]')
+  swatch.contains=node=>node===swatch
+  reconciler.resolveInlineWidgetElement=node=>node===swatch?swatch:null
+  const swatchKey=event(swatch)
+  router.handleKeydown(swatchKey)
+  assert.equal(swatchKey.prevented,true,'Undo on the focused widget did not reach document history')
+  assert.equal(calls.length,7)
   router.destroy()
 })
 

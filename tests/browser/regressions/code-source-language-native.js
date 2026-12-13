@@ -77,6 +77,28 @@ for (const width of [390, 1280]) test(`Code language keyboard choice fits the bo
   } finally { await window.__testInput('Viewport.reset') }
 })
 
+test('Code language search exits to font size on Tab and closes the popup', async () => {
+  const code = createCodePlugin()
+  const editor = make([{
+    id: 'target', type: 'code', dataVersion: code.schema.currentVersion,
+    data: { code: 'const answer = 42', language: 'javascript' },
+  }], { plugins: [code], injectStyles: true })
+  const before = editor.save().blocks
+  const block = blockElement(editor, 'target')
+  const trigger = block.querySelector('button[aria-haspopup="listbox"]')
+  const search = block.querySelector('[role="combobox"]')
+  const size = block.querySelector('select[aria-label="Font size"]')
+  trigger.focus()
+  await dispatchKey('ArrowDown', 'ArrowDown', 40)
+  equal(document.activeElement, search)
+  equal(trigger.getAttribute('aria-expanded'), 'true')
+  await dispatchKey('Tab', 'Tab', 9)
+  equal({ sizeFocused: document.activeElement === size, open: trigger.getAttribute('aria-expanded') },
+    { sizeFocused: true, open: 'false' })
+  equal(editor.save().blocks, before)
+  equal(editor.canUndo, false)
+})
+
 for (const key of ['Escape', 'Enter']) test(`Code language IME ${key} leaves the active search in control`, async () => {
   const code = createCodePlugin()
   const editor = make([{

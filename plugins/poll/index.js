@@ -1,10 +1,12 @@
+import { createSvgIcon } from '../../shared/editorIcons.js'
+import { MEDIA_ICON_TRASH } from '../shared/mediaActionIcons.js'
 import { isRichTextEmpty } from '../../shared/richTextEmpty.js'
 // @ts-check
 import { snapshotConfigMethods } from '../shared/configRecords.js'
 import { synchronousResult } from '../../shared/synchronousResult.js'
 import { pollDataSchema } from '../../shared/blockSchemas/poll.js'
 import { retainControlFocus } from '../shared/retainControlFocus.js'
-import { sanitizeHtml, setSanitizedHtml } from '../../shared/sanitize/sanitizeHtml.js'
+import { sanitizeHtml, setSanitizedHtml, setTrustedHtml } from '../../shared/sanitize/sanitizeHtml.js'
 import { setSafeUrlAttribute } from '../../shared/sanitize/sanitizeUrl.js'
 import { getRichTextPlainText } from '../../shared/richTextOperations.js'
 import { createTextSelectionSlice } from '../shared/textSelectionSlice.js'
@@ -14,6 +16,10 @@ import {
   normalizePollResults,
   shouldAcceptPollRevision,
 } from '../../shared/pollData.js'
+
+const ADD_ICON=createSvgIcon('<path d="M12 5v14M5 12h14"/>',14)
+const TYPE_ICON=createSvgIcon('<circle cx="7" cy="7" r="2"/><circle cx="7" cy="17" r="2"/><path d="M12 7h8m-8 10h8"/>',14)
+const SORT_ICON=createSvgIcon('<path d="M6 4v16m-3-3 3 3 3-3m3-12h8m-8 5h6m-6 5h4"/>',14)
 
 const editorStyles=new URL('./poll.css',import.meta.url).href
 const ICON='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 16v-4"/><path d="M12 16v-8"/><path d="M17 16V5"/></svg>'
@@ -28,7 +34,7 @@ const ICON='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewB
 
 /**
  * Create an immutable Poll block definition with optional remote loading, voting, and live result subscription.
- * @param {{dataSource?:PollDataSource,onError?:(error:unknown)=>void|Promise<void>,maxVoters?:number,compareRevisions?:(next:string,current:string)=>number,injectStyles?:boolean,css?:string}} [config]
+ * @param {{allowVoting?:boolean,dataSource?:PollDataSource,onError?:(error:unknown)=>void|Promise<void>,maxVoters?:number,compareRevisions?:(next:string,current:string)=>number,injectStyles?:boolean,css?:string}} [config]
  * @returns {import('../../plugin-kit/types').BlockPluginDefinition<any>}
  */
 export function createPollPlugin(config={}){
@@ -39,6 +45,7 @@ export function createPollPlugin(config={}){
   const styles=[]
   if(snapshot.injectStyles!==false)styles.push(editorStyles)
   if(snapshot.css)styles.push(snapshot.css)
+  const allowVoting=snapshot.allowVoting===true
   const maxVoters=Number.isFinite(snapshot.maxVoters)?Math.max(0,Math.floor(Number(snapshot.maxVoters))):50
 
   const capabilities=Object.freeze({
@@ -86,6 +93,7 @@ export function createPollPlugin(config={}){
       },
     }),
     settings:Object.freeze({
+      presentation:/** @type {'plugin'} */('plugin'),
       kind:/** @type {'actions'} */('actions'),
       actions(data){
         return [
@@ -143,6 +151,9 @@ export function createPollPlugin(config={}){
           wrapper.className='oe-poll'
           wrapper.contentEditable='false'
           wrapper.tabIndex=-1
+          const body=document.createElement('div')
+          body.className='oe-poll__body'
+          wrapper.appendChild(body)
 
           let data=cloneData(initial)
           let readOnly=context.isReadOnly()
@@ -167,14 +178,14 @@ export function createPollPlugin(config={}){
           const selectOptionLabel=runtimeContext.t('selectOption','Select option')
           let authorViewController=null
           let runtimeViewController=null
-          /** @type {Map<string,{field:HTMLElement,choice:HTMLButtonElement,placeholder:string,row:HTMLElement,list:HTMLElement,completedHtml:string|null}>} */
+          /** @type {Map<string,{field:HTMLElement,choice:HTMLElement,placeholder:string,row:HTMLElement,list:HTMLElement,completedHtml:string|null}>} */
           const optionViews=new Map()
           /** @type {Map<string,{label:HTMLElement,row:HTMLElement,results:HTMLElement}>} */
           const resultViews=new Map()
           const ownsOption=view=>view&&!dead&&!context.signal.aborted
-            &&view.field.parentNode===view.row&&view.row.parentNode===view.list&&view.list.parentNode===wrapper
+            &&view.field.parentNode===view.row&&view.row.parentNode===view.list&&view.list.parentNode===body&&body.parentNode===wrapper
           const ownsResult=view=>view&&!dead&&!context.signal.aborted
-            &&view.label.parentNode===view.row&&view.row.parentNode===view.results&&view.results.parentNode===wrapper
+            &&view.label.parentNode===view.row&&view.row.parentNode===view.results&&view.results.parentNode===body&&body.parentNode===wrapper
           const completeResult=id=>{
             const source=optionViews.get(id),target=resultViews.get(id)
             if(!source||source.completedHtml===null||!ownsOption(source)||!ownsResult(target))return
@@ -243,6 +254,7 @@ export function createPollPlugin(config={}){
           const resultVisible=()=>data.resultsMode==='always'||(data.resultsMode==='afterVote'&&hasVoted)
 
           const project=(preserveFields=false)=>{
+            wrapper.querySelector(':scope > .oe-poll__actions')?.remove()
             const question=wrapper.querySelector('.oe-poll__question')
             const list=wrapper.querySelector('.oe-poll__options')
             const rows=list?[...list.querySelectorAll('.oe-poll__option')]:[]
@@ -253,12 +265,11 @@ export function createPollPlugin(config={}){
             const runtimeSignal=runtimeViewController.signal
             resultViews.clear()
             if(keepFields){
-              for(const child of [...wrapper.children])if(child!==question&&child!==list)child.remove()
-              for(const row of rows){
+              for(const child of [...body.children])if(child!==question&&child!==list)child.remove()
+              if(allowVoting)for(const row of rows){
                 const choice=/** @type {HTMLButtonElement} */(row.querySelector('.oe-poll__option-marker'))
                 const active=selected.has(choice.dataset.optionId)
                 choice.setAttribute('aria-pressed',String(active))
-                choice.textContent=active?'✓':'○'
                 choice.classList.toggle('oe-poll__option-marker--selected',active)
                 choice.disabled=readOnly||loading||submitting
               }
@@ -267,7 +278,7 @@ export function createPollPlugin(config={}){
               authorViewController?.abort()
               authorViewController=new ViewAbortController()
               const authorSignal=authorViewController.signal
-              wrapper.replaceChildren()
+              body.replaceChildren()
 
               const question=document.createElement('div')
               question.className='oe-poll__question'
@@ -275,7 +286,7 @@ export function createPollPlugin(config={}){
               question.dataset.placeholder=runtimeContext.t('questionPlaceholder','Ask a question...')
               setSanitizedHtml(question,data.question)
               question.setAttribute('data-oe-document-input','text')
-              wrapper.appendChild(question)
+              body.appendChild(question)
 
               const list=document.createElement('div')
               list.className='oe-poll__options'
@@ -286,16 +297,19 @@ export function createPollPlugin(config={}){
                 row.className='oe-poll__option'
                 row.dataset.optionId=option.id
 
-                const choice=document.createElement('button')
-                choice.type='button'
-                choice.className='oe-poll__choice oe-poll__option-marker oe-poll__option-marker--'+data.type
-                choice.dataset.optionId=option.id
-                choice.setAttribute('aria-pressed',String(selected.has(option.id)))
-                choice.setAttribute('aria-label',selectOptionLabel+': '+placeholder)
-                choice.textContent=selected.has(option.id)?'✓':'○'
-                choice.classList.toggle('oe-poll__option-marker--selected',selected.has(option.id))
-                choice.disabled=readOnly||loading||submitting
-                choice.addEventListener('click',()=>toggleSelection(option.id),{signal:authorSignal})
+                const choice=document.createElement(allowVoting?'button':'span')
+                choice.className='oe-poll__option-marker oe-poll__option-marker--'+data.type
+                if(allowVoting){
+                  const button=/** @type {HTMLButtonElement} */ (choice)
+                  button.type='button'
+                  button.classList.add('oe-poll__choice')
+                  button.dataset.optionId=option.id
+                  button.setAttribute('aria-pressed',String(selected.has(option.id)))
+                  button.setAttribute('aria-label',selectOptionLabel+': '+placeholder)
+                  button.classList.toggle('oe-poll__option-marker--selected',selected.has(option.id))
+                  button.disabled=readOnly||loading||submitting
+                  button.addEventListener('click',()=>toggleSelection(option.id),{signal:authorSignal})
+                }else choice.setAttribute('aria-hidden','true')
 
                 const text=document.createElement('div')
                 text.className='oe-poll__option-text'
@@ -309,8 +323,10 @@ export function createPollPlugin(config={}){
                 if(!readOnly){
                   const remove=document.createElement('button')
                   remove.type='button'
-                  remove.className='oe-poll__remove oe-poll__option-remove'
-                  remove.textContent='×'
+                  remove.className='oe-poll__remove oe-poll__option-remove oe-plugin-action oe-plugin-action--danger oe-action-btn--icon'
+                  setTrustedHtml(remove,MEDIA_ICON_TRASH)
+                  remove.querySelector('svg')?.setAttribute('aria-hidden','true')
+                  remove.setAttribute('aria-label',runtimeContext.t('removeOption','Remove option'))
                   remove.disabled=data.options.length<=2
                   remove.addEventListener('click',()=>{
                     if(data.options.length<=2)return
@@ -323,7 +339,7 @@ export function createPollPlugin(config={}){
                 list.appendChild(row)
                 optionViews.set(option.id,{field:text,choice,placeholder,row,list,completedHtml:null})
               })
-              wrapper.appendChild(list)
+              body.appendChild(list)
 
             }
             const byId=new Map(runtime.options.map(option=>[option.id,option.votes]))
@@ -352,7 +368,7 @@ export function createPollPlugin(config={}){
                 results.appendChild(row)
                 resultViews.set(option.id,{label,row,results})
               }
-              wrapper.appendChild(results)
+              body.appendChild(results)
               // Runtime-only result updates preserve already-completed author
               // fields and therefore do not request another core projection.
               if(keepFields)for(const option of data.options)completeResult(option.id)
@@ -381,38 +397,46 @@ export function createPollPlugin(config={}){
                   list.appendChild(item)
                 }
                 section.appendChild(list)
-                wrapper.appendChild(section)
+                body.appendChild(section)
               }
             }
 
-            const submit=document.createElement('button')
-            submit.type='button'
-            submit.className='oe-poll__submit'
-            submit.disabled=readOnly||loading||submitting||selected.size===0
-            submit.textContent=submitting?runtimeContext.t('submitting','Submitting…'):runtimeContext.t('vote','Vote')
-            submit.addEventListener('click',()=>void submitVote(),{signal:runtimeSignal})
-            wrapper.appendChild(submit)
+            if(allowVoting){
+              const submit=document.createElement('button')
+              submit.type='button'
+              submit.className='oe-poll__submit'
+              submit.disabled=readOnly||loading||submitting||selected.size===0
+              submit.textContent=submitting?runtimeContext.t('submitting','Submitting…'):runtimeContext.t('vote','Vote')
+              submit.addEventListener('click',()=>void submitVote(),{signal:runtimeSignal})
+              body.appendChild(submit)
+            }
 
             if(!readOnly){
+              const actions=document.createElement('div')
+              actions.className='oe-poll__actions oe-plugin-controls'
               const add=document.createElement('button')
               add.type='button'
-              add.className='oe-poll__add oe-poll__option-add'
-              add.textContent=runtimeContext.t('addOption','Add option')
+              add.className='oe-poll__add oe-poll__option-add oe-plugin-action'
+              setTrustedHtml(add,ADD_ICON)
+              add.querySelector('svg')?.setAttribute('aria-hidden','true')
+              add.append(' ',runtimeContext.t('addOption','Add option'))
               add.addEventListener('click',()=>{
                 if(!canAuthor())return
                 const id=context.createId('option')
                 retainControlFocus(wrapper,()=>context.updateData(current=>({...current,options:[...current.options,{id,text:''}]})))
               },{signal:runtimeSignal})
-              wrapper.appendChild(add)
+              actions.appendChild(add)
 
-              const actions=document.createElement('div')
-              actions.className='oe-poll__actions'
-              const actionButton=(id,label,operation)=>{
+              const actionButton=(id,label,icon,operation)=>{
                 const button=document.createElement('button')
                 button.type='button'
-                button.className='oe-poll__action-btn'+(id==='reset'?' oe-poll__action-btn--danger':'')
+                button.className='oe-poll__action-btn oe-plugin-action'
+                if(id==='reset')button.classList.add('oe-plugin-action--danger','oe-action-btn--icon')
                 button.dataset.pollAction=id
-                button.textContent=label
+                setTrustedHtml(button,icon)
+                button.querySelector('svg')?.setAttribute('aria-hidden','true')
+                if(id==='reset')button.setAttribute('aria-label',label)
+                else button.append(' ',label)
                 button.addEventListener('mousedown',event=>event.preventDefault(),{signal:runtimeSignal})
                 button.addEventListener('click',()=>{
                   if(!canAuthor())return
@@ -421,14 +445,14 @@ export function createPollPlugin(config={}){
                 },{signal:runtimeSignal})
                 actions.appendChild(button)
               }
-              actionButton('type',runtimeContext.t(data.type==='single'?'single':'multiple','Choice type'),current=>capabilities.settings.apply(current,current.type==='single'?'multiple':'single'))
+              actionButton('type',runtimeContext.t(data.type==='single'?'single':'multiple','Choice type'),TYPE_ICON,current=>capabilities.settings.apply(current,current.type==='single'?'multiple':'single'))
               const resultsKey=data.resultsMode==='always'?'resultsAlways':data.resultsMode==='afterVote'?'resultsAfterVote':'resultsHidden'
-              actionButton('results',runtimeContext.t(resultsKey,'Results'),current=>{
+              actionButton('results',runtimeContext.t(resultsKey,'Results'),ICON,current=>{
                 const modes=['always','afterVote','hidden']
                 return capabilities.settings.apply(current,'results-'+modes[(modes.indexOf(current.resultsMode)+1)%modes.length])
               })
-              actionButton('sort',runtimeContext.t('sort','Sort'),current=>capabilities.settings.apply(current,'sort',context))
-              actionButton('reset',runtimeContext.t('delete','Delete'),()=>pollDataSchema.createDefault())
+              actionButton('sort',runtimeContext.t('sort','Sort'),SORT_ICON,current=>capabilities.settings.apply(current,'sort',context))
+              actionButton('reset',runtimeContext.t('delete','Delete'),MEDIA_ICON_TRASH,()=>pollDataSchema.createDefault())
               wrapper.appendChild(actions)
             }
 
@@ -440,7 +464,7 @@ export function createPollPlugin(config={}){
               status.textContent=loading?runtimeContext.t('loading','Loading...')
                 :submitting?runtimeContext.t('submitting','Submitting...')
                   :runtimeContext.t('loadError','Could not load poll results')
-              wrapper.appendChild(status)
+              body.appendChild(status)
             }
           }
 
@@ -567,6 +591,7 @@ export function createPollPlugin(config={}){
               return
             }
             const pollId=data.pollId
+            const revision=runtime.revision
             const needsConnection=!controller||controller.signal.aborted
             const expectedVersion=connectionVersion+(needsConnection?1:0)
             if(needsConnection)connect()
@@ -598,7 +623,7 @@ export function createPollPlugin(config={}){
               const results=await snapshot.dataSource.vote({
                 pollId,
                 optionIds,
-                revision:runtime.revision,
+                revision,
                 signal:pendingVote.signal,
               })
               if(ownsVote())acceptResults(results,true)
@@ -669,8 +694,8 @@ export function createPollPlugin(config={}){
             editableFields:()=>Object.freeze([
               Object.freeze({key:'question',element:/** @type {HTMLElement} */(wrapper.querySelector('.oe-poll__question')),mode:/** @type {'rich-text'} */('rich-text')}),
               ...data.options.flatMap(option=>{
-                const element=wrapper.querySelector(`.oe-poll__option-text[data-option-id="${cssEscape(option.id)}"]`)
-                return element?[Object.freeze({key:'option:'+option.id,element:/** @type {HTMLElement} */(element),mode:/** @type {'rich-text'} */('rich-text')})]:[]
+                const view=optionViews.get(option.id)
+                return view&&ownsOption(view)?[Object.freeze({key:'option:'+option.id,element:view.field,mode:/** @type {'rich-text'} */('rich-text')})]:[]
               }),
             ]),
             afterProjection(field){
@@ -702,7 +727,7 @@ export function createPollPlugin(config={}){
               // Provider-only refreshes reuse this completed value; they do
               // not admit arbitrary author DOM between core completions.
               view.completedHtml=html
-              if(view.choice.parentNode===view.row){
+              if(allowVoting&&view.choice.parentNode===view.row){
                 const label=container.textContent?.trim()||view.placeholder
                 view.choice.setAttribute('aria-label',selectOptionLabel+': '+label)
               }
@@ -747,9 +772,4 @@ function cloneData(data){
 
 function structuredCloneSafe(value){
   return JSON.parse(JSON.stringify(value))
-}
-
-function cssEscape(value){
-  const escape=globalThis.CSS?.escape
-  return escape?escape(value):value.replace(/["\\]/g,'\\$&')
 }

@@ -59,6 +59,6 @@ The plugin declares the color-picker stylesheet to Rector's shared style registr
 
 ## Document output
 
-For document output, pass `createColorSwatchRenderer()` in the `inlineRenderers` array passed to `new EditorRenderer()`. The read-only renderer validates the saved payload through the same color widget schema and never mounts the picker.
+For document output, pass `createColorSwatchRenderer()` in the `inlineRenderers` array passed to `new EditorRenderer()`. The read-only renderer validates the saved payload through the same color widget schema and never mounts the picker. When the Clipboard API is available, clicking the swatch or pressing Enter or Space copies its displayed value. A swatch inside a link remains part of that link.
 
 The sequential VitePress guide explains the complete inline-plugin contract, placeholder storage, security rules, command boundary, and cleanup requirements.

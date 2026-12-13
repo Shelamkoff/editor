@@ -373,7 +373,8 @@ export class SlashCommandController {
       && this.#itemsVersion === version
       && !this.#controller.signal.aborted && !this.#runtime.readOnly
       && this.#runtime.modeEpoch === modeEpoch
-      && this.#sessionIsCurrent()
+      // Item rendering rechecks ownership; input already read the query.
+      && this.#sessionIsCurrent({ verifyQuery: false })
       // The native field resolver itself may have retired this menu.
       && this.#session === session && this.#itemsVersion === version
       && !this.#controller.signal.aborted && !this.#runtime.readOnly
@@ -478,7 +479,7 @@ export class SlashCommandController {
     })
   }
 
-  #sessionIsCurrent() {
+  #sessionIsCurrent({ verifyQuery = true } = {}) {
     const session = this.#session
     const modeEpoch = this.#runtime.modeEpoch
     const owns = () => !this.#controller.signal.aborted && !this.#runtime.readOnly
@@ -492,8 +493,10 @@ export class SlashCommandController {
     if (!owns() || !native?.isCollapsed || !native.rangeCount || !node
       || !session.element.contains(node) || !owns()) return false
     const position = getTextOffset(session.element, node, offset)
-    return owns() && position === session.end && native.isCollapsed
-      && native.focusNode === node && native.focusOffset === offset
+    if (!owns() || position !== session.end) return false
+    // A host edit can retain the caret position while replacing the query.
+    if (verifyQuery && !this.#textBeforeCaret(session.element, node, offset).endsWith('/' + session.query)) return false
+    return owns() && native.isCollapsed && native.focusNode === node && native.focusOffset === offset
   }
 
   #textBeforeCaret(element, node, offset) {

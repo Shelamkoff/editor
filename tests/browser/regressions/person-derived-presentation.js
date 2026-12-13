@@ -431,3 +431,16 @@ for (const widgets of [false, true]) test(`Person renderer derives ${widgets ? '
     detached?.remove(); target.remove(); frame.remove()
   }
 })
+
+test('Person names keep separate words across line breaks in tabs and avatar labels', async () => {
+  const name = '<b>Ada</b><br>Lovelace'
+  const profiles = [{ ...person('active', name), avatar: pixel }, person('other', name)]
+  const h = await fixture({ profiles, widgets: false })
+  const renderer = new EditorRenderer({ blockTypes: ['person'], injectStyles: false })
+  try {
+    const view = renderer.render(h.editor.save())
+    equal([h.label('active').textContent, h.label('other').textContent,
+      view.querySelector('.editor-person__avatar-img').alt], ['Ada Lovelace', 'Ada Lovelace', 'Ada Lovelace'])
+    assert(view.querySelector('.editor-person__name br'), 'Reading the name must not change its rich text')
+  } finally { renderer.destroy(); h.dispose() }
+})

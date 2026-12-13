@@ -126,6 +126,7 @@ async function writeStyleEntrypoints(distRoot) {
     './styles/renderer.css',
     ...blockTypes.map(type => `./styles/plugins/${type}.css`),
     './styles/inline-plugins/color.css',
+    './inline-plugins/color-swatch.css',
     './styles/inline-plugins/mention.css',
     ...rendererTypes.map(type => `./styles/renderers/${type}.css`),
   ]

@@ -12,6 +12,7 @@
 
 .editor-list__item {
   margin-bottom: 8px;
+  overflow-wrap: anywhere;
   color: var(--er-text-2);
 }
 

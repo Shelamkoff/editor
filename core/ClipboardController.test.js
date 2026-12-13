@@ -1234,40 +1234,61 @@ test('nested owned Paste supersedes its predecessor without a second authoring t
 })
 
 
-test('non-owned nested clipboard event does not cancel the active authored Paste', () => {
-  let h, nested = false, authored = 0
-  h = clipboardHarness({
-    formats: ['text/plain'],
-    accepts: () => false,
-    read(type) {
-      if (type !== 'text/plain') return ''
-      if (!nested) {
-        nested = true
-        const auxiliary = {
-          closest(selector) { return selector.includes('input') ? this : null },
+for (const registered of [false, true]) {
+  const name = registered
+    ? 'registered plain-text Paste does not supersede the active authored Paste'
+    : 'non-owned nested clipboard event does not cancel the active authored Paste'
+  test(name, () => {
+    const auxiliary = {
+      closest(selector) { return selector.includes('input') ? this : null },
+    }
+    const committed = []
+    let ignored
+    let nativeReads = 0
+    const h = clipboardHarness({
+      formats: ['text/plain'],
+      accepts: () => false,
+      read(type) {
+        if (type !== 'text/plain') return ''
+        if (!ignored) {
+          ignored = {
+            ...h.event, target: auxiliary,
+            defaultPrevented: false,
+            clipboardData: {
+              types: ['text/plain'], files: [],
+              getData() {
+                nativeReads++
+                return 'Native'
+              },
+            },
+            composedPath() { return [auxiliary] },
+            preventDefault() { this.defaultPrevented = true },
+          }
+          h.dispatchPaste(ignored)
         }
-        const ignored = {
-          ...h.event, target: auxiliary,
-          defaultPrevented: false,
-          composedPath() { return [auxiliary] },
-          preventDefault() { this.defaultPrevented = true },
-        }
-        h.dispatchPaste(ignored)
-        assert.equal(ignored.defaultPrevented, false,
-          'auxiliary input Paste was incorrectly captured by the editor')
-      }
-      return 'Alpha'
-    },
+        return 'Alpha'
+      },
+    })
+    const resolveOwner = h.reconciler.resolveEditableTarget
+    h.reconciler.resolveEditableTarget = target => {
+      if (target !== auxiliary) return resolveOwner(target)
+      return registered
+        ? { blockId: 'native', fieldKey: 'text', mode: 'plain-text', element: auxiliary }
+        : null
+    }
+    h.runtime.replaceLogicalRange = (_bookmark, replacement) => {
+      committed.push(replacement.text)
+      return { blockId: 'a', fieldKey: 'text', offset: 5 }
+    }
+    try {
+      h.paste()
+      assert.equal(ignored?.defaultPrevented, false)
+      assert.equal(nativeReads, 0)
+      assert.deepEqual(committed, ['Alpha'])
+      assert.equal(h.event.defaultPrevented, true)
+    } finally { h.controller.destroy() }
   })
-  h.runtime.replaceLogicalRange = () => {
-    authored++
-    return { blockId: 'a', fieldKey: 'text', offset: 5 }
-  }
-  h.paste()
-  assert.equal(authored, 1, 'an auxiliary event revoked the active document Paste')
-  assert.equal(h.event.defaultPrevented, true, 'document Paste lost its own native-event ownership')
-  h.controller.destroy()
-})
+}
 
 
 test('async Paste leases expire across read-only round trips without manual cancellation', async () => {

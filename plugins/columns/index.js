@@ -94,6 +94,7 @@ export function createColumnsPlugin(config = {}) {
       },
     }),
     settings:Object.freeze({
+      presentation:/** @type {'plugin'} */('plugin'),
       kind:/** @type {'actions'} */('actions'),
       actions(data){
         return COLUMN_LAYOUT_KEYS.map(key=>Object.freeze({
@@ -127,7 +128,7 @@ export function createColumnsPlugin(config = {}) {
           const grid=document.createElement('div')
           grid.className='oe-columns__grid'
           const actions=document.createElement('div')
-          actions.className='oe-columns__actions'
+          actions.className='oe-columns__actions oe-plugin-controls'
           actions.setAttribute('role','group')
           actions.setAttribute('aria-label',runtimeContext.t('layout','Layout'))
           wrapper.append(grid,actions)
@@ -140,11 +141,12 @@ export function createColumnsPlugin(config = {}) {
           for(const key of COLUMN_LAYOUT_KEYS){
             const button=document.createElement('button')
             button.type='button'
-            button.className='oe-columns__layout-btn'
+            button.className='oe-columns__layout-btn oe-plugin-action oe-action-btn--icon'
             button.dataset.layout=key
             button.title=`${runtimeContext.t('layout','Layout')} ${COLUMN_LAYOUTS[key].label}`
             button.setAttribute('aria-label',button.title)
             setTrustedHtml(button,COLUMN_LAYOUT_ICONS[key])
+            button.querySelector('svg')?.setAttribute('aria-hidden','true')
             button.addEventListener('click',()=>{
               if(instanceDestroyed||readOnly||data.layout===key)return
               retainControlFocus(wrapper,()=>context.updateData(current=>changeLayout(current,key,context)))

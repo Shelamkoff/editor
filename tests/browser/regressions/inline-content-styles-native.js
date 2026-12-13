@@ -135,7 +135,8 @@ test('Renderer: scoped keyframes animate author typography like native CSS', asy
 test('Renderer: scoped font-face loads and preserves actual author glyph width', async () => {
   // Use the locked development dependency's self-hosted asset, rather than
   // relying on an OS-specific installed font in Windows/Linux browser gates.
-  const font = new URL('../../../node_modules/vitepress/dist/client/theme-default/fonts/inter-roman-latin.woff2', import.meta.url).href
+  // Keep the request on the test server when node_modules is linked from a sibling checkout.
+  const font = new URL('/node_modules/vitepress/dist/client/theme-default/fonts/inter-roman-latin.woff2', location.origin).href
   const css = `@font-face{font-family:RectorAuditMono;src:url("${font}")} .article-accent{font:73px RectorAuditMono}`
   await withNativeContent('<span class="article-accent">jMWii</span>', css, async ({ reference, holder, doc }) => {
     reference.getBoundingClientRect(); holder.getBoundingClientRect()

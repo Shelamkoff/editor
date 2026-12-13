@@ -1,4 +1,4 @@
-.editor-person{padding:1rem 0}
+.editor-person{padding:1rem 0;container-type:inline-size}
 
 /* ── Multi-person list (default: flex row centered) ── */
 .editor-person__list{display:flex;gap:16px;justify-content:center;flex-wrap:wrap}
@@ -25,6 +25,12 @@
 .editor-person__list .editor-person__avatar-wrap{width:min(5rem,40%);height:auto;aspect-ratio:1}
 
 .editor-person__carousel .carousel__slide .editor-person__avatar-wrap{width:min(10rem,40%);height:auto;aspect-ratio:1}
+
+@container (width <= 28rem) {
+    .editor-person__carousel .carousel__slide .editor-person__card { padding: .875rem; gap: .75rem; }
+    .editor-person__carousel .carousel__slide .editor-person__avatar-wrap,
+    .editor-person__avatar-wrap { width: min(5rem, 27%); height: auto; aspect-ratio: 1; }
+}
 
 .editor-person__avatar-img{width:100%;height:100%;object-fit:cover;display:block}
 

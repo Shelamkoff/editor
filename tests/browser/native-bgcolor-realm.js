@@ -70,6 +70,21 @@ async function withForeignPicker(block, background, inspect) {
   }
 }
 
+test('Resizing a foreign editor keeps the active color picker within its viewport', async () => {
+  await withForeignPicker(para('a', 'Alpha'), true, async ({ editor, picker, input }) => {
+    const view = picker.ownerDocument.defaultView
+    const errors = []
+    view.addEventListener('error', event => errors.push(event.message))
+    const resized = new Promise(resolve => view.addEventListener('resize', resolve, { once: true }))
+    view.frameElement.style.width = '560px'
+    await resized
+    equal(errors, [])
+    const rect = picker.getBoundingClientRect()
+    assert(input.checkVisibility() && rect.left >= 0 && rect.right <= view.innerWidth)
+    equal(editor.canUndo, false)
+  })
+})
+
 test('Invalid foreign background color leaves the selected document unchanged and allows correction', async () => {
   await withForeignPicker(para('a', 'Alpha'), true, async ({ editor, picker, input, click, type }) => {
     const before = editor.save().blocks

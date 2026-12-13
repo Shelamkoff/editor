@@ -1,5 +1,6 @@
 .editor-spoiler {
-    border: 1px solid var(--er-border);
+    overflow-wrap: anywhere;
+    background-color: var(--er-surface);
     border-radius: var(--er-radius);
     overflow: hidden;
 }
@@ -20,7 +21,7 @@
     height: 1.5rem;
     border: none;
     border-radius: 4px;
-    background: var(--er-surface);
+    background: transparent;
     color: var(--er-text-3);
     cursor: pointer;
     transition: background 0.12s, color 0.12s;
@@ -29,8 +30,8 @@
 }
 
 .editor-spoiler__toggle:hover {
-    color: var(--er-accent);
-    background: color-mix(in srgb, var(--er-accent) 10%, transparent);
+    color: var(--er-accent-text, var(--er-accent));
+    background: var(--er-surface-hover);
 }
 
 .editor-spoiler__toggle:focus-visible {
@@ -39,7 +40,7 @@
 }
 
 .editor-spoiler--open .editor-spoiler__toggle {
-    color: var(--er-accent);
+    color: var(--er-accent-text, var(--er-accent));
 }
 
 .editor-spoiler__label {
@@ -53,9 +54,8 @@
 
 .editor-spoiler__content {
     display: none;
-    padding: 0.625rem 0.75rem 0.75rem 0;
-    margin: 0 0.75rem 0 2.625rem;
-    border-top: 1px solid var(--er-border);
+    padding: 0 0.75rem 0.75rem 2.625rem;
+    overflow-wrap: anywhere;
     font-size: 0.875rem;
     color: var(--er-text-2);
     line-height: 1.6;
@@ -63,4 +63,8 @@
 
 .editor-spoiler--open .editor-spoiler__content {
     display: block;
+}
+
+@media (forced-colors: active) {
+    .editor-spoiler { border: 1px solid CanvasText; }
 }

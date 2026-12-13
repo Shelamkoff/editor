@@ -52,6 +52,7 @@ export function createRuntimeOptions(settings, label, lazy, t) {
   if (settings.autoplay) plugins.push(createAutoplay({ ...config.autoplay, interval: settings.autoplayDelay }))
   if (config.autoScroll) plugins.push(createAutoScroll(config.autoScroll))
   if (config.controls) {
+    /** @type {typeof t} */
     const localized = (key, fallback) => t(key, fallback).trim() || fallback
     plugins.push(createControls({ ...config.controls, labels: {
       play: localized('play', 'Play'),

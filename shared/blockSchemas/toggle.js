@@ -1,6 +1,9 @@
 // @ts-check
 import { createVersionedDataSchema } from '../versionedDataSchema.js'
 
+/** @import { ToggleData } from '../blockDataTypes.js' */
+/** @type {ReturnType<typeof createVersionedDataSchema<Required<ToggleData>>>
+ *   & ReturnType<typeof createVersionedDataSchema<ToggleData>>} */
 export const toggleDataSchema = createVersionedDataSchema({
   currentVersion: 1,
   createDefault: () => ({ title: '', content: '', open: false }),

@@ -503,6 +503,47 @@ test('Native paste replaces host-selected blocks and preserves the unselected ga
   equal(target.save().blocks, after)
 })
 
+for (const [key, code, id, edge, offset] of [
+  ['ArrowDown', 40, 'a', 'end', 2],
+  ['ArrowUp', 38, 'c', 'start', 4],
+]) {
+  test('Boundary ' + key + ' keeps the caret chosen by a current-block observer in the same block', async () => {
+    const before = [para('a', 'First'), para('b', 'Middle'), para('c', 'Last')]
+    const editor = make(before, { injectStyles: true })
+    assert(editor.blocks.focus(id, { offset: edge }))
+    const accepted = []
+    editor.on('currentBlock:changed', ({ currentId }) => {
+      if (currentId === 'b') accepted.push(editor.blocks.focus('b', { offset }))
+    })
+    await dispatchKey(key, key, code)
+    equal(accepted, [true])
+    equal(editor.blocks.currentId, 'b')
+    caret(editor, 'b', offset)
+    equal(editor.save().blocks, before)
+    equal(editor.canUndo, false)
+  })
+}
+
+test('Slash Escape keeps replacement text when the query was replaced at the same caret offset', async () => {
+  const editor = make([para('a', '')], {
+    injectStyles: true, plugins: [createParagraphPlugin(), createHeadingPlugin()],
+  })
+  assert(editor.blocks.focus('a', { offset: 0 }))
+  await window.__testInput('Input.insertText', { text: '/hea' })
+  await pause(30)
+  const menu = editorRoot(editor).querySelector('.oe-slash-menu')
+  assert(menu.style.display !== 'none')
+  editor.blocks.update('a', () => ({ data: { text: 'keep' } }))
+  assert(editor.blocks.focus('a', { offset: 4 }))
+  const edits = []
+  editor.on('transaction:committed', ({ name }) => edits.push(name))
+  await dispatchKey('Escape', 'Escape', 27)
+  equal(editor.save().blocks, [para('a', 'keep')])
+  equal(edits, [])
+  equal(menu.style.display, 'none')
+  caret(editor, 'a', 4)
+})
+
 test('Slash Escape and Undo/Redo restore the caret before an untouched suffix', async () => {
   const editor = make([para('a', 'Before--after')], { injectStyles: true })
   editor.blocks.focus('a', { offset: 7 })
@@ -554,6 +595,43 @@ test('IME Enter with keyCode 229 does not execute an open slash command', async 
   assert(observed?.isTrusted, 'IME processing key was not native')
   assert(!observed.defaultPrevented, 'Slash menu stole the IME confirmation key')
   equal(editor.save().blocks, before)
+})
+
+test('Inline widget insertion from a validation observer is rejected before the plugin factory runs', () => {
+  let factoryCalls = 0
+  const color = createColorSwatchPlugin()
+  const tracked = {
+    ...color,
+    insertion: {
+      ...color.insertion,
+      createInitial() {
+        factoryCalls++
+        return color.insertion.createInitial()
+      },
+    },
+  }
+  const validation = []
+  const editor = make([para('a', 'AB')], {
+    inlinePlugins: [tracked],
+    onValidationError({ reason }) {
+      let denied = false
+      try { editor.insertInlinePlugin('color') }
+      catch (error) { denied = /validation observation/.test(error.message) }
+      validation.push({ reason, denied })
+    },
+  })
+  assert(editor.blocks.focus('a', { offset: 1 }))
+  let rejected = false
+  try { editor.render({ version: 'unsupported', blocks: [] }) }
+  catch { rejected = true }
+  assert(rejected, 'Unsupported document version was accepted')
+  equal(validation, [{ reason: 'unsupported-document-version', denied: true }])
+  equal(editor.save().blocks, [para('a', 'AB')])
+  equal(editor.canUndo, false)
+  equal(factoryCalls, 0)
+  assert(editor.insertInlinePlugin('color'))
+  equal(factoryCalls, 1)
+  equal(editor.canUndo, true)
 })
 
 for (const explicit of [true, false]) test(`Inline widget ${explicit ? 'explicit' : 'fresh'} insertion and Undo/Redo retain the caret immediately after the atom`, async () => {

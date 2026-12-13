@@ -10,25 +10,25 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--er-code-border);
+  gap: 8px;
+  padding: 4px 8px 4px 18px;
 }
 
 .editor-code__lang {
-  font-size: 12px;
-  font-weight: 600;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  font-weight: 500;
   color: var(--er-code-copy-color);
   font-family: var(--er-font-mono), monospace;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
 }
 
 .editor-code__copy {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
   padding: 0;
   background: transparent;
   border: none;
@@ -38,17 +38,17 @@
   transition: color 0.15s, background-color 0.15s;
 }
 
-.editor-code:hover .editor-code__copy,
 .editor-code__copy:focus-visible {
-  opacity: 1;
+  outline: 2px solid var(--er-focus-ring);
+  outline-offset: -2px;
 }
 
-.editor-code__copy:hover {
-  color: var(--er-text-2);
+.editor-code__copy:is(:hover, :focus-visible) {
+  color: var(--er-text-1);
   background-color: var(--er-code-bar-bg);
 }
 
-.editor-code__copy--success {
+.editor-code .editor-code__copy--success {
   color: var(--er-code-success, #3fb950);
 }
 
@@ -58,9 +58,10 @@
 
 .editor-code__pre {
   margin: 0;
-  padding: 16px 24px;
+  padding: 8px 18px 16px;
   background: transparent;
   overflow-x: auto;
+  font-size: var(--er-code-font-size, 13px);
 }
 
 .editor-code__pre::-webkit-scrollbar {
@@ -79,11 +80,12 @@
 .editor-code__content {
   display: block;
   font-family: var(--er-font-mono), monospace;
-  font-size: 0.875rem;
+  font-size: inherit;
   line-height: 1.65;
   color: var(--er-code-text);
-  white-space: pre;
-  tab-size: 2;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
   background: transparent;
 }
 
@@ -202,7 +204,7 @@
 
 .editor-content--light .editor-code__copy--success,
 .editor-content[data-theme="light"] .editor-code__copy--success {
-  color: var(--er-code-success, #16a34a);
+  color: var(--er-code-success, #166534);
 }
 
 .editor-content--light .hljs,
@@ -215,7 +217,7 @@
 .editor-content--light .hljs-quote,
 .editor-content[data-theme="light"] .hljs-comment,
 .editor-content[data-theme="light"] .hljs-quote {
-  color: #6a737d;
+  color: #57606a;
   font-style: italic;
 }
 
@@ -227,7 +229,7 @@
 .editor-content[data-theme="light"] .hljs-selector-tag,
 .editor-content[data-theme="light"] .hljs-tag,
 .editor-content[data-theme="light"] .hljs-deletion {
-  color: #d73a49;
+  color: #cf222e;
 }
 
 .editor-content--light .hljs-literal,
@@ -252,7 +254,7 @@
 .editor-content--light .hljs-built_in,
 .editor-content[data-theme="light"] .hljs-type,
 .editor-content[data-theme="light"] .hljs-built_in {
-  color: #e36209;
+  color: #953800;
 }
 
 .editor-content--light .hljs-attr,
@@ -266,7 +268,7 @@
 .editor-content--light .hljs-template-variable,
 .editor-content[data-theme="light"] .hljs-variable,
 .editor-content[data-theme="light"] .hljs-template-variable {
-  color: #e36209;
+  color: #953800;
 }
 
 .editor-content--light .hljs-selector-class,
@@ -302,12 +304,12 @@
 
 .editor-content--light .hljs-class .hljs-title,
 .editor-content[data-theme="light"] .hljs-class .hljs-title {
-  color: #e36209;
+  color: #953800;
 }
 
 .editor-content--light .hljs-name,
 .editor-content[data-theme="light"] .hljs-name {
-  color: #22863a;
+  color: #1a7f37;
 }
 
 .editor-content--light .hljs-section,

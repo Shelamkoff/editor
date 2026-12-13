@@ -81,7 +81,7 @@
   --vp-c-text-2: #424a56;
   --vp-c-text-3: #667180;
   --vp-c-bg-elv: #ffffff;
-  --rector-focus: var(--vp-c-brand-1);
+  --rector-focus: #565656;
   --rector-header-bg: #ffffff;
   --rector-header-surface: #e7ecf2;
   --rector-header-surface-hover: #dce3eb;
@@ -90,7 +90,7 @@
   --rector-header-muted: #536071;
   --rector-header-active-bg: #4357b4;
   --rector-header-active-text: #ffffff;
-  --rector-code-bg: #e8edf3;
+  --rector-code-bg: #f4f4f5;
   --rector-code-control-bg: #f8fafc;
 }
 
@@ -127,7 +127,7 @@
   --vp-c-red-1: #f88d93;
   --vp-c-red-soft: #3b2424;
 
-  --rector-focus: #6d9afb;
+  --rector-focus: #aeaeae;
   --rector-header-bg: var(--vp-c-bg-soft);
   --rector-header-surface: var(--vp-c-gray-2);
   --rector-header-surface-hover: var(--vp-c-gray-1);
@@ -423,7 +423,7 @@ html[lang='ru'] .VPNavBarTranslations .button .text::before {
   border: 1px solid var(--rector-header-border);
   border-radius: 10px;
   background: var(--rector-header-surface);
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+  box-shadow: none;
 }
 
 .VPFlyout .VPMenu .group {
@@ -454,7 +454,6 @@ html[lang='ru'] .VPNavBarTranslations .button .text::before {
   border-color: var(--rector-header-border);
   border-radius: 9px;
   background: var(--rector-header-bg);
-  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.3);
 }
 
 .VPFlyout .VPMenu .title,
@@ -495,7 +494,6 @@ html[lang='ru'] .VPNavBarTranslations .button .text::before {
   border-color: var(--rector-header-border);
   border-radius: 9px;
   background: var(--rector-header-bg);
-  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.3);
 }
 
 .VPNavBarMenuGroup .VPMenu > .items {
@@ -600,8 +598,128 @@ html[lang='ru'] .VPNavBarTranslations .button .text::before {
   background-color: var(--rector-code-bg);
 }
 
-.vp-doc [class*='language-'] > button.copy {
+.VPDoc .vp-doc :is(h1, h2, h3, h4, p, li) {
+  overflow-wrap: anywhere;
+}
+
+.VPDoc .vp-doc table {
+  container: article-table / inline-size;
+}
+
+.VPDoc .vp-doc :is(th, td) {
+  overflow-wrap: anywhere;
+  text-align: start;
+  vertical-align: top;
+  padding: 12px;
+  border: 0;
+  background: transparent;
+}
+
+.VPDoc .vp-doc :is(th, td):first-child { padding-inline-start: 0; }
+.VPDoc .vp-doc :is(th, td):last-child { padding-inline-end: 0; }
+.VPDoc .vp-doc :is(th, td) code {
+  background: transparent;
+  padding: 0;
+  font-size: 0.94em;
+}
+
+.VPDoc .vp-doc tr {
+  background: transparent;
+  border-top: 0;
+}
+
+.VPDoc .vp-doc tbody tr {
+  border-top: 1px solid var(--vp-c-divider);
+}
+
+/* Leave room for short parameter names, even beside long descriptions. */
+@container article-table (width > 36rem) {
+  .VPDoc .vp-doc th { min-width: 7rem; overflow-wrap: normal; }
+  .VPDoc .vp-doc th:first-child { min-width: 8.5rem; }
+  .VPDoc .vp-doc th:last-child { min-width: 10rem; }
+  .VPDoc .vp-doc th code { overflow-wrap: anywhere; }
+}
+
+/* Keep the column headers available to assistive technology in the stacked layout. */
+@container article-table (max-width: 36rem) {
+  .VPDoc .vp-doc thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .VPDoc .vp-doc tbody,
+  .VPDoc .vp-doc tbody tr,
+  .VPDoc .vp-doc td[data-label] {
+    display: block;
+  }
+
+  .VPDoc .vp-doc tbody tr {
+    padding-block: 12px;
+  }
+
+  .VPDoc .vp-doc td[data-label] {
+    padding: 4px 0;
+  }
+
+  .VPDoc .vp-doc td[data-label]:first-child {
+    font-weight: 600;
+  }
+
+  .VPDoc .vp-doc td[data-label]:last-child::before {
+    display: block;
+  }
+
+  .VPDoc .vp-doc td[data-label]::before {
+    content: attr(data-label) / '';
+    color: var(--vp-c-text-2);
+    font-size: 14px;
+    font-weight: 400;
+    margin-inline-end: 8px;
+  }
+}
+
+.VPDocOutlineItem .outline-link {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-block: 6px;
+  line-height: 20px;
+}
+
+.VPLocalNavOutlineDropdown .items {
+  box-shadow: none;
+}
+
+.vp-doc [class*='language-'] > span.lang {
+  left: 16px;
+  right: auto;
   top: 8px;
+  color: var(--vp-c-text-2);
+}
+
+.vp-doc [class*='language-'] pre {
+  padding-top: 40px;
+}
+
+.vp-doc .language-bash pre > code {
+  width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 767px) {
+  .vp-doc [class*='language-']:not(.line-numbers-mode) pre > code {
+    width: 100%;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+
+.vp-doc [class*='language-'] > button.copy {
+  top: 4px;
   right: 8px;
   width: 32px;
   height: 32px;

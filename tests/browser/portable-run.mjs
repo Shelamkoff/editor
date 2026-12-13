@@ -28,7 +28,7 @@ const report = { engine, browserVersion: null, planned: [...pages], excludedTrus
 let server, browser
 try {
   server = await createServer({ root, configFile: false, logLevel: 'error', cacheDir: join(profile, 'vite-cache'),
-    server: { host: '127.0.0.1', port: 0, strictPort: true } })
+    server: { host: '127.0.0.1' } })
   await server.listen()
   const address = server.httpServer?.address()
   if (!address || typeof address === 'string') throw new Error('Vite did not bind a TCP port')

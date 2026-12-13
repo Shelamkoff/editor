@@ -74,7 +74,8 @@ export class InteractionState {
     if (!Array.isArray(ids)) throw new TypeError('Selected block ids must be an array')
     const previousCurrentId = this.#currentId
     const previousSelectedIds = this.selectedIds
-    const known = new Set(this.#runtime.ids())
+    const order = this.#runtime.ids()
+    const known = new Set(order)
     const next = new Set()
     for (const id of ids) {
       if (typeof id !== 'string' || !known.has(id)) throw new Error(`Unknown block id: ${id}`)
@@ -82,7 +83,7 @@ export class InteractionState {
     }
     this.#currentClaimVersion++
     this.#explicitCurrentVersion++
-    this.#selected = next
+    this.#selected = new Set(order.filter(id => next.has(id)))
     this.#notify(previousCurrentId, previousSelectedIds)
   }
 
@@ -206,16 +207,31 @@ export class InteractionState {
     return this.#reconciler.resolveBlockTarget(target)
   }
 
-  reconcile({ notify = true } = {}) {
+  /** @param {{ notify?: boolean, changes?: readonly import('./publicTypes').DocumentChange[] }} [options] */
+  reconcile({ notify = true, changes = [] } = {}) {
     const previousCurrentId = this.#currentId
-    const previousSelectedIds = this.selectedIds
+    // The model has already committed. Keep the Set in document order so
+    // its prior order and removed IDs survive until this comparison.
+    const previousSelectedIds = [...this.#selected]
     const ids = this.#runtime.ids()
     if (this.#generation !== this.#runtime.generation) this.#selected.clear()
     this.#generation = this.#runtime.generation
     const known = new Set(ids)
-    this.#selected = new Set([...this.#selected].filter(id => known.has(id)))
+    if (this.#selected.size) this.#selected = new Set(ids.filter(id => this.#selected.has(id)))
     if (!this.#currentId || !known.has(this.#currentId)) {
-      const nextId = ids[0] ?? null
+      // Removal indexes refer to the order at each edit. Track the gap left
+      // by the current block as earlier siblings disappear, including on Redo.
+      let gap = -1
+      for (const change of changes) {
+        if (change.kind === 'block.update') continue
+        if (change.kind !== 'block.remove') {
+          gap = -1
+          break
+        }
+        if (change.block.id === previousCurrentId) gap = change.index
+        else if (change.index < gap) gap--
+      }
+      const nextId = gap < 0 ? ids[0] ?? null : ids[gap] ?? ids[gap - 1] ?? null
       if (this.#currentId !== nextId) this.#currentClaimVersion++
       this.#currentId = nextId
     }

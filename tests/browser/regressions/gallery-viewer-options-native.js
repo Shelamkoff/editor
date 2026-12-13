@@ -1,4 +1,5 @@
 import { EditorRenderer } from '../../../renderer/index.js'
+import ru from '../../../renderer/locale/ru.js'
 import { createGalleryRenderer } from '../../../renderer/renderers/gallery/index.js'
 import { test, assert, equal, pause } from './harness.js'
 
@@ -44,7 +45,7 @@ async function click(element, frame) {
   assert(delivered, 'Gallery action must receive trusted pointer input')
   await pause(80)
 }
-async function fixture(foreign, options, classPrefix = 'editor', hostStyles = null) {
+async function fixture(foreign, options, classPrefix = 'editor', hostStyles = null, locale = undefined) {
   let frame
   if (foreign) {
     frame = document.createElement('iframe'); frame.allowFullscreen = true
@@ -56,7 +57,7 @@ async function fixture(foreign, options, classPrefix = 'editor', hostStyles = nu
   const input = { version: '2.0.0', blocks: [{ id: 'gallery', type: 'gallery', dataVersion: 2,
     data: { images: [0, 1, 2].map(index => ({ id: `picture-${index}`, url: pixel, caption: `Picture ${index}` })),
       layout: '1', styles: {}, options } }] }
-  const original = structuredClone(input), renderer = new EditorRenderer({ blockTypes: hostStyles ? [] : ['gallery'], classPrefix })
+  const original = structuredClone(input), renderer = new EditorRenderer({ blockTypes: hostStyles ? [] : ['gallery'], classPrefix, locale })
   if (hostStyles) renderer.registerRenderer({ ...createGalleryRenderer(classPrefix, {}), styles: [hostStyles] })
   renderer.renderTo(input, host)
   const deadline = Date.now() + 5000
@@ -116,6 +117,66 @@ test('A foreign Gallery viewer with host styles keeps only the supplied prefix o
   } finally {
     await h?.dispose()
     URL.revokeObjectURL(hostStyles)
+  }
+})
+
+test('Gallery with a custom prefix keeps both style namespaces and translations', async () => {
+  const h = await fixture(false, { thumbnails: true }, 'article', null, ru)
+  try {
+    const viewer = h.native ? 'lightbox' : 'expose'
+    equal(h.viewer.getAttribute('aria-label'), 'Галерея изображений')
+    assert(h.viewer.matches(`.article-gallery__${viewer}.editor-gallery__${viewer}`))
+    const close = h.viewer.querySelector('[aria-label="Закрыть галерею"]')
+    assert(close?.matches(`.article-gallery__${viewer}-close.editor-gallery__${viewer}-close`))
+    await h.click(close)
+    await until(() => !h.viewer.isConnected, 'The localized close action did not dismiss the viewer')
+  } finally { await h.dispose() }
+})
+
+test('Gallery language distinguishes its dialog from the close action', async () => {
+  for (const foreign of [true, false]) {
+    const h = await fixture(foreign, {}, 'editor', null, ru)
+    try {
+      equal(h.viewer.getAttribute('aria-label'), 'Галерея изображений')
+      const close = h.viewer.querySelector('[aria-label="Закрыть галерею"]')
+      assert(close?.checkVisibility(), 'The localized close action must remain visible')
+      await h.click(close)
+      await until(() => !h.viewer.isConnected, 'The close action did not dismiss the viewer')
+    } finally { await h.dispose() }
+  }
+})
+
+test('Gallery language identifies each toolbar action and direction in both viewers', async () => {
+  for (const foreign of [true, false]) {
+    const h = await fixture(foreign, { navigation: true, zoom: true, fullscreen: true, autoplayInterval: 10000 }, 'editor', null, ru)
+    try {
+      const expected = {
+        'rotate-cw': 'Повернуть вправо', 'rotate-ccw': 'Повернуть влево',
+        'flip-h': 'Отразить по горизонтали', 'flip-v': 'Отразить по вертикали',
+        'zoom-in': 'Увеличить', 'zoom-out': 'Уменьшить', fullscreen: 'На весь экран',
+        autoplay: 'Автопоказ', download: 'Скачать изображение',
+      }
+      for (const [action, label] of Object.entries(expected)) {
+        const control = h.control(action)
+        assert(control?.checkVisibility(), action)
+        equal(control.getAttribute('aria-label') || control.textContent, label, action)
+        equal(h.native ? control.textContent : control.title, label, action)
+      }
+      equal(h.move('prev').getAttribute('aria-label'), 'Предыдущее изображение')
+      equal(h.move('next').getAttribute('aria-label'), 'Следующее изображение')
+    } finally { await h.dispose() }
+  }
+})
+
+test('Gallery language labels thumbnails using each published caption', async () => {
+  for (const foreign of [false, true]) {
+    const h = await fixture(foreign, { thumbnails: true }, 'editor', null, ru)
+    try {
+      const thumbs = [...h.viewer.querySelectorAll('.expose__thumb, .editor-gallery__lightbox-thumb')]
+      equal(thumbs.map(button => button.getAttribute('aria-label')), [
+        'Открыть изображение 1: Picture 0', 'Открыть изображение 2: Picture 1', 'Открыть изображение 3: Picture 2',
+      ])
+    } finally { await h.dispose() }
   }
 })
 

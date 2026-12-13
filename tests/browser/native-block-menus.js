@@ -353,6 +353,49 @@ for (const [locale, heading, label] of [[ru, 'Заголовок', 'Заголо
   })
 }
 
+test('native plus keeps an empty paragraph and inserts the chosen heading before the next block', async () => {
+  const editor = mount([para('a', ''), para('b', 'Bravo')])
+  const before = editor.save().blocks
+  await open(editor, '.oe-toolbar__btn')
+  const menu = editorRoot(editor).querySelector('.oe-toolbox')
+  await clickNative(menu.querySelector('[data-plugin-type="heading"]'))
+  await clickNative(menu.querySelector('[data-toolbox-item="h3"]'))
+  const after = editor.save().blocks
+  equal(after.length, 3, 'Add block must preserve the empty paragraph')
+  equal([after[0], after[2]], before)
+  assert(!before.some(block => block.id === after[1].id), 'The new heading needs its own ID')
+  equal([after[1].type, after[1].data.level], ['heading', 3])
+  await history(editor, before, after)
+})
+
+for (const [type, createPlugin] of [['embed', blockPlugins.createEmbedPlugin], ['delimiter', blockPlugins.createDelimiterPlugin]]) {
+  test(`native consecutive additions keep the new paragraph after the ${type}`, async () => {
+    const editor = make([para('a', 'Alpha'), para('b', 'Bravo')], {
+      injectStyles: true, plugins: [createParagraphPlugin(), createPlugin()], blockInsertAnimationMs: 0,
+    })
+    const root = editorRoot(editor)
+    await open(editor, '.oe-toolbar__btn')
+    await clickNative(root.querySelector(`.oe-toolbox [data-plugin-type="${type}"]`))
+    const first = editor.save().blocks
+    equal(first[1].type, type)
+    equal(editor.blocks.currentId, first[1].id)
+    if (type === 'embed') {
+      assert(document.activeElement === blockElement(editor, first[1].id).querySelector('input[type="url"]'), 'Video URL lost focus')
+    }
+
+    await clickNative(root.querySelector('.oe-toolbar__btn'))
+    await clickNative(root.querySelector('.oe-toolbox [data-plugin-type="paragraph"]'))
+    const second = editor.save().blocks
+    equal(second.map(block => block.type), ['paragraph', type, 'paragraph', 'paragraph'])
+    equal([second[0], second[1], second[3]], first)
+    equal(editor.blocks.currentId, second[2].id)
+    assert(editor.undo())
+    equal(editor.save().blocks, first)
+    assert(editor.redo())
+    equal(editor.save().blocks, second)
+  })
+}
+
 test('native toolbox back navigation restores its parent and ordered List is one action', async () => {
   const editor = mount()
   const before = editor.save().blocks

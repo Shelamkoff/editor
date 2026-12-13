@@ -30,7 +30,7 @@
     "./styles.css": "./dist/styles/plugins/person.css"
   },
   "dependencies": {
-    "@shelamkoff/cropper": "^1.0.1",
+    "@shelamkoff/cropper": "^1.1.0",
     "@shelamkoff/rector-model": "2.0.1"
   }
 }

@@ -13,9 +13,10 @@ const PLACEHOLDER_RE = /\{\{([A-Za-z0-9_-]+)\}\}/g
  * @param {Record<string, import('../shared/documentTypes.js').EditorInlineWidget> | null | undefined} inline
  * @param {Map<string, import('./runtimeTypes.js').InlineWidgetRenderer>} registry
  * @param {Document} ownerDocument
+ * @param {WeakMap<HTMLElement, unknown>} [liveOutputs] Block and document results can be owned while detached.
  * @returns {DocumentFragment}
  */
-export function renderInlineWidgets(fragment, inline, registry, ownerDocument) {
+export function renderInlineWidgets(fragment, inline, registry, ownerDocument, liveOutputs) {
   if (!inline || typeof inline !== 'object' || registry.size === 0) return fragment
   const walker = ownerDocument.createTreeWalker(fragment, 4)
   /** @type {Text[]} */
@@ -27,6 +28,7 @@ export function renderInlineWidgets(fragment, inline, registry, ownerDocument) {
     const text = textNode.data
     if (!text.includes('{{')) continue
 
+    const insideLink = textNode.parentElement?.closest('a[href]')
     const replacement = ownerDocument.createDocumentFragment()
     let lastIndex = 0
     let projected = false
@@ -38,7 +40,8 @@ export function renderInlineWidgets(fragment, inline, registry, ownerDocument) {
       const renderer = registry.get(ref.type)
       if (!renderer) continue
 
-      const element = synchronousResult(renderer.render(id, cloneEditorData(ref.data), { ownerDocument }))
+      const context = insideLink ? { ownerDocument, insideLink: /** @type {const} */ (true) } : { ownerDocument }
+      const element = synchronousResult(renderer.render(id, cloneEditorData(ref.data), context))
       const HTMLElementCtor = ownerDocument.defaultView?.HTMLElement ?? globalThis.HTMLElement
       if (!HTMLElementCtor || !(element instanceof HTMLElementCtor)) {
         throw new TypeError(`Inline renderer "${ref.type}" render() must return an HTMLElement`)
@@ -48,7 +51,7 @@ export function renderInlineWidgets(fragment, inline, registry, ownerDocument) {
       }
       // The returned root must not already belong to another UI or a
       // previously projected occurrence, even in a detached fragment.
-      if (element.isConnected || element.parentNode) {
+      if (element.isConnected || element.parentNode || liveOutputs?.has(element)) {
         throw new TypeError(`Inline renderer "${ref.type}" must return a fresh detached HTMLElement`)
       }
 
@@ -59,7 +62,7 @@ export function renderInlineWidgets(fragment, inline, registry, ownerDocument) {
       // Custom-element attribute callbacks can synchronously adopt the node
       // after the initial detached-owner check. Never move an element that a
       // newer host or DOM owner claimed while we decorated its attributes.
-      if (element.isConnected || element.parentNode) {
+      if (element.isConnected || element.parentNode || liveOutputs?.has(element)) {
         throw new TypeError(`Inline renderer "${ref.type}" must return a fresh detached HTMLElement`)
       }
       if (element.ownerDocument && element.ownerDocument !== ownerDocument) {

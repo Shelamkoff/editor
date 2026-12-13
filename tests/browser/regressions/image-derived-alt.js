@@ -185,3 +185,15 @@ for (const target of ['image', 'caption']) test(`Image derived alt ignores ${tar
     assert(!h.editor.canUndo && h.transactions.length === 0)
   } finally { h.dispose(); foreign.remove() }
 })
+
+test('Image keeps words on either side of a caption break separate in the editor and viewer', async () => {
+  const h = await fixture({ widgets: false })
+  try {
+    const caption = '<b>North</b><br>Sea &amp; sky'
+    h.editor.blocks.update('image', current => ({ data: { ...current.data, caption } }))
+    equal([h.current().image.alt, h.renderAlt()], ['North Sea & sky', 'North Sea & sky'])
+    assert(h.current().caption.querySelector('br'), 'The formatted caption retains its line break')
+    h.editor.undo()
+    equal([h.current().image.alt, h.renderAlt()], ['Alpha plain tail', 'Alpha plain tail'])
+  } finally { h.dispose() }
+})

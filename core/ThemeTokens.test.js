@@ -46,7 +46,7 @@ test('explicit light and dark themes preserve the previous editor accent color',
   assert.equal(readToken(dark, '.oe-theme-dark', 'oe-accent'), CANONICAL_ACCENT)
   assert.equal(readToken(light, '.oe-theme-light', 'oe-accent'), CANONICAL_ACCENT)
   assert.equal(readToken(light, '.oe-theme-light', 'oe-accent-text'), CANONICAL_ACCENT)
-  assert.equal(readToken(light, '.oe-theme-light', 'oe-border-focus'), CANONICAL_ACCENT)
+  assert.equal(readToken(light, '.oe-theme-light', 'oe-border-focus'), '#565656')
   assert.equal(readToken(light, '.oe-theme-light', 'oe-code-inline-text'), CANONICAL_ACCENT)
 })
 
@@ -56,7 +56,7 @@ test('Graphite keeps the Calyth palette and usable contrast for its editor roles
   for (const [name, value] of Object.entries({
     bg: '#191919', card: '#1f1f1f', surface: '#272727', 'surface-elevated': '#303030',
     'input-bg': '#343434', 'text-1': '#f0f0f0', 'text-2': '#c5c5c5',
-    accent: '#2b549b', 'accent-text': '#9bbcff', 'border-focus': '#6d9afb', danger: '#f88d93',
+    accent: '#2b549b', 'accent-text': '#9bbcff', 'border-focus': '#aeaeae', danger: '#f88d93',
   })) assert.equal(token(name), value, name)
 
   for (const [text, background] of [
@@ -64,6 +64,23 @@ test('Graphite keeps the Calyth palette and usable contrast for its editor roles
     ['accent-text', 'surface'], ['danger', 'card'], ['text-on-accent', 'accent'],
   ]) assert.ok(contrastRatio(token(text), token(background)) >= 4.5, `${text} against ${background}`)
   assert.ok(contrastRatio(token('border-focus'), token('input-bg')) >= 3, 'focus against control')
+})
+
+test('filled toolbar fields keep text and placeholder contrast in every interactive state', async () => {
+  const base = await readFile(new URL('./themes/variables.css', import.meta.url), 'utf8')
+  assert.equal(readToken(base, '.oe-editor', 'oe-field-placeholder'), 'var(--oe-text-2)')
+  for (const theme of ['graphite', 'dark', 'light']) {
+    const css = await readFile(new URL(`./themes/${theme}.css`, import.meta.url), 'utf8')
+    const selector = theme === 'graphite' ? '.oe-editor.oe-theme-graphite' : `.oe-theme-${theme}`
+    const token = name => readToken(css, selector, `oe-${name}`)
+    const surfaces = ['input-bg', 'input-bg-hover', 'input-bg-focus'].map(token)
+    assert.equal(new Set(surfaces).size, 3, `${theme} needs distinct rest, hover and focus fills`)
+    for (const background of surfaces) {
+      for (const foreground of ['text-1', 'text-2']) {
+        assert.ok(contrastRatio(token(foreground), background) >= 4.5, `${theme} ${foreground} on ${background}`)
+      }
+    }
+  }
 })
 
 test('light theme tertiary text keeps accessible contrast', async () => {

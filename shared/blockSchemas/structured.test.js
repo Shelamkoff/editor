@@ -38,6 +38,15 @@ test('structured schemas reject missing, old, and legacy-shaped serialized data'
   )
 })
 
+test('a current table cannot discard legacy content alongside identified rows', () => {
+  const data = {
+    rows: [{ id: 'r', cells: [{ id: 'c', text: 'Current cell' }] }],
+    content: [['Conflicting cell']],
+  }
+  assert.throws(() => tableDataSchema.decode({ dataVersion: 2, data }), /content/)
+  assert.throws(() => tableDataSchema.encode(data), /content/)
+})
+
 test('structured schemas reject duplicate stable identities', () => {
   assert.throws(() => listDataSchema.encode({
     style: 'ordered',

@@ -12,6 +12,8 @@ import { createColumnsPlugin } from './columns/index.js'
 import { createSpoilerPlugin } from './spoiler/index.js'
 import { createPollPlugin } from './poll/index.js'
 import { createPersonPlugin } from './person/index.js'
+import { createEmbedPlugin } from './embed/index.js'
+import { createImagePlugin } from './image/index.js'
 
 function documentFixture() {
   return {
@@ -33,6 +35,10 @@ function documentFixture() {
 }
 const doc=documentFixture()
 const scenarios=[
+  [createImagePlugin, { file:{ url:'' },caption:'<b></b>' },
+    createImagePlugin().capabilities.conversion.import({ kind:'rich-text',data:{ text:'<span>{{widget}}</span>' } })],
+  [createEmbedPlugin, { videoId:'',caption:'<b></b>' },
+    createEmbedPlugin().capabilities.conversion.import({ kind:'rich-text',data:{ text:'<span>{{widget}}</span>' } })],
   [createParagraphPlugin, { text:'<b></b>' }, { text:'<span>{{widget}}</span>' }],
   [createHeadingPlugin, { text:'<br>', level:2 }, { text:'Hello', level:2 }],
   [createListPlugin, {style:'unordered', items:[{ id:'one',text:'&nbsp;' }] }, {style:'unordered', items:[{ id:'one',text:'Hello' }] }],

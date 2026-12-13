@@ -35,7 +35,7 @@ async function enterText(input, text) {
   await window.__testInput('Input.insertText', { text })
 }
 function button(editor, label) {
-  return [...blockElement(editor, 'a').querySelectorAll('button')].find(element => element.textContent.trim() === label)
+  return [...blockElement(editor, 'a').querySelectorAll('button')].find(element => element.getAttribute('aria-label') === label || element.textContent.trim() === label)
 }
 const filled = { service: 'youtube', videoId: 'dQw4w9WgXcQ', caption: 'Alpha', cover: pixel, title: 'Title', duration: '1:23' }
 for (const mode of ['Enter', 'debounce']) {
@@ -43,7 +43,10 @@ for (const mode of ['Enter', 'debounce']) {
     const editor = mount(createEmbedPlugin({ resolvePreview: false }))
     await pause(120)
     const before = editor.save().blocks
-    await enterText(blockElement(editor, 'a').querySelector('.oe-embed__url-input'), 'https://youtu.be/dQw4w9WgXcQ')
+    const block = blockElement(editor, 'a')
+    const source = block.querySelector('.oe-embed > .oe-embed__url-input')
+    assert(source && ![...block.querySelectorAll('.oe-embed__action-btn')].some(element => element.getClientRects().length), 'The empty Embed presents one source field')
+    await enterText(source, 'https://youtu.be/dQw4w9WgXcQ')
     if (mode === 'Enter') await dispatchKey('Enter', 'Enter', 13)
     else await pause(650)
     const after = editor.save().blocks
@@ -82,19 +85,37 @@ test('Embed URL input ignores active IME preedit until compositionend', async ()
   await history(editor, before, after)
 })
 
-test('Embed Replace exposes a usable URL field and changes providers atomically', async () => {
+test('Embed changes providers atomically through the existing URL field', async () => {
   const editor = mount(createEmbedPlugin({ resolvePreview: false }), filled)
   await pause(120)
   const before = editor.save().blocks
-  await clickNative(button(editor, 'Replace'))
+  assert(!button(editor, 'Replace'), 'The visible URL input makes a second replacement action redundant')
   const input = blockElement(editor, 'a').querySelector('.oe-embed__url-input')
-  assert(input.getClientRects().length && !input.closest('[hidden]'), 'Replace focused a hidden URL input')
+  assert(input?.getClientRects().length && !input.closest('[hidden]'), 'The saved video URL must stay editable')
+  equal(input.value, 'https://youtu.be/' + filled.videoId)
   await enterText(input, 'https://vimeo.com/123456789')
   await dispatchKey('Enter', 'Enter', 13)
   const after = editor.save().blocks
   equal(after[0].data, { ...before[0].data, service: 'vimeo', videoId: '123456789' })
   await history(editor, before, after)
 })
+test('Embed keeps a saved video during URL edits and clears it with the named icon button', async () => {
+  const editor = mount(createEmbedPlugin({ resolvePreview: false }), filled)
+  const before = editor.save().blocks
+  const input = blockElement(editor, 'a').querySelector('.oe-embed__url-input')
+  await enterText(input, 'https://youtu.be/')
+  await dispatchKey('Enter', 'Enter', 13)
+  equal(editor.save().blocks, before, 'An unfinished replacement URL cleared the existing video')
+  equal(editor.canUndo, false)
+
+  const remove = button(editor, 'Delete')
+  assert(remove?.querySelector('svg') && !remove.textContent.trim(), 'Delete must be a named icon button')
+  await clickNative(remove)
+  const after = editor.save().blocks
+  equal(after[0].data.videoId, '')
+  await history(editor, before, after)
+})
+
 for (const [key, text, selector] of [['title', 'Changed title', '.oe-embed__title'], ['duration', '2:34', '.oe-embed__duration']]) {
   test(`Embed Settings edits ${key} and its visible overlay with one history step`, async () => {
     const editor = mount(createEmbedPlugin({ resolvePreview: false }), filled)
@@ -346,7 +367,7 @@ for (const layout of ['auto','1','2','3a','3b','3c','4a','4b','4c','5a','5b','5c
     await pause(120)
     const before = editor.save().blocks
     editor.blocks.focus('a', { fieldKey: 'image:first:caption', offset: 2 })
-    await clickNative(blockElement(editor, 'a').querySelector('.oe-gallery__dropdown > button'))
+    await clickNative(blockElement(editor, 'a').querySelector('.oe-gallery__settings-trigger'))
     const gallerySettings = await waitForGallerySettings(blockElement(editor, 'a'))
     await clickNative(gallerySettings.querySelector(`button[data-layout="${layout}"]`))
     const after = editor.save().blocks
@@ -357,7 +378,10 @@ for (const layout of ['auto','1','2','3a','3b','3c','4a','4b','4c','5a','5b','5c
     assert(rect.width > 0 && rect.height > 0, 'Gallery layout has no visible area')
     assert(rect.width <= blockElement(editor, 'a').getBoundingClientRect().width + 1, 'Layout overflowed its block')
     if (layout === 'auto') { equal(after, before); equal(editor.canUndo, false) }
-    else await history(editor, before, after)
+    else {
+      assert(editor.blocks.focus('a', { fieldKey: 'image:first:caption', offset: 2 }))
+      await history(editor, before, after)
+    }
   })
 }
 for (const [factory, data, selector, content] of [
@@ -420,7 +444,7 @@ for (const [name, factory, data, key] of [
       .filter(element => element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
     const add = () => visible().find(element => /^(Add|Add images)$/.test(element.textContent.trim()))
     await clickNative(add())
-    equal(visible().map(element => element.textContent.trim()), ['Back', 'Upload', 'Library', 'URL', ...(name === 'Carousel' ? ['HTML'] : [])])
+    equal(visible().map(element => element.textContent.trim()), [...(name === 'Gallery' ? ['Settings'] : []), 'Back', 'Upload', 'Library', 'URL', ...(name === 'Carousel' ? ['HTML'] : [])])
     await clickNative(button(editor, 'Back'))
     assert(add(), 'Back did not restore the main Add control')
     assert(!visible().some(element => element.textContent.trim() === 'Library'), 'Back left the source view visible')
@@ -523,7 +547,7 @@ test('Image inline Settings edits actual dimensions and preserves one native Und
 
 for (const [name, factory, data, selector] of [
   ['Image', createImagePlugin, { file: { url: pixel }, styles: { height: '260px' } }, '.oe-image__dropdown-panel'],
-  ['Gallery', createGalleryPlugin, { images: [{ id: 'first', url: pixel, caption: 'Alpha' }], layout: '1' }, '.oe-gallery__dropdown-panel'],
+  ['Gallery', createGalleryPlugin, { images: [{ id: 'first', url: pixel, caption: 'Alpha' }], layout: '1' }, '.oe-gallery__settings-drawer .oe-settings-drawer__dialog'],
   ['Carousel', createCarouselPlugin, carouselData, '.oe-settings-drawer__dialog'],
   ['Embed', () => createEmbedPlugin({ resolvePreview: false }), filled, '.oe-embed__dropdown-panel'],
 ]) {
@@ -539,7 +563,7 @@ for (const [name, factory, data, selector] of [
       if (name === 'Carousel') await waitForCarouselSettings(panel)
       if (name === 'Gallery') await waitForGallerySettings(panel)
       const rect = panel.getBoundingClientRect()
-      const fits = name === 'Carousel'
+      const fits = name === 'Carousel' || name === 'Gallery'
         ? rect.top === 0 && rect.bottom === document.documentElement.clientHeight && rect.left === 0 && rect.right === document.documentElement.clientWidth
         : rect.top >= 8 && rect.bottom <= 492 && rect.left >= 8 && rect.right <= 312
       assert(fits, `Settings escapes the viewport: ${JSON.stringify({ panel: rect.toJSON(), anchor: panel.parentElement.getBoundingClientRect().toJSON(), css: panel.style.cssText })}`)
@@ -565,8 +589,9 @@ test('Image Settings stays inside a short viewport and its styled switches keep 
     const rect = panel.getBoundingClientRect()
     assert(rect.top >= 8 && rect.bottom <= 492, `Settings escapes the viewport: ${JSON.stringify(rect.toJSON())}`)
     const checkbox = panel.querySelector('input[type="checkbox"]')
-    equal(getComputedStyle(checkbox).borderRadius, '8px', 'Image switch lost its v1 skin')
-    equal(getComputedStyle(checkbox).appearance, 'none')
+    const skin = getComputedStyle(checkbox)
+    equal([skin.width, skin.height, skin.borderRadius], ['42px', '25px', '999px'], 'Image Settings must use the shared switch geometry')
+    equal(skin.appearance, 'none')
     await clickNative(checkbox)
     const after = editor.save().blocks
     equal(after[0].data, { ...before[0].data, expanded: true })
@@ -629,9 +654,9 @@ test('Gallery open Settings follows viewport resizing without changing author co
     await waitForGallerySettings(blockElement(editor, 'a'))
     await window.__testInput('Viewport.set', { width: 320, height: 300 })
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    const panel = blockElement(editor, 'a').querySelector('.oe-gallery__dropdown-panel')
+    const panel = blockElement(editor, 'a').querySelector('.oe-gallery__settings-drawer .oe-settings-drawer__dialog')
     const rect = panel.getBoundingClientRect()
-    assert(rect.top >= 8 && rect.bottom <= 292 && rect.left >= 8 && rect.right <= 312,
+    assert(rect.top === 0 && rect.bottom === 300 && rect.left === 0 && rect.right === 320,
       `Open Settings escapes the resized viewport: ${JSON.stringify(rect.toJSON())}`)
     assert(rect.height >= 48, 'Open Settings collapsed instead of remaining usable')
     equal(editor.save().blocks, before)
@@ -695,6 +720,7 @@ test('Gallery Settings remains clickable above a previously focused neighboring 
     assert(choice.contains(hit), 'Neighboring block covers the open Gallery Settings control')
     await clickNative(choice)
     equal(editor.save().blocks[1].data.layout, 'auto', 'Visible Settings choice is not clickable')
+    assert(editor.blocks.focus('a', { fieldKey: 'image:first:caption', offset: 2 }))
     await history(editor, before, editor.save().blocks)
   } finally { await window.__testInput('Viewport.reset') }
 })
@@ -722,10 +748,11 @@ test('Gallery Settings stays clickable below a fixed host header', async () => {
     const box = choice.getBoundingClientRect()
     const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
     assert(choice.contains(hit), 'The fixed header covers the Gallery layout control')
-    assert(form.closest('.oe-gallery__dropdown-panel').getBoundingClientRect().top >= header.getBoundingClientRect().bottom + 8)
+    equal(form.closest('[role="dialog"]').getBoundingClientRect().top, 0)
     await clickNative(choice)
     const after = editor.save().blocks
     equal(after[0].data, { ...before[0].data, layout: 'auto' })
+    assert(editor.blocks.focus('a', { fieldKey: 'image:first:caption', offset: 2 }))
     await history(editor, before, after)
   } finally { header.remove(); await window.__testInput('Viewport.reset') }
 })

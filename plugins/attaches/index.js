@@ -11,12 +11,17 @@ import { formatSize, getExtension, getFileIcon, EXT_COLORS } from '../../shared/
 import { closeFileInputs, triggerFileInput } from '../shared/fileInput.js'
 import { closeSourceEditor, openSourceEditor, preloadSourceEditor } from '../shared/sourceEditor.js'
 import { createMediaDropzone } from '../shared/mediaDropzone.js'
+import { MEDIA_ICON_SETTINGS, MEDIA_ICON_TRASH, MEDIA_ICON_UPLOAD, MEDIA_ICON_URL } from '../shared/mediaActionIcons.js'
 import { createPluginLayer } from '../shared/layer.js'
 import { createPluginPanelPositioner } from '../shared/positionPluginPanel.js'
+
+/** @import { BlockInstanceContext, BlockPluginDefinition, ConversionCapability, DataTask, SettingsActionCapability } from '../../plugin-kit/types.js' */
+/** @import { AttachesData } from '../../shared/blockDataTypes.js' */
 
 const editorStyles=new URL('./attaches.css',import.meta.url).href
 const sourceEditorStyles=new URL('../shared/sourceEditor.css',import.meta.url).href
 const ICON='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21h-10a2 2 0 0 1-2-2v-14a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2"/><path d="M12 11v6"/><path d="M9.5 13.5l2.5-2.5l2.5 2.5"/></svg>'
+/** @type {readonly AttachesData['variant'][]} */
 const VARIANTS=Object.freeze(['a','b','f','g'])
 
 /**
@@ -39,16 +44,17 @@ export function createAttachesPlugin(config={}){
   if(snapshot.css)styles.push(snapshot.css)
 
   const capabilities=Object.freeze({
-    empty:Object.freeze({isEmpty:data=>data.files.length===0}),
-    conversion:Object.freeze({
+    empty:Object.freeze({isEmpty:(/** @type {Readonly<AttachesData>} */ data)=>data.files.length===0}),
+    conversion:Object.freeze(/** @satisfies {ConversionCapability<AttachesData>} */ ({
       selectionMode:'single',
       export:data=>({kind:'plain-text',data:{text:data.files.map(file=>file.name).join(', ')}}),
       canImport:payload=>payload?.kind==='plain-text'&&typeof payload.data?.text==='string',
       import(){
         return attachesDataSchema.createDefault()
       },
-    }),
-    settings:Object.freeze({
+    })),
+    settings:Object.freeze(/** @satisfies {SettingsActionCapability<AttachesData> & {presentation:'plugin'}} */ ({
+      presentation:/** @type {'plugin'} */('plugin'),
       kind:/** @type {'actions'} */('actions'),
       actions(data){
         return VARIANTS.map(variant=>Object.freeze({
@@ -58,13 +64,14 @@ export function createAttachesPlugin(config={}){
         }))
       },
       apply(data,actionId){
-        if(!VARIANTS.includes(actionId))throw new RangeError('Unknown attachments variant: '+actionId)
-        return {...data,variant:actionId}
+        const variant=VARIANTS.find(value=>value===actionId)
+        if(!variant)throw new RangeError('Unknown attachments variant: '+actionId)
+        return {...data,variant}
       },
-    }),
+    })),
   })
 
-  return Object.freeze({
+  return Object.freeze(/** @satisfies {BlockPluginDefinition<AttachesData>} */ ({
     type:'attaches',
     label:Object.freeze({key:'title',fallback:'File'}),
     icon:ICON,
@@ -87,13 +94,19 @@ export function createAttachesPlugin(config={}){
           let readOnly=context.isReadOnly()
           let dead=false
           const preloadEditors=()=>{if(!readOnly)preloadSourceEditor(wrapper,context.signal,['url'])}
+          /** @type {Set<DataTask<AttachesData>>} */
           const tasks=new Set()
+          /** @type {Map<string, HTMLDivElement>} */
           const nameFields=new Map()
           let expanded=false
+          /** @type {HTMLDivElement | null} */
           let groupBody=null
+          /** @type {HTMLButtonElement | null} */
           let groupChevron=null
+          /** @type {AbortController | null} */
           let settingsController=null
           context.signal.addEventListener('abort',()=>settingsController?.abort(),{once:true})
+          /** @param {boolean} value */
           const setExpanded=value=>{
             expanded=value
             groupBody?.classList.toggle('oe-attaches__group-body--open',value)
@@ -101,9 +114,14 @@ export function createAttachesPlugin(config={}){
             groupChevron?.setAttribute('aria-expanded',String(value))
           }
 
+          /** @type {BlockInstanceContext<AttachesData>['updateData']} */
           const updateData=producer=>retainControlFocus(wrapper,()=>context.updateData(producer))
           const syncLoading=()=>wrapper.classList.toggle('oe-attaches--loading',tasks.size>0)
 
+          /**
+           * @param {readonly (Pick<FileEntry, 'url'> & Partial<FileEntry>)[]} entries
+           * @param {DataTask<AttachesData> | null} [task]
+           */
           const addResolved=(entries,task=null)=>{
             if(destroyed||dead||readOnly||entries.length===0)return false
             const safe=entries.flatMap(entry=>{
@@ -119,6 +137,7 @@ export function createAttachesPlugin(config={}){
               }]
             })
             if(!safe.length)return false
+            /** @param {Readonly<AttachesData>} current */
             const producer=current=>({
               ...current,
               files:[
@@ -134,6 +153,7 @@ export function createAttachesPlugin(config={}){
             return true
           }
 
+          /** @param {readonly File[]} files */
           const resolveFiles=async files=>{
             if(destroyed||readOnly||dead||files.length===0)return
             const task=beginMediaTask(context,tasks,syncLoading)
@@ -158,7 +178,7 @@ export function createAttachesPlugin(config={}){
                       id:'',
                       url,
                       name:file.name||urlName(url,document.baseURI)||'file',
-                      size:Number.isFinite(size)?Math.max(0,size):file.size||0,
+                      size:typeof size==='number'&&Number.isFinite(size)?Math.max(0,size):file.size||0,
                       extension:getExtension(file.name||urlName(url,document.baseURI)),
                     })
                   }catch(error){
@@ -220,6 +240,7 @@ export function createAttachesPlugin(config={}){
             })
           }
 
+          /** @param {Readonly<SourceAction>} action */
           const runAction=async action=>{
             if(destroyed||readOnly||dead)return
             const task=beginMediaTask(context,tasks,syncLoading)
@@ -256,7 +277,8 @@ export function createAttachesPlugin(config={}){
             }
           }
 
-          const renderFile=(file,inGroup=false)=>{
+          /** @param {FileEntry} file @param {AbortSignal} viewSignal @param {boolean} [inGroup] */
+          const renderFile=(file,viewSignal,inGroup=false)=>{
             const row=document.createElement('div')
             const variant=data.variant
             row.className=inGroup?'oe-attaches__row':({a:'oe-attaches__card',b:'oe-attaches__pill',f:'oe-attaches__notion-row',g:'oe-attaches__material-card'}[variant])
@@ -279,10 +301,11 @@ export function createAttachesPlugin(config={}){
             name.setAttribute('data-oe-document-input','text')
             name.textContent=file.name
             name.addEventListener('keydown',event=>{
+              if(event.isComposing||event.keyCode===229)return
               if(event.key==='Enter'){
                 event.preventDefault();event.stopPropagation();name.blur();wrapper.focus()
               }else if(!event.ctrlKey&&!event.metaKey)event.stopPropagation()
-            },{signal:settingsController.signal})
+            },{signal:viewSignal})
             nameFields.set(file.id,name)
             const meta=document.createElement('div')
             meta.className=inGroup?'oe-attaches__row-size':variant==='b'?'oe-attaches__pill-size':variant==='f'?'oe-attaches__notion-size':'oe-attaches__meta'
@@ -315,12 +338,13 @@ export function createAttachesPlugin(config={}){
               const remove=document.createElement('button')
               remove.type='button'
               remove.className='oe-attaches__remove'
-              remove.textContent='×'
-              remove.setAttribute('aria-label',runtimeContext.t('remove','Remove'))
+              remove.title=runtimeContext.t('remove','Remove')
+              remove.setAttribute('aria-label',remove.title)
+              setTrustedHtml(remove,MEDIA_ICON_TRASH)
               remove.addEventListener('click',()=>{
                 if(readOnly||dead)return
                 updateData(current=>({...current,files:current.files.filter(entry=>entry.id!==file.id)}))
-              },{signal:settingsController.signal})
+              },{signal:viewSignal})
               row.appendChild(remove)
             }
             return row
@@ -330,6 +354,7 @@ export function createAttachesPlugin(config={}){
           // file name or a canonical snapshot update leaves the file structure
           // unchanged. A native input commit may retain its DOM without first
           // refreshing the plugin-local `data` snapshot.
+          /** @param {Readonly<AttachesData>} next @param {Readonly<AttachesData>} previousCanonical */
           const reconcileNames=(next,previousCanonical)=>{
             if(data.variant!==next.variant||data.files.length!==next.files.length)return false
             for(let index=0;index<next.files.length;index++){
@@ -353,7 +378,7 @@ export function createAttachesPlugin(config={}){
               const priorRecord=previousCanonical?.files?.[index]
               const priorName=priorRecord?.id===current.id
                 ?priorRecord.name:previous.name
-              if(current.name!==priorName&&field.textContent!==current.name){
+              if(field&&current.name!==priorName&&field.textContent!==current.name){
                 field.textContent=current.name
               }
             }
@@ -361,6 +386,7 @@ export function createAttachesPlugin(config={}){
             return true
           }
 
+          /** @param {Readonly<AttachesData>} next */
           const project=next=>{
             // Every regenerated control belongs to this view, not to the
             // whole block lifetime. Abort retired callbacks before repaint.
@@ -413,24 +439,26 @@ export function createAttachesPlugin(config={}){
                 groupChevron.addEventListener('click',event=>{event.stopPropagation();setExpanded(!expanded)},{signal:viewSignal})
                 header.addEventListener('click',()=>setExpanded(!expanded),{signal:viewSignal})
                 header.append(count,groupChevron)
-                data.files.forEach(file=>groupBody.appendChild(renderFile(file,true)))
+                for(const file of data.files)groupBody.appendChild(renderFile(file,viewSignal,true))
                 list.append(header,groupBody)
                 setExpanded(expanded)
-              }else data.files.forEach(file=>list.appendChild(renderFile(file)))
+              }else data.files.forEach(file=>list.appendChild(renderFile(file,viewSignal)))
               wrapper.appendChild(list)
               if(!readOnly){
                 const actions=document.createElement('div')
-                actions.className='oe-attaches__actions'
+                actions.className='oe-attaches__actions oe-plugin-controls'
                 const add=document.createElement('button')
                 add.type='button'
-                add.className='oe-attaches__action-btn'
+                add.className='oe-attaches__action-btn oe-plugin-action'
                 add.textContent=runtimeContext.t('add','Add file')
+                insertTrustedHtml(add,'afterbegin',MEDIA_ICON_UPLOAD)
                 add.addEventListener('click',chooseFiles,{signal:viewSignal})
                 actions.appendChild(add)
                 const byUrl=document.createElement('button')
                 byUrl.type='button'
-                byUrl.className='oe-attaches__action-btn'
+                byUrl.className='oe-attaches__action-btn oe-plugin-action'
                 byUrl.textContent=runtimeContext.t('dropzoneUrl','Insert a URL')
+                insertTrustedHtml(byUrl,'afterbegin',MEDIA_ICON_URL)
                 byUrl.addEventListener('click',openUrl,{signal:viewSignal})
                 actions.appendChild(byUrl)
                 const menuSignal=viewSignal
@@ -438,8 +466,9 @@ export function createAttachesPlugin(config={}){
                 dropdown.className='oe-attaches__dropdown'
                 const settings=document.createElement('button')
                 settings.type='button'
-                settings.className='oe-attaches__action-btn oe-action-btn--quiet'
+                settings.className='oe-attaches__action-btn oe-plugin-action'
                 settings.textContent=runtimeContext.t('settings','Settings')
+                insertTrustedHtml(settings,'afterbegin',MEDIA_ICON_SETTINGS)
                 settings.setAttribute('aria-haspopup','true')
                 settings.setAttribute('aria-expanded','false')
                 const panel=document.createElement('div')
@@ -450,6 +479,7 @@ export function createAttachesPlugin(config={}){
                 grid.className='oe-attaches__tpl-grid'
                 const settingsLayer=createPluginLayer(wrapper,menuSignal)
                 const positioner=createPluginPanelPositioner(panel,dropdown,{signal:menuSignal,preferAbove:true})
+                /** @param {boolean} open */
                 const setOpen=open=>{
                   dropdown.classList.toggle('oe-attaches__dropdown--open',open)
                   settings.setAttribute('aria-expanded',String(open))
@@ -461,7 +491,7 @@ export function createAttachesPlugin(config={}){
                 for(const variant of VARIANTS){
                   const button=document.createElement('button')
                   button.type='button'
-                  button.className='oe-attaches__tpl-btn'
+                  button.className='oe-attaches__tpl-btn oe-plugin-action'
                   button.classList.toggle('oe-attaches__tpl-btn--active',variant===data.variant)
                   button.dataset.variant=variant
                   const variantKey='variant'+variant.toUpperCase()
@@ -479,7 +509,7 @@ export function createAttachesPlugin(config={}){
                 }
                 panel.appendChild(grid)
                 dropdown.append(settings,panel)
-                document.addEventListener('click',event=>{if(!dropdown.contains(event.target))setOpen(false)},{signal:menuSignal})
+                document.addEventListener('click',event=>{if(!dropdown.contains(/** @type {Node | null} */ (event.target)))setOpen(false)},{signal:menuSignal})
                 dropdown.addEventListener('keydown',event=>{
                   if(event.key==='Escape'){event.preventDefault();event.stopPropagation();setOpen(false);settings.focus()}
                 },{signal:menuSignal})
@@ -487,15 +517,18 @@ export function createAttachesPlugin(config={}){
                 for(const action of snapshot.actions){
                   const button=document.createElement('button')
                   button.type='button'
-                  button.className='oe-attaches__action-btn'
+                  button.className='oe-attaches__action-btn oe-plugin-action'
                   button.textContent=action.label
                   button.addEventListener('click',()=>void runAction(action),{signal:viewSignal})
                   actions.appendChild(button)
                 }
                 const removeAll=document.createElement('button')
                 removeAll.type='button'
-                removeAll.className='oe-attaches__action-btn oe-attaches__action-btn--danger'
-                removeAll.textContent=runtimeContext.t('deleteAll','Delete all')
+                removeAll.className='oe-attaches__action-btn oe-plugin-action oe-attaches__action-btn--danger oe-plugin-action--danger'
+                removeAll.classList.add('oe-action-btn--icon')
+                removeAll.title=runtimeContext.t('deleteAll','Delete all')
+                removeAll.setAttribute('aria-label',removeAll.title)
+                setTrustedHtml(removeAll,MEDIA_ICON_TRASH)
                 removeAll.addEventListener('click',()=>{
                   cancelMediaTasks(tasks,syncLoading)
                   updateData(current=>({...current,files:[]}))
@@ -537,7 +570,7 @@ export function createAttachesPlugin(config={}){
                     // Whitespace decides emptiness, not the stored spelling.
                     // A trailing space can be an in-progress word separator.
                     name:name?.trim()?name
-                      :(committedNames.has(file.id)?committedNames.get(file.id):file.name),
+                      :(committedNames.get(file.id)??file.name),
                   }
                 }),
               }
@@ -577,13 +610,15 @@ export function createAttachesPlugin(config={}){
         },
       }
     },
-  })
+  }))
 }
 
+/** @param {Readonly<AttachesData>} data */
 function cloneData(data){
   return {variant:data.variant,files:data.files.map(file=>({...file}))}
 }
 
+/** @param {string} url @param {string} baseURI */
 function urlName(url,baseURI){
   try{
     const part=new URL(url,baseURI).pathname.split('/').filter(Boolean).at(-1)||''

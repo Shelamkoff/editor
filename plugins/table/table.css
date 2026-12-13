@@ -6,8 +6,6 @@
 .oe-table {
   width: 100%;
   border-collapse: collapse;
-  border: 1px solid var(--oe-border, #1a1a1a);
-  border-radius: var(--oe-radius-sm, 4px);
   font-size: var(--oe-font-size, 15px);
   line-height: var(--oe-line-height, 1.7);
   color: var(--oe-text-1, #f5f5f5);
@@ -15,21 +13,26 @@
 }
 
 .oe-table__cell {
-  padding: 8px 12px;
+  padding: 8px clamp(4px, 1.5vw, 12px);
   border: 1px solid var(--oe-border, #1a1a1a);
   outline: none;
-  word-break: break-word;
+  text-align: start;
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
   vertical-align: top;
   min-width: 80px;
 }
 
 .oe-table__cell:focus {
-  background: var(--oe-accent-alpha, rgba(67, 87, 180, 0.15));
+  background: var(--oe-input-bg-focus, var(--oe-input-bg-hover, #505050));
+}
+
+@media (forced-colors: active) {
+  .oe-table .oe-table__cell:focus { outline: 2px solid Highlight; outline-offset: -2px; }
 }
 
 /* Header row */
-.oe-table-wrapper[data-headings="true"] th.oe-table__cell {
+th.oe-table__cell {
   background: var(--oe-surface, #0a0a0a);
   font-weight: 600;
   color: var(--oe-text-1, #f5f5f5);

@@ -155,7 +155,8 @@ export function registerCommitFocusCases(group) {
           equal([outside.selectionStart, outside.selectionEnd, outside.selectionDirection], [2, 5, 'backward'],
             'The original gesture changed the external selection')
         }
-        if (operation.clipboard) equal(clipboardText, operation.clipboard, 'Native Paste received different clipboard text')
+        // Windows exposes CRLF in the native clipboard even for a textarea containing LF.
+        if (operation.clipboard) equal(clipboardText?.replaceAll('\r\n', '\n'), operation.clipboard, 'Native Paste received different clipboard text')
         if (operation.clipboardEvent === 'cut') {
           assert(fragment, 'Native whole-block Cut did not export its private fragment')
           equal(JSON.parse(fragment).parts.map(part => part.block.data.text), ['Alpha'])
