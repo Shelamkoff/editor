@@ -46,6 +46,19 @@ test('installed Core saves one trusted browser insertion and replays it', async 
   })
 })
 
+test('retyping selected text preserves the exact block and leaves history empty', async () => {
+  await withInstalledEditor(async page => {
+    const before = await page.evaluate('nativeInsertionFixture.block()')
+    await page.evaluate('nativeInsertionFixture.selectFirstCharacter()')
+    await page.send('Input.insertText', { text: 'A' })
+    const after = await page.evaluate('nativeInsertionFixture.block()')
+    const result = await page.evaluate('nativeInsertionFixture.finish()')
+    assert.ok(result.events.some(event => event.type === 'input' && event.trusted && event.data === 'A'))
+    assert.deepEqual(after, before)
+    assert.deepEqual(result.afterInput.history, [false, false])
+  })
+})
+
 test('installed Core commits one browser IME composition and restores it through history', async () => {
   await withInstalledEditor(async (page, before) => {
     assert.deepEqual(before, { text: 'AB', history: [false, false] })

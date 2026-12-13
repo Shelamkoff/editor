@@ -48,7 +48,10 @@ const editor = createEditor({
   injectStyles: false,
   data: {
     version: '2.0.0',
-    blocks: [{ id: 'text', type: 'text', dataVersion: 1, data: { text: 'AB' } }],
+    blocks: [{
+      id: 'text', type: 'text', dataVersion: 1, data: { text: 'AB' }, revision: 'r1',
+      inline: { unused: { type: 'unloaded', dataVersion: 9, data: { label: 'Saved' } } },
+    }],
   },
 })
 
@@ -83,6 +86,13 @@ globalThis.nativeInsertionFixture = {
   snapshot() {
     return { text: savedText(), history: history(), visible: document.getElementById('text-field').textContent }
   },
+
+  selectFirstCharacter() {
+    const text = document.getElementById('text-field').firstChild
+    window.getSelection().setBaseAndExtent(text, 0, text, 1)
+  },
+
+  block() { return editor.save().blocks[0] },
 
   cancelNativeUndo() {
     holder.addEventListener('beforeinput', event => event.preventDefault(), { capture: true, once: true })

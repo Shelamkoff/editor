@@ -4,7 +4,7 @@
 export class RendererRuntime {
     /**
      * @param {import('./runtimeTypes.js').RendererConfig} config
-     * @param {(prefix: string, locale: Record<string, import('../shared/localeTypes.js').LocaleValue>) => Map<string, import('./runtimeTypes.js').BlockRendererDefinition>} createRenderers
+     * @param {(prefix: string, locale: Record<string, import('@shelamkoff/rector-model/shared/localeTypes.js').LocaleValue>) => Map<string, import('./runtimeTypes.js').BlockRendererDefinition>} createRenderers
      * @param {InlineParserFactory} [createParser]
      * @param {{validateEnvelopes?: boolean}} [options]
      */
@@ -37,20 +37,20 @@ export class RendererRuntime {
     getRegisteredTypes(): string[];
     /**
      * Render a single block to HTMLElement
-     * @param {import('../shared/documentTypes.js').EditorBlockData} block
+     * @param {import('@shelamkoff/rector-model/types').EditorBlockData} block
      * @returns {HTMLElement}
      */
     renderBlock(block: import("@shelamkoff/rector-model/shared/documentTypes.js").EditorBlockData): HTMLElement;
     /**
      * Render all blocks into a wrapper element with CSS variable scope.
-     * @param {import('../shared/documentTypes.js').EditorOutputData} data
+     * @param {import('@shelamkoff/rector-model/types').EditorOutputData} data
      * @returns {HTMLElement}
      */
     render(data: import("@shelamkoff/rector-model/shared/documentTypes.js").EditorOutputData): HTMLElement;
     /**
      * Incrementally render blocks to a container. Stable block ids reuse their
      * DOM and renderer resources; changed blocks alone are replaced.
-     * @param {import('../shared/documentTypes.js').EditorOutputData} data
+     * @param {import('@shelamkoff/rector-model/types').EditorOutputData} data
      * @param {HTMLElement} container
      * @returns {void}
      */

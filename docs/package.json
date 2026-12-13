@@ -7,6 +7,7 @@
     "dev": "vitepress dev . --host 127.0.0.1",
     "preview": "vitepress preview . --host 127.0.0.1",
     "test": "node --test tests/install-command.test.mjs",
+    "test:sources": "tsc -p tsconfig.packages.json && node --test tests/type-references.mjs",
     "test:integration": "tsc --strict --noEmit --module NodeNext --target ES2022 tests/integration/plugin-types.mts && node --test tests/integration/*.mjs",
     "test:local": "node --test tests/local-packages.mjs",
     "prebuild": "npm run test:local",

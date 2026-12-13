@@ -147,7 +147,7 @@ function snapshotCustomRenderer(renderer) {
 
 /** @typedef {{
  *   prepareConfig?: (config: import('./runtimeTypes.js').RendererConfig) => void,
- *   createRenderers: (classPrefix: string, locale: Record<string, import('../shared/localeTypes.js').LocaleValue>, config: import('./runtimeTypes.js').RendererConfig) => Map<string, import('./runtimeTypes.js').BlockRendererDefinition>,
+ *   createRenderers: (classPrefix: string, locale: Record<string, import('@shelamkoff/rector-model/shared/localeTypes.js').LocaleValue>, config: import('./runtimeTypes.js').RendererConfig) => Map<string, import('./runtimeTypes.js').BlockRendererDefinition>,
  *   createInlineParser?: import('./RendererRuntime.js').InlineParserFactory,
  * }} RendererPreset */
 

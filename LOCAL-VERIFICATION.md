@@ -34,4 +34,6 @@ npm --prefix docs run dev
 
 После `demo:setup` выполните `npm --prefix packages/renderer test` и `npm --prefix packages/inline-tools test`. Для проверки состава пакета используйте `npm pack --dry-run` из его каталога.
 
+Запустите `npm --prefix docs run test:sources` для проверки JavaScript с JSDoc во всех подключённых пакетах Rector, поставляющих исходники в `src/`. Команда также проверяет, что ссылки на типы в комментариях к декларациям разрешаются из установленного пакета. Ядро и модель проверяет `npm run typecheck` из корня редактора.
+
 После установки зависимостей ядра и демо выполните в `docs/` команду `npm run test:integration`. Она проверяет работу ядра с плагинами и передачу DOM-элементов между рендерерами. Для браузерных сценариев нужен Chromium или Chrome. Команда `node --test tests/demo-startup.mjs` проверяет загрузку, редактирование и просмотр документа на обоих языках.

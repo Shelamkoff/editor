@@ -7,6 +7,13 @@ test('createEditor historyMaxBytes retains the latest whole edit for undo and re
   assert.deepEqual(result, {
     afterEdits: 'C',
     undo: [true, 'B'],
+    equalUpdates: {
+      changes: [],
+      block: {
+        id: 'other', type: 'text', dataVersion: 1, data: { text: 'Keep' }, revision: 'r1',
+        inline: { unused: { type: 'unloaded', dataVersion: 9, data: { label: 'Saved' } } },
+      },
+    },
     undoAtLimit: [false, 'B'],
     redo: [true, 'C'],
     redoAtEnd: [false, 'C'],

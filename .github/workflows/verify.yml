@@ -80,6 +80,7 @@ jobs:
         working-directory: editor/docs
         run: |
           npm test
+          npm run test:sources
           npm run test:integration
           node --test tests/demo-startup.mjs
           npm run build

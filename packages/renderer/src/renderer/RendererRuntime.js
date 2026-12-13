@@ -129,7 +129,7 @@ function stableJsonSignature(value) {
  * Renders Rector document blocks to DOM elements.
  */
 export class RendererRuntime {
-  /** @type {{ injectStyles: boolean, contentStyles: readonly string[], classPrefix: string, throwOnUnknown: boolean, theme: NonNullable<import('./runtimeTypes.js').RendererConfig['theme']>, onValidationError?: (issue: import('../shared/documentTypes').DocumentValidationIssue & {type:string}) => void | Promise<void> }} */
+  /** @type {{ injectStyles: boolean, contentStyles: readonly string[], classPrefix: string, throwOnUnknown: boolean, theme: NonNullable<import('./runtimeTypes.js').RendererConfig['theme']>, onValidationError?: (issue: import('@shelamkoff/rector-model/types').DocumentValidationIssue & {type:string}) => void | Promise<void> }} */
   #config
   /** @type {Map<string, import('./runtimeTypes.js').BlockRendererDefinition>} */
   #renderers
@@ -182,7 +182,7 @@ export class RendererRuntime {
 
   /**
    * @param {import('./runtimeTypes.js').RendererConfig} config
-   * @param {(prefix: string, locale: Record<string, import('../shared/localeTypes.js').LocaleValue>) => Map<string, import('./runtimeTypes.js').BlockRendererDefinition>} createRenderers
+   * @param {(prefix: string, locale: Record<string, import('@shelamkoff/rector-model/shared/localeTypes.js').LocaleValue>) => Map<string, import('./runtimeTypes.js').BlockRendererDefinition>} createRenderers
    * @param {InlineParserFactory} [createParser]
    * @param {{validateEnvelopes?: boolean}} [options]
    */
@@ -257,7 +257,7 @@ export class RendererRuntime {
 
   /**
    * Render a single block to HTMLElement
-   * @param {import('../shared/documentTypes.js').EditorBlockData} block
+   * @param {import('@shelamkoff/rector-model/types').EditorBlockData} block
    * @returns {HTMLElement}
    */
   renderBlock(block) {
@@ -288,7 +288,7 @@ export class RendererRuntime {
     return snapshot
   }
 
-  /** @param {import('../shared/documentTypes.js').EditorOutputData} input */
+  /** @param {import('@shelamkoff/rector-model/types').EditorOutputData} input */
   #readBlocks(input) {
     if (!this.#validateEnvelopes) return input.blocks ?? []
     return snapshotCurrentDocumentEnvelope(input, {
@@ -298,7 +298,7 @@ export class RendererRuntime {
 
   /** Version admission never inspects block.data or inline payloads.
    * The revision fast path still skips deep data for a reused block.
-   * @param {Pick<import('../shared/documentTypes.js').EditorBlockData, 'id' | 'type' | 'dataVersion'>} block
+   * @param {Pick<import('@shelamkoff/rector-model/types').EditorBlockData, 'id' | 'type' | 'dataVersion'>} block
    * @param {object} validationSource
    */
   #assertBlockVersion(block, validationSource) {
@@ -312,7 +312,7 @@ export class RendererRuntime {
   }
 
   /** Report one rejected current-schema block before rejecting the operation.
-   * @param {Pick<import('../shared/documentTypes.js').EditorBlockData, 'id' | 'type' | 'dataVersion'>} block
+   * @param {Pick<import('@shelamkoff/rector-model/types').EditorBlockData, 'id' | 'type' | 'dataVersion'>} block
    * @param {object} validationSource
    * @param {unknown} error
    * @returns {never}
@@ -354,7 +354,7 @@ export class RendererRuntime {
   /** Admit all registered versions before deep-owning any unrevisioned block.
    * A callback for an earlier block cannot mutate the later candidate's data
    * after this snapshot; revisioned blocks retain their O(1) reuse contract.
-   * @param {import('../shared/documentTypes.js').EditorBlockData[]} blocks
+   * @param {import('@shelamkoff/rector-model/types').EditorBlockData[]} blocks
    */
   #prepareDocumentBlocks(blocks) {
     for (const block of blocks) {
@@ -371,10 +371,10 @@ export class RendererRuntime {
     })
   }
 
-  /** @param {import('../shared/documentTypes.js').EditorBlockData} block */
+  /** @param {import('@shelamkoff/rector-model/types').EditorBlockData} block */
   #snapshotBlockPayload(block) {
     const { inline, ...envelope } = block
-    /** @type {import('../shared/documentTypes.js').EditorBlockData} */
+    /** @type {import('@shelamkoff/rector-model/types').EditorBlockData} */
     const snapshot = cloneEditorData(envelope, MAX_BLOCK_JSON_DEPTH)
     if (inline !== undefined) {
       snapshot.inline = snapshotCurrentInlineMap(inline, type => this.#inlineRenderers.get(type)?.schema)
@@ -386,7 +386,7 @@ export class RendererRuntime {
    * Create a block together with the exact renderer that owns its resources.
    * Internal aggregate rendering uses this method so ownership is registered
    * exactly once by the public operation that returns or mounts the result.
-   * @param {import('../shared/documentTypes.js').EditorBlockData} block
+   * @param {import('@shelamkoff/rector-model/types').EditorBlockData} block
    * @param {Document} ownerDocument
    * @param {object} [validationSource] Original identity, not a signature clone.
    * @param {boolean} [alreadyOwned] Whether JSON was already cloned by this owner.
@@ -528,7 +528,7 @@ export class RendererRuntime {
 
   /**
    * Render all blocks into a wrapper element with CSS variable scope.
-   * @param {import('../shared/documentTypes.js').EditorOutputData} data
+   * @param {import('@shelamkoff/rector-model/types').EditorOutputData} data
    * @returns {HTMLElement}
    */
   render(data) {
@@ -599,7 +599,7 @@ export class RendererRuntime {
    * Prefer a producer-owned O(1) content revision. Plain JSON documents keep
    * the deep signature fallback and therefore retain in-place mutation
    * detection without requiring a new contract.
-   * @param {import('../shared/documentTypes.js').EditorBlockData} block
+   * @param {import('@shelamkoff/rector-model/types').EditorBlockData} block
    * @param {number} rendererRevision
    */
   #blockSignature(block, rendererRevision) {
@@ -619,7 +619,7 @@ export class RendererRuntime {
   /**
    * Incrementally render blocks to a container. Stable block ids reuse their
    * DOM and renderer resources; changed blocks alone are replaced.
-   * @param {import('../shared/documentTypes.js').EditorOutputData} data
+   * @param {import('@shelamkoff/rector-model/types').EditorOutputData} data
    * @param {HTMLElement} container
    * @returns {void}
    */

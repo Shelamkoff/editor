@@ -10,7 +10,7 @@ const PLACEHOLDER_RE = /\{\{([A-Za-z0-9_-]+)\}\}/g
  * remain literal tokens and each occurrence gets its own widget data.
  *
  * @param {DocumentFragment} fragment
- * @param {Record<string, import('../shared/documentTypes.js').EditorInlineWidget> | null | undefined} inline
+ * @param {Record<string, import('@shelamkoff/rector-model/types').EditorInlineWidget> | null | undefined} inline
  * @param {Map<string, import('./runtimeTypes.js').InlineWidgetRenderer>} registry
  * @param {Document} ownerDocument
  * @param {WeakMap<HTMLElement, unknown>} [liveOutputs] Block and document results can be owned while detached.

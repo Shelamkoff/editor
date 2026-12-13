@@ -6,7 +6,7 @@ export function assertOptionalRecord(value: unknown, label: string): void;
 export function snapshotDenseArray<T, U>(value: readonly T[], label: string, read: (entry: T) => U): U[];
 /** @typedef {{
  *   prepareConfig?: (config: import('./runtimeTypes.js').RendererConfig) => void,
- *   createRenderers: (classPrefix: string, locale: Record<string, import('../shared/localeTypes.js').LocaleValue>, config: import('./runtimeTypes.js').RendererConfig) => Map<string, import('./runtimeTypes.js').BlockRendererDefinition>,
+ *   createRenderers: (classPrefix: string, locale: Record<string, import('@shelamkoff/rector-model/shared/localeTypes.js').LocaleValue>, config: import('./runtimeTypes.js').RendererConfig) => Map<string, import('./runtimeTypes.js').BlockRendererDefinition>,
  *   createInlineParser?: import('./RendererRuntime.js').InlineParserFactory,
  * }} RendererPreset */
 export class PublicRenderer extends RendererRuntime {

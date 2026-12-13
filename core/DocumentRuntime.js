@@ -2,6 +2,7 @@
 import { ReadOnlyRecoveryError } from './ReadOnlyRecoveryError.js'
 import { prepareHtmlImport as prepareHtmlImportCandidates } from './HtmlImportRouter.js'
 import { cloneEditorData } from '../shared/cloneEditorData.js'
+import { equalJsonValue } from '../shared/jsonData.js'
 import { decodeCurrentInlineMap } from '../shared/DocumentSchema.js'
 import { documentValidationIssue } from '../shared/documentValidationIssue.js'
 import { synchronousResult } from '../shared/synchronousResult.js'
@@ -57,6 +58,14 @@ function cloneInline(inline) {
     throw new TypeError('Block inline payload must be an object')
   }
   return cloneEditorData(inline)
+}
+
+// Assembly prunes unused inline entries on content edits. Retain the full
+// accepted map for equal input and tunes-only updates, but never undo an
+// actual widget change that leaves its placeholder text untouched.
+function retainUnchangedInline(current, next, inlineSource) {
+  if (current.inline && equalJsonValue(current.data, next.data)
+    && equalJsonValue(current.inline, inlineSource)) next.inline = current.inline
 }
 
 function sameJson(left, right) {
@@ -763,6 +772,7 @@ export class DocumentRuntime {
         const next = this.#recordFromData(
           id, current.type, definition, nextData, nextTunes, latest.inline,
         )
+        retainUnchangedInline(latest, next, latest.inline)
         assertPreparedOwner?.()
         return { latest, next }
       })
@@ -1384,6 +1394,7 @@ export class DocumentRuntime {
         const next = this.#recordFromData(
           current.id, current.type, definition, readData, current.tunes, inlineSource,
         )
+        retainUnchangedInline(current, next, inlineSource)
         // Native projection reads may preserve meaning with a different
         // JSON key order. Completion may still be needed for settled native
         // author DOM, but only an actual semantic change creates history.
