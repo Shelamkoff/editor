@@ -50,6 +50,8 @@
   ],
   "scripts": {
     "build": "node scripts/build-package.mjs",
+    "demo:checkout": "node scripts/checkout-demo.mjs",
+    "demo:setup": "npm install --ignore-scripts --no-save --install-links=false ../rector-packages/event-bus && npm --prefix docs ci --ignore-scripts && node scripts/prepare-demo.mjs && npm run build && npm --prefix docs run test:local",
     "typecheck": "node node_modules/typescript/bin/tsc -p jsconfig.json",
     "test": "node scripts/run-node-tests.mjs",
     "test:package": "npm run build && node scripts/check-core-package.mjs",

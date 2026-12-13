@@ -51,3 +51,45 @@ jobs:
           tests/browser/graphite-theme.mjs
           tests/browser/ready-observers.mjs
           tests/browser/selection-inline-reference.mjs
+
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOCS_BASE: /editor/
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: editor
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - name: Assemble the local package graph
+        working-directory: editor
+        run: |
+          npm ci --ignore-scripts
+          npm run demo:checkout
+          npm run demo:setup
+      - name: Check renderer and inline tools
+        working-directory: editor
+        run: |
+          npm --prefix packages/renderer test
+          npm --prefix packages/inline-tools test
+      - name: Verify the demo and built pages
+        working-directory: editor/docs
+        run: |
+          npm test
+          npm run test:integration
+          node --test tests/demo-startup.mjs
+          npm run build
+          node --test tests/static-assets.mjs
+      - name: Check live poll updates in WebKit and Firefox
+        working-directory: rector-packages/rector-plugin-poll
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browsers" --ignore-scripts --no-audit --no-fund playwright@1.65.0
+          "$RUNNER_TEMP/browsers/node_modules/.bin/playwright" install --with-deps webkit firefox
+          export RECTOR_TEST_GRAPH="$GITHUB_WORKSPACE/editor/docs"
+          export RECTOR_TEST_PLAYWRIGHT="$RUNNER_TEMP/browsers/node_modules/playwright/index.mjs"
+          RECTOR_TEST_BROWSER=webkit npm run test:browser
+          RECTOR_TEST_BROWSER=firefox npm run test:browser

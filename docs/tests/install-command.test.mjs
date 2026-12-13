@@ -30,7 +30,7 @@ test('an empty or unrecognized selection does not generate a shell command', () 
   assert.equal(installationCommand([modelPackage, modelPackage]), 'npm install ' + modelPackage)
 })
 
-test('the entire package catalog matches the registry dependencies of the demo', async () => {
+test('the entire package catalog matches the editor dependencies of the demo', async () => {
   assert.equal(extensions.length, 24)
   assert.equal(new Set(allPackages).size, allPackages.length)
   assert.deepEqual(resolveSelection([...allPackages].reverse()), allPackages)

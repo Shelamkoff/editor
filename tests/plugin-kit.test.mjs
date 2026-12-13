@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import * as kit from '@shelamkoff/rector-model/plugin-kit'
+import * as kit from '../plugin-kit/index.js'
 
 test('plugin-kit exposes sanitised HTML and rich-text utilities without trusted HTML sinks', () => {
   for (const key of ['sanitizeHtml', 'setSanitizedHtml', 'insertSanitizedHtml',
