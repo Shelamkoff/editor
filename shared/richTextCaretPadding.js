@@ -15,21 +15,24 @@ export function projectRichTextCaretPadding(field) {
   for (const node of field.querySelectorAll('[data-oe-caret-padding]')) {
     if (paddingNodes.has(node)) node.remove()
   }
-  /** @type {Node | null} */
-  let last = null
+  let last = /** @type {Node | null} */ (null)
+  /** @param {Node} node */
   const visit = node => {
     if (node.nodeType === 3) {
       if (node.textContent?.length) last = node
       return
     }
-    if (node.nodeType === 1 && (node.tagName === 'BR' || node.hasAttribute('data-inline-plugin'))) {
-      last = node
-      return
+    if (node.nodeType === 1) {
+      const element = /** @type {Element} */ (node)
+      if (element.tagName === 'BR' || element.hasAttribute('data-inline-plugin')) {
+        last = node
+        return
+      }
     }
     for (const child of node.childNodes) visit(child)
   }
   visit(field)
-  if (!last || /** @type {Element} */ (last).tagName !== 'BR') return
+  if (!last?.parentNode || /** @type {Element} */ (last).tagName !== 'BR') return
   const padding = field.ownerDocument.createElement('br')
   padding.setAttribute('data-oe-caret-padding', '')
   paddingNodes.add(padding)

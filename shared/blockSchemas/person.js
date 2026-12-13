@@ -2,6 +2,7 @@
 import { createVersionedDataSchema } from '../versionedDataSchema.js'
 import { canonicalUrl, isRecord, text } from './helpers.js'
 
+/** @param {unknown} person @param {Set<string>} personIds */
 function normalizePerson(person,personIds) {
   if (!isRecord(person)) throw new TypeError('Person entry must be an object')
   if(typeof person.id!=='string'||!person.id)throw new TypeError('Person entry requires a stable id')
@@ -20,15 +21,17 @@ function normalizePerson(person,personIds) {
       if(typeof link.id!=='string'||!link.id)throw new TypeError('Person link requires a stable id')
       if(linkIds.has(link.id))throw new Error('Duplicate person link id: '+link.id)
       linkIds.add(link.id)
+      if (typeof link.type !== 'string') throw new TypeError('Person link type must be a string')
       return {
         id:link.id,
-        type: text(link.type),
-        url: canonicalUrl(typeof link.url === 'string' ? link.url : '', 'link'),
+        type: link.type,
+        url: canonicalUrl(link.url, 'link'),
       }
     }),
   }
 }
 
+/** @type {ReturnType<typeof createVersionedDataSchema<import('../blockDataTypes.js').PersonData>>} */
 export const personDataSchema = createVersionedDataSchema({
   currentVersion: 2,
   createDefault: () => ({

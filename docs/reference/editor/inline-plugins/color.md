@@ -78,7 +78,7 @@ const renderer = new EditorRenderer({
 })
 ```
 
-The read-only renderer validates the saved payload through the same color widget schema and never mounts the picker.
+The read-only renderer validates the saved payload through the same color widget schema and never mounts the picker. When the Clipboard API is available, clicking the swatch or pressing Enter or Space copies its displayed value. A swatch inside a link remains part of that link.
 
 When bundling CSS, include `@shelamkoff/rector-renderer-color/styles.css` with the [renderer styles](/reference/editor/renderers/).
 

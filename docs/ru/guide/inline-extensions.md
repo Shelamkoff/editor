@@ -16,6 +16,7 @@ interface InlineTool {
   readonly type: string
   readonly title?: string
   readonly icon: string
+  readonly styles?: readonly string[]
   readonly shortcut?: string
   readonly tag?: string
   bindSelectionPort?(port: InlineSelectionPort | null): void
@@ -29,6 +30,8 @@ interface InlineTool {
   destroy?(): void
 }
 ```
+
+В `styles` можно указать URL таблиц стилей инструмента. При включённом `injectStyles` редакторы в одном документе используют общую ссылку на каждый URL. После уничтожения последнего редактора, использующего таблицу, ссылка удаляется. При `injectStyles: false` приложение подключает стили самостоятельно. Для инструмента выбора цвета фона импортируйте `@shelamkoff/color-picker/styles.css`.
 
 `InlineSelection.textAlign` описывает текущее каноническое выравнивание выбранных блоков с разрешённым форматированием: `left`, `center`, `right`, `justify` или `mixed`. Инструмент может читать его для обновления иконки, названия и активного состояния без открытия панели действий.
 

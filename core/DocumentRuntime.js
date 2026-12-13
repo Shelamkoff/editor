@@ -190,6 +190,7 @@ export class DocumentRuntime {
       history: this.#history,
       projector: this.#projector ?? undefined,
       selection: options.selection,
+      readModeEpoch: () => this.#modeEpoch,
       onCommit: event => {
         // The accepted journal and the history cursor now agree. No
         // provisional projection or failed transaction can affect references.
@@ -421,24 +422,16 @@ export class DocumentRuntime {
     })
   }
 
-  /** Prepare one toolbox choice against its accepted interaction's current draft. */
+  /** Insert a chosen block after its toolbox anchor in the active draft. */
   insertToolboxBlock(anchorId, target) {
     this.#assertInteractionMutation()
     return this.#executePrepared({origin:'user',name:'toolbox.block'},view=>{
-      const current=anchorId?view.peek(anchorId):undefined
-      if(anchorId&&!current)return {edits:[],result:false}
+      if(anchorId&&!view.peek(anchorId))return {edits:[],result:false}
       const type=target?.type
       const toolboxItemId=target?.toolboxItemId
       if(typeof type!=='string')throw new TypeError('Toolbox target requires a type')
       const definition=this.#registry.getBlockDefinition(type)
       if(!definition)throw new Error(`Unknown block type: ${type}`)
-      const sourceDefinition=current?this.#registry.getBlockDefinition(current.type):undefined
-      const replace=current&&emptyBlockDecision(sourceDefinition,cloneEditorData(current.data),this.#ownerDocument)
-      if(replace){
-        if(current.type===type&&toolboxItemId===undefined)return {edits:[],result:current.id}
-        const next=convertedCanonicalRecord(this.#planningServices(),current,{type,toolboxItemId},new Set(view.ids))
-        return {edits:this.#updatedRecord(current.id,current,next),result:current.id}
-      }
       const data=conversionTargetData(this.#planningServices(),definition,null,{type,toolboxItemId},undefined,new Set(view.ids))
       const id=this.#allocateId(type,new Set(view.ids))
       const record=this.#recordFromData(id,type,definition,data,undefined,undefined)
@@ -496,8 +489,7 @@ export class DocumentRuntime {
     if (!current || this.activation(id)?.kind !== 'active') return false
     const definition = this.#registry.getBlockDefinition(current.type)
     if(typeof definition?.capabilities?.empty?.isEmpty!=='function')return false
-    // Keyboard eligibility is queried outside any edit transaction. The same
-    // prepared decision contract also applies to toolbox and slash plans.
+    // Keyboard eligibility is queried outside any edit transaction.
     return this.prepareExtensionValue(()=>emptyBlockDecision(definition,current.data,this.#ownerDocument))
   }
 
@@ -749,6 +741,7 @@ export class DocumentRuntime {
       const definition = this.#registry.getBlockDefinition(current.type)
       if (!definition) throw new Error(`Unknown block type: ${current.type}`)
 
+      const ownsTarget = tx.captureTargetCheck(id)
       const snapshot = cloneEditorData(current)
       const patch = producer(snapshot, current) ?? {}
       const prepared = this.prepareExtensionValue(() => {
@@ -761,7 +754,7 @@ export class DocumentRuntime {
         }
 
         const latest = tx.peek(id)
-        if (!latest || latest.type !== current.type) throw new Error('Block update target changed during its producer')
+        if (!latest || latest.type !== current.type || !ownsTarget()) throw new Error('Block update target changed during its producer')
         // A partial update must still give schema code detached mutable data;
         // metadata/tunes/inline reads do not require another whole-record copy.
         const nextData = Object.hasOwn(patch, 'data') ? patch.data : cloneEditorData(latest.data)
@@ -849,7 +842,7 @@ export class DocumentRuntime {
       // own schema defaults. Never bypass the inline-reference preservation check.
       const next=convertedCanonicalRecord(this.#planningServices(),current,{type,toolboxItemId},new Set(view.ids))
       const edits=this.#updatedRecord(id,current,next)
-      return {edits,result:edits.length?next:current}
+      return {edits,result:edits.length?next:current,convertedId:id}
     })
   }
 
@@ -1184,12 +1177,13 @@ export class DocumentRuntime {
         return {current,ref,definition,decoded,fieldKey}
       })
       const {current,ref,definition,decoded}=initial
+      const ownsTarget = tx.captureTargetCheck(blockId)
       const nextData = producer(cloneEditorData(decoded.data))
       const prepared=this.prepareExtensionValue(()=>{
         const latest = captureDocumentView({ids:tx.ids,peek:tx.peek}).peek(blockId)
         const inline = cloneInline(latest?.inline) ?? {}
         const latestRef = Object.hasOwn(inline, inlineId) ? inline[inlineId] : undefined
-        if (!latest || latest.type !== current.type || latestRef?.type !== ref.type) {
+        if (!latest || latest.type !== current.type || latestRef?.type !== ref.type || !ownsTarget()) {
           throw new Error('Inline widget update target changed during its producer')
         }
         const encoded = definition.schema.encode(synchronousResult(nextData))
@@ -1628,7 +1622,7 @@ export class DocumentRuntime {
     return this.#engine.execute(metadata, tx => {
       const plan = this.prepareExtensionValue(() => prepare(captureDocumentView({ids:tx.ids,peek:tx.peek})))
       for (const edit of plan.edits) {
-        if (edit.kind === 'update') tx.update(edit.id, edit.record)
+        if (edit.kind === 'update') tx.update(edit.id, edit.record, edit.id === plan.convertedId)
         else if (edit.kind === 'remove') tx.remove(edit.id)
         else if (edit.kind === 'insert') tx.insert(edit.index, edit.record)
         else throw new TypeError('Unknown canonical edit kind')
@@ -1834,9 +1828,12 @@ export class DocumentRuntime {
         return currentRecord().data
       },
       updateData: (producer, options, assertPreparedOwner) => {
-        this.update(id, current => ({
-          data: producer(current.data),
-        }), 'interaction', { ...options, pluginOrigin: true }, assertPreparedOwner)
+        this.update(id, current => {
+          // The producer may compose commands. Inspect its result under
+          // preparation before wrapping it in a synchronous block patch.
+          const data = producer(current.data)
+          return { data: this.prepareExtensionValue(() => data) }
+        }, 'interaction', { ...options, pluginOrigin: true }, assertPreparedOwner)
       },
       commitDomMutation: operation => {
         this.syncBlockFromProjection(id, operation, {

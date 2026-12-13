@@ -34,11 +34,12 @@ export function nonNegativeNumber(value) {
 /** @param {unknown} value */
 export function stringMap(value) {
   if (!isRecord(value)) return {}
-  const result = {}
+  /** @type {[string, string][]} */
+  const entries = []
   for (const [key, item] of Object.entries(value)) {
-    if (typeof item === 'string') result[key] = item
+    if (typeof item === 'string') entries.push([key, item])
   }
-  return result
+  return Object.fromEntries(entries)
 }
 
 

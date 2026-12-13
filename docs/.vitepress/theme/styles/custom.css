@@ -1,3 +1,4 @@
+@import '@shelamkoff/rector-renderer/styles.css';
 @import '@shelamkoff/rector-core/styles.css';
 @import '@shelamkoff/rector-plugin-paragraph/styles.css';
 @import '@shelamkoff/rector-plugin-heading/styles.css';
@@ -22,7 +23,6 @@
 @import '@shelamkoff/rector-plugin-raw/styles.css';
 @import '@shelamkoff/rector-plugin-color/styles.css';
 @import '@shelamkoff/rector-plugin-mention/styles.css';
-@import '@shelamkoff/rector-renderer/styles.css';
 @import '@shelamkoff/rector-renderer-paragraph/styles.css';
 @import '@shelamkoff/rector-renderer-heading/styles.css';
 @import '@shelamkoff/rector-renderer-list/styles.css';
@@ -48,7 +48,7 @@
 @import '@shelamkoff/rector-renderer-mention/styles.css';
 @import '@shelamkoff/rector-renderer-toc/styles.css';
 
-/* Rector docs — original Ophire landing theme. */
+/* VitePress base colours and typography. */
 
 :root {
   --vp-c-brand: #4357b4;
@@ -78,17 +78,7 @@
   --vp-c-text-2: #424a56;
   --vp-c-text-3: #667180;
   --vp-c-bg-elv: #ffffff;
-  --rector-focus: var(--vp-c-brand-1);
-  --rector-header-bg: #ffffff;
-  --rector-header-surface: #e7ecf2;
-  --rector-header-surface-hover: #dce3eb;
-  --rector-header-border: #adb8c5;
-  --rector-header-text: #171b22;
-  --rector-header-muted: #536071;
-  --rector-header-active-bg: #4357b4;
-  --rector-header-active-text: #ffffff;
-  --rector-code-bg: #e8edf3;
-  --rector-code-control-bg: #f8fafc;
+  --rector-code-bg: #f4f4f5;
 }
 
 .dark {
@@ -124,17 +114,7 @@
   --vp-c-red-1: #f88d93;
   --vp-c-red-soft: #3b2424;
 
-  --rector-focus: #6d9afb;
-  --rector-header-bg: var(--vp-c-bg-soft);
-  --rector-header-surface: var(--vp-c-gray-2);
-  --rector-header-surface-hover: var(--vp-c-gray-1);
-  --rector-header-border: var(--vp-c-border);
-  --rector-header-text: var(--vp-c-text-1);
-  --rector-header-muted: var(--vp-c-text-2);
-  --rector-header-active-bg: var(--vp-button-brand-bg);
-  --rector-header-active-text: var(--vp-button-brand-text);
   --rector-code-bg: var(--vp-c-bg-mute);
-  --rector-code-control-bg: var(--vp-c-gray-2);
 }
 
 .dark :where(.VPContent, .VPNav) :not(:where(.oe-editor, .oe-editor *))::selection {
@@ -172,399 +152,105 @@
   background: transparent;
 }
 
-/* Local search is a larger extension of the header dropdown system. */
-:root {
-  --vp-local-search-bg: var(--rector-header-bg);
-  --vp-local-search-result-bg: transparent;
-  --vp-local-search-result-border: transparent;
-  --vp-local-search-result-selected-bg: var(--rector-header-surface-hover);
-  --vp-local-search-result-selected-border: transparent;
-  --vp-local-search-highlight-bg: var(--rector-header-surface-hover);
-  --vp-local-search-highlight-text: var(--rector-header-text);
-}
-
-.VPLocalSearchBox .backdrop {
-  background: color-mix(in srgb, #090b0d 68%, transparent);
-  backdrop-filter: blur(5px);
-}
-
-.dark .VPLocalSearchBox .backdrop {
-  background: color-mix(in srgb, var(--vp-c-bg) 68%, transparent);
-}
-
-.VPLocalSearchBox .shell {
-  width: min(calc(100vw - 40px), 720px);
-  max-height: min(calc(100vh - 96px), 680px);
-  margin: 48px auto;
-  padding: 0;
-  gap: 0;
-  overflow: hidden;
-  border: 1px solid var(--rector-header-border);
-  border-radius: 12px;
-  background: var(--rector-header-bg);
-  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.42);
-}
-
-.VPLocalSearchBox .search-bar {
-  min-height: 48px;
-  margin: 12px;
-  padding: 0 12px;
-  border: 1px solid transparent;
-  border-radius: 8px !important;
-  background: var(--rector-header-surface);
-}
-
-.VPLocalSearchBox .shell .search-bar:focus-within {
-  border-color: var(--rector-focus) !important;
-  box-shadow: none;
-}
-
-.VPLocalSearchBox .search-input {
-  color: var(--rector-header-text);
-  font-size: 16px;
-  font-weight: 450;
-}
-
-.VPLocalSearchBox .search-input::placeholder {
-  color: var(--rector-header-muted);
-  opacity: 1;
-}
-
-.VPLocalSearchBox .search-icon {
-  margin: 8px 10px 8px 2px;
-  color: var(--rector-header-muted);
-}
-
-.VPLocalSearchBox .search-actions button {
-  border-radius: 7px;
-  color: var(--rector-header-muted);
-}
-
-.VPLocalSearchBox .search-actions button:not([disabled]):hover,
-.VPLocalSearchBox .toggle-layout-button.detailed-list {
-  color: var(--rector-header-text);
-  background: var(--rector-header-surface-hover);
-}
-
-.VPLocalSearchBox .results {
-  gap: 2px;
-  padding: 0 8px 8px;
-  background: var(--rector-header-bg);
-}
-
-.VPLocalSearchBox .result {
-  min-height: 48px;
-  border-width: 0;
-  border-radius: 7px;
-  background: var(--vp-local-search-result-bg);
-}
-
-.VPLocalSearchBox .result > div {
-  margin: 9px 12px;
-}
-
-.VPLocalSearchBox .result.selected {
-  background: var(--vp-local-search-result-selected-bg);
-  box-shadow: none;
-}
-
-.VPLocalSearchBox .titles {
-  gap: 5px;
-  color: var(--rector-header-muted);
-}
-
-.VPLocalSearchBox .title-icon {
-  width: 14px;
-  color: var(--rector-header-muted);
-  opacity: 1;
-}
-
-.VPLocalSearchBox .title.main {
-  color: var(--rector-header-text);
-  font-weight: 550;
-}
-
-.VPLocalSearchBox .title .local-search-icon {
-  color: var(--rector-header-muted);
-  opacity: 0.55;
-}
-
-.VPLocalSearchBox .no-results {
-  padding: 32px 18px;
-  color: var(--rector-header-muted);
-  text-align: center;
-}
-
-.VPLocalSearchBox .search-keyboard-shortcuts {
-  min-height: 48px;
-  padding: 10px 16px;
-  align-items: center;
-  border-top: 0 !important;
-  color: var(--rector-header-muted);
-  background: var(--rector-header-bg);
-}
-
-.VPLocalSearchBox .search-keyboard-shortcuts kbd {
-  border-color: var(--rector-header-border);
-  color: var(--rector-header-text);
-  background: var(--rector-header-surface);
-  box-shadow: none;
-}
-
-@media (max-width: 767px) {
-  .VPLocalSearchBox .shell {
-    width: 100vw;
-    max-height: 100vh;
-    margin: 0;
-    border: 0;
-    border-radius: 0;
-  }
-
-  .VPLocalSearchBox .search-bar {
-    min-height: 48px;
-    margin: 8px;
-    padding: 0 10px;
-  }
-
-  .VPLocalSearchBox .results {
-    padding: 8px;
-  }
-}
-
-/* Header controls and flyouts share one contrast system. */
+/* The VitePress logo remains available before navigation hydrates. */
 .VPNavBarTitle .logo {
   width: auto;
   height: 22px;
   filter: invert(1);
 }
 
-.dark .VPNavBarTitle .logo {
-  filter: none;
+.dark .VPNavBarTitle .logo { filter: none; }
+
+/* Documentation uses the same surfaces and focus colours as the live demo. */
+.calyth-site {
+  --vp-c-bg: var(--cy-color-bg-canvas);
+  --vp-c-bg-soft: var(--cy-color-bg-surface-inset);
+  --vp-c-bg-elv: var(--cy-color-bg-surface-raised);
+  --vp-c-text-1: var(--cy-color-text-primary);
+  --vp-c-text-2: var(--cy-color-text-secondary);
+  --vp-c-text-3: var(--cy-color-text-muted);
+  --vp-c-divider: var(--cy-color-border-subtle);
+  --vp-c-border: var(--cy-color-border-default);
+  --vp-code-color: var(--cy-color-text-primary);
+  --vp-code-bg: var(--cy-color-bg-surface-inset);
+  --vp-sidebar-bg-color: var(--cy-color-bg-canvas);
+  --vp-nav-bg-color: var(--cy-color-bg-canvas);
+  --vp-code-copy-code-hover-bg: var(--cy-color-bg-hover);
+  --vp-code-copy-code-hover-border-color: transparent;
 }
 
-.VPNavBar {
-  background: var(--rector-header-bg);
-  border-bottom-color: var(--rector-header-border);
+.calyth-site :is(.VPDoc, .VPSidebar, .VPLocalNav, .NotFound, .VPFooter) :is(a, button, pre, [role='button']):focus-visible,
+.calyth-site .VPSkipLink:focus-visible {
+  outline: 2px solid var(--cy-color-focus);
+  outline-offset: 2px;
 }
 
-.VPNavBarMenuLink,
-.VPFlyout .button,
-.VPNavBarSearchButton,
-.VPSocialLink,
-.VPNavBarAppearance .button {
-  color: var(--rector-header-text);
+.calyth-site .VPSkipLink:focus {
+  width: auto;
+  height: auto;
+  overflow: visible;
+  white-space: normal;
 }
 
-.VPNavBarMenuLink:hover,
-.VPFlyout .button:hover,
-.VPSocialLink:hover,
-.VPNavBarAppearance .button:hover {
-  color: var(--vp-c-brand-1);
+/* The skip link only occupies space when it receives focus. */
+.calyth-site .VPSkipLink:not(:focus) {
+  padding: 0;
 }
 
-.VPNavBar .VPNavBarSearchButton {
-  display: flex;
-  justify-content: flex-start;
-  gap: 10px;
-  border: 1px solid var(--rector-header-border);
-  color: var(--rector-header-muted);
-  background: var(--rector-header-surface);
+.calyth-site .VPDoc :is(pre, .copy, table):focus-visible,
+.calyth-site .VPDocAsideOutline a:focus-visible {
+  outline-offset: -2px;
 }
 
-@media (min-width: 768px) {
-  .VPNavBar .VPNavBarSearchButton {
-    min-width: 352px;
-  }
+.calyth-site .VPDoc :is(a, button, pre, table),
+.calyth-site .VPSidebar .item {
+  scroll-margin-block: calc(var(--vp-nav-height) + var(--cy-space-4));
 }
 
-.VPNavBar .VPNavBarSearchButton:hover {
-  border-color: var(--rector-header-border);
-  color: var(--rector-header-text);
-  background: var(--rector-header-surface-hover);
+.calyth-site .VPDocOutlineItem .outline-link {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-block: 6px;
+  line-height: 20px;
 }
 
-.VPNavBar .VPNavBarSearchButton .keys {
-  margin-left: auto;
-  border-color: var(--rector-header-border);
-  color: var(--rector-header-muted);
-  background: var(--rector-header-bg);
-}
-
-.VPFlyout .button .text,
-.VPFlyout .button .icon,
-.VPFlyout .button .option-icon,
-.VPFlyout .button .text-icon {
-  color: inherit;
-  fill: currentColor;
-}
-
-.VPFlyout .button[aria-expanded='true'] {
-  color: var(--vp-c-brand-1);
-}
-
-.VPNavBarTranslations .button .option-icon {
-  display: none;
-}
-
-.VPNavBarTranslations .button .text::before {
-  content: 'English';
-}
-
-html[lang='ru'] .VPNavBarTranslations .button .text::before {
-  content: 'Русский';
-}
-
-.VPFlyout .VPMenu {
-  min-width: 160px;
-  padding: 8px;
-  border: 1px solid var(--rector-header-border);
-  border-radius: 10px;
-  background: var(--rector-header-surface);
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
-}
-
-.VPFlyout .VPMenu .group {
-  margin: 0 -8px;
-  padding: 0 8px 8px;
-}
-
-.VPFlyout .VPMenu .items {
-  display: grid;
-  gap: 4px;
-}
-
-.VPNavBarTranslations .VPMenu > .items > .title {
-  display: flex;
-  align-items: center;
-  min-height: 36px;
-  margin-bottom: 4px;
-  padding: 2px 10px;
+.calyth-site .VPDocAsideOutline .content {
   border: 0;
-  border-radius: 7px;
-  color: var(--rector-header-text);
-  background: var(--rector-header-surface-hover);
 }
 
-.VPNavBarTranslations .VPMenu {
-  min-width: 176px;
-  padding: 6px;
-  border-color: var(--rector-header-border);
-  border-radius: 9px;
-  background: var(--rector-header-bg);
-  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.3);
+.calyth-site .VPDocAsideOutline .outline-link.active {
+  color: var(--cy-color-accent-text);
+  font-weight: var(--cy-font-weight-semibold);
 }
 
-.VPFlyout .VPMenu .title,
-.VPFlyout .VPMenu .label {
-  color: var(--rector-header-muted);
+.calyth-site .VPDocAsideOutline .outline-marker {
+  background: var(--cy-color-accent-default);
 }
 
-.VPFlyout .VPMenuLink .link {
-  min-height: 36px;
-  padding: 2px 10px;
-  border-radius: 7px;
-  color: var(--rector-header-text);
+.calyth-site .VPDoc .aside-container {
+  scrollbar-width: thin;
 }
 
-.VPFlyout .VPMenuLink .link:hover,
-.VPFlyout .VPMenuLink .link:focus-visible {
-  color: var(--rector-header-text);
-  background: var(--rector-header-surface-hover);
+.calyth-site .VPSidebar .nav .group + .group,
+.calyth-site .VPSidebarItem:not(.level-0) > .items {
+  border: 0;
 }
 
-.VPFlyout .VPMenuLink .link.active {
-  color: var(--rector-header-active-text);
-  background: var(--rector-header-active-bg);
+@media (max-width: 959px) {
+  .calyth-site .VPSidebar:not(.open) { visibility: hidden; }
+  .calyth-site .VPSidebar { padding: var(--cy-space-5) var(--cy-space-6) var(--cy-space-10); }
 }
 
-.VPFlyout .VPMenuLink .link.active:hover,
-.VPFlyout .VPMenuLink .link.active:focus-visible {
-  color: var(--rector-header-active-text);
-  background: var(--vp-button-brand-active-bg);
+.calyth-site .VPSidebarItem.level-0 {
+  padding-bottom: var(--cy-space-3);
 }
 
-/* Documentation dropdown: dense grouped navigation inspired by vuejs.org. */
-.VPNavBarMenuGroup .VPMenu {
-  min-width: 264px;
-  max-height: min(72vh, 620px);
-  padding: 6px 0;
-  overflow-y: auto;
-  border-color: var(--rector-header-border);
-  border-radius: 9px;
-  background: var(--rector-header-bg);
-  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.3);
+.calyth-site .VPSidebarItem.is-active > .item .text {
+  font-weight: var(--cy-font-weight-semibold);
 }
 
-.VPNavBarMenuGroup .VPMenu > .items {
-  display: block;
-}
-
-.VPNavBarMenuGroup .VPMenuGroup {
-  margin: 0;
-  padding: 10px 12px 12px;
-  border-top: 1px solid var(--rector-header-border);
-}
-
-.VPNavBarMenuGroup .VPMenuGroup:first-child {
-  padding-top: 6px;
-  border-top: 0;
-}
-
-.VPNavBarMenuGroup .VPMenuGroup .title {
-  padding: 0 10px 4px;
-  color: var(--rector-header-muted);
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 24px;
-  letter-spacing: 0.075em;
-  text-transform: uppercase;
-}
-
-.VPNavBarMenuGroup .VPMenuLink .link {
-  display: flex;
-  min-height: 34px;
-  align-items: center;
-  padding: 0 10px;
-  border-radius: 6px;
-  color: var(--rector-header-text);
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.3;
-}
-
-.VPNavBarMenuGroup .VPMenuLink .link:hover,
-.VPNavBarMenuGroup .VPMenuLink .link:focus-visible {
-  color: var(--rector-header-text);
-  background: var(--rector-header-surface-hover);
-}
-
-.VPNavBarMenuGroup .VPMenuLink .link.active,
-.VPNavBarMenuGroup .VPMenuLink .link.active:hover,
-.VPNavBarMenuGroup .VPMenuLink .link.active:focus-visible {
-  color: var(--vp-c-brand-1);
-  background: var(--vp-c-brand-soft);
-}
-
-.VPNavBarMenuGroup .VPMenuLink .vp-external-link-icon::after {
-  width: 10px;
-  height: 10px;
-  margin-left: auto;
-  color: var(--rector-header-muted);
-}
-
-.VPNavBarMenuLink:focus-visible,
-.VPFlyout .button:focus-visible,
-.VPNavBarSearchButton:focus-visible,
-.VPSocialLink:focus-visible,
-.VPNavBarAppearance .button:focus-visible,
-.VPFlyout .VPMenuLink .link:focus-visible {
-  outline: 2px solid var(--rector-focus);
-  outline-offset: 3px;
-  border-radius: 6px;
-}
-
-/* Documentation pages: quiet hierarchy without decorative separators. */
-.vp-doc h2 {
+.calyth-site .vp-doc h2 {
+  margin-top: var(--cy-space-10);
   border-top: 0;
   padding-top: 0;
 }
@@ -573,21 +259,162 @@ html[lang='ru'] .VPNavBarTranslations .button .text::before {
   top: 0;
 }
 
-.VPSidebar .group + .group,
-.VPSidebarItem.level-1 .items,
-.VPSidebarItem.level-2 .items,
-.VPSidebarItem.level-3 .items,
-.VPSidebarItem.level-4 .items,
-.VPSidebarItem.level-5 .items {
-  border: 0 !important;
+.calyth-site .vp-doc :is(h1, h2, h3, h4, p, li) {
+  overflow-wrap: anywhere;
 }
 
-.VPNavBarTitle.has-sidebar .title {
-  border-bottom-color: transparent !important;
+.calyth-site .vp-doc table {
+  container: article-table / inline-size;
 }
 
-.VPDocFooter .prev-next {
-  border-top: 0 !important;
+.calyth-site .vp-doc :is(th, td) {
+  overflow-wrap: anywhere;
+  text-align: start;
+  vertical-align: top;
+  padding: var(--cy-space-3);
+  border: 0;
+  background: transparent;
+}
+
+.calyth-site .vp-doc :is(th, td):first-child { padding-inline-start: 0; }
+.calyth-site .vp-doc :is(th, td):last-child { padding-inline-end: 0; }
+.calyth-site .vp-doc :is(th, td) code {
+  background: transparent;
+  padding: 0;
+  font-size: 0.94em;
+}
+
+.calyth-site .vp-doc tr {
+  background: transparent;
+  border-top: 0;
+}
+
+.calyth-site .vp-doc tbody tr {
+  border-top: 1px solid var(--cy-color-border-subtle);
+}
+
+/* Leave room for short parameter names, even beside long descriptions. */
+@container article-table (width > 36rem) {
+  .calyth-site .vp-doc th { min-width: 7rem; overflow-wrap: normal; }
+  .calyth-site .vp-doc th:first-child { min-width: 8.5rem; }
+  .calyth-site .vp-doc th:last-child { min-width: 10rem; }
+  .calyth-site .vp-doc th code { overflow-wrap: anywhere; }
+}
+
+/* Keep the column headers available to assistive technology in the stacked layout. */
+@container article-table (max-width: 36rem) {
+  .calyth-site .vp-doc thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .calyth-site .vp-doc tbody,
+  .calyth-site .vp-doc tbody tr,
+  .calyth-site .vp-doc td[data-label] {
+    display: block;
+  }
+
+  .calyth-site .vp-doc tbody tr {
+    padding-block: var(--cy-space-3);
+  }
+
+  .calyth-site .vp-doc td[data-label] {
+    padding: var(--cy-space-1) 0;
+  }
+
+  .calyth-site .vp-doc td[data-label]:first-child {
+    font-weight: var(--cy-font-weight-semibold);
+  }
+
+  .calyth-site .vp-doc td[data-label]:last-child::before {
+    display: block;
+  }
+
+  .calyth-site .vp-doc td[data-label]::before {
+    content: attr(data-label) / '';
+    color: var(--cy-color-text-muted);
+    font-size: var(--cy-font-size-sm);
+    font-weight: var(--cy-font-weight-regular);
+    margin-inline-end: var(--cy-space-2);
+  }
+}
+
+.calyth-site .VPDocFooter .prev-next {
+  padding-top: var(--cy-space-2);
+  border: 0;
+}
+
+.calyth-site .VPDocFooter .pager-link {
+  padding: var(--cy-space-3) 0;
+  border: 0;
+  border-radius: var(--cy-radius-xs);
+  overflow-wrap: anywhere;
+}
+
+.calyth-site .VPDocFooter .pager-link:hover .title {
+  color: var(--vp-c-brand-2);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.calyth-site .VPDocFooter .pager-link.prev .desc::before { content: '← '; }
+.calyth-site .VPDocFooter .pager-link.next .desc::after { content: ' →'; }
+
+.calyth-site .VPDocFooter .VPLastUpdated {
+  color: var(--cy-color-text-muted);
+  font-size: var(--cy-font-size-sm);
+  font-weight: var(--cy-font-weight-regular);
+}
+
+@media (max-width: 639px) {
+  .calyth-site .VPDoc { padding: var(--cy-space-6) var(--cy-space-4) var(--cy-space-10); }
+  .calyth-site .VPDocFooter .pager:empty { display: none; }
+  .calyth-site .vp-doc div[class*='language-'] { margin-inline: 0; }
+  .calyth-site .vp-doc [class*='language-'] code { padding-inline: var(--cy-space-4); }
+}
+
+.calyth-site .VPFooter {
+  border: 0;
+  background: var(--cy-color-bg-canvas);
+}
+
+.calyth-site .NotFound .title {
+  letter-spacing: var(--cy-font-tracking-heading);
+  font-size: var(--cy-font-size-xl);
+  line-height: var(--cy-font-leading-heading);
+}
+
+.calyth-site .NotFound .divider { display: none; }
+
+.calyth-site .NotFound .quote {
+  max-width: 36ch;
+  margin: var(--cy-space-4) auto;
+  font-weight: var(--cy-font-weight-regular);
+  color: var(--cy-color-text-secondary);
+}
+
+.calyth-site .NotFound .link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--cy-control-height);
+  padding-inline: var(--cy-space-4);
+  border: 0;
+  border-radius: var(--cy-radius-control);
+  color: var(--cy-button-primary-foreground);
+  background: var(--cy-button-primary-background);
+}
+
+.calyth-site .NotFound .link:hover {
+  background: var(--cy-button-primary-hover);
+}
+
+@media (forced-colors: active) {
+  .calyth-site :focus-visible { --cy-color-focus: Highlight; }
+  .calyth-site .NotFound .link { border: 1px solid LinkText; }
 }
 
 /* Code remains visually separate without adding another section divider. */
@@ -597,13 +424,16 @@ html[lang='ru'] .VPNavBarTranslations .button .text::before {
   background-color: var(--rector-code-bg);
 }
 
-.vp-doc [class*='language-'] > button.copy {
-  top: 8px;
-  right: 8px;
+/* The language and the copy action have a dedicated row above the code. */
+.calyth-site .vp-doc [class*='language-'] > button.copy {
+  opacity: 1;
+  top: var(--cy-space-1);
+  right: var(--cy-space-1);
   width: 32px;
   height: 32px;
-  border-radius: 9px;
-  background-color: var(--rector-code-control-bg);
+  border: 0;
+  border-radius: var(--cy-radius-control);
+  background-color: transparent;
   background-size: 16px;
 }
 
@@ -614,11 +444,14 @@ html[lang='ru'] .VPNavBarTranslations .button .text::before {
 
 .vp-doc [class*='language-'] > button.copy.copied::before,
 .vp-doc [class*='language-'] > button.copy:hover.copied::before {
+  top: 0;
+  transform: translateX(-100%);
   height: 32px;
+  border: 0;
   border-radius: 9px 0 0 9px;
 }
 
-/* Match the document column to the search field's left edge on desktop. */
+/* Align the first line of the article with the sidebar gutter. */
 @media (min-width: 1280px) {
   .VPDoc.has-sidebar {
     padding-left: 0 !important;
@@ -630,10 +463,35 @@ html[lang='ru'] .VPNavBarTranslations .button .text::before {
   }
 }
 
-/* Hero title */
-.VPHero .name {
-  font-family: 'Outfit', system-ui, sans-serif;
-  font-weight: 700;
+html[lang='ru'] .vp-doc {
+  --vp-code-copy-copied-text-content: 'Скопировано';
+}
+
+.calyth-site .vp-doc [class*='language-'] > span.lang {
+  left: var(--cy-space-4);
+  right: auto;
+  top: var(--cy-space-2);
+  opacity: 1;
+  color: var(--cy-color-text-muted);
+}
+
+.calyth-site .vp-doc [class*='language-'] pre {
+  padding-top: var(--cy-space-10);
+}
+
+/* Preserve source whitespace and the exact clipboard text when lines reflow. */
+.calyth-site .vp-doc .language-bash pre > code {
+  width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 767px) {
+  .calyth-site .vp-doc [class*='language-']:not(.line-numbers-mode) pre > code {
+    width: 100%;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
 }
 
 /* HomePage: remove VitePress container constraints on page layout */

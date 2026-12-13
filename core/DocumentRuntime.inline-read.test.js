@@ -298,6 +298,43 @@ for (const owner of ['context', 'blockContext']) {
   })
 }
 
+test('an inline producer cannot update a replacement document with the same block and widget IDs', t => {
+  const { handle, runtime, context } = fixture()
+  t.after(() => handle.destroy())
+  const before = handle.save().blocks
+  const replacement = handle.save()
+  replacement.blocks[0].inline.ref.data.label = 'Replacement'
+  assert.throws(() => context.updateData(() => {
+    runtime.render(replacement)
+    return { label: 'Stale' }
+  }), /target changed during its producer/)
+  assert.deepEqual(handle.save().blocks, before)
+  assert.equal(handle.canUndo, false)
+  assert.equal(context.getData().label, 'Accepted')
+})
+
+test('a block task rejects a thenable producer result before its JSON fields can be committed', async t => {
+  const { handle, blockContext } = fixture()
+  t.after(() => handle.destroy())
+  const before = handle.save().blocks
+  const task = blockContext.beginTask()
+  const candidate = { text: 'Not a synchronous result' }
+  let rejected = false
+  Object.defineProperty(candidate, 'then', {
+    value(_resolve, reject) {
+      rejected = true
+      reject(new Error('Late failure'))
+    },
+  })
+  assert.throws(() => task.commit(() => candidate), /synchronous/)
+  await Promise.resolve()
+  assert.equal(rejected, true)
+  assert.equal(task.signal.aborted, true)
+  assert.equal(task.commit(() => ({ text: 'Retry' })), false)
+  assert.deepEqual(handle.save().blocks, before)
+  assert.equal(handle.canUndo, false)
+})
+
 test('inline options are captured once under preparation, before the admitted producer', () => {
   const h = fixture()
   try {

@@ -1,0 +1,49 @@
+{
+  "name": "@shelamkoff/rector-renderer",
+  "version": "2.0.1",
+  "type": "module",
+  "license": "MIT",
+  "files": [
+    "src",
+    "LICENSE",
+    "THIRD_PARTY_LICENSES.txt",
+    "NOTICE"
+  ],
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Shelamkoff/editor.git",
+    "directory": "packages/renderer"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "description": "Rector read-only rendering runtime",
+  "dependencies": {
+    "@shelamkoff/rector-model": "2.0.1",
+    "@shelamkoff/rector-renderer-paragraph": "2.0.1"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/renderer/standalone.d.ts",
+      "import": "./src/renderer/standalone.js"
+    },
+    "./types": {
+      "types": "./src/renderer/runtimeTypes.d.ts"
+    },
+    "./styles.css": "./src/styles/renderer.css",
+    "./locale/*": {
+      "types": "./src/renderer/locale/*.d.ts",
+      "import": "./src/renderer/locale/*.js"
+    }
+  },
+  "scripts": {
+    "test": "node --test tests/*.mjs"
+  }
+}

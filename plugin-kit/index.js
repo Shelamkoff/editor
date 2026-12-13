@@ -5,7 +5,7 @@
  *
  * This entry intentionally depends only on neutral shared modules. Plugins may
  * import this source entry inside the repository; third-party consumers import
- * `@shelamkoff/rector/plugin-kit`.
+ * `@shelamkoff/rector-model/plugin-kit`.
  */
 
 export {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
+import { onBeforeUnmount, onMounted, shallowRef, useTemplateRef } from 'vue'
 import { useData, withBase } from 'vitepress'
 import type { DefaultTheme } from 'vitepress/theme'
 import CalythSwitch from '../calyth/vendor/Switch.vue'
@@ -9,47 +9,22 @@ const { isDark, lang, localeIndex, page, site, theme } = useData<DefaultTheme.Co
 const host = useTemplateRef<HTMLElement>('host')
 const switches = shallowRef<HTMLElement[]>([])
 const isRussian = lang.value === 'ru'
-const localeUrl = (locale: string) => withBase(locale === 'root' ? '/' : `/${locale}/`)
+const localeRoot = (locale: string) => locale === 'root' ? '/' : '/' + locale + '/'
+const localeUrl = (locale: string) => withBase(localeRoot(locale))
+// The menu is recreated for each page. Both locales share the same route tree.
+const relativePath = page.value.isNotFound ? '' : page.value.relativePath
+  .slice(localeRoot(localeIndex.value).length - 1)
+  .replace(/(?:^|\/)index\.md$/, '/').replace(/^\//, '').replace(/\.md$/, '')
+const localePageUrl = (locale: string) => withBase(localeRoot(locale) + relativePath)
 const themeLabel = isRussian ? 'Цветовая схема' : 'Appearance'
 const searchLabel = isRussian ? 'Поиск по документации' : 'Search'
 
 let menu: ReturnType<typeof mountCalythTopMenu> | undefined
-let searchObserver: MutationObserver | undefined
-let searchBox: HTMLElement | null = null
 
 function navLink(entry: DefaultTheme.NavItemWithLink) {
   const link = typeof entry.link === 'function' ? entry.link(page.value) : entry.link
-  return { label: entry.text, href: withBase(link), external: /^https?:\/\//i.test(link) }
-}
-
-function syncSearch() {
-  const box = document.querySelector<HTMLElement>('.VPLocalSearchBox')
-  if (!box) {
-    if (searchBox && document.activeElement === document.body) {
-      host.value?.querySelector<HTMLElement>('.locus-top-menu__search')?.focus({ preventScroll: true })
-    }
-    searchBox = null
-    return
-  }
-  box.dataset.cyTheme = isDark.value ? 'graphite' : 'porcelain'
-  if (box === searchBox) return
-  searchBox = box
-  box.classList.add('calyth-demo-surface')
-  box.setAttribute('role', 'dialog')
-  box.setAttribute('aria-modal', 'true')
-  box.setAttribute('aria-label', searchLabel)
-  box.removeAttribute('aria-labelledby')
-  box.removeAttribute('aria-expanded')
-  box.removeAttribute('aria-haspopup')
-  box.querySelector('.shell')?.classList.add('locus-top-menu__search-dialog')
-  box.querySelector('.search-bar')?.classList.add('locus-top-menu__search-line')
-  box.querySelector('.results')?.classList.add('locus-top-menu__search-results')
-  box.querySelector('.search-keyboard-shortcuts')?.classList.add('locus-top-menu__search-footer')
-}
-
-function syncLocalNavigation(layout: Element) {
-  layout.querySelector('.VPLocalNavOutlineDropdown > button')
-    ?.classList.add('locus-button', 'locus-button--ghost', 'locus-button--sm')
+  const active = link.replace(/\/index$/, '/') === localeRoot(localeIndex.value) + relativePath
+  return { label: entry.text, href: withBase(link), external: /^https?:\/\//i.test(link), active }
 }
 
 onMounted(() => {
@@ -62,6 +37,7 @@ onMounted(() => {
     return [{
       type: 'menu',
       label: entry.text,
+      currentSection: /^(guide|reference)\//.test(relativePath),
       groups: entry.items.flatMap((group) => {
         if ('items' in group && group.items) return [{ label: group.text, items: group.items.map(navLink) }]
         if ('link' in group && group.link) return [{ items: [navLink(group)] }]
@@ -92,10 +68,11 @@ onMounted(() => {
       {
         type: 'menu',
         label: site.value.locales[localeIndex.value]?.label,
+        mobileLabel: isRussian ? 'Язык' : 'Language',
         groups: [{
           items: Object.entries(site.value.locales).map(([locale, definition]) => ({
             label: definition.label,
-            href: localeUrl(locale),
+            href: localePageUrl(locale),
             active: locale === localeIndex.value,
           })),
         }],
@@ -113,22 +90,9 @@ onMounted(() => {
     ],
   })
   switches.value = switchTargets
-  const layout = root.closest('.Layout')
-  searchObserver = new MutationObserver(() => {
-    syncSearch()
-    if (layout) syncLocalNavigation(layout)
-  })
-  searchObserver.observe(document.body, { childList: true })
-  if (layout) {
-    searchObserver.observe(layout, { childList: true })
-    syncLocalNavigation(layout)
-  }
-  syncSearch()
 })
 
-watch(isDark, syncSearch)
 onBeforeUnmount(() => {
-  searchObserver?.disconnect()
   menu?.destroy()
 })
 </script>

@@ -1,5 +1,6 @@
 // @ts-check
 import { cloneEditorData } from './cloneEditorData.js'
+import { synchronousResult } from './synchronousResult.js'
 import { isPlainObjectPrototype, snapshotArrayLength, MAX_BLOCK_JSON_DEPTH } from './jsonData.js'
 import { DOCUMENT_FORMAT_VERSION } from './documentFormat.js'
 import { documentValidationIssue, markDocumentValidationFailure, validationBoundary, schemaValidationBoundary } from './documentValidationIssue.js'
@@ -67,9 +68,21 @@ function assertSchemaVersion(schema, version, label, identity) {
  *
  * @param {unknown} input
  * @param {string} [label]
+ * @param {(header: Pick<import('./documentTypes').EditorBlockData, 'id' | 'type' | 'dataVersion'>) => void} [checkVersion]
  * @returns {import('./documentTypes').EditorBlockData}
  */
-export function snapshotCurrentBlockEnvelope(input, label = 'Editor block') {
+export function snapshotCurrentBlockEnvelope(input, label = 'Editor block', checkVersion) {
+  return captureBlock(input, label, undefined, checkVersion).envelope
+}
+
+/** Resolve a block's version before reading its data, while retaining the same
+ * schema for decoding after the entire document envelope has been validated.
+ * @param {unknown} input
+ * @param {string} label
+ * @param {{getBlockSchema?: (type: string) => any}} [resolvers]
+ * @param {(header: Pick<import('./documentTypes').EditorBlockData, 'id' | 'type' | 'dataVersion'>) => void} [checkVersion]
+ */
+function captureBlock(input, label, resolvers, checkVersion) {
   return validationBoundary({ reason: 'invalid-input' }, () => {
     assertPlainJsonObject(input, label)
     // Reject undeclared keys by name first. Spreading the entire input would
@@ -89,6 +102,9 @@ export function snapshotCurrentBlockEnvelope(input, label = 'Editor block') {
     }
     const dataVersion = assertPositiveVersion(input.dataVersion, `${label} dataVersion`)
     if (!Object.hasOwn(input, 'data')) throw new TypeError(`${label} data is required`)
+    const schema = synchronousResult(resolvers?.getBlockSchema?.(type))
+    if (schema) assertSchemaVersion(schema, dataVersion, `block "${type}"`, { blockId: id, type })
+    checkVersion?.({ id, type, dataVersion })
     const data = input.data
     assertPlainJsonObject(data, `${label} data`)
 
@@ -120,7 +136,8 @@ export function snapshotCurrentBlockEnvelope(input, label = 'Editor block') {
       candidate.revision = revision
     }
 
-    return /** @type {import('./documentTypes').EditorBlockData} */ (/** @type {unknown} */ (candidate))
+    const envelope = /** @type {import('./documentTypes').EditorBlockData} */ (/** @type {unknown} */ (candidate))
+    return { id, envelope, schema }
   })
 }
 
@@ -130,10 +147,20 @@ export function snapshotCurrentBlockEnvelope(input, label = 'Editor block') {
  * validated producer revision without re-traversing unchanged data.
  *
  * @param {unknown} input
- * @param {{ snapshotBlock?: (block: unknown, label?: string) => import('./documentTypes').EditorBlockData }} [options]
+ * @param {{ snapshotBlock?: (block: unknown, label?: string) => import('./documentTypes').EditorBlockData,
+ *   getBlockSchema?: (type: string) => { readonly currentVersion: number } | undefined }} [options]
  * @returns {import('./documentTypes').EditorOutputData}
  */
 export function snapshotCurrentDocumentEnvelope(input, options = {}) {
+  return captureDocument(input, (block, label) => captureBlock(block, label, options).envelope, options)
+}
+
+/** @template {{ id: string }} T
+ * @param {unknown} input
+ * @param {(block: unknown, label: string) => T} defaultSnapshotBlock
+ * @param {{snapshotBlock?: (block: unknown, label: string) => T}} [options]
+ */
+function captureDocument(input, defaultSnapshotBlock, options = {}) {
   return validationBoundary({ reason: 'invalid-input' }, () => {
     assertPlainJsonObject(input, 'Editor document')
     assertEnvelopeKeys(input, DOCUMENT_KEYS, 'Editor document')
@@ -166,7 +193,7 @@ export function snapshotCurrentDocumentEnvelope(input, options = {}) {
       throw new TypeError('Editor document time must be a finite number when present')
     }
 
-    const snapshotBlock = options.snapshotBlock ?? snapshotCurrentBlockEnvelope
+    const snapshotBlock = options.snapshotBlock ?? defaultSnapshotBlock
     const ids = new Set()
     const blocks = []
     const blockCount = snapshotArrayLength(sourceBlocks, 'Editor document blocks')
@@ -174,17 +201,17 @@ export function snapshotCurrentDocumentEnvelope(input, options = {}) {
       if (!Object.hasOwn(sourceBlocks, index)) {
         throw new TypeError('Editor document blocks must be a dense array')
       }
-      const block = snapshotBlock(sourceBlocks[index], `Editor document block[${index}]`)
+      const block = synchronousResult(snapshotBlock(sourceBlocks[index], `Editor document block[${index}]`))
       if (ids.has(block.id)) throw new TypeError(`Duplicate block id: ${block.id}`)
       ids.add(block.id)
       blocks.push(block)
     }
 
-    return /** @type {import('./documentTypes').EditorOutputData} */ ({
-      version: DOCUMENT_FORMAT_VERSION,
-      ...(time === undefined ? {} : { time }),
+    return {
+      version: /** @type {typeof DOCUMENT_FORMAT_VERSION} */ (DOCUMENT_FORMAT_VERSION),
+      ...(typeof time === 'number' ? { time } : {}),
       blocks,
-    })
+    }
   })
 }
 
@@ -194,15 +221,20 @@ export function snapshotCurrentDocumentEnvelope(input, options = {}) {
  *
  * @param {unknown} input
  * @param {{ getInlineSchema?: (type: string) => any }} [resolvers]
+ * @returns {import('./documentTypes').EditorBlockData['inline']}
  */
 export function decodeCurrentInlineMap(input, resolvers = {}) {
-  return ownCurrentInlineMap(input, resolvers.getInlineSchema, { decode: true })
+  const lookup = resolvers.getInlineSchema
+  /** @type {typeof lookup} */
+  const getInlineSchema = lookup == null ? undefined : type => Reflect.apply(lookup, resolvers, [type])
+  return ownCurrentInlineMap(input, getInlineSchema, { decode: true })
 }
 
 /** Capture exact envelopes and owned widget payloads without invoking schemas.
  * Renderer signatures and staged input ownership use this before projection.
  * @param {unknown} input
  * @param {(type: string) => any} getInlineSchema
+ * @returns {import('./documentTypes').EditorBlockData['inline']}
  */
 export function snapshotCurrentInlineMap(input, getInlineSchema) {
   return ownCurrentInlineMap(input, getInlineSchema, { decode: false })
@@ -245,7 +277,7 @@ function ownCurrentInlineMap(input, getInlineSchema, { decode }) {
       if (!Object.hasOwn(value, 'data')) {
         throw new TypeError(`Inline widget "${id}" data is required`)
       }
-      const schema = getInlineSchema?.(type)
+      const schema = synchronousResult(getInlineSchema?.(type))
       if (schema) {
         assertSchemaVersion(schema, version, `inline widget "${type}"`, { inlineId: id, type })
       }
@@ -269,14 +301,13 @@ function ownCurrentInlineMap(input, getInlineSchema, { decode }) {
  */
 function decodeInlineRecord({ type, dataVersion, data }, inlineId, schema) {
   return schemaValidationBoundary({ inlineId, type }, () => {
-    const decoded = schema.decode({ dataVersion, data })
-    const version = decoded?.dataVersion
-    const value = decoded?.data
-    if (version !== schema.currentVersion) {
+    const decoded = synchronousResult(schema.decode({ dataVersion, data }))
+    if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded) || decoded.dataVersion !== dataVersion) {
       throw new TypeError(`Inline widget "${type}" schema returned an invalid version`)
     }
+    const value = decoded.data
     assertPlainJsonObject(value, `Inline widget "${type}" decoded data`)
-    return { type, dataVersion: version, data: cloneEditorData(value, MAX_BLOCK_JSON_DEPTH - 3) }
+    return { type, dataVersion, data: cloneEditorData(value, MAX_BLOCK_JSON_DEPTH - 3) }
   })
 }
 
@@ -286,8 +317,10 @@ function decodeInlineRecord({ type, dataVersion, data }, inlineId, schema) {
  */
 export function decodeSnapshottedInlineMap(map, getInlineSchema) {
   return Object.fromEntries(Object.entries(map).map(([id, record]) => {
-    const schema = getInlineSchema(record.type)
-    return [id, schema ? decodeInlineRecord(record, id, schema) : record]
+    const schema = synchronousResult(getInlineSchema(record.type))
+    if (!schema) return [id, record]
+    assertSchemaVersion(schema, record.dataVersion, `inline widget "${record.type}"`, { inlineId: id, type: record.type })
+    return [id, decodeInlineRecord(record, id, schema)]
   }))
 }
 
@@ -299,30 +332,29 @@ export function decodeSnapshottedInlineMap(map, getInlineSchema) {
  * @returns {import('./documentTypes').EditorBlockData}
  */
 export function decodeCurrentBlock(input, resolvers = {}) {
+  return decodeCapturedBlock(captureBlock(input, 'Editor block', resolvers), resolvers)
+}
+
+/** @param {ReturnType<typeof captureBlock>} captured
+ * @param {{getInlineSchema?: (type: string) => any}} resolvers
+ */
+function decodeCapturedBlock({ envelope, schema }, resolvers) {
   return validationBoundary({ reason: 'invalid-input' }, () => {
-    const envelope = snapshotCurrentBlockEnvelope(input)
-    const schema = resolvers.getBlockSchema?.(envelope.type)
-    // A rejected schema version must not deep-clone the author payload.
-    if (schema) {
-      assertSchemaVersion(schema, envelope.dataVersion, `block "${envelope.type}"`, { blockId: envelope.id, type: envelope.type })
-    }
     // Inline occurrences have their own version and ownership boundary. Leave
     // that map untouched until decodeCurrentInlineMap validates each entry.
     const { inline: inlineSource, ...withoutInline } = envelope
     const block = /** @type {import('./documentTypes').EditorBlockData} */ (cloneEditorData(withoutInline, MAX_BLOCK_JSON_DEPTH))
     if (schema) {
       const decoded = schemaValidationBoundary({ blockId: block.id, type: block.type }, () => {
-        const result = schema.decode({ dataVersion: block.dataVersion, data: block.data })
-        const dataVersion = result?.dataVersion
-        const data = result?.data
-        if (dataVersion !== schema.currentVersion) {
+        const result = synchronousResult(schema.decode({ dataVersion: block.dataVersion, data: block.data }))
+        if (!result || typeof result !== 'object' || Array.isArray(result) || result.dataVersion !== block.dataVersion) {
           throw new TypeError(`Block "${block.type}" schema returned an invalid version`)
         }
+        const data = result.data
         assertPlainJsonObject(data, `Block "${block.type}" decoded data`)
-        return { dataVersion: schema.currentVersion, data: cloneEditorData(data, MAX_BLOCK_JSON_DEPTH - 1) }
+        return cloneEditorData(data, MAX_BLOCK_JSON_DEPTH - 1)
       })
-      block.dataVersion = decoded.dataVersion
-      block.data = decoded.data
+      block.data = decoded
     }
 
     if (inlineSource !== undefined) {
@@ -347,10 +379,10 @@ export function decodeCurrentBlock(input, resolvers = {}) {
  * @returns {import('./documentTypes').EditorOutputData}
  */
 export function decodeCurrentDocument(input, resolvers = {}) {
-  const envelope = snapshotCurrentDocumentEnvelope(input)
+  const envelope = captureDocument(input, (block, label) => captureBlock(block, label, resolvers))
   return {
     version: DOCUMENT_FORMAT_VERSION,
     ...(envelope.time === undefined ? {} : { time: envelope.time }),
-    blocks: envelope.blocks.map(block => decodeCurrentBlock(block, resolvers)),
+    blocks: envelope.blocks.map(block => decodeCapturedBlock(block, resolvers)),
   }
 }

@@ -16,11 +16,14 @@ const DEFAULT_OPTIONS = Object.freeze({
   thumbnails: false,
 })
 
-/** @returns {GalleryData} */
+/** @returns {GalleryData & { layout: GalleryInput['layout'] }} */
 function createDefault() {
   return { images: [], layout: 'auto', styles: {}, options: { ...DEFAULT_OPTIONS } }
 }
 
+/** @import { GalleryData as GalleryInput, GalleryStyles } from '../blockDataTypes.js' */
+/** @type {ReturnType<typeof createVersionedDataSchema<Required<GalleryInput> & { options: GalleryOptions }>>
+ *   & ReturnType<typeof createVersionedDataSchema<Omit<GalleryInput, 'styles'> & { styles?: GalleryStyles | Record<string, string> }>>} */
 export const galleryDataSchema = createVersionedDataSchema({
   currentVersion: 2,
   createDefault,
@@ -39,22 +42,26 @@ export const galleryDataSchema = createVersionedDataSchema({
         caption: text(image.caption),
       }
     })
+    /** @type {GalleryInput['layout']} */
     let layout = 'auto'
     if (input.layout !== undefined) {
       if (typeof input.layout !== 'string' || !GALLERY_LAYOUTS.includes(input.layout)) {
         throw new TypeError('Gallery layout is invalid')
       }
-      layout = input.layout
+      layout = /** @type {GalleryInput['layout']} */ (input.layout)
     }
     const sourceOptions = isRecord(input.options) ? input.options : {}
     /** @type {GalleryOptions} */
     const options = { ...DEFAULT_OPTIONS }
-    for (const key of ['loop', 'zoom', 'navigation', 'captions', 'fullscreen', 'thumbnails']) {
+    for (const key of /** @type {const} */ (['loop', 'zoom', 'navigation', 'captions', 'fullscreen', 'thumbnails'])) {
       const value = sourceOptions[key]
       if (typeof value === 'boolean') options[key] = value
     }
-    const autoplayInterval = positiveNumber(sourceOptions.autoplayInterval)
-    if (autoplayInterval) options.autoplayInterval = autoplayInterval
+    if (Object.hasOwn(sourceOptions, 'autoplayInterval')) {
+      const interval = positiveNumber(sourceOptions.autoplayInterval)
+      if (interval === undefined) throw new TypeError('Gallery autoplayInterval must be a positive number')
+      options.autoplayInterval = interval
+    }
     return { images, layout, styles: stringMap(input.styles), options }
   },
   mapRichText(data, transform) {

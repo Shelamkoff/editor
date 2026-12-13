@@ -6,12 +6,15 @@ import { prepareSettingsActions } from './SettingsActions.js'
 import { positionPopup } from '../shared/editorDom.js'
 import {
   ICON_BACK,
+  ICON_CHECK,
   ICON_CHEVRON_RIGHT,
   ICON_DELETE,
   ICON_DOWN,
   ICON_DRAG,
   ICON_DUPLICATE,
   ICON_PLUS,
+  ICON_SEARCH,
+  ICON_SETTINGS,
   ICON_SWITCH,
   ICON_UP,
 } from './icons.js'
@@ -20,6 +23,12 @@ import {
 function sameLogicalSelection(left,right){
   const point=(a,b)=>Boolean(a&&b&&a.blockId===b.blockId&&a.fieldKey===b.fieldKey&&a.offset===b.offset)
   return Boolean(left&&right&&point(left.anchor,right.anchor)&&point(left.focus,right.focus))
+}
+
+/** @param {import('../plugin-kit/types').SettingsCapability<any> | null | undefined} settings */
+function hasBlockSettingsPanel(settings) {
+  return settings != null && settings.presentation !== 'plugin'
+    && (settings.kind === 'panel' || settings.presentation === 'editor')
 }
 
 export class BlockToolbar {
@@ -40,10 +49,15 @@ export class BlockToolbar {
   #backdrop
   #plus
   #settingsButton
+  #pluginSettingsButton = null
+  /** @type {Map<string, {bar:HTMLDivElement, button:HTMLButtonElement}>} */
+  #pluginSettingsBars = new Map()
+  #pluginSettings
   #currentId = null
   #bookmark = null
   #bookmarkOwner = null
   #pointerTransfer = false
+  #mobilePressId = null
   #filterThreshold
   #destroyed = false
   #documentClick
@@ -104,13 +118,21 @@ export class BlockToolbar {
 
     this.#toolbar.append(this.#plus, this.#settingsButton)
 
+    const pluginSettingsLabel = this.#t('toolbar.pluginSettings', 'Plugin settings')
+    this.#pluginSettings = document.createElement('div')
+    this.#pluginSettings.className = 'oe-plugin-settings'
+    this.#pluginSettings.setAttribute('role', 'group')
+    this.#pluginSettings.setAttribute('aria-label', pluginSettingsLabel)
+    this.#pluginSettings.tabIndex = -1
+    this.#pluginSettings.hidden = true
+
     this.#toolbox = document.createElement('ul')
     this.#toolbox.className = 'oe-toolbox'
     this.#toolbox.setAttribute('role', 'menu')
     this.#toolbox.tabIndex = -1
     this.#toolbox.style.display = 'none'
 
-    this.#settings = document.createElement('ul')
+    this.#settings = document.createElement('div')
     this.#settings.className = 'oe-settings-menu'
     this.#settings.setAttribute('role', 'menu')
     this.#settings.tabIndex = -1
@@ -129,6 +151,14 @@ export class BlockToolbar {
     this.#buildToolbox()
     this.#toolbox.addEventListener('keydown', event => this.#menuKeydown(event, this.#toolbox))
     this.#settings.addEventListener('keydown', event => this.#menuKeydown(event, this.#settings))
+    this.#pluginSettings.addEventListener('keydown', event => {
+      if (this.#destroyed || event.defaultPrevented || event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      const trigger = this.#pluginSettingsButton
+      this.closeSettings()
+      trigger?.focus({ preventScroll: true })
+    })
 
     this.#tooltip = new Tooltip(root)
     for (const button of [this.#plus, this.#settingsButton]) {
@@ -161,19 +191,33 @@ export class BlockToolbar {
       if (this.#settings.style.display === 'none') this.openSettings()
       else this.closeSettings()
     })
-
     // A new author gesture retires the previous capture. Pointer activation
     // owns its interval only while the document, fields and selection match.
     this.#documentMouseDown = event => {
-      if (this.#destroyed || this.#toolbox.contains(event.target) || this.#settings.contains(event.target)) return
+      if (this.#destroyed || this.#toolbox.contains(event.target) || this.#settings.contains(event.target)
+        || this.#pluginSettings.contains(event.target)) return
       this.#bookmarkOwner = null
-      this.#pointerTransfer = event.button === 0 && this.#toolbar.contains(event.target)
+      this.#pointerTransfer = event.button === 0 && (this.#toolbar.contains(event.target) || this.#pluginSettingsBarAt(event.target))
+      const pressedId = event.button === 0 && !this.#pointerTransfer && this.#root.classList.contains('oe-editor--mobile')
+        ? this.#view.resolveBlockTarget(event.target)
+        : null
+      this.#mobilePressId = pressedId !== this.#currentId ? pressedId : null
     }
-    this.#documentMouseUp = () => { this.#pointerTransfer = false }
+    this.#documentMouseUp = () => {
+      this.#pointerTransfer = false
+      const pressedId = this.#mobilePressId
+      this.#mobilePressId = null
+      if (pressedId && pressedId === this.#currentId) this.refresh()
+    }
     document.addEventListener('mousedown', this.#documentMouseDown, true)
     document.addEventListener('mouseup', this.#documentMouseUp, true)
+    document.addEventListener('pointercancel', this.#documentMouseUp, true)
+    document.addEventListener('dragend', this.#documentMouseUp, true)
+    document.defaultView?.addEventListener('blur', this.#documentMouseUp)
     this.#documentFocusOut = event => {
-      if (this.#destroyed || ![this.#plus, this.#settingsButton].includes(event.relatedTarget)) return
+      const target = event.relatedTarget
+      if (this.#destroyed || (![this.#plus, this.#settingsButton].includes(target)
+        && !this.#pluginSettingsBarAt(target))) return
       // A pointer press already captured its interval. Focus transfer cannot
       // restamp it after a callback changes the document, field or selection.
       if (this.#pointerTransfer || this.#ownsMenuFocus(event.target)) return
@@ -198,7 +242,7 @@ export class BlockToolbar {
       if (this.#destroyed) return
       const target = event.target
       if (!target || typeof target !== 'object') return
-      if (this.#toolbar.contains(target) || this.#toolbox.contains(target) || this.#settings.contains(target)) return
+      if (this.#ownsMenuFocus(target)) return
       this.closeToolbox()
       this.closeSettings()
     }
@@ -216,6 +260,7 @@ export class BlockToolbar {
       // Deferred custom controls can resize the menu without resizing its root.
       this.#resizeObserver.observe(this.#settings)
     }
+    this.reconcilePluginSettings()
     this.refresh()
   }
 
@@ -246,7 +291,8 @@ export class BlockToolbar {
     const rootRect = this.#root.getBoundingClientRect()
     const viewportWidth = this.#root.ownerDocument.defaultView?.innerWidth ?? Infinity
     const rightLimit = rootRect.right - viewportWidth + 8
-    const blockInset = this.#root.classList.contains('oe-editor--mobile') ? 0 : Math.max(0, rightLimit + 52)
+    const laneWidth = (this.#toolbar.offsetWidth || 50) + 2
+    const blockInset = this.#root.classList.contains('oe-editor--mobile') ? 0 : Math.max(0, rightLimit + laneWidth)
     // The part of the toolbar that cannot fit outside the editor has its own lane.
     this.#root.style.setProperty('--oe-block-toolbar-inset-right', blockInset + 'px')
     if (this.#toolbar.style.display === 'none') return
@@ -255,7 +301,7 @@ export class BlockToolbar {
       this.hide()
       return
     }
-    this.#position(block, rootRect, rightLimit)
+    this.#position(block, rootRect, rightLimit, laneWidth)
     if (this.#toolbox.style.display !== 'none') this.#positionPopup(this.#toolbox)
     if (this.#settings.style.display !== 'none') this.#positionPopup(this.#settings)
     // Geometry includes the projection's visual transform until its animation ends.
@@ -264,6 +310,64 @@ export class BlockToolbar {
       && Number.isFinite(animation.effect?.getComputedTiming().endTime),
     )
     if (moving) this.#schedulePositionFrame()
+  }
+
+  reconcilePluginSettings(changes = null) {
+    if (this.#destroyed) return
+    const readOnly = this.#runtime.readOnly
+    const replace = readOnly || !changes || changes.some(change => change.kind === 'document.replace')
+    const ids = replace
+      ? new Set([...this.#pluginSettingsBars.keys(), ...(!readOnly ? this.#runtime.ids() : [])])
+      : new Set(changes.map(change => change.block?.id ?? change.id).filter(Boolean))
+    for (const id of ids) {
+      const earlier = this.#pluginSettingsBars.get(id)
+      const record = readOnly ? null : this.#runtime.get(id)
+      const settings = record && this.#registry.getBlockDefinition(record.type)?.capabilities?.settings
+      const block = hasBlockSettingsPanel(settings) ? this.#view.element(id) : null
+      if (earlier && block && block === earlier.bar.parentElement) continue
+      if (earlier) {
+        if (this.#pluginSettingsButton === earlier.button) this.closeSettings()
+        earlier.bar.remove()
+        this.#pluginSettingsBars.delete(id)
+      }
+      if (block) this.#mountPluginSettingsBar(id, block)
+    }
+  }
+
+  #mountPluginSettingsBar(id, block) {
+    const document = this.#root.ownerDocument
+    const bar = document.createElement('div')
+    bar.className = 'oe-plugin-settings-bar'
+    bar.contentEditable = 'false'
+    const controls = document.createElement('div')
+    controls.className = 'oe-plugin-controls'
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'oe-plugin-action oe-plugin-settings-bar__trigger'
+    button.setAttribute('aria-label', this.#t('toolbar.pluginSettings', 'Plugin settings'))
+    button.setAttribute('aria-expanded', 'false')
+    setTrustedHtml(button, ICON_SETTINGS)
+    button.querySelector('svg')?.setAttribute('aria-hidden', 'true')
+    button.append(document.createTextNode(this.#t('toolbar.settingsLabel', 'Settings')))
+    button.addEventListener('mousedown', event => {
+      if (this.#destroyed || event.button !== 0) return
+      if (this.#currentId === id) this.#captureMenuSelection()
+      event.preventDefault()
+    })
+    button.addEventListener('click', event => {
+      event.stopPropagation()
+      this.#openPluginSettings(id, bar, button)
+    })
+    controls.append(button)
+    bar.append(controls)
+    this.#pluginSettingsBars.set(id, { bar, button })
+    block.insertBefore(bar, this.#toolbar.parentElement === block ? this.#toolbar : null)
+  }
+
+  #pluginSettingsBarAt(element) {
+    const bar = element?.closest?.('.oe-plugin-settings-bar')
+    const id = bar?.parentElement?.dataset.blockId
+    return id && this.#pluginSettingsBars.get(id)?.bar === bar ? bar : null
   }
 
   #schedulePositionFrame() {
@@ -288,6 +392,7 @@ export class BlockToolbar {
 
   setReadOnly(value) {
     if (this.#destroyed) return
+    this.reconcilePluginSettings()
     if (value) {
       this.#root.style.removeProperty('--oe-block-toolbar-inset-right')
       this.hide()
@@ -338,7 +443,8 @@ export class BlockToolbar {
     if (this.#bookmark && !bookmark) return
     this.#bookmark = bookmark
     this.closeToolbox()
-    this.#buildSettings()
+    this.closeSettings()
+    if (!this.#buildSettings()) return
     this.#settings.style.display = ''
     this.#settings.classList.add('oe-settings-menu--open')
     this.#settingsButton.setAttribute('aria-expanded', 'true')
@@ -347,11 +453,48 @@ export class BlockToolbar {
     this.#focusMenu(this.#settings)
   }
 
+  #openPluginSettings(id, bar, button) {
+    const ownsBar = () => !this.#destroyed && !this.#runtime.readOnly
+      && bar.isConnected && this.#pluginSettingsBars.get(id)?.bar === bar
+      && bar.parentElement === this.#view.element(id)
+    if (!ownsBar()) return
+    if (this.#pluginSettingsButton === button) {
+      this.closeSettings()
+      return
+    }
+    if (this.#currentId !== id) {
+      this.#bookmark = null
+      this.#bookmarkOwner = null
+      this.#view.setCurrent(id)
+      if (!ownsBar() || this.#view.currentId !== id) return
+      this.showFor(id)
+    }
+    const bookmark = this.#menuBookmark()
+    if (this.#bookmark && !bookmark) return
+    this.#bookmark = bookmark
+    this.closeToolbox()
+    this.closeSettings()
+    this.#pluginSettingsButton = button
+    bar.append(this.#pluginSettings)
+    if (!this.#buildPluginSettings()) {
+      if (this.#pluginSettingsButton === button) this.closeSettings()
+      return
+    }
+    this.#pluginSettings.hidden = false
+    button.setAttribute('aria-expanded', 'true')
+    this.#focusMenu(this.#pluginSettings)
+  }
+
   closeSettings() {
     this.#settingsVersion++
     this.#settings.style.display = 'none'
     this.#settings.classList.remove('oe-settings-menu--open')
+    this.#pluginSettings.hidden = true
+    this.#pluginSettings.replaceChildren()
     this.#settingsButton.setAttribute('aria-expanded', 'false')
+    this.#pluginSettings.remove()
+    this.#pluginSettingsButton?.setAttribute('aria-expanded', 'false')
+    this.#pluginSettingsButton = null
     this.#syncBackdrop()
   }
 
@@ -363,6 +506,9 @@ export class BlockToolbar {
     this.#root.style.removeProperty('--oe-block-toolbar-inset-right')
     this.#root.ownerDocument.removeEventListener('mousedown', this.#documentMouseDown, true)
     this.#root.ownerDocument.removeEventListener('mouseup', this.#documentMouseUp, true)
+    this.#root.ownerDocument.removeEventListener('pointercancel', this.#documentMouseUp, true)
+    this.#root.ownerDocument.removeEventListener('dragend', this.#documentMouseUp, true)
+    this.#root.ownerDocument.defaultView?.removeEventListener('blur', this.#documentMouseUp)
     this.#root.ownerDocument.removeEventListener('focusout', this.#documentFocusOut)
     this.#root.ownerDocument.removeEventListener('focusin', this.#documentFocusIn, { capture: true })
     this.#root.ownerDocument.removeEventListener('selectionchange', this.#documentSelectionChange)
@@ -372,11 +518,16 @@ export class BlockToolbar {
     this.#toolbar.remove()
     this.#toolbox.remove()
     this.#settings.remove()
+    this.#pluginSettings.remove()
+    for (const { bar } of this.#pluginSettingsBars.values()) bar.remove()
+    this.#pluginSettingsBars.clear()
+    this.#pluginSettingsButton = null
     this.#backdrop.remove()
   }
 
   #ownsMenuFocus(element) {
-    return this.#toolbar.contains(element) || this.#toolbox.contains(element) || this.#settings.contains(element)
+    return this.#toolbar.contains(element) || this.#toolbox.contains(element)
+      || this.#settings.contains(element) || Boolean(this.#pluginSettingsBarAt(element))
   }
 
   #nativeSelection(element = null) {
@@ -506,13 +657,18 @@ export class BlockToolbar {
       input.className = 'oe-toolbox__filter-input'
       input.type = 'text'
       input.placeholder = this.#t('toolbox.search', 'Search')
+      input.setAttribute('aria-label', input.placeholder)
       input.value = this.#toolboxQuery
       input.addEventListener('input', () => {
         if (this.#destroyed) return
         this.#toolboxQuery = input.value
         this.#filterToolbox(input.value)
       })
-      filter.append(input)
+      const icon = document.createElement('span')
+      icon.className = 'oe-toolbox__filter-icon'
+      icon.setAttribute('aria-hidden', 'true')
+      setTrustedHtml(icon, ICON_SEARCH)
+      filter.append(input, icon)
       this.#toolbox.append(filter)
     }
 
@@ -626,9 +782,13 @@ export class BlockToolbar {
     }
     if(!this.#canPresent(focusVersion))return
     this.closeToolbox()
-    this.#deferOwned(id,()=>{
-      if (this.#view.focus(id, { offset: 'start' })) this.showFor(id)
-    },focusVersion)
+    this.#deferOwned(id, () => {
+      const hasEditableField = this.#view.fields(id).length > 0
+      if (!this.#canPresent(focusVersion) || this.#view.currentId !== id) return
+      // The toolbar follows the inserted block even when its plugin has no caret.
+      this.showFor(id)
+      this.#view.focus(id, hasEditableField ? { offset: 'start' } : undefined)
+    }, focusVersion)
   }
 
   #insertInline(type) {
@@ -669,16 +829,117 @@ export class BlockToolbar {
     },focusVersion)
   }
 
-  #buildSettings(direction = 'none') {
-    const document = this.#root.ownerDocument
+  #buildPluginSettings() {
     this.#settingsVersion++
+    const id = this.#currentId
+    const record = id ? this.#runtime.get(id) : null
+    if (!record) return false
+    const definition = this.#registry.getBlockDefinition(record.type)
+    const settings = definition?.capabilities?.settings
+    if (!settings || !hasBlockSettingsPanel(settings)) return false
+
+    const document = this.#root.ownerDocument
+    this.#pluginSettings.setAttribute('aria-label', this.#t('toolbar.pluginSettings', 'Plugin settings'))
+    const version = this.#settingsVersion
+    const generation = this.#runtime.generation
+    const owner = this.#view.element(id)
+    const isCurrent = () => !this.#destroyed && !this.#runtime.readOnly
+      && version === this.#settingsVersion && generation === this.#runtime.generation
+      && owner && owner === this.#view.element(id)
+      && this.#runtime.get(id)?.type === record.type
+    const ui = { ownerDocument: document, t: label => this.#label('plugin', record.type, label) }
+
+    try {
+      if (settings.kind === 'actions') {
+        const prepared = prepareSettingsActions(this.#runtime, settings, record.data, ui, definition.label)
+        if (!isCurrent() || !prepared.actions.length) return false
+        const revision = this.#runtime.revision
+        this.#pluginSettings.setAttribute('aria-label', prepared.label)
+        for (const action of prepared.actions) {
+          const button = document.createElement('button')
+          button.type = 'button'
+          button.className = 'oe-plugin-action oe-plugin-settings__action'
+          button.disabled = action.disabled === true
+          button.dataset.actionId = action.id
+          setTrustedHtml(button, action.icon || ICON_SETTINGS)
+          button.querySelector('svg')?.setAttribute('aria-hidden', 'true')
+          const label = document.createElement('span')
+          label.textContent = action.label
+          button.append(label)
+          if (typeof action.active === 'boolean') {
+            button.setAttribute('aria-pressed', String(action.active))
+            if (action.active) {
+              const selected = document.createElement('span')
+              selected.className = 'oe-plugin-settings__check'
+              selected.setAttribute('aria-hidden', 'true')
+              setTrustedHtml(selected, ICON_CHECK)
+              button.append(selected)
+            }
+          }
+          this.#bindSettingsAction(button, () => {
+            if (!isCurrent() || revision !== this.#runtime.revision) return
+            this.#applyBlockSettingsAction(id, action.id, prepared.apply)
+          }, button.disabled)
+          this.#pluginSettings.append(button)
+        }
+        return true
+      }
+
+      let panelData = record.data
+      const panel = settings.render({
+        ...ui,
+        getData: () => {
+          if (isCurrent()) panelData = this.#runtime.get(id).data
+          return panelData
+        },
+        updateData: producer => {
+          if (!isCurrent()) return
+          if (typeof producer !== 'function') throw new TypeError('Settings panel updateData requires a producer')
+          this.#runtime.update(id, current => {
+            const data = producer(current.data)
+            return { data: this.#runtime.prepareExtensionValue(() => data) }
+          })
+          if (!isCurrent()) return
+          panelData = this.#runtime.get(id).data
+          this.#view.reconcileInteraction()
+          if (isCurrent()) this.#view.setCurrent(id)
+        },
+      })
+      const HTMLElementCtor = document.defaultView?.HTMLElement ?? globalThis.HTMLElement
+      if (!HTMLElementCtor || !(panel instanceof HTMLElementCtor)) {
+        throw new TypeError('Settings panel for "' + record.type + '" must return an HTMLElement')
+      }
+      if (!isCurrent()) return false
+      this.#pluginSettings.append(panel)
+      return true
+    } catch (error) {
+      if (version === this.#settingsVersion) this.closeSettings()
+      try { this.#reportError('command.failed', error) } catch {}
+      return false
+    }
+  }
+
+  #applyBlockSettingsAction(id, actionId, apply) {
+    const { focusVersion } = this.#mutate('block.settings', () =>
+      this.#runtime.applySettingsAction(id, actionId, apply), () => id)
+    if (!this.#canPresent(focusVersion)) return
+    this.#view.reconcileInteraction()
+    if (!this.#canPresent(focusVersion) || !this.#runtime.has(id)) return
+    this.#view.setCurrent(id)
+    if (!this.#canPresent(focusVersion)) return
+    this.closeSettings()
+    this.#deferOwned(id, () => this.#view.focus(id), focusVersion)
+  }
+
+  #buildSettings(direction = 'none') {
+    const version = ++this.#settingsVersion
     this.#settingsView = 'main'
     this.#settings.replaceChildren()
     this.#applyDirection(this.#settings, direction)
     const id = this.#currentId
-    if (!id) return
+    if (!id) return false
     const record = this.#runtime.get(id)
-    if (!record) return
+    if (!record) return false
     const index=this.#runtime.indexOf(id)
 
     this.#settings.append(
@@ -689,99 +950,41 @@ export class BlockToolbar {
 
     const definition = this.#registry.getBlockDefinition(record.type)
     const settings = definition?.capabilities?.settings
-    if (settings?.kind === 'actions') {
-      let prepared = null
+    if (settings?.kind === 'actions' && settings.presentation === undefined) {
+      const document = this.#root.ownerDocument
+      const generation = this.#runtime.generation
+      const owner = this.#view.element(id)
+      let prepared
       try {
         prepared = prepareSettingsActions(this.#runtime, settings, record.data, {
           ownerDocument: document,
           t: label => this.#label('plugin', record.type, label),
         }, definition.label)
       } catch (error) {
-        // The menu was already retired at the start of this rebuild. Omit the
-        // failed extension group but keep core move/duplicate/delete controls.
         try { this.#reportError('command.failed', error) } catch {}
       }
-      if (prepared) {
+      if (this.#destroyed || this.#runtime.readOnly || this.#currentId !== id
+        || this.#settingsVersion !== version || this.#runtime.generation !== generation
+        || owner !== this.#view.element(id) || this.#runtime.get(id)?.type !== record.type) return false
+      if (prepared?.actions.length) {
         const revision = this.#runtime.revision
+        const group = document.createElement('div')
+        group.setAttribute('role', 'group')
+        group.setAttribute('aria-label', prepared.label)
         for (const action of prepared.actions) {
-          const item = this.#settingsItem(
-            action.label,
-            action.icon ?? '',
-            () => {
-              if (revision !== this.#runtime.revision || this.#runtime.get(id)?.type !== record.type) return
-              const { focusVersion } = this.#mutate('block.settings', () =>
-                this.#runtime.applySettingsAction(id, action.id, prepared.apply), () => id)
-              if (!this.#canPresent(focusVersion)) return
-              const generation = this.#runtime.generation
-              const settledRevision = this.#runtime.revision
-              this.#view.reconcileInteraction()
-              if (!this.#canPresent(focusVersion)) return
-              this.#view.setCurrent(id)
-              if (!this.#canPresent(focusVersion)) return
-              this.closeSettings()
-              const continuation = this.#settingsVersion
-              queueMicrotask(() => {
-                if (this.#destroyed || this.#runtime.readOnly || continuation !== this.#settingsVersion
-                  || focusVersion !== this.#readNativeFocusVersion()
-                  || generation !== this.#runtime.generation || settledRevision !== this.#runtime.revision
-                  || this.#currentId !== id || !this.#runtime.has(id)) return
-                this.#view.focus(id)
-              })
-            },
-            action.disabled === true,
-            false,
-            action.active === true,
-          )
+          const item = this.#settingsItem(action.label, action.icon ?? '', () => {
+            if (revision !== this.#runtime.revision || this.#runtime.get(id)?.type !== record.type) return
+            this.#applyBlockSettingsAction(id, action.id, prepared.apply)
+          }, action.disabled === true, false, action.active === true)
           item.dataset.actionId = action.id
           if (typeof action.active === 'boolean') {
             item.setAttribute('role', 'menuitemradio')
             item.setAttribute('aria-checked', String(action.active))
           }
-          this.#settings.append(item)
+          group.append(item)
         }
-        if (prepared.actions.length) this.#settings.append(this.#separator())
+        this.#settings.append(group, this.#separator())
       }
-    } else if (settings?.kind === 'panel') {
-      const shell = document.createElement('li')
-      shell.className = 'oe-settings-menu__panel'
-      shell.setAttribute('role', 'none')
-      const version = this.#settingsVersion
-      const generation = this.#runtime.generation
-      const owner = this.#view.element(id)
-      const isCurrent = () => !this.#destroyed && !this.#runtime.readOnly
-        && version === this.#settingsVersion && generation === this.#runtime.generation
-        && this.#runtime.get(id)?.type === record.type && owner === this.#view.element(id)
-      let panelData = record.data
-      let panel
-      try {
-        panel = settings.render({
-          ownerDocument: document,
-          t: label => this.#label('plugin', record.type, label),
-          getData: () => {
-            if (isCurrent()) panelData = this.#runtime.get(id).data
-            return panelData
-          },
-          updateData: producer => {
-            if (!isCurrent()) return
-            if (typeof producer !== 'function') throw new TypeError('Settings panel updateData requires a producer')
-            this.#runtime.update(id, current => ({ data: producer(current.data) }))
-            if (!isCurrent()) return
-            panelData = this.#runtime.get(id).data
-            this.#view.reconcileInteraction()
-            this.#view.setCurrent(id)
-          },
-        })
-        const HTMLElementCtor = document.defaultView?.HTMLElement ?? globalThis.HTMLElement
-        if (!HTMLElementCtor || !(panel instanceof HTMLElementCtor)) {
-          throw new TypeError(`Settings panel for "${record.type}" must return an HTMLElement`)
-        }
-      } catch (error) {
-        if (version === this.#settingsVersion) this.#settingsVersion++
-        throw error
-      }
-      if (!isCurrent()) return
-      shell.appendChild(panel)
-      this.#settings.append(shell, this.#separator())
     }
 
     this.#settings.append(this.#settingsItem(
@@ -815,6 +1018,7 @@ export class BlockToolbar {
         if(nextId)this.#deferOwned(nextId,()=>this.#view.focus(nextId),focusVersion)
       }, false, true),
     )
+    return true
   }
 
   #showConversionTypes() {
@@ -826,7 +1030,7 @@ export class BlockToolbar {
     this.#settings.replaceChildren()
     this.#applyDirection(this.#settings, 'forward')
     const back = this.#settingsItem(this.#t('block.back', 'Back'), ICON_BACK, () => {
-      this.#buildSettings('back')
+      if (!this.#buildSettings('back')) return
       this.#positionPopup(this.#settings)
       this.#settings.querySelector('[data-menu-convert]')?.focus()
     })
@@ -892,7 +1096,7 @@ export class BlockToolbar {
 
   #settingsItem(label, iconHtml, action, disabled = false, danger = false, active = false) {
     const document = this.#root.ownerDocument
-    const item = document.createElement('li')
+    const item = document.createElement('div')
     item.className = 'oe-settings-menu__item'
     if (disabled) item.classList.add('oe-settings-menu__item--disabled')
     if (danger) item.classList.add('oe-settings-menu__item--danger')
@@ -908,6 +1112,11 @@ export class BlockToolbar {
     text.className = 'oe-settings-menu__label'
     text.textContent = label
     item.append(icon, text)
+    this.#bindSettingsAction(item, action, disabled)
+    return item
+  }
+
+  #bindSettingsAction(item, action, disabled) {
     const version = this.#settingsVersion
     const generation = this.#runtime.generation
     const ownerId = this.#currentId
@@ -922,11 +1131,10 @@ export class BlockToolbar {
       if (this.#bookmark && !this.#menuBookmark()) return
       action()
     })
-    return item
   }
 
   #separator() {
-    const element = this.#root.ownerDocument.createElement('li')
+    const element = this.#root.ownerDocument.createElement('div')
     element.className = 'oe-settings-menu__separator'
     element.setAttribute('role', 'separator')
     return element
@@ -1017,13 +1225,16 @@ export class BlockToolbar {
 
   #syncBackdrop() {
     const open = this.#toolbox.classList.contains('oe-toolbox--open')
-      || this.#settings.classList.contains('oe-settings-menu--open')
+      || this.#settings.style.display !== 'none'
     this.#backdrop.classList.toggle('oe-offcanvas-backdrop--visible', open)
     this.#backdrop.setAttribute('aria-hidden', String(!open))
   }
 
-  #position(block, rootRect, rightLimit) {
+  #position(block, rootRect, rightLimit, laneWidth) {
     if (this.#root.classList.contains('oe-editor--mobile')) {
+      // In mobile flow, moving the toolbar on focusin can shift the pressed
+      // control out from under the pointer before the browser targets mouseup.
+      if (this.#mobilePressId === this.#currentId) return
       if (this.#toolbar.parentElement !== block) block.append(this.#toolbar)
       for (const property of ['position', 'top', 'bottom', 'left', 'right']) this.#toolbar.style[property] = ''
       return
@@ -1033,7 +1244,7 @@ export class BlockToolbar {
     this.#toolbar.style.position = 'absolute'
     this.#toolbar.style.top = `${Math.max(0, blockRect.top - rootRect.top)}px`
     this.#toolbar.style.left = 'auto'
-    this.#toolbar.style.right = Math.max(rootRect.right - blockRect.right - 52, rightLimit) + 'px'
+    this.#toolbar.style.right = Math.max(rootRect.right - blockRect.right - laneWidth, rightLimit) + 'px'
   }
 
   #positionPopup(popup) {

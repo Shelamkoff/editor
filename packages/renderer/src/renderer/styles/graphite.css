@@ -1,0 +1,56 @@
+.editor-content.editor-content--graphite {
+  color-scheme: dark;
+  --er-bg: #191919;
+  --er-surface: #1f1f1f;
+  --er-surface-raised: #303030;
+  --er-surface-hover: #343434;
+  --er-border: #383838;
+  --er-border-hover: #484848;
+  --er-dialog-border: 1px solid var(--er-border-hover);
+  --er-dialog-radius: 18px;
+  --er-dialog-close-size: 44px;
+  --er-control-radius: 9px;
+  --er-overlay: color-mix(in srgb, var(--er-bg) 78%, transparent);
+  --er-text-1: #f0f0f0;
+  --er-text-2: #c5c5c5;
+  --er-text-3: #a0a0a0;
+  --er-accent: #2b549b;
+  --er-accent-text: #9bbcff;
+  --er-focus-ring: #aeaeae;
+  --er-text-on-accent: #fff;
+  --er-danger: #f88d93;
+  --er-code-bg: var(--er-surface);
+  --er-code-border: var(--er-border);
+  --er-code-text: var(--er-text-1);
+  --er-code-bar-bg: #272727;
+  --er-code-copy-color: var(--er-text-2);
+  --er-code-success: #4dc58a;
+  --er-code-inline-bg: var(--er-surface-raised);
+  --er-code-inline-text: var(--er-accent-text);
+  --er-quote-bg: #222f46;
+  --er-quote-border: #314264;
+  --er-quote-accent: var(--er-accent-text);
+  --er-warning-bg: #382d1e;
+  --er-warning-border: #5b492d;
+  --er-warning-accent: #e6c064;
+  --er-embed-placeholder: var(--er-surface);
+  --er-embed-placeholder-icon: var(--er-text-3);
+
+  accent-color: var(--er-accent);
+}
+
+.editor-content.editor-content--graphite :where(button, summary, a[href], [role='button']):focus-visible {
+  outline: 2px solid var(--er-focus-ring);
+  outline-offset: 2px;
+}
+
+.editor-content.editor-content--graphite .editor-checklist__checkbox[aria-checked='false'] {
+  border-color: var(--oe-choice-border, #8c8c8c);
+}
+
+.editor-content.editor-content--graphite :is(
+  .editor-attaches__download, .editor-attaches__material-dl:not(:hover), .editor-person__nav-btn:hover,
+  .editor-spoiler--open .editor-spoiler__toggle, .editor-spoiler__toggle:hover
+) {
+  color: var(--er-accent-text);
+}

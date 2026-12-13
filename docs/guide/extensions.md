@@ -118,7 +118,7 @@ Decode external input once at the boundary. Encode every model-first update befo
   A single target may declare `joinSelection(payloads, { ownerDocument })` to aggregate the selected author content before import. Code uses this hook to create one block with decoded text and line breaks. The registry snapshots the method; core validates the result and rejects inline-widget loss before any mutation. Already matching text owners retain their local fields, metadata and identities rather than being re-imported through neutral text.
 - `selectionSlice.slice(...)` describes partial structured selection without mutating DOM.
 - `inlineControls` reuses model-first settings actions inside the inline toolbar.
-- `settings` is either an actions capability or a model-first panel.
+- `settings` shows actions in the **Block settings** menu. A model-first panel opens below its block. Its Settings button remains visible while editing the document. Use `presentation: "editor"` to show an action group below the block, or `presentation: "plugin"` when the plugin renders its own controls.
 
 Settings and inline-control action `apply()` receives `createId()` and the UI's
 `ownerDocument`. Use that document to parse rich-text fields in their owning realm.

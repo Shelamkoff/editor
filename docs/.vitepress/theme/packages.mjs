@@ -51,17 +51,21 @@ export const allPackages = [
   ...extensions.flatMap(({ plugin, renderer }) => [plugin, renderer]),
 ]
 
+/** @param {ReadonlySet<string>} selected */
+export function requiredModules(selected) {
+  const required = new Set()
+  if (selected.has(inlineToolsPackage) || extensions.some(({ plugin }) => selected.has(plugin))) {
+    required.add(corePackage)
+  }
+  if (extensions.some(({ renderer }) => selected.has(renderer))) required.add(rendererPackage)
+  return required
+}
+
 /** @param {Iterable<string>} selection */
 export function resolveSelection(selection) {
   const requested = new Set(selection)
-  const included = new Set(allPackages.filter(name => requested.has(name)))
-
-  if (included.has(inlineToolsPackage) || extensions.some(({ plugin }) => included.has(plugin))) {
-    included.add(corePackage)
-  }
-  if (extensions.some(({ renderer }) => included.has(renderer))) included.add(rendererPackage)
-
-  return allPackages.filter(name => included.has(name))
+  const required = requiredModules(requested)
+  return allPackages.filter(name => requested.has(name) || required.has(name))
 }
 
 /** @param {Iterable<string>} selection */

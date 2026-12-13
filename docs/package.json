@@ -6,13 +6,14 @@
     "build": "vitepress build .",
     "dev": "vitepress dev . --host 127.0.0.1",
     "preview": "vitepress preview . --host 127.0.0.1",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/install-command.test.mjs",
+    "test:integration": "tsc --strict --noEmit --module NodeNext --target ES2022 tests/integration/plugin-types.mts && node --test tests/integration/*.mjs"
   },
   "dependencies": {
     "@shelamkoff/rector-core": "^2.0.1",
-    "@shelamkoff/rector-renderer": "^2.0.1",
+    "@shelamkoff/rector-renderer": "file:../packages/renderer",
     "@shelamkoff/rector-model": "^2.0.1",
-    "@shelamkoff/rector-inline-tools": "^2.0.1",
+    "@shelamkoff/rector-inline-tools": "file:../packages/inline-tools",
     "@shelamkoff/rector-plugin-paragraph": "^2.0.1",
     "@shelamkoff/rector-renderer-paragraph": "^2.0.1",
     "@shelamkoff/rector-plugin-heading": "^2.0.1",

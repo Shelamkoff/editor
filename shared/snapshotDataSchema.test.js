@@ -44,6 +44,18 @@ test('schema decode refuses unsupported version before touching its payload gett
   assert.equal(reads, 0)
 })
 
+test('a custom decoder cannot convert non-object document data into a valid block', () => {
+  const target = snapshotDataSchema({
+    currentVersion: 1,
+    createDefault: () => ({}),
+    encode: data => ({ dataVersion: 1, data }),
+    decode: () => ({ dataVersion: 1, data: {} }),
+  }, 'Probe')
+  for (const data of [null, [], 0, '']) {
+    assert.throws(() => target.decode({ dataVersion: 1, data }), TypeError)
+  }
+})
+
 test('schema decode snapshots dataVersion and data accessors once', () => {
   const target = schema()
   const reads = []

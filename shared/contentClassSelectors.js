@@ -4,8 +4,11 @@
  */
 export function rewriteContentClassSelectors(selector, prefix) {
   let index=0,result=''
+  /** @param {string | undefined} character */
   const space=character=>!!character&&/[\t\n\f\r ]/.test(character)
+  /** @param {string | undefined} character */
   const nameCharacter=character=>!!character&&/[a-z0-9_-]|[^\x00-\x7f]/i.test(character)
+  /** @param {number} start */
   const escape=start=>{
     let end=start+1
     const hex=/^[a-f0-9]{1,6}/i.exec(selector.slice(end))?.[0]
@@ -15,6 +18,7 @@ export function rewriteContentClassSelectors(selector, prefix) {
     const code=parseInt(hex,16)
     return{end,value:String.fromCodePoint(!code||code>0x10ffff||code>=0xd800&&code<=0xdfff?0xfffd:code)}
   }
+  /** @param {number} start */
   const name=start=>{
     let end=start,value=''
     while(end<selector.length){
@@ -25,6 +29,7 @@ export function rewriteContentClassSelectors(selector, prefix) {
     }
     return{end,value}
   }
+  /** @param {number} start */
   const quotedEnd=start=>{
     const quote=selector[start];let end=start+1
     while(end<selector.length){
@@ -34,7 +39,9 @@ export function rewriteContentClassSelectors(selector, prefix) {
     }
     return end
   }
+  /** @param {number} start */
   const commentEnd=start=>{const end=selector.indexOf('*/',start+2);return end<0?selector.length:end+2}
+  /** @param {number} start */
   const spacing=start=>{
     let end=start
     while(end<selector.length){

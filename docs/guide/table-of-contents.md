@@ -2,7 +2,7 @@
 
 The TOC plugin creates an outline of the document's H2–H6 headings. Entries update as you edit or reorder headings, including after undo and redo. You can set the title, heading range, and list numbering for each TOC block.
 
-[Try it in the live demo](/#demo)
+[Try it in the live demo](/demo)
 
 ## Install
 

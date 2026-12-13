@@ -34,7 +34,7 @@ const tokens = computed(() => {
 
 <template>
   <div class="ld-output locus-collapsible" :data-open="open || undefined" data-animate>
-    <h3 class="locus-disclosure__heading">
+    <h2 class="locus-disclosure__heading">
       <button
         type="button"
         class="ld-output__toggle locus-disclosure__trigger"
@@ -47,11 +47,11 @@ const tokens = computed(() => {
           <IconChevronDown class="locus-disclosure__indicator locus-disclosure__chevron" :size="16" />
         </span>
       </button>
-    </h3>
+    </h2>
     <div :id="panelId" class="locus-disclosure__panel" :inert="!open" :aria-hidden="!open || undefined">
       <div class="locus-disclosure__clip">
         <div class="locus-disclosure__content">
-          <pre v-if="open" class="ld-output__pre locus-card__inset" tabindex="0" :aria-label="label"><code><template v-for="token in tokens" :key="token.offset"><span v-if="token.kind" :class="`ld-json-${token.kind}`">{{ token.text }}</span><template v-else>{{ token.text }}</template></template></code></pre>
+          <pre v-if="open" class="ld-output__pre" tabindex="0" :aria-label="label"><code><template v-for="token in tokens" :key="token.offset"><span v-if="token.kind" :class="`ld-json-${token.kind}`">{{ token.text }}</span><template v-else>{{ token.text }}</template></template></code></pre>
         </div>
       </div>
     </div>
@@ -59,7 +59,11 @@ const tokens = computed(() => {
 </template>
 
 <style scoped>
-.ld-output { margin-block-start: var(--cy-space-4); }
+.ld-output {
+  margin-block-start: var(--cy-space-4);
+  background: var(--cy-color-bg-surface-inset);
+}
+.ld-output :deep(.locus-disclosure__content) { padding: 0; }
 .ld-json-key { color: var(--cy-color-accent-text); }
 .ld-json-str { color: var(--cy-color-feedback-success); }
 .ld-json-num { color: var(--cy-color-feedback-warning); }
@@ -71,7 +75,8 @@ const tokens = computed(() => {
   font: var(--cy-font-size-xs)/var(--cy-font-leading-relaxed) var(--cy-font-family-mono);
   color: var(--cy-color-text-primary);
   overflow: auto;
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   max-block-size: 25rem;
 }
 

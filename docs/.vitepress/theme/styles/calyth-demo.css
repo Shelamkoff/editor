@@ -1,4 +1,4 @@
-/* Keep the VitePress layout and search service behind the Calyth homepage header. */
+/* VitePress keeps its fallback menu and supplies the search service. */
 .rector-calyth-nav:not(.locus-top-menu),
 .calyth-site .VPNavBar:has(.locus-top-menu) .container > .title,
 .calyth-site .VPNavBar:has(.locus-top-menu) .content-body > :not(.rector-calyth-nav),
@@ -6,12 +6,13 @@
   display: none;
 }
 
-.calyth-site .VPNavBar:has(.locus-top-menu) {
+.calyth-site .VPNavBar:has(.locus-top-menu),
+.calyth-site .VPNavBar:has(.locus-top-menu) .content-body {
   background: var(--cy-color-bg-canvas);
 }
 
-.calyth-site .VPNavBar:has(.locus-top-menu) .wrapper,
-.calyth-site .VPNavBar:has(.locus-top-menu) .content-body {
+.calyth-site .VPNavBar:has(.locus-top-menu) :is(.wrapper, .container > .content, .content-body) {
+  min-width: 0;
   margin: 0;
   padding: 0;
 }
@@ -24,7 +25,6 @@
   height: var(--vp-nav-height);
   padding-inline: max(var(--cy-space-4), calc((100% - var(--vp-layout-max-width) + 64px) / 2));
   border: 0;
-  border-bottom: 1px solid var(--cy-color-border-subtle);
   border-radius: 0;
 }
 
@@ -32,6 +32,11 @@
   max-width: none;
   width: auto;
   height: 22px;
+}
+
+.calyth-site[data-cy-theme='porcelain'] {
+  --cy-dropdown-menu-background: var(--cy-color-bg-surface-inset);
+  --cy-dropdown-menu-hover: var(--cy-color-bg-hover);
 }
 
 .calyth-site[data-cy-theme='porcelain'] .rector-calyth-nav .locus-top-menu__brand img {
@@ -52,30 +57,106 @@
   padding: var(--cy-space-2) var(--cy-space-3);
 }
 
+/* Keep the back-to-top action in the page flow when there is no section menu. */
+.calyth-site .VPLocalNav.fixed.empty {
+  position: static;
+  order: 1;
+  border: 0;
+}
+
+.calyth-site .VPLocalNav.fixed.empty .container {
+  justify-content: center;
+}
+
+.calyth-site .Layout:has(.VPLocalNav.fixed.empty) > .VPFooter {
+  order: 2;
+}
+
 .calyth-site .VPLocalNav {
-  border-color: var(--cy-color-border-subtle);
+  border: 0;
   background: var(--cy-color-bg-canvas);
 }
 
-.calyth-site .VPLocalNavOutlineDropdown > .locus-button {
-  margin: var(--cy-space-1) var(--cy-space-3);
+.calyth-site .VPLocalNav .container {
+  padding: var(--cy-space-1) var(--cy-space-3);
+}
+
+.calyth-site .VPLocalNav :is(.menu, .VPLocalNavOutlineDropdown > button) {
   padding: 0 var(--cy-space-3);
+  min-height: var(--cy-control-height-sm);
+  border-radius: var(--cy-radius-control);
+  font-size: var(--cy-font-size-md);
   color: var(--cy-color-text-secondary);
+}
+
+.calyth-site .VPLocalNavOutlineDropdown > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--cy-space-1);
+}
+
+.calyth-site .VPLocalNavOutlineDropdown .menu-text {
+  text-box: trim-both ex alphabetic;
+}
+
+.calyth-site .VPLocalNavOutlineDropdown .icon {
+  flex: none;
+  width: 1em;
+  height: 1em;
+  margin-inline: 0;
+}
+
+.calyth-site .VPLocalNav button:is(:hover, .open, [aria-expanded='true']) {
+  color: var(--cy-color-text-primary);
+  background: var(--cy-color-bg-row-hover);
+}
+
+.calyth-site .VPMenu,
+.calyth-site .VPLocalNavOutlineDropdown .items {
+  background: var(--cy-dropdown-menu-background);
+  border: 0;
+  box-shadow: none;
+}
+
+.calyth-site .VPLocalNavOutlineDropdown .items {
+  top: 100%;
+  gap: 0;
+  padding: var(--cy-space-2);
+  border-radius: var(--cy-radius-control);
+}
+
+.calyth-site .VPLocalNavOutlineDropdown :is(.header, .outline) {
+  background: transparent;
+  padding: 0;
+}
+
+.calyth-site .VPLocalNavOutlineDropdown :is(.top-link, .outline-link) {
+  padding: var(--cy-space-2) var(--cy-space-3);
+  line-height: 1.5;
+  border-radius: var(--cy-radius-sm);
+}
+
+.calyth-site .VPLocalNavOutlineDropdown :is(.top-link, .outline-link):hover {
+  background: var(--cy-dropdown-menu-hover);
 }
 
 .calyth-site .live-demo .oe-editor {
   --cy-control-height: var(--oe-control-height);
   --cy-control-height-sm: var(--oe-control-height-compact);
+  --cy-field-control-height: var(--oe-control-height-compact);
   --cy-radius-control: var(--oe-control-radius);
   --cy-field-textarea-height-md: var(--oe-control-textarea-height);
 }
 
+/* Local search is teleported outside the site wrapper by VitePress. */
 .VPLocalSearchBox.calyth-demo-surface {
   --vp-local-search-bg: var(--cy-dialog-background);
   --vp-local-search-result-bg: transparent;
   --vp-local-search-result-selected-bg: var(--cy-color-bg-selected);
-  --vp-local-search-highlight-bg: var(--cy-color-bg-control);
-  --vp-local-search-highlight-text: var(--cy-color-text-primary);
+  --vp-local-search-highlight-bg: transparent;
+  --vp-local-search-highlight-text: var(--cy-color-accent-text);
+  font-family: var(--cy-font-family-sans);
 }
 
 .VPLocalSearchBox.calyth-demo-surface .backdrop {
@@ -85,36 +166,53 @@
 
 .VPLocalSearchBox.calyth-demo-surface .shell {
   width: min(var(--cy-dialog-width), calc(100% - 2 * var(--cy-space-4)));
+  height: auto;
   max-height: min(78dvh, var(--cy-dialog-max-height));
-  margin: min(15vh, 135px) auto auto;
-  padding: 0;
-  gap: 0;
+  margin: min(15dvh, 135px) auto auto;
+  padding: var(--cy-space-2);
+  gap: var(--cy-space-2);
   overflow: hidden;
-  border: var(--cy-control-border-width) solid var(--cy-dialog-border);
+  border: 0;
   border-radius: var(--cy-radius-card);
+  box-shadow: var(--vp-shadow-3);
 }
 
 .VPLocalSearchBox.calyth-demo-surface .search-bar {
+  flex: none;
   margin: 0;
-  padding: 0 var(--cy-space-3);
-  background: transparent;
-  border: 0;
-  border-bottom: var(--cy-control-border-width) solid var(--cy-dialog-divider);
-  border-radius: 0 !important;
+  padding-inline: var(--cy-space-3) var(--cy-space-1);
   gap: var(--cy-space-2);
-  min-height: var(--cy-control-height-sm);
+  min-height: var(--cy-control-height);
+  border: 0;
+  border-radius: var(--cy-radius-control);
+  background: var(--cy-field-background-borderless);
+}
+
+.VPLocalSearchBox.calyth-demo-surface .search-bar:hover {
+  background: var(--cy-field-background-borderless-hover);
+}
+
+.VPLocalSearchBox.calyth-demo-surface .search-bar:has(.search-input:focus) {
+  background: var(--cy-field-background-borderless-focus);
 }
 
 .VPLocalSearchBox.calyth-demo-surface .search-input {
   min-width: 0;
-  height: auto;
+  padding: 0;
   min-height: var(--cy-control-height-sm);
-  padding: 6px 0;
-  font-size: var(--cy-font-size-md);
+  color: var(--cy-color-text-primary);
+  caret-color: var(--cy-color-text-caret);
+  font-size: var(--cy-font-size-base);
+}
+
+.VPLocalSearchBox.calyth-demo-surface .search-input::placeholder {
+  color: var(--cy-color-text-secondary);
+  opacity: 1;
 }
 
 .VPLocalSearchBox.calyth-demo-surface .search-icon {
   margin: 0;
+  color: var(--cy-color-text-secondary);
 }
 
 .VPLocalSearchBox.calyth-demo-surface .search-actions button {
@@ -124,38 +222,112 @@
   min-height: var(--cy-control-height-sm);
   padding: 0;
   border-radius: var(--cy-radius-control);
-  background: transparent;
+  color: var(--cy-color-text-secondary);
 }
 
 .VPLocalSearchBox.calyth-demo-surface .search-actions button:enabled:hover {
-  background: transparent;
   color: var(--cy-color-text-primary);
+  background: var(--cy-color-bg-surface-inset);
 }
 
-.VPLocalSearchBox.calyth-demo-surface .search-bar:focus-within {
-  border-bottom-color: var(--cy-color-focus) !important;
+.VPLocalSearchBox.calyth-demo-surface .search-actions button:focus-visible {
+  outline: 2px solid var(--cy-color-focus);
+  outline-offset: -2px;
 }
 
-.VPLocalSearchBox.calyth-demo-surface :is(.search-input, .title.main) {
-  color: var(--cy-color-text-primary);
+.VPLocalSearchBox.calyth-demo-surface .results {
+  min-height: 0;
+  max-height: none;
+  gap: var(--cy-space-1);
+  padding: 0;
 }
 
-.VPLocalSearchBox.calyth-demo-surface :is(.search-icon, .search-actions button, .titles, .title-icon, .search-keyboard-shortcuts),
-.VPLocalSearchBox.calyth-demo-surface .search-input::placeholder {
-  color: var(--cy-color-text-muted);
-}
-
-.VPLocalSearchBox.calyth-demo-surface :is(.results, .search-keyboard-shortcuts) {
-  background: var(--cy-dialog-background);
+.VPLocalSearchBox.calyth-demo-surface .results:empty {
+  display: none;
 }
 
 .VPLocalSearchBox.calyth-demo-surface .result {
-  border-radius: var(--cy-radius-sm);
+  min-height: var(--cy-control-height);
+  padding: var(--cy-space-2) var(--cy-space-3);
+  border: 0;
+  border-radius: var(--cy-radius-control);
+  line-height: var(--cy-font-leading-body);
   font-size: var(--cy-font-size-md);
+  background: var(--vp-local-search-result-bg);
+}
+
+.VPLocalSearchBox.calyth-demo-surface .result > div {
+  margin: 0;
+}
+
+.VPLocalSearchBox.calyth-demo-surface .title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.VPLocalSearchBox.calyth-demo-surface .title.main {
+  color: var(--cy-color-text-primary);
+  font-weight: var(--cy-font-weight-semibold);
+}
+
+.VPLocalSearchBox.calyth-demo-surface .result .titles {
+  color: var(--cy-color-text-secondary) !important;
+}
+
+.VPLocalSearchBox.calyth-demo-surface .titles mark {
+  padding: 0;
+  font-weight: var(--cy-font-weight-bold);
+}
+
+.VPLocalSearchBox.calyth-demo-surface .title-icon {
+  display: none;
+}
+
+.VPLocalSearchBox.calyth-demo-surface .no-results {
+  padding: var(--cy-space-4);
+  overflow-wrap: anywhere;
+  color: var(--cy-color-text-secondary);
+}
+
+.VPLocalSearchBox.calyth-demo-surface .search-keyboard-shortcuts {
+  flex: none;
+  padding: var(--cy-space-2);
+  border: 0;
+  opacity: 1;
+  color: var(--cy-color-text-secondary);
 }
 
 .VPLocalSearchBox.calyth-demo-surface .search-keyboard-shortcuts kbd {
-  border-color: var(--cy-color-border-default);
+  border: 0;
   color: var(--cy-color-text-primary);
-  background: var(--cy-color-bg-control);
+  background: var(--cy-color-bg-hover);
+  box-shadow: none;
+}
+
+@media (max-width: 768px) {
+  .VPLocalSearchBox.calyth-demo-surface .shell {
+    margin-top: var(--cy-space-4);
+    max-height: calc(100dvh - 2 * var(--cy-space-4));
+  }
+
+  .VPLocalSearchBox.calyth-demo-surface .search-bar {
+    padding-inline-start: var(--cy-space-1);
+    gap: var(--cy-space-1);
+  }
+
+  .VPLocalSearchBox.calyth-demo-surface .search-bar > label {
+    display: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .VPLocalSearchBox.calyth-demo-surface :is(.shell, .search-bar),
+  .calyth-site .VPLocalNavOutlineDropdown .items {
+    border: 1px solid CanvasText;
+  }
+
+  .VPLocalSearchBox.calyth-demo-surface :is(.search-input:focus, .result.selected) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }

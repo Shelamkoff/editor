@@ -10,7 +10,9 @@ A command synchronously prepares canonical data, projection and history before o
 
 Synchronous reentry during preparation, application or committed-event notification is rejected. Applications use `editor` and `editor.blocks`; extension instances receive scoped capabilities.
 
-Host data producers run inside the transaction builder. Nested host writes share its draft and history step; an inner error aborts the whole action even if caught. Successive updates read the latest draft, and partial patches preserve fields changed by a nested update. A producer cannot overwrite a target it removed or converted.
+Nested writes inside a `blocks.update()` producer share one draft and one history step. Each update reads the latest draft. A partial patch preserves fields changed by a nested update. A producer cannot overwrite a block it removed or converted.
+
+When a nested call fails, the outcome depends on when it failed. For example, `blocks.insert()` rejects a non-JSON value such as `{ text: undefined }` before it starts the insert command. If the producer catches that error, its earlier edits can still commit. An unknown block type fails after the command starts and rolls back the entire transaction, even if the producer catches the error.
 
 Host producers must return synchronous patches. A Promise/thenable is rejected and all nested writes are rolled back. Whole-block conversion and insertion/removal use the current draft, including blocks created earlier in the action; appended blocks retain their authored order. A caught preparation error in nested render/clear also aborts the whole action. Queries and interaction targets continue to describe committed blocks until commit.
 

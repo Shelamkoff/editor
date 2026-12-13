@@ -66,7 +66,14 @@ try {
   await copyFile(join(root, 'tests/package', modelTest), join(consumer, modelTest))
   run(modelTest, [], consumer)
 
+  const modelArchive = archives.get('@shelamkoff/rector-model')
+  // Every runtime subpath exported by the model wildcard also promises a declaration.
+  const modelImports = modelArchive.files
+    .filter(({ path }) => path.startsWith('dist/') && path.endsWith('.js'))
+    .map(({ path }, index) => "import type * as model" + index + " from '@shelamkoff/rector-model/" + path.slice(5) + "'")
+  assert.ok(modelImports.length > 0)
   await writeFile(join(consumer, 'types.ts'), [
+    ...modelImports,
     "import { createEditor } from '@shelamkoff/rector-core'",
     "import type { EditorConfig, IEditor } from '@shelamkoff/rector-core/types'",
     "import type { EditorOutputData } from '@shelamkoff/rector-model/types'",

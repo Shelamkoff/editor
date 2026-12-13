@@ -88,6 +88,7 @@ function fixture(windowOptions = {}) {
     },
   }
   const runtime = {
+    ids: () => ['a'],
     readOnly: false, generation: 1, revision: 0,
     get(id) { return id === 'a' ? { id: 'a' } : undefined },
   }
@@ -204,6 +205,7 @@ function menuHandoffFixture({ clearOnFocus = true, duringFocus = () => {} } = {}
     restore(value) { restorations.push(value); return true },
   }
   const runtime = {
+    ids: () => ['a'],
     readOnly: false, generation: 1, revision: 0, modeEpoch: 0, health: 'ready',
     canAccessFormattingSelection: () => true, size: 1, indexOf: () => 0,
     get(id) { return id === 'a' ? { id, type: 'paragraph', data: { text: 'Alpha' } } : undefined },

@@ -1,6 +1,7 @@
-import { defineConfig } from 'vitepress'
+import { defineConfig, type HeadConfig } from 'vitepress'
 import { fileURLToPath } from 'node:url'
 import readmeCatalog from './readme-catalog.json'
+import { extensions, inlineToolsPackage } from './theme/packages.mjs'
 
 const workspaceRoot = fileURLToPath(new URL('../..', import.meta.url))
 const isStaticBuild = process.argv.includes('build')
@@ -8,7 +9,7 @@ const requestedBase = process.env.DOCS_BASE || '/'
 const base = requestedBase === '/'
   ? '/'
   : `/${requestedBase.replace(/^\/+|\/+$/g, '')}/`
-const asset = (path: string) => `${base}${path.replace(/^\/+/, '')}`
+const favicon = (prefix: string): HeadConfig => ['link', { rel: 'icon', type: 'image/x-icon', href: prefix + 'favicon.ico' }]
 const migrateAppearance = `(() => {
   try {
     const key = 'vitepress-theme-appearance'
@@ -23,7 +24,7 @@ const readmeGroups = [...new Set(readmeCatalog.map(item => item.group))].map(gro
   text: group,
   collapsed: true,
   items: readmeCatalog
-    .filter(item => item.group === group)
+    .filter(item => item.group === group && !item.route.endsWith('/index'))
     .map(item => ({ text: item.title, link: item.route })),
 }))
 
@@ -63,8 +64,9 @@ const completeGuideSidebar = [
       { text: 'Creating extensions', link: '/guide/extensions' },
       { text: 'Inline tools and plugins', link: '/guide/inline-extensions' },
       { text: 'File sources and media libraries', link: '/guide/file-sources' },
-      { text: 'Block plugins', link: '/reference/editor/plugins/index' },
-      { text: 'Inline plugins', link: '/reference/editor/inline-plugins/index' },
+      { text: 'Extension reference', link: '/reference/' },
+      { text: 'Block plugins', link: '/reference/editor/plugins/' },
+      { text: 'Inline plugins', link: '/reference/editor/inline-plugins/' },
       { text: 'Table of contents', link: '/guide/table-of-contents' },
     ],
   },
@@ -72,7 +74,7 @@ const completeGuideSidebar = [
     text: 'Output and operations',
     items: [
       { text: 'Rendering documents', link: '/guide/rendering' },
-      { text: 'Renderers', link: '/reference/editor/renderers/index' },
+      { text: 'Renderers', link: '/reference/editor/renderers/' },
       { text: 'Styling and themes', link: '/guide/styling' },
       { text: 'Security and lifecycle', link: '/guide/security-lifecycle' },
     ],
@@ -102,8 +104,9 @@ const completeGuideSidebarRu = [
       { text: 'Создание расширений', link: '/ru/guide/extensions' },
       { text: 'Внутристрочные инструменты и плагины', link: '/ru/guide/inline-extensions' },
       { text: 'Источники файлов и медиатека', link: '/ru/guide/file-sources' },
-      { text: 'Блочные плагины', link: '/ru/reference/editor/plugins/index' },
-      { text: 'Внутристрочные плагины', link: '/ru/reference/editor/inline-plugins/index' },
+      { text: 'Справочник расширений', link: '/ru/reference/' },
+      { text: 'Блочные плагины', link: '/ru/reference/editor/plugins/' },
+      { text: 'Внутристрочные плагины', link: '/ru/reference/editor/inline-plugins/' },
       { text: 'Оглавление', link: '/ru/guide/table-of-contents' },
     ],
   },
@@ -111,7 +114,7 @@ const completeGuideSidebarRu = [
     text: 'Отображение и эксплуатация',
     items: [
       { text: 'Отображение документов', link: '/ru/guide/rendering' },
-      { text: 'Рендереры', link: '/ru/reference/editor/renderers/index' },
+      { text: 'Рендереры', link: '/ru/reference/editor/renderers/' },
       { text: 'Стили и темы', link: '/ru/guide/styling' },
       { text: 'Безопасность и жизненный цикл', link: '/ru/guide/security-lifecycle' },
     ],
@@ -148,11 +151,55 @@ export default defineConfig({
   title: 'Rector',
   description: 'Extensible browser-native block editor with atomic history, versioned JSON, and document rendering',
   cleanUrls: true,
+  markdown: {
+    theme: { light: 'github-light-high-contrast', dark: 'github-dark-high-contrast' },
+    config(md) {
+      // Reuse the translated column names when a table reflows on a narrow screen.
+      md.core.ruler.push('rector-table-labels', ({ tokens }) => {
+        let labels: string[] = []
+        let column = 0
+        for (const [index, token] of tokens.entries()) {
+          if (token.type === 'table_open') labels = []
+          if (token.type === 'tr_open') column = 0
+          if (token.type === 'th_open') {
+            const heading = tokens[index + 1]
+            labels.push(heading.children?.map(child => child.content).join('') || heading.content)
+          }
+          if (token.type === 'td_open') token.attrSet('data-label', labels[column++] ?? '')
+        }
+      })
+    },
+  },
   lastUpdated: true,
   appearance: 'dark',
 
   vite: {
+    plugins: [{
+      name: 'rector-demo-sources',
+      apply: 'serve',
+      config: () => ({
+        resolve: {
+          alias: [{
+            find: /^@tabler\/icons-vue$/,
+            replacement: fileURLToPath(new URL('./theme/icons.dev.mjs', import.meta.url)),
+          }, {
+            find: /^@shelamkoff\/rector-core$/,
+            replacement: fileURLToPath(new URL('../../index.js', import.meta.url)),
+          }],
+        },
+      }),
+    }],
     optimizeDeps: {
+      // Linked plugins otherwise make a separate request for each source module.
+      include: [
+        '@tabler/icons-vue',
+        '@shelamkoff/rector-core/locale/en',
+        '@shelamkoff/rector-core/locale/ru',
+        inlineToolsPackage,
+        ...extensions.map(({ plugin }) => plugin),
+      ],
+      // Scan the lazy demo imports before serving the first page so Vite keeps one dependency graph.
+      entries: ['.vitepress/theme/index.ts', '.vitepress/theme/components/LiveDemo.vue'],
       // These ESM packages resolve adjacent CSS with import.meta.url.
       exclude: [
         '@shelamkoff/color-picker',
@@ -180,13 +227,20 @@ export default defineConfig({
     },
   },
 
+  // VitePress applies a CLI base override after it reads this config.
+  transformHead({ siteData }) {
+    return [
+      favicon(siteData.base),
+      ['link', { rel: 'stylesheet', href: siteData.base + 'assets/site.css' }],
+    ]
+  },
+
   head: [
     ['script', { id: 'migrate-rector-appearance' }, migrateAppearance],
-    ['link', { rel: 'icon', type: 'image/x-icon', href: asset('/favicon.ico') }],
-    ...(isStaticBuild ? [['link', { rel: 'stylesheet', href: asset('/assets/site.css') }]] : []),
+    ...(isStaticBuild ? [] : [favicon(base)]),
     ['link', { rel: 'preconnect', href: 'https://fonts.googleapis.com' }],
     ['link', { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' }],
-    ['link', { href: 'https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap', rel: 'stylesheet' }],
+    ['link', { href: 'https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap', rel: 'stylesheet', media: 'print', onload: "this.media='all'" }],
     ['meta', { name: 'theme-color', content: '#191919' }],
   ],
 
@@ -197,8 +251,7 @@ export default defineConfig({
       themeConfig: {
         nav: [
           { text: 'Guide', items: completeGuideNav },
-          { text: 'Demo', link: '/#demo' },
-          { text: 'Install', link: '/#install' },
+          { text: 'Demo', link: '/demo' },
         ],
         sidebar: {
           '/guide/': completeGuideSidebar,
@@ -214,14 +267,21 @@ export default defineConfig({
       themeConfig: {
         nav: [
           { text: 'Руководство', items: completeGuideNavRu },
-          { text: 'Демо', link: '/ru/#demo' },
-          { text: 'Установка', link: '/ru/#install' },
+          { text: 'Демо', link: '/ru/demo' },
         ],
         sidebar: {
           '/ru/guide/': completeGuideSidebarRu,
           '/ru/reference/': referenceSidebarRu,
         },
         outlineTitle: 'Содержание',
+        lastUpdated: { text: 'Обновлено', formatOptions: { dateStyle: 'medium', forceLocale: true } },
+        skipToContentLabel: 'Перейти к содержанию',
+        notFound: {
+          title: 'Страница не найдена',
+          quote: 'Проверьте адрес или найдите нужный раздел через поиск.',
+          linkText: 'На главную',
+          linkLabel: 'На главную Rector',
+        },
         docFooter: { prev: 'Назад', next: 'Далее' },
         darkModeSwitchLabel: 'Тема',
         sidebarMenuLabel: 'Меню',
@@ -234,6 +294,13 @@ export default defineConfig({
   themeConfig: {
     logo: '/logo.svg',
     siteTitle: false,
+    lastUpdated: { formatOptions: { dateStyle: 'medium', forceLocale: true } },
+    notFound: {
+      title: 'Page not found',
+      quote: 'Check the address or use search to find the page you need.',
+      linkText: 'Back to home',
+      linkLabel: 'Rector home',
+    },
     socialLinks: [
       { icon: 'github', link: 'https://github.com/Shelamkoff/editor' },
     ],

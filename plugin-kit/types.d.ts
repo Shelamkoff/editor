@@ -530,9 +530,11 @@ export interface SettingsPanelCapability<D extends object> {
   render(context: SettingsPanelContext<D>): HTMLElement
 }
 
-export type SettingsCapability<D extends object> =
-  | SettingsActionCapability<D>
-  | SettingsPanelCapability<D>
+export type SettingsCapability<D extends object> = (SettingsActionCapability<D> | SettingsPanelCapability<D>) & {
+  /** Actions use the block menu by default. Use 'editor' for a separate panel
+   * below the block or 'plugin' for controls rendered by the plugin. */
+  readonly presentation?: 'editor' | 'plugin'
+}
 
 export type PasteInput =
   | { kind: 'text', text: string }

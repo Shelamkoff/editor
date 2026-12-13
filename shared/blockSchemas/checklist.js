@@ -1,14 +1,17 @@
 // @ts-check
 import { createVersionedDataSchema } from '../versionedDataSchema.js'
+import { isRecord } from './helpers.js'
 
+/** @type {ReturnType<typeof createVersionedDataSchema<import('../blockDataTypes.js').ChecklistData>>} */
 export const checklistDataSchema=createVersionedDataSchema({
   currentVersion:2,
   createDefault:()=>({items:[{id:'item-0',text:'',checked:false}]}),
+  /** @param {Record<string, unknown>} input @returns {import('../blockDataTypes.js').ChecklistData} */
   normalize(input){
     if(!Array.isArray(input?.items)||input.items.length===0)throw new TypeError('Checklist items must be a non-empty array')
     const ids=new Set()
     const items=input.items.map(item=>{
-      if(!item||typeof item!=='object'||Array.isArray(item))throw new TypeError('Checklist item must be an object')
+      if(!isRecord(item))throw new TypeError('Checklist item must be an object')
       if(typeof item.id!=='string'||!item.id)throw new TypeError('Checklist item id must be a non-empty string')
       if(ids.has(item.id))throw new Error(`Duplicate checklist item id: ${item.id}`)
       ids.add(item.id)

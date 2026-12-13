@@ -134,12 +134,18 @@ function snapshotSettings(source, label) {
     throw new TypeError(`${label} settings capability must be an object`)
   }
   const kind = source.kind
+  const presentation = source.presentation
+  if (presentation !== undefined && presentation !== 'editor' && presentation !== 'plugin') {
+    throw new TypeError(label + ' settings presentation must be editor or plugin')
+  }
+  const display = presentation === undefined ? {} : { presentation }
   if (kind === 'actions') {
     // Getters on extension descriptors can be stateful. Snapshot the optional
     // label once, exactly like the captured actions/apply method references.
     const settingsLabel = source.label
     return Object.freeze({
       kind,
+      ...display,
       ...(settingsLabel === undefined ? {} : { label: snapshotLabel(settingsLabel, `${label} settings label`) }),
       actions: bindMethod(source, source.actions, `${label} settings actions`),
       apply: bindMethod(source, source.apply, `${label} settings apply`),
@@ -148,6 +154,7 @@ function snapshotSettings(source, label) {
   if (kind === 'panel') {
     return Object.freeze({
       kind,
+      ...display,
       render: bindMethod(source, source.render, `${label} settings render`),
     })
   }

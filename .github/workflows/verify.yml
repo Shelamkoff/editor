@@ -47,6 +47,7 @@ jobs:
           tests/browser/stale-slash.mjs
           tests/browser/touch-drag.mjs
           tests/browser/toolbar-viewport-gutter.mjs
+          tests/browser/block-toolbox.mjs
           tests/browser/graphite-theme.mjs
           tests/browser/ready-observers.mjs
           tests/browser/selection-inline-reference.mjs

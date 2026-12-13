@@ -3,18 +3,22 @@ import Select from './vendor/select/Select.vue'
 
 const selectFields = '.oe-image__style-label select, .oe-carousel-block__settings-panel select, .rector-toc__setting select'
 const textFields = 'input:not([type]), input:is([type="text"],[type="number"],[type="url"],[type="email"],[type="search"],[type="tel"],[type="password"])'
+// The external TOC panel currently supplies English captions only.
+const tocLabelsRu = new Map([
+  ['Title', 'Заголовок'],
+  ['First heading level', 'С уровня'],
+  ['Last heading level', 'До уровня'],
+  ['Numbered list', 'Нумерация пунктов'],
+])
 const tocCheckbox = '.rector-toc__setting input[type="checkbox"]'
-const primaryButtons = '.oe-poll__submit'
-const secondaryButtons = '.oe-poll__option-add, .oe-person__link-add'
-const iconButtons = '.oe-person__tab-add'
-const mediaButtons = '.oe-image__action-btn, .oe-gallery__action-btn, .oe-embed__action-btn, .oe-carousel-block__action-btn, .oe-attaches__action-btn, .oe-lp__action-btn, .oe-poll__action-btn'
-const actions = `button:is(${primaryButtons}, ${secondaryButtons}, ${iconButtons}, ${mediaButtons}):not(.oe-action-btn--quiet)`
+const primaryButton = 'button.oe-poll__submit'
 const editorFields = [
   '.oe-toolbox__filter-input', '.oe-inline-toolbar__type-filter-input', '.oe-code-dropdown__search',
   '.oe-font-size-input', '.oe-inline-toolbar__link-input', '.oe-source-editor__field', '.oe-color-hex',
   '.oe-image__style-input', '.oe-gallery__style-input', '.oe-embed__style-input', '.oe-embed__url-input', '.oe-lp__url-input',
+  '.oe-person__link-url',
 ].join(', ')
-const watchedFields = `input, select, textarea, ${actions}`
+const watchedFields = `input, select, textarea, ${primaryButton}`
 let nextEditor = 0
 
 type Option = { value: number; label: string; disabled: boolean }
@@ -181,6 +185,7 @@ export function attachCalythEditorControls(holder: HTMLElement, language: 'en' |
         return h(Teleport, { key: id, to: target }, [h(Select as Component, {
           id,
           variant: 'alternative',
+          appearance: 'borderless',
           searchable: false,
           clearable: false,
           nullable: false,
@@ -238,16 +243,8 @@ export function attachCalythEditorControls(holder: HTMLElement, language: 'en' |
   function decorate(control: HTMLElement): void {
     if (decorated.has(control) || !editableControl(control)) return
     const label = control.closest('label')
-    if (control.matches(actions)) {
-      if (control.classList.contains('locus-button')) return
-      const danger = [...control.classList].some(name => name.endsWith('--danger'))
-      const variant = danger ? 'danger'
-        : control.matches(primaryButtons) ? 'primary'
-          : control.matches(secondaryButtons) ? 'secondary' : 'ghost'
-      const classes = ['locus-button', `locus-button--${variant}`]
-      if (!control.matches('.oe-poll__submit')) classes.push('locus-button--sm')
-      if (control.matches(iconButtons) || !control.textContent?.trim()) classes.push('locus-button--icon')
-      decorated.set(control, addClasses(control, ...classes))
+    if (control.matches(primaryButton)) {
+      decorated.set(control, addClasses(control, 'locus-button', 'locus-button--primary', 'locus-button--sm'))
       return
     }
     if (control.matches(tocCheckbox) && label) {
@@ -255,7 +252,7 @@ export function attachCalythEditorControls(holder: HTMLElement, language: 'en' |
       return
     }
     if (control.matches(editorFields) || control.matches('.locus-input, .locus-textarea')) return
-    const releaseInput = addClasses(control, control.tagName === 'TEXTAREA' ? 'locus-textarea' : 'locus-input')
+    const releaseInput = addClasses(control, control.tagName === 'TEXTAREA' ? 'locus-textarea' : 'locus-input', 'locus-field-appearance--borderless')
     const releaseLabel = label ? addClasses(label, 'locus-field') : null
     const caption = label?.querySelector(':scope > span')
     const releaseCaption = caption ? addClasses(caption, 'locus-field__label') : null
@@ -264,6 +261,13 @@ export function attachCalythEditorControls(holder: HTMLElement, language: 'en' |
 
   function reconcile(): void {
     if (disposed) return
+    // Set captions before reading the accessible names of projected selects.
+    if (language === 'ru') {
+      for (const caption of root.querySelectorAll('.rector-toc__setting > span:first-child')) {
+        const label = tocLabelsRu.get(caption.textContent ?? '')
+        if (label) caption.textContent = label
+      }
+    }
     let updated = false
     for (const projection of bySource.values()) {
       if (isCurrent(projection)) refresh(projection)
@@ -281,7 +285,7 @@ export function attachCalythEditorControls(holder: HTMLElement, language: 'en' |
       release()
       decorated.delete(control)
     }
-    for (const control of root.querySelectorAll<HTMLElement>(`${textFields}, ${tocCheckbox}, ${actions}`)) decorate(control)
+    for (const control of root.querySelectorAll<HTMLElement>(`${textFields}, ${tocCheckbox}, ${primaryButton}`)) decorate(control)
   }
 
   const observer = new window.MutationObserver(records => {

@@ -24,7 +24,8 @@ export const carouselDataSchema=createVersionedDataSchema({
       if(!isRecord(slide)||typeof slide.id!=='string'||!slide.id)throw new TypeError('Carousel slide requires a stable id')
       if(ids.has(slide.id))throw new Error('Duplicate carousel slide id: '+slide.id)
       ids.add(slide.id)
-      const type=slide.type==='video'||slide.type==='html'?'video'===slide.type?'video':'html':'image'
+      const type=slide.type
+      if(type!=='image'&&type!=='video'&&type!=='html')throw new TypeError('Carousel slide type must be image, video or html')
       /** @type {import('../blockDataTypes.js').CarouselSlide} */
       const result={id:slide.id,type}
       if(type==='html'){
@@ -52,7 +53,7 @@ export const carouselDataSchema=createVersionedDataSchema({
   mapRichText(data,transform){
     data.slides=data.slides.map(slide=>({
       ...slide,
-      caption:transform(slide.caption,'slide:'+slide.id+':caption'),
+      caption:transform(slide.caption ?? '','slide:'+slide.id+':caption'),
     }))
   },
 })

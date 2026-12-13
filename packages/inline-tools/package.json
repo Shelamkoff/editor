@@ -1,0 +1,45 @@
+{
+  "name": "@shelamkoff/rector-inline-tools",
+  "version": "2.0.1",
+  "type": "module",
+  "license": "MIT",
+  "files": [
+    "src",
+    "LICENSE",
+    "THIRD_PARTY_LICENSES.txt",
+    "NOTICE"
+  ],
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Shelamkoff/editor.git",
+    "directory": "packages/inline-tools"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "description": "Rector text formatting tools",
+  "exports": {
+    ".": {
+      "types": "./src/preset/index.d.ts",
+      "import": "./src/preset/index.js"
+    },
+    "./*": {
+      "types": "./src/inline-tools/*.d.ts",
+      "import": "./src/inline-tools/*.js"
+    }
+  },
+  "dependencies": {
+    "@shelamkoff/color-picker": "^1.2.0",
+    "@shelamkoff/rector-model": "2.0.1"
+  },
+  "scripts": {
+    "test": "node --test tests/*.mjs"
+  }
+}

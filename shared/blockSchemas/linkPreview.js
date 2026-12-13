@@ -3,9 +3,12 @@ import { LINK_PREVIEW_TEMPLATES } from '../blockOptions.js'
 import { createVersionedDataSchema } from '../versionedDataSchema.js'
 import { canonicalUrl, isRecord, text } from './helpers.js'
 
+/** @import { LinkPreviewData } from '../blockDataTypes.js' */
+/** @type {ReturnType<typeof createVersionedDataSchema<Required<LinkPreviewData>>>
+ *   & ReturnType<typeof createVersionedDataSchema<LinkPreviewData>>} */
 export const linkPreviewDataSchema = createVersionedDataSchema({
   currentVersion: 1,
-  createDefault: () => ({
+  createDefault: /** @returns {Required<LinkPreviewData>} */ () => ({
     url: '',
     title: '',
     description: '',
@@ -16,11 +19,10 @@ export const linkPreviewDataSchema = createVersionedDataSchema({
   }),
   normalize(input) {
     if (!isRecord(input)) throw new TypeError('Link preview data must be an object')
-    const template = typeof input.template === 'string' && LINK_PREVIEW_TEMPLATES.includes(input.template)
-      ? input.template
-      : 'notion'
+    const requested = input.template
+    const template = LINK_PREVIEW_TEMPLATES.find(option => option === requested) ?? 'notion'
     return {
-      url: canonicalUrl(typeof input.url === 'string' ? input.url : '', 'external'),
+      url: canonicalUrl(input.url, 'external'),
       title: text(input.title),
       description: text(input.description),
       image: canonicalUrl(typeof input.image === 'string' ? input.image : '', 'media'),

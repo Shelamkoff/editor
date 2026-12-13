@@ -1,6 +1,7 @@
 // @ts-check
 import { createVersionedDataSchema } from '../versionedDataSchema.js'
 
+/** @type {ReturnType<typeof createVersionedDataSchema<import('../blockDataTypes.js').SpoilerData>>} */
 export const spoilerDataSchema = createVersionedDataSchema({
   currentVersion: 1,
   createDefault: () => ({ label: '', content: '' }),

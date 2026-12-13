@@ -35,9 +35,9 @@ interface IEditor {
 | --- | --- |
 | `count` | Number of canonical blocks. |
 | `currentId` | Current interaction block ID, or `null`. |
-| `get(id)` | Immutable `EditorBlockSnapshot` by ID. |
-| `at(index)` | Immutable snapshot by current order. |
-| `list()` | Detached immutable snapshots in document order. |
+| `get(id)` | Detached `EditorBlockSnapshot` by ID. |
+| `at(index)` | Detached snapshot by current order. |
+| `list()` | Detached snapshots in document order. |
 | `indexOf(id)` | Current index of an ID, or `-1`. |
 | `setCurrent(id)` | Set the interaction target. |
 | `selectedIds()` | IDs selected by the transient interaction layer. |
@@ -49,15 +49,15 @@ interface IEditor {
 | `move(id, to)` | Move one ID to a final index. |
 | `convert(id, target)` | Convert through registered conversion capabilities. |
 | `focus(id, target?)` | Focus a logical editable field. |
-| `Symbol.iterator` | Iterate immutable snapshots. |
+| `Symbol.iterator` | Iterate detached snapshots. |
 
 `blocks.select(ids)` defines a whole-block interaction selection in document order. Delete, Cut, typing, paste and IME replace only those blocks, preserving unselected gaps. `clearSelection()` cancels that intent; `render()` also revokes it when replacing the document, even if IDs are reused. `selectedIds()` may also report blocks touched by a partial text range, so a nonempty result alone does not imply whole-block selection.
 
-## Immutable snapshots
+## Block snapshots
 
 `EditorBlockSnapshot` contains `id`, `type`, `dataVersion`, `data`, optional `tunes`, optional `inline`, optional `revision`, and activation `status`.
 
-Snapshots never expose the mounted `element`. DOM is a projection of canonical state, not a persistence API. Use block IDs plus `editor.blocks` commands for host mutations.
+The snapshot is frozen at the top level. Its nested `data`, `inline` and `tunes` are copies. Editing a copy leaves the document unchanged. Use a block ID and the `editor.blocks` commands to apply changes. Snapshots never expose the mounted DOM element.
 
 ## Events
 

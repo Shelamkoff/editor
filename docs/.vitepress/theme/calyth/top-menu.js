@@ -17,6 +17,7 @@ const node = (tag, className, text) => {
   if (text !== undefined && text !== null) result.textContent = String(text);
   return result;
 };
+const menuLabel = text => node('span', 'locus-top-menu__label', text);
 const icon = name => {
   if (!Object.hasOwn(paths, name)) return null;
   const svg = document.createElementNS(SVG, 'svg');
@@ -81,8 +82,17 @@ export function mountCalythTopMenu(host, initialOptions) {
     if (entry.type === 'separator') return node('div', mobile ? 'locus-top-menu__mobile-separator' : 'locus-top-menu__separator');
     if (entry.type === 'menu') {
       if (mobile) {
-        const section = node('div', 'locus-top-menu__mobile-group');
-        section.append(node('div', 'locus-top-menu__mobile-menu', entry.label || 'Menu'));
+        const grouped = asArray(entry.groups).some(group => group.label);
+        const section = node(grouped ? 'details' : 'div', 'locus-top-menu__mobile-group');
+        const label = entry.mobileLabel || entry.label || 'Menu';
+        if (grouped) {
+          const summary = node('summary', 'locus-top-menu__item');
+          summary.append(menuLabel(label), icon('chevron'));
+          if (entry.currentSection) summary.setAttribute('aria-current', 'true');
+          section.append(summary);
+        } else {
+          section.append(node('div', 'locus-top-menu__mobile-group-title', label));
+        }
         for (const group of asArray(entry.groups)) {
           if (group.label) section.append(node('span', 'locus-top-menu__mobile-group-title', group.label));
           for (const item of asArray(group.items)) section.append(makeLink(item, 'locus-top-menu__item', true));
@@ -91,8 +101,10 @@ export function mountCalythTopMenu(host, initialOptions) {
       }
       const details = node('details', 'locus-top-menu__dropdown');
       const summary = node('summary', 'locus-top-menu__link');
-      summary.append(node('span', '', entry.label || 'Menu'));
-      summary.append(icon('chevron'));
+      if (entry.currentSection) {
+        summary.setAttribute('aria-current', 'true');
+      }
+      summary.append(menuLabel(entry.label || 'Menu'), icon('chevron'));
       const panel = node('div', 'locus-top-menu__panel');
       for (const group of asArray(entry.groups)) {
         const box = node('div', 'locus-top-menu__group');
@@ -110,7 +122,7 @@ export function mountCalythTopMenu(host, initialOptions) {
       button.type = 'button';
       button.setAttribute('aria-label', entry.label || 'Action');
       if (entry.icon && !mobile) button.append(icon(entry.icon));
-      else button.textContent = entry.label || 'Action';
+      else button.append(menuLabel(entry.label || 'Action'));
       listen(button, 'click', () => {
         if (typeof entry.onClick === 'function') entry.onClick(entry);
         if (mobile) closeMenus();
@@ -123,7 +135,7 @@ export function mountCalythTopMenu(host, initialOptions) {
       link.append(icon(entry.icon));
       link.setAttribute('aria-label', entry.label || 'Open link');
       link.title = entry.label || '';
-    }
+    } else link.replaceChildren(menuLabel(link.textContent));
     return link;
   }
   function searchItems() {
@@ -186,7 +198,7 @@ export function mountCalythTopMenu(host, initialOptions) {
       trigger.append(node('span', 'locus-top-menu__search-text', options.search?.placeholder || 'Search'));
       if (options.search?.shortcut) {
         trigger.setAttribute('aria-keyshortcuts', '/ Control+K Meta+K');
-        trigger.append(node('kbd', 'locus-top-menu__shortcut', 'Ctrl K'));
+        trigger.append(node('kbd', 'locus-top-menu__shortcut', /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'));
       }
       lead.append(trigger);
       listen(trigger, 'click', openSearch);
@@ -204,7 +216,13 @@ export function mountCalythTopMenu(host, initialOptions) {
     asArray(options.actions).forEach(action => mobilePanel.append(makeAction(action, true)));
     mobile.append(mobileTrigger, mobilePanel);
     menus.push(mobile);
-    listen(mobile, 'toggle', () => { if (mobile.open) closeMenus(mobile); });
+    listen(mobile, 'toggle', () => {
+      if (mobile.open) closeMenus(mobile);
+      else {
+        for (const section of mobilePanel.querySelectorAll('details[open]')) section.open = false;
+        mobilePanel.scrollTop = 0;
+      }
+    });
     bar.append(mobile);
     host.append(bar);
     if (options.search !== false && !options.search?.onOpen) {
@@ -250,10 +268,32 @@ export function mountCalythTopMenu(host, initialOptions) {
       });
     }
   }
-  listen(document, 'pointerdown', event => { if (!host.contains(event.target)) closeMenus(); });
+  let focusedGroup = null;
+  const closeOutside = event => {
+    closeMenus(menus.find(menu => menu.contains(event.target)));
+    focusedGroup = host.contains(event.target)
+      ? event.target.closest?.('.locus-top-menu__actions, .locus-top-menu__mobile')
+      : null;
+  };
+  // The container query can hide a focused link before the resize callback runs.
+  const layout = new ResizeObserver(() => {
+    const mobile = host.querySelector('.locus-top-menu__mobile');
+    if (!mobile) return;
+    const compact = mobile.getClientRects().length > 0;
+    for (const menu of menus) {
+      if (menu.open && (menu === mobile) !== compact) menu.open = false;
+    }
+    if (!focusedGroup || focusedGroup.getClientRects().length) return;
+    focusedGroup = null;
+    const trigger = compact ? mobile.querySelector('summary') : host.querySelector('.locus-top-menu__actions summary, .locus-top-menu__actions a');
+    trigger?.focus({ preventScroll: true });
+  });
+  layout.observe(host);
+  listen(document, 'pointerdown', closeOutside);
+  listen(document, 'focusin', closeOutside);
   listen(document, 'keydown', event => {
     if (event.key === 'Escape' && !dialog?.open) {
-      const expanded = menus.find(menu => menu.open);
+      const expanded = event.target.closest?.('details.locus-top-menu__mobile-group[open]') || menus.find(menu => menu.open);
       if (expanded) { event.preventDefault(); expanded.open = false; expanded.querySelector('summary')?.focus(); }
     }
     if (shortcutOwner === api && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
@@ -274,6 +314,7 @@ export function mountCalythTopMenu(host, initialOptions) {
       if (wasDestroyed) return;
       wasDestroyed = true;
       if (dialog?.open) dialog.close();
+      layout.disconnect();
       owner.abort();
       host.replaceChildren();
       host.classList.remove('locus-top-menu');

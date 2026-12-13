@@ -10,7 +10,7 @@ export const GALLERY_LAYOUTS = Object.freeze([
   'poly-5', 'poly-3arch', 'poly-5flat', 'poly-3steps',
 ])
 
-export const LINK_PREVIEW_TEMPLATES = Object.freeze([
+export const LINK_PREVIEW_TEMPLATES = Object.freeze(/** @type {const} */ ([
   'horizontal',
   'compact',
   'large-top',
@@ -18,6 +18,6 @@ export const LINK_PREVIEW_TEMPLATES = Object.freeze([
   'twitter',
   'notion',
   'split',
-])
+]))
 
 export const ATTACH_VARIANTS = Object.freeze(['a', 'b', 'f', 'g'])

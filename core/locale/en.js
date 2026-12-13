@@ -2,6 +2,8 @@ export default {
   'toolbar.add': 'Add block',
   'toolbar.drag': 'Drag to reorder',
   'toolbar.tune': 'Block settings',
+  'toolbar.settingsLabel': 'Settings',
+  'toolbar.pluginSettings': 'Plugin settings',
   'toolbox.search': 'Search...',
 
   'inline.bold': 'Bold',

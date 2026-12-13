@@ -285,7 +285,13 @@ export function createEditorRuntime(input){
     showPopup:(owner,anchor,content,cleanup,measureAnchor)=>popup.showPopup(owner,anchor,content,cleanup,measureAnchor),
   }))
 
-  const styles=config.injectStyles===false?null:lifecycle.register(acquireStyleUrls(CORE_STYLE_URLS,document))
+  if(config.injectStyles!==false){
+    lifecycle.register(acquireStyleUrls(CORE_STYLE_URLS,document))
+    for(const tool of configuredInlineTools){
+      const urls=tool.styles
+      if(urls!==undefined)lifecycle.register(acquireStyleUrls(urls,document))
+    }
+  }
   if(contentStyleScope)lifecycle.register(acquireContentStyles(config.contentStyles,document,contentStyleScope))
   /** @type {NativeInputController | null} */
   let nativeInput=null
@@ -299,6 +305,7 @@ export function createEditorRuntime(input){
 
   let crossSelection=null
   const selectionPort={
+    get interactionVersion(){return interaction?.explicitCurrentVersion},
     capture:()=>crossSelection?.bookmark??logicalSelection?.capture()??null,
     prepareRevisionContinuation:bookmark=>crossSelection?.prepareRevisionContinuation(bookmark)??null,
     restore:(bookmark,{reason=''}={})=>{
@@ -338,7 +345,8 @@ export function createEditorRuntime(input){
       complete(()=>clipboard?.handleTransaction(event),'clipboard')
       complete(()=>objectUrls.scheduleSweep(),'object-urls')
       complete(()=>nativeInput?.handleTransaction(),'native-input')
-      complete(()=>interaction?.reconcile(),'interaction')
+      complete(()=>interaction?.reconcile({changes:event.changes}),'interaction')
+      complete(()=>toolbar?.reconcilePluginSettings(event.changes),'plugin-settings')
       complete(()=>toolbar?.refresh(),'toolbar')
       complete(()=>notifier?.schedule(),'change-notifier')
       // This callback receives the engine's captured, deeply frozen change

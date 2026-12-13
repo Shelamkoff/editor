@@ -13,7 +13,7 @@ export function isOwnedVersionedDataSchema(schema) {
 }
 
 /**
- * @template {object} D
+ * @template {import('./documentTypes.js').EditorBlockData['data']} D
  * @typedef {{
  *   currentVersion: number,
  *   createDefault: () => D,
@@ -52,7 +52,7 @@ function ownObject(value, label) {
  * Local values use encode(). No migration, implicit-version, or compatibility
  * path exists at this boundary.
  *
- * @template {object} D
+ * @template {import('./documentTypes.js').EditorBlockData['data']} D
  * @param {VersionedDataSchemaOptions<D>} options
  */
 export function createVersionedDataSchema(options) {

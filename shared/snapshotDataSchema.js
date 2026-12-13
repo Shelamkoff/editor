@@ -5,6 +5,7 @@ import { markDocumentValidationFailure, schemaValidationBoundary } from './docum
 import { synchronousResult } from './synchronousResult.js'
 import { isOwnedVersionedDataSchema } from './versionedDataSchema.js'
 
+/** @template T @param {T} value @param {string} label */
 function ownObject(value, label) {
   const owned = cloneEditorData(value, MAX_BLOCK_JSON_DEPTH - 1)
   if (!owned || typeof owned !== 'object' || Array.isArray(owned)) {
@@ -13,8 +14,15 @@ function ownObject(value, label) {
   return owned
 }
 
-function bindMethod(receiver, method, label, { optional = false } = {}) {
-  if (method === undefined && optional) return undefined
+/**
+ * @template {unknown[]} Args
+ * @template Result
+ * @param {object} receiver
+ * @param {((...args: Args) => Result) | undefined} method
+ * @param {string} label
+ * @returns {(...args: Args) => Result}
+ */
+function bindMethod(receiver, method, label) {
   if (typeof method !== 'function') throw new TypeError(`${label} must be a function`)
   return (...args) => synchronousResult(Reflect.apply(method, receiver, args))
 }
@@ -22,9 +30,11 @@ function bindMethod(receiver, method, label, { optional = false } = {}) {
 /**
  * Capture an exact-version schema with fixed methods and receiver, guarding
  * every returned envelope and owning JSON data without freezing the caller.
- * @param {any} source Caller-owned schema descriptor.
+ * @template {import('./documentTypes.js').EditorBlockData['data']} D
+ * @param {Partial<import('../plugin-kit/types.js').BlockDataSchema<D>>} source Caller-owned descriptor whose required methods are checked at capture.
  * @param {string} label Contract label used in errors.
  * @param {{richText?: boolean, validateDefault?: boolean}} [options] Capture rich-text mapping and optionally probe the canonical default.
+ * @returns {Readonly<import('../plugin-kit/types.js').BlockDataSchema<D>>}
  */
 export function snapshotDataSchema(source, label, { richText = false, validateDefault = true } = {}) {
   if (!source || typeof source !== 'object' || Array.isArray(source)) {
@@ -37,7 +47,7 @@ export function snapshotDataSchema(source, label, { richText = false, validateDe
   // Validate the one declared version before invoking any plugin method
   // accessors. A malformed definition cannot run unrelated extension code
   // merely by being presented for registration.
-  if (!Number.isSafeInteger(currentVersion) || currentVersion < 1) {
+  if (typeof currentVersion !== 'number' || !Number.isSafeInteger(currentVersion) || currentVersion < 1) {
     throw new TypeError(`${label} schema currentVersion must be a positive safe integer`)
   }
   // Factory methods already validate/own both inputs and results and contain
@@ -47,10 +57,12 @@ export function snapshotDataSchema(source, label, { richText = false, validateDe
   const createDefault = bindMethod(source, source.createDefault, `${label} schema createDefault`)
   const decode = bindMethod(source, source.decode, `${label} schema decode`)
   const encode = bindMethod(source, source.encode, `${label} schema encode`)
-  const mapRichText = richText
-    ? bindMethod(source, source.mapRichText, `${label} schema mapRichText`, { optional: true })
-    : undefined
+  const mapper = richText ? source.mapRichText : undefined
+  const mapRichText = mapper === undefined
+    ? undefined
+    : bindMethod(source, mapper, `${label} schema mapRichText`)
 
+  /** @type {import('../plugin-kit/types.js').BlockDataSchema<D>} */
   const schema = {
     currentVersion,
 
@@ -83,7 +95,7 @@ export function snapshotDataSchema(source, label, { richText = false, validateDe
         const data = Object.hasOwn(input, 'data') ? input.data : undefined
         const result = decode({
           dataVersion: currentVersion,
-          data: factoryOwned ? data : cloneEditorData(data, MAX_BLOCK_JSON_DEPTH - 1),
+          data: factoryOwned ? data : ownObject(data, `${label} schema input data`),
         })
         if (!result || typeof result !== 'object' || Array.isArray(result)
             || result.dataVersion !== currentVersion) {

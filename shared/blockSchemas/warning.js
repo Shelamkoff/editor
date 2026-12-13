@@ -1,6 +1,7 @@
 // @ts-check
 import { createVersionedDataSchema } from '../versionedDataSchema.js'
 
+/** @type {ReturnType<typeof createVersionedDataSchema<import('../blockDataTypes.js').WarningData>>} */
 export const warningDataSchema = createVersionedDataSchema({
   currentVersion: 1,
   createDefault: () => ({ title: '', message: '' }),

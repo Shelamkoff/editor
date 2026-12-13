@@ -10,6 +10,7 @@ import { InlineSelectionAuthority } from './InlineSelectionAuthority.js'
 import { synchronousResult } from '../shared/synchronousResult.js'
 import { shortcutKey } from '../shared/shortcutKey.js'
 import { getTextOffset } from '../shared/textOffset.js'
+import { ICON_DOWN, ICON_SEARCH } from './icons.js'
 
 function matchesShortcut(combo, event) {
   if (!combo || typeof combo !== 'string') return false
@@ -183,7 +184,8 @@ export class InlineToolbar {
     this.#typeName.className = 'oe-inline-toolbar__type-name'
     const chevron = document.createElement('span')
     chevron.className = 'oe-inline-toolbar__type-chevron'
-    chevron.textContent = '▾'
+    chevron.setAttribute('aria-hidden', 'true')
+    setTrustedHtml(chevron, ICON_DOWN)
     this.#typeSelect.append(this.#typeName, chevron)
     this.#buttonsPanel.append(this.#typeSelect)
 
@@ -207,7 +209,7 @@ export class InlineToolbar {
     const controlChevron = document.createElement('span')
     controlChevron.className = 'oe-inline-toolbar__type-chevron'
     controlChevron.setAttribute('aria-hidden', 'true')
-    setTrustedHtml(controlChevron, '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6l6 -6"/></svg>')
+    setTrustedHtml(controlChevron, ICON_DOWN)
     this.#controlSelect.append(this.#controlLabel, controlChevron)
     this.#buttonsPanel.append(this.#controlDivider, this.#controlSelect)
 
@@ -417,7 +419,7 @@ export class InlineToolbar {
         positionInlineToolbarPopup(this.#controlDropdown, this.#element, this.#controlSelect)
       }
       for (const popup of this.#element.querySelectorAll(':scope > [data-oe-inline-menu]')) {
-        if (popup instanceof view.HTMLElement && popup.offsetWidth > 0) {
+        if (document.defaultView && popup instanceof document.defaultView.HTMLElement && popup.offsetWidth > 0) {
           positionInlineToolbarPopup(popup, this.#element)
         }
       }
@@ -914,7 +916,9 @@ export class InlineToolbar {
     this.#typeName.textContent = definition
       ? this.#label('plugin', definition.type, definition.label)
       : ''
-    this.#typeSelect.hidden = this.#registry.blockTypes.length < 2
+    const plainText = selection.sameField
+      && this.#reconciler.getEditableField(selection.blockId, selection.fieldKey)?.mode === 'plain-text'
+    this.#typeSelect.hidden = plainText || this.#registry.blockTypes.length < 2
 
     const formatting = this.#resolveFormattingSelection(selection)
     const allowed = formatting ? this.#allowedTools(formatting.blockIds) : new Set()
@@ -925,6 +929,10 @@ export class InlineToolbar {
     }
     if (formatting) this.#updateActiveStates(formatting)
     this.#updateBlockControls(selection)
+    if (plainText && this.#controlSelect.hidden) {
+      this.hide()
+      return
+    }
     this.#controlsToken = this.#controlsSelection.capture(selection.range)
     this.#element.style.display = 'flex'
     this.#position(selection.range)
@@ -1178,6 +1186,11 @@ export class InlineToolbar {
       input.className = 'oe-inline-toolbar__type-filter-input'
       input.type = 'text'
       input.placeholder = this.#translate('toolbox.search', 'Search...')
+      input.setAttribute('aria-label', input.placeholder)
+      const searchIcon = this.#root.ownerDocument.createElement('span')
+      searchIcon.className = 'oe-inline-toolbar__type-filter-icon'
+      searchIcon.setAttribute('aria-hidden', 'true')
+      setTrustedHtml(searchIcon, ICON_SEARCH)
       input.addEventListener('input', () => {
         if (version !== this.#typeVersion) return
         const query = input.value.trim().toLocaleLowerCase()
@@ -1186,7 +1199,7 @@ export class InlineToolbar {
         }
         positionInlineToolbarPopup(this.#typeDropdown, this.#element, this.#typeSelect)
       })
-      filter.append(input)
+      filter.append(searchIcon, input)
       this.#typeDropdown.append(filter)
     }
 

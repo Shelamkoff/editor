@@ -5,7 +5,9 @@ import {
   decodeCurrentBlock,
   decodeCurrentDocument,
   decodeCurrentInlineMap,
+  decodeSnapshottedInlineMap,
   snapshotCurrentDocumentEnvelope,
+  snapshotCurrentInlineMap,
 } from './DocumentSchema.js'
 import { documentValidationIssue } from './documentValidationIssue.js'
 
@@ -143,6 +145,35 @@ test('unregistered current types stay inert and owned', () => {
   assert.notStrictEqual(decoded.blocks[0].data, source.blocks[0].data)
   decoded.blocks[0].data.nested.value = 2
   assert.equal(source.blocks[0].data.nested.value, 1)
+})
+
+test('block and inline schema lookups retain their resolver object', () => {
+  const registry = {
+    schemas: new Map([['note', currentV2], ['tag', currentV1]]),
+    getBlockSchema(type) { return this.schemas.get(type) },
+    getInlineSchema(type) { return this.schemas.get(type) },
+  }
+  const input = {
+    id: 'a', type: 'note', dataVersion: 2, data: { text: '{{entry}}' },
+    inline: { entry: { type: 'tag', dataVersion: 1, data: { value: 42 } } },
+  }
+  const decoded = decodeCurrentDocument({ version: '2.0.0', blocks: [input] }, registry)
+  assert.deepEqual(decoded.blocks[0].inline.entry.data, { value: '42' })
+})
+
+test('a widget registered after capture must match its current version before decoding', () => {
+  const registry = new Map()
+  const lookup = type => registry.get(type)
+  const map = snapshotCurrentInlineMap({
+    entry: { type: 'tag', dataVersion: 1, data: { value: 'old' } },
+  }, lookup)
+  registry.set('tag', { currentVersion: 2, decode: input => input })
+  assert.throws(() => decodeSnapshottedInlineMap(map, lookup), error => {
+    assert.deepEqual(documentValidationIssue(error), {
+      reason: 'unsupported-data-version', inlineId: 'entry', type: 'tag',
+    })
+    return error instanceof RangeError
+  })
 })
 
 test('known and unknown inline widgets use the same exact current boundary', () => {
@@ -296,6 +327,11 @@ test('unsupported document version rejects before reading its block payload gett
   assert.equal(reads, 0)
 })
 
+test('unsupported document versions are rejected before resolving a block snapshot callback', () => {
+  const options = { get snapshotBlock() { throw new Error('unexpected snapshot lookup') } }
+  assert.throws(() => snapshotCurrentDocumentEnvelope({ version: '1.0.0', blocks: [] }, options), RangeError)
+})
+
 test('unsupported block metadata getters are not executed before shape rejection', () => {
   let reads = 0
   const input = {
@@ -343,6 +379,25 @@ test('unsupported inline envelope fields are rejected without reading their gett
     /unsupported field "unsupportedField"/,
   )
   assert.equal(reads, 0, 'rejected inline metadata executed extension getter')
+})
+
+test('a known version mismatch takes precedence over a throwing block data getter', () => {
+  const block = {
+    id: 'a', type: 'known', dataVersion: 1,
+    get data() { throw new Error('unsupported data was read') },
+  }
+  const resolvers = { getBlockSchema: () => currentV2 }
+  for (const decode of [
+    () => decodeCurrentBlock(block, resolvers),
+    () => decodeCurrentDocument({ version: '2.0.0', blocks: [block] }, resolvers),
+  ]) {
+    assert.throws(decode, error => {
+      assert.deepEqual(documentValidationIssue(error), {
+        reason: 'unsupported-data-version', blockId: 'a', type: 'known',
+      })
+      return error instanceof RangeError
+    })
+  }
 })
 
 test('known block version is rejected before traversing getter-backed block payload', () => {
@@ -542,4 +597,66 @@ test('schema-generated over-depth data is rejected before projection', () => {
     assert.equal(documentValidationIssue(error)?.reason, 'invalid-data')
     return true
   })
+})
+
+for (const target of ['block', 'inline']) {
+  function assertDecoderRejected(schema) {
+    const block = {
+      id: 'a', type: 'text', dataVersion: 1, data: {},
+      inline: { x: { type: 'mention', dataVersion: 1, data: {} } },
+    }
+    const resolvers = target === 'block'
+      ? { getBlockSchema: () => schema }
+      : { getInlineSchema: () => schema }
+    assert.throws(() => decodeCurrentDocument({ version: '2.0.0', blocks: [block] }, resolvers), error => {
+      assert.deepEqual(documentValidationIssue(error), target === 'block'
+        ? { reason: 'invalid-data', blockId: 'a', type: 'text' }
+        : { reason: 'invalid-data', blockId: 'a', type: 'mention', inlineId: 'x' })
+      return error instanceof TypeError
+    })
+  }
+
+  test(`document decoding contains a rejected asynchronous ${target} schema lookup`, async () => {
+    const lookup = async () => { throw new Error('Rejected asynchronous lookup') }
+    const block = {
+      id: 'a', type: 'text', dataVersion: 1, data: {},
+      inline: { x: { type: 'mention', dataVersion: 1, data: {} } },
+    }
+    const resolvers = target === 'block' ? { getBlockSchema: lookup } : { getInlineSchema: lookup }
+    assert.throws(() => decodeCurrentDocument({ version: '2.0.0', blocks: [block] }, resolvers), TypeError)
+    await new Promise(resolve => setImmediate(resolve))
+  })
+
+  test(`document decoding contains a rejected asynchronous ${target} schema result`, async () => {
+    assertDecoderRejected({
+      currentVersion: 1,
+      async decode() { throw new Error('Rejected asynchronous decoder') },
+    })
+    // A synchronous refusal must also consume the decoder's later rejection.
+    await new Promise(resolve => setImmediate(resolve))
+  })
+
+  test(`${target} decoding rejects an array carrying schema result properties`, () => {
+    assertDecoderRejected({
+      currentVersion: 1,
+      decode: () => Object.assign([], { dataVersion: 1, data: {} }),
+    })
+  })
+
+  test(`${target} decoding cannot change the admitted document data version`, () => {
+    assertDecoderRejected({
+      currentVersion: 1,
+      decode({ data }) {
+        this.currentVersion = 2
+        return { dataVersion: 2, data }
+      },
+    })
+  })
+}
+
+test('document envelope capture cannot publish a Promise instead of a block', () => {
+  const block = { id: 'a', type: 'text', dataVersion: 1, data: {} }
+  assert.throws(() => snapshotCurrentDocumentEnvelope({ version: '2.0.0', blocks: [block] }, {
+    async snapshotBlock() { return block },
+  }), /must complete synchronously/)
 })

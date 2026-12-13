@@ -362,7 +362,7 @@ export class KeyboardRouter {
       // cannot replay canonical Undo merely because the enclosing widget
       // participates in author content.
       const native=element.closest?.('input, textarea, select, button, [role="button"]')
-      if(native && widget.contains(native))return {kind:'auxiliary-native',owner:null}
+      if(native && native!==widget && widget.contains(native))return {kind:'auxiliary-native',owner:null}
       const control=element.closest?.('input, textarea, select, [contenteditable="true"]')
       if(!control||!widget.contains(control))return {kind:'editor-chrome',owner:null}
     }

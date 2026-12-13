@@ -88,9 +88,9 @@
   --cy-color-bg-preview: #1f1f1f;
   --cy-color-bg-field-page: var(--cy-color-bg-surface);
   --cy-color-bg-field-card: var(--cy-color-bg-control);
-  --cy-color-bg-field-borderless: var(--cy-color-bg-field-page);
-  --cy-color-bg-field-borderless-hover: var(--cy-color-bg-surface-raised);
-  --cy-color-bg-field-borderless-focus: var(--cy-color-bg-control);
+  --cy-color-bg-field-borderless: var(--cy-color-bg-control);
+  --cy-color-bg-field-borderless-hover: var(--cy-color-bg-hover);
+  --cy-color-bg-field-borderless-focus: #505050;
   --cy-color-bg-field-borderless-raised: var(--cy-color-bg-control);
   --cy-color-bg-field-borderless-raised-hover: var(--cy-color-bg-surface-inset);
   --cy-color-bg-field-borderless-raised-focus: var(--cy-color-bg-row-hover);
@@ -131,7 +131,7 @@
   --cy-color-accent-on: #ffffff;
   --cy-color-accent-soft: #222f46;
   --cy-color-accent-text: #9bbcff;
-  --cy-color-focus: #6d9afb;
+  --cy-color-focus: #aeaeae;
   --cy-color-selection-track: var(--cy-color-bg-control);
   --cy-color-selection-mark: var(--cy-color-text-primary);
   --cy-color-selection-active-fill: var(--cy-color-accent-default);
@@ -436,9 +436,9 @@
   --cy-color-palette-red: #b91c1c;
   --cy-color-bg-field-page: var(--cy-color-bg-surface-raised);
   --cy-color-bg-field-card: var(--cy-color-bg-surface-raised);
-  --cy-color-bg-field-borderless: var(--cy-color-bg-field-page);
-  --cy-color-bg-field-borderless-hover: var(--cy-color-bg-row-hover);
-  --cy-color-bg-field-borderless-focus: var(--cy-color-bg-control);
+  --cy-color-bg-field-borderless: #f0f0f0;
+  --cy-color-bg-field-borderless-hover: #e8e8e8;
+  --cy-color-bg-field-borderless-focus: #d2d2d2;
   --cy-color-bg-field-borderless-raised: var(--cy-color-bg-control);
   --cy-color-bg-field-borderless-raised-hover: var(--cy-color-bg-hover);
   --cy-color-bg-field-borderless-raised-focus: var(--cy-color-bg-row-hover);
@@ -481,7 +481,7 @@
   --cy-color-accent-on: var(--cy-color-palette-white);
   --cy-color-accent-soft: #eaeaec;
   --cy-color-accent-text: var(--cy-color-text-primary);
-  --cy-color-focus: #52525b;
+  --cy-color-focus: #565656;
   --cy-color-selection-track: var(--cy-color-bg-surface);
   --cy-color-selection-mark: var(--cy-color-text-muted);
   --cy-color-selection-active-fill: var(--cy-color-accent-default);

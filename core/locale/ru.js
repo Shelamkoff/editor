@@ -2,6 +2,8 @@ export default {
   'toolbar.add': 'Добавить блок',
   'toolbar.drag': 'Перетащить',
   'toolbar.tune': 'Настройки блока',
+  'toolbar.settingsLabel': 'Настройки',
+  'toolbar.pluginSettings': 'Настройки плагина',
   'toolbox.search': 'Поиск...',
 
   'inline.bold': 'Полужирный',

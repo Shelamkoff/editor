@@ -28,6 +28,8 @@ export interface QuoteData {
 export interface CodeData {
     code: string
     language?: string
+    /** Code text size in CSS pixels. Defaults to 13. */
+    fontSize?: number
 }
 
 export interface ImageFile {
@@ -37,6 +39,8 @@ export interface ImageFile {
 }
 
 export interface ImageStyles {
+    /** Additional author-defined string values survive document round trips. */
+    [property: string]: string | undefined
     backgroundColor?: string
     maxHeight?: string
     minHeight?: string
@@ -61,7 +65,7 @@ export interface ImageData {
     styles?: ImageStyles
 }
 
-export interface DelimiterData {}
+export type DelimiterData = Record<string, never>
 
 export interface TableCell {
     id: string
@@ -124,6 +128,8 @@ export type GalleryLayout =
   | 'poly-5' | 'poly-3arch' | 'poly-5flat' | 'poly-3steps'
 
 export interface GalleryStyles {
+    /** Additional author-defined string values survive document round trips. */
+    [property: string]: string | undefined
     gap?: string
     borderRadius?: string
     height?: string

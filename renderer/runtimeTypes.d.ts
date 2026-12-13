@@ -57,5 +57,5 @@ export interface InlineWidgetRenderer<
     readonly type: string
     readonly styles?: readonly string[]
     readonly schema: InlineWidgetSchema<Data>
-    render(id: string, data: Readonly<Data>, context: { readonly ownerDocument: Document }): HTMLElement
+    render(id: string, data: Readonly<Data>, context: { readonly ownerDocument: Document; readonly insideLink?: true }): HTMLElement
 }
