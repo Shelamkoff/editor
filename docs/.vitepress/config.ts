@@ -187,6 +187,16 @@ export default defineConfig({
   vite: {
     resolve: { dedupe: ['dompurify'] },
     plugins: [{
+      // Only the default outline positions a marker synchronously during scroll.
+      name: 'rector-outline-scroll',
+      enforce: 'pre',
+      resolveId(source, importer) {
+        if (source !== '../support/utils') return
+        // The dev server appends a dependency version query to the importer.
+        if (!importer?.split('?', 1)[0].endsWith('/vitepress/dist/client/theme-default/composables/outline.js')) return
+        return fileURLToPath(new URL('./theme/outline-scroll.ts', import.meta.url)).replaceAll('\\', '/')
+      },
+    }, {
       name: 'rector-demo-sources',
       apply: 'serve',
       config: () => ({

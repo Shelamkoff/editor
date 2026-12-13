@@ -94,3 +94,8 @@ jobs:
           export RECTOR_TEST_PLAYWRIGHT="$RUNNER_TEMP/browsers/node_modules/playwright/index.mjs"
           RECTOR_TEST_BROWSER=webkit npm run test:browser
           RECTOR_TEST_BROWSER=firefox npm run test:browser
+      - name: Check the guide outline in Firefox
+        working-directory: editor/docs
+        run: |
+          export RECTOR_TEST_PLAYWRIGHT="$RUNNER_TEMP/browsers/node_modules/playwright/index.mjs"
+          npm run test:outline
