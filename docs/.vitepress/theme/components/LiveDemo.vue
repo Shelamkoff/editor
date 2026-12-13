@@ -12,10 +12,15 @@ import type { EditorOutputData } from '@shelamkoff/rector-model/types'
 import DemoJson from './DemoJson.vue'
 import CalythTabs from '../calyth/vendor/Tabs.vue'
 import { attachCalythEditorControls } from '../calyth/editor-controls'
+import editorStyles from '../styles/demo-editor.css?url'
+import previewStyles from '../styles/demo-preview.css?url'
+import { useDemoStyles } from '../demo/useDemoStyles'
 import demoData from './demo-data.json'
 
 const props = defineProps<{ lang: 'ru' | 'en', messages: Record<string, string> }>()
 const { isDark } = useData()
+const loadEditorStyles = useDemoStyles(editorStyles)
+const loadPreviewStyles = useDemoStyles(previewStyles)
 const editorTheme = computed(() => isDark.value ? 'graphite' : 'light')
 const isRussian = computed(() => props.lang === 'ru')
 
@@ -122,6 +127,7 @@ async function initEditor() {
         : import('@shelamkoff/rector-renderer/locale/en'),
       import('@shelamkoff/rector-renderer'),
       import('@shelamkoff/rector-renderer-toc'),
+      loadPreviewStyles(),
     ])
     const createRendererInlinePlugins = () => [
       createColorSwatchRenderer(isRussian.value ? {
@@ -234,6 +240,7 @@ function disposeDemo() {
 
 onMounted(async () => {
   try {
+    await loadEditorStyles()
     await initEditor()
   } catch (error) {
     disposeDemo()
@@ -255,6 +262,7 @@ watch(editorTheme, (theme, previousTheme) => {
 
 <template>
   <main id="demo" class="live-demo" aria-labelledby="demo-title">
+    <link rel="preload" as="style" :href="editorStyles">
     <h1 id="demo-title" class="ld-title">{{ isRussian ? 'Демо Rector' : 'Rector demo' }}</h1>
     <div v-if="errorMessage" class="ld-error locus-alert locus-alert--danger" role="alert">
       <p class="locus-alert__title">{{ errorMessage }}</p>

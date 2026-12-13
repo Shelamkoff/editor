@@ -28,6 +28,8 @@ npm --prefix docs run dev
 
 Для статической сборки запустите `npm --prefix docs run build`. Результат появится в `docs/.vitepress/dist/`. Для публикации сайта с ветки `master` запустите `Deploy Rector demo` в GitHub Actions. Сборка использует префикс `/editor/`.
 
+После сборки выполните в `docs/` команду `node --test tests/static-assets.mjs tests/demo-production.mjs`. Она проверяет размер каждого JS-файла, стартовых скриптов и стилей. Браузерный тест задерживает загрузку списка настроек и подсветки кода, затем проверяет фокус, введённый текст и превью. Для него нужен Chromium или Chrome.
+
 ## Рендерер и форматирование
 
 После `demo:setup` выполните `npm --prefix packages/renderer test` и `npm --prefix packages/inline-tools test`. Для проверки состава пакета используйте `npm pack --dry-run` из его каталога.

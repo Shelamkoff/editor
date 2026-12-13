@@ -1,5 +1,6 @@
-import { createApp, h, shallowRef, Teleport, type Component, type ShallowRef } from 'vue'
-import Select from './vendor/select/Select.vue'
+import { createApp, defineAsyncComponent, h, nextTick, shallowRef, Teleport, type Component, type ShallowRef } from 'vue'
+
+const Select = defineAsyncComponent(() => import('./vendor/select/Select.vue'))
 
 const selectFields = '.oe-image__style-label select, .oe-carousel-block__settings-panel select, .rector-toc__setting select'
 const textFields = 'input:not([type]), input:is([type="text"],[type="number"],[type="url"],[type="email"],[type="search"],[type="tel"],[type="password"])'
@@ -175,7 +176,13 @@ export function attachCalythEditorControls(holder: HTMLElement, language: 'en' |
     source.classList.add('calyth-editor-native-select')
     source.hidden = true
     label?.setAttribute('for', id)
-    if (wasFocused && document.activeElement === document.body) projection.view.focus()
+    if (wasFocused) {
+      void nextTick(() => {
+        if (isCurrent(projection) && (document.activeElement === source || document.activeElement === document.body)) {
+          projection.view?.focus()
+        }
+      })
+    }
   }
 
   const app = createApp({

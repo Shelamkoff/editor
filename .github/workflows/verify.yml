@@ -83,7 +83,7 @@ jobs:
           npm run test:integration
           node --test tests/demo-startup.mjs
           npm run build
-          node --test tests/static-assets.mjs
+          node --test tests/static-assets.mjs tests/demo-production.mjs
       - name: Check live poll updates in WebKit and Firefox
         working-directory: rector-packages/rector-plugin-poll
         run: |

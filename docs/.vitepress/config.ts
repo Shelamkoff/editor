@@ -4,6 +4,17 @@ import readmeCatalog from './readme-catalog.json'
 import { extensions, inlineToolsPackage } from './theme/packages.mjs'
 
 const workspaceRoot = fileURLToPath(new URL('../..', import.meta.url))
+const editorRoot = workspaceRoot.replaceAll('\\', '/')
+
+function demoChunk(id: string) {
+  if (id.startsWith(editorRoot + 'dist/')) return 'editor-core'
+  if (id.startsWith(editorRoot + 'packages/model/dist/')) return 'editor-model'
+
+  // Auto-detection needs all grammars. Keep the three groups behind the same dynamic import.
+  const initial = id.match(/\/highlight\.js\/lib\/languages\/([a-z0-9])/)?.[1]
+  if (initial) return initial <= 'h' ? 'highlight-a-h' : initial <= 'p' ? 'highlight-i-p' : 'highlight-q-z'
+}
+
 const isStaticBuild = process.argv.includes('build')
 const requestedBase = process.env.DOCS_BASE || '/'
 const base = requestedBase === '/'
@@ -174,6 +185,7 @@ export default defineConfig({
   appearance: 'dark',
 
   vite: {
+    resolve: { dedupe: ['dompurify'] },
     plugins: [{
       name: 'rector-demo-sources',
       apply: 'serve',
@@ -188,6 +200,16 @@ export default defineConfig({
           }],
         },
       }),
+    }, {
+      name: 'rector-demo-chunks',
+      apply: 'build',
+      outputOptions(output) {
+        // Preserve VitePress's client-side framework and theme split.
+        const vitepressChunk = output.manualChunks
+        if (typeof vitepressChunk === 'function') {
+          output.manualChunks = (id, context) => demoChunk(id) ?? vitepressChunk(id, context)
+        }
+      },
     }],
     optimizeDeps: {
       // Linked plugins otherwise make a separate request for each source module.
@@ -229,10 +251,12 @@ export default defineConfig({
 
   // VitePress applies a CLI base override after it reads this config.
   transformHead({ siteData }) {
-    return [
-      favicon(siteData.base),
-      ['link', { rel: 'stylesheet', href: siteData.base + 'assets/site.css' }],
-    ]
+    return [favicon(siteData.base)]
+  },
+
+  // VitePress preloads the first emitted CSS file, which may be an individual plugin's stylesheet.
+  transformHtml(html) {
+    return html.replace(/(<link rel="preload stylesheet" href="[^"]*\/assets\/)[^"]+\.css"/, '$1site.css"')
   },
 
   head: [

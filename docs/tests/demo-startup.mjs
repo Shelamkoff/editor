@@ -4,24 +4,10 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { setTimeout as delay } from 'node:timers/promises'
+import { click, pressDemoKey, waitFor } from './demo-browser.mjs'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vitepress'
 import { withChromiumFixture } from '../../tests/browser/chromium-debugging.mjs'
-
-async function waitFor(page, expression) {
-  const end = Date.now() + 30000
-  while (Date.now() < end) {
-    try {
-      if (await page.evaluate(expression)) return
-    } catch (error) {
-      // Navigation can replace the execution context while Vite prepares the page.
-      if (!/context was destroyed|Cannot find context|timed out: Runtime.evaluate/.test(error.message)) throw error
-    }
-    await delay(50)
-  }
-  assert.fail('Timed out waiting for ' + expression)
-}
 
 test('demo accepts edits before preview modules load and previews the latest document', async t => {
   const profile = await mkdtemp(join(tmpdir(), 'rector-demo-'))
@@ -82,13 +68,6 @@ test('demo accepts edits before preview modules load and previews the latest doc
   })
 })
 
-async function pressDemoKey(page, key, keyCode, { code = key, modifiers = 0, text } = {}) {
-  const event = { key, code, windowsVirtualKeyCode: keyCode, modifiers }
-  const down = text === undefined ? { type: 'rawKeyDown' } : { type: 'keyDown', text }
-  await page.send('Input.dispatchKeyEvent', { ...event, ...down })
-  await page.send('Input.dispatchKeyEvent', { ...event, type: 'keyUp' })
-}
-
 async function verifyBlockAddition(page) {
   const snapshot = () => page.evaluate(`Array.from(
     document.querySelectorAll('.ld-editor .oe-block[data-block-id]'),
@@ -148,18 +127,6 @@ async function verifyPreviewColor(page, language) {
     await pressDemoKey(page, 'Enter', 13, { text: '\r' })
     await waitFor(page, swatch + ".querySelector('[role=status]')?.textContent === " + JSON.stringify(status))
   }
-}
-
-async function click(page, selector) {
-  const point = await page.evaluate('(' + (query => {
-    const control = document.querySelector(query)
-    control.scrollIntoView({ behavior: 'instant', block: 'center' })
-    const bounds = control.getBoundingClientRect()
-    return { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 }
-  }) + ')(' + JSON.stringify(selector) + ')')
-  const event = { ...point, button: 'left', clickCount: 1 }
-  await page.send('Input.dispatchMouseEvent', { ...event, type: 'mousePressed' })
-  await page.send('Input.dispatchMouseEvent', { ...event, type: 'mouseReleased' })
 }
 
 test('installer keeps the latest clipboard result and focus when an older request is rejected', async t => {
